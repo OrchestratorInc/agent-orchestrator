@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
+import { MachineOfflineState } from "../../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../../lib/MachineRejectedState";
 import { Spinner } from "../../../lib/Spinner";
 import { HostScope, useAppSelector } from "../../../lib/store";
@@ -78,7 +79,7 @@ function SessionFolderContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	const machine = !backend ? appMachine : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Files load once the app reconnects." /></View>;
+	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Files load once the app reconnects." /></View>;
 
 	const bottomInset = review.comments.length ? REVIEW_BUTTON_CLEARANCE : space.xxl;
 	return (

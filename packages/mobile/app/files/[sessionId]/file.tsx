@@ -11,6 +11,7 @@ import { userFacingError } from "../../../lib/connectionError";
 import { rowDividerWidth } from "../../../lib/divider";
 import { haptics } from "../../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
+import { MachineOfflineState } from "../../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../../lib/MachineRejectedState";
 import { retryWhenVerified, useOpenWhenVerified, useVerifiedOnMount } from "../../../lib/heldBackend";
 import { ImageViewer } from "../../../lib/ImageViewer";
@@ -465,7 +466,7 @@ function SessionFileContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	const machine = !backend ? appMachine : "ok";
 	if (machine === "rejected") return <View style={styles.center}>{headerItems}<MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}>{headerItems}<EmptyState icon="wifi-off" title="Machine offline" message="The file loads once the app reconnects." /></View>;
+	if (machine === "offline") return <View style={styles.center}>{headerItems}<MachineOfflineState message="The file loads once the app reconnects." /></View>;
 
 	// Where the file lives and how much changed, under the title that names it;
 	// then the one control over how it reads. iOS adds the file's place among the

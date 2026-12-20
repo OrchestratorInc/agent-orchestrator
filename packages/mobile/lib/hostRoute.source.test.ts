@@ -179,9 +179,11 @@ describe("retained-stack host routes", () => {
 			// The refusal gets the board's copy and repair, before "Machine offline".
 			expectBefore(screen, `${state} === "rejected"`, `${state} === "offline"`);
 			expect(between(screen, `${state} === "rejected"`, `${state} === "offline"`), path).toContain("<MachineRejectedState />");
-			// "Machine offline" is drawn once, by the shared rule's branch and no other.
-			expect(screen.match(/title="Machine offline"/g), path).toHaveLength(1);
-			expect(between(screen, `${state} === "offline"`, 'title="Machine offline"'), path).not.toMatch(/\bif \(|\?/);
+			// "Machine offline" is drawn once, by the shared rule's branch and no other,
+			// and always with its Retry (MachineOfflineState).
+			expect(screen, path).not.toContain('title="Machine offline"');
+			expect(screen.match(/<MachineOfflineState /g), path).toHaveLength(1);
+			expect(between(screen, `${state} === "offline"`, "<MachineOfflineState "), path).not.toMatch(/\bif \(|\?/);
 		}
 		// Preview's held app page, not yet mounted, waits for a verified connection;
 		// not for one that refused this phone.
