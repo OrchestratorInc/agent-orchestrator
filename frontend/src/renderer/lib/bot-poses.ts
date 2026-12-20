@@ -40,7 +40,7 @@ const poses: [width: number, front: number, depth: number][] = [
 ];
 export function mascotRuns(character: BotCharacter, instrument: boolean, frame: Pose) {
 	const { turn: pose = 0, pitch = 0, eyes, dx = 0, dy: gazeY = 0, play: t = 0 } = frame;
-	if (!pose && !pitch && !expression && !dx && !gazeY && !t) return botPixelRuns(character, instrument);
+	if (!pose && !pitch && !eyes && !dx && !gazeY && !t) return botPixelRuns(character, instrument);
 	const c = instrument ? character : "plain";
 	const lowered = gazeY > 0 && (c === "trumpeter" || c === "singer");
 	const dy = lowered ? 0 : gazeY;
