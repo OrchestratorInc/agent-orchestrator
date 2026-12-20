@@ -61,15 +61,40 @@ func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
 	}
 	id := string(target)
 	switch {
-	case errors.Is(err, ports.ErrAgentBinaryNotFound):
+	case targetFailureIs(err, ports.ErrAgentBinaryNotFound):
 		s.agentReadiness.InvalidateAgentInstallation(id)
-	case errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, ports.ErrAgentAuthRequired):
+	case targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
 		s.agentReadiness.InvalidateAgentAuthentication(id)
-	case errors.Is(err, ports.ErrChatDriverUnavailable), errors.Is(err, ports.ErrChatDriverIncompatible):
+	case targetFailureIs(err, ports.ErrChatDriverUnavailable), targetFailureIs(err, ports.ErrChatDriverIncompatible):
 	default:
 		return
 	}
 	s.agentReadiness.RecheckAgent(id)
+}
+
+// A failed switch joins the target failure first, then any failure to restore the source.
+func targetFailureIs(err, sentinel error) bool {
+	for err != nil {
+		if err == sentinel {
+			return true
+		}
+		if match, ok := err.(interface{ Is(error) bool }); ok && match.Is(sentinel) {
+			return true
+		}
+		switch e := err.(type) {
+		case interface{ Unwrap() []error }:
+			errs := e.Unwrap()
+			if len(errs) == 0 {
+				return false
+			}
+			err = errs[0]
+		case interface{ Unwrap() error }:
+			err = e.Unwrap()
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 type providerSwitchActivityDetail struct {

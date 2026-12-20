@@ -228,13 +228,13 @@ func agentSwitchErrorCode(err error) string {
 		return string(refusal.Kind)
 	}
 	switch {
-	case errors.Is(err, ports.ErrAgentBinaryNotFound):
+	case targetFailureIs(err, ports.ErrAgentBinaryNotFound):
 		return "not_installed"
-	case errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, ports.ErrAgentAuthRequired):
+	case targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
 		return "auth_required"
-	case errors.Is(err, ports.ErrChatDriverUnavailable):
+	case targetFailureIs(err, ports.ErrChatDriverUnavailable):
 		return "driver_unavailable"
-	case errors.Is(err, ports.ErrChatDriverIncompatible):
+	case targetFailureIs(err, ports.ErrChatDriverIncompatible):
 		return "driver_incompatible"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
