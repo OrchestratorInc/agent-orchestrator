@@ -1,61 +1,150 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatFileReference } from "../../../shared/chat-file-reference";
+import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
-import { invalidateCloudModelCatalogs } from "../../hooks/useCloudModelCatalog";
+import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
+import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
+import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE } from "../../lib/cloud-offering";
+import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
+import { useRestoreSession } from "../../hooks/useRestoreSession";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
+import { ForkSessionContext } from "../SessionForkControls";
+import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
+import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
+import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { sessionArtifactPath } from "../../lib/session-links";
+import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
-import { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
-import { cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
+import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
+import { FREE_CLOUD_USED_CODE } from "../../lib/cloud-free";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
+import { describeCloudError } from "../../lib/cloud-error-copy";
+import { withMoveStateText } from "../../lib/cloud-move-state";
+import { reportPlanRefusal } from "../../lib/cloud-telemetry";
+import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
-import { cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SystemEventDetail, TurnSettings } from "../../types/conversation";
+import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
+import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
-import { requestWorkspaceRetry } from "../CloudSessionStartupError";
+import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
+import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
-import type { AgentSwitchProps } from "./AgentSwitchPicker";
-import { ChatWorkspace } from "./ChatWorkspace";
+import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
+import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
+import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { uiUsage } from "../../lib/ui-usage-telemetry";
+import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
+import { apiErrorMessage } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
+import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
+import { createPortal } from "react-dom";
+import { useIndependentSideChats } from "./IndependentSideChats";
+import { useAttachSelectionToSide } from "./sideChatSelection";
+import type { SideChatSendRequest } from "./sideChatBackend";
+import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import type { OutgoingAttachment } from "../../lib/attachment-uploads";
+import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
-import { cloudAttachmentReference, cloudMessageAttachments, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
+import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
-import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
+import { MentionTintContext, type MentionTint } from "./MentionChip";
+import type { ComposerMentionSource } from "./ChatComposer";
+import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, parseEventMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import { cloudInboxQueryKey, mentionMetadata, probeCloudInbox } from "../../lib/cloud-notifications";
+import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionFocus } from "../../lib/cloud-mention-open";
+import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useWindowAttention } from "../../hooks/useWindowAttention";
+import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
+import {
+	ASIDE_REPLY_EVENT,
+	ASIDE_STATE_EVENTS,
+	asideIdOf,
+	asideIsOpen,
+	asideReplyOf,
+	closeAside,
+	cloudAsidesKey,
+	fromAsideOf,
+	openAside,
+	openCommentDraft,
+	openMessageComments,
+	toggleAside,
+	useOpenAside,
+} from "../../lib/cloud-asides";
+import { CommentMarkersContext, type CommentMarkers, type MessageComments } from "./AsideMarker";
+import { CloudAsidePane, CloudCommentDraftPane, CommentThreadListView, type AsideFallback } from "./AsidePane";
+import { Button } from "../ui/button";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { sameSentence, usageLimitSentence } from "../../../../../packages/shared/chat/usage-limit";
+import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
+import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
+import { CloudChatNudge } from "../nudges/Nudges";
 
 type EventPayload = {
 	attempt?: unknown;
+	/** chat.user_message: the failed turn a retry sends again. */
+	retryOfTurnId?: unknown;
+	/** chat.user_message from a parked agent's own background work, which a retry cannot send again. */
+	agentWake?: unknown;
+	/** chat.turn_started: the epoch of the worker that took the turn. */
+	workerEpoch?: unknown;
+	/** worker.connected and worker.ready: the epoch of the worker that connected. */
+	epoch?: unknown;
 	/**
 	 * chat.turn_interrupted: why a turn ended before it started (deleted,
-	 * interface_switch); chat.turn_aborted: author_cannot_write for a message
-	 * the control plane did not run.
+	 * interface_switch, steered), or session_ended for a turn its session's end cut
+	 * off; chat.turn_aborted: author_cannot_write for a message the control plane
+	 * did not run, usage_limit for a turn its agent's own usage limit stopped.
 	 */
 	reason?: unknown;
+	/** chat.turn_aborted of reason usage_limit: when the limit resets, when the provider said. */
+	resetsAt?: unknown;
+	/** chat.turn_interrupted of reason session_ended: who ended the session, when known. */
+	endedBy?: unknown;
+	/** chat.turn_interrupted without a reason: the person whose Stop ended the turn, when known. */
+	stoppedBy?: unknown;
 	/** chat.user_message: the files the message carries. */
 	attachments?: unknown;
+	/** chat.user_message: a Continue after a Stop. */
+	continuation?: unknown;
+	/** chat.user_message and chat.turn_steered: the people and teams it named, with their names then. */
+	mentions?: unknown;
+	/** chat.user_message and chat.turn_steered: the aside a message that named people started. */
+	asideId?: unknown;
 	/** workspace.setup */
 	status?: unknown;
 	step?: unknown;
@@ -75,6 +164,10 @@ type EventPayload = {
 	summary?: unknown;
 	toolKind?: unknown;
 	steering?: unknown;
+	/** chat.turn_steer_requested, chat.turn_steered, chat.turn_steer_failed: the queued turn whose message the steer carries. */
+	queuedTurnId?: unknown;
+	/** chat.turn_steered, chat.turn_steer_failed: the person deleted the queued message while the agent was taking its steer. */
+	deleteRequested?: unknown;
 	error?: unknown;
 	text?: unknown;
 	/**
@@ -84,6 +177,7 @@ type EventPayload = {
 	model?: unknown;
 	/** session.model_unavailable: the agent whose account lacks the model. */
 	harness?: unknown;
+	usedModel?: unknown;
 	reasoningEffort?: unknown;
 	origin?: unknown;
 	senderLabel?: unknown;
@@ -91,6 +185,8 @@ type EventPayload = {
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
 	displayText?: unknown;
+	/** chat.user_message with origin automation: the pull request event it reports. */
+	automation?: unknown;
 	turnId?: unknown;
 	activity?: unknown;
 	itemId?: unknown;
@@ -139,6 +235,25 @@ export function effectiveApprovalMode(harness: string, wanted: ApprovalMode, off
 	return order.slice(start).find((mode) => offered.includes(mode));
 }
 
+// Claude's session modes, as the approval modes the composer names them.
+const CLAUDE_MODE_APPROVAL = new Map<string, ApprovalMode>([
+	["default", "default"],
+	["acceptEdits", "accept-edits"],
+	["auto", "auto"],
+	["bypassPermissions", "bypass-permissions"],
+]);
+
+/**
+ * The approval mode deciding `approval` with `decisionId` leaves Plan mode
+ * for, or undefined. Claude asks before it leaves Plan mode (its ExitPlanMode
+ * tool, an ACP switch_mode request) with one option per mode it can carry on
+ * in, and "plan" to keep planning.
+ */
+function planExitApprovalMode(approval: ConversationItem | undefined, decisionId: string): ApprovalMode | undefined {
+	if (approval?.kind !== "activity" || approval.activityKind !== "approval" || approval.detail?.toolKind !== "switch_mode") return undefined;
+	return CLAUDE_MODE_APPROVAL.get(decisionId);
+}
+
 /**
  * The session's approval modes a model can run. A worker that does not say
  * which modes a model offers (an older one) leaves every mode the session allows.
@@ -155,6 +270,8 @@ function savedApprovalMode(value: unknown): ApprovalMode | undefined {
 // A saved approval mode counts only with approvalModeChosen: older builds
 // also saved the shown default this way, and sending it as the user's pick
 // overrode the session's mode (a trusted Chat asked before every command).
+export const CLOUD_SETTINGS_SHARE_RETRY_MS = 5_000;
+
 export function readCloudTurnSettings(key: string): CloudTurnSettings {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -163,6 +280,7 @@ export function readCloudTurnSettings(key: string): CloudTurnSettings {
 			executionMode: saved.executionMode === "plan" || saved.executionMode === "agent" ? saved.executionMode : undefined,
 			model: typeof saved.model === "string" ? saved.model : undefined,
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
+			fastMode: saved.fastMode === true || undefined,
 			approvalMode: saved.approvalModeChosen === true ? savedApprovalMode(saved.approvalMode) : undefined,
 		};
 	} catch {
@@ -173,6 +291,21 @@ export function readCloudTurnSettings(key: string): CloudTurnSettings {
 function writeCloudTurnSettings(key: string, settings: CloudTurnSettings) {
 	const { approvalMode, ...rest } = settings;
 	localStorage.setItem(key, JSON.stringify(approvalMode ? { ...rest, approvalMode, approvalModeChosen: true } : rest));
+}
+
+// An agent switch starts the new agent on the model and effort picked for it.
+// They become the session's choice for that agent, so its composer shows them
+// and its next message sends them. Otherwise the agent has nothing chosen, and
+// the settings bar fills in its model's default effort as a pick (Claude's
+// "high" after a switch made on "low"), which the next message then sends.
+function rememberAgentSwitchPick(key: string, pick: PendingAgentSwitch) {
+	const reasoningEffort = switchEffort(pick);
+	if (!pick.model && !reasoningEffort) return;
+	try {
+		writeCloudTurnSettings(key, { ...readCloudTurnSettings(key), model: pick.model || undefined, reasoningEffort });
+	} catch {
+		// Storage unavailable: the composer falls back to the agent's own model.
+	}
 }
 
 // The model and effort the session's worker last reported as its own, so a
@@ -232,6 +365,135 @@ function eventText(event: CloudCpClientEvent): string | undefined {
 	return typeof text === "string" && text.trim() !== "" ? text : undefined;
 }
 
+/** The queued turn whose message a steer event carries, if it carries one. */
+function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
+	if (event.type !== "chat.turn_steer_requested" && event.type !== "chat.turn_steered" && event.type !== "chat.turn_steer_failed") return undefined;
+	const queuedTurnID = eventPayload(event).queuedTurnId;
+	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
+}
+
+/** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
+function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; senderSessionId?: string; senderProjectId?: string; pullRequestEvent?: PullRequestAutomation } {
+	if (payload.origin === "automation" && typeof payload.senderSessionId === "string" && payload.senderSessionId) {
+		// Another agent's message (the orchestrator's, a worker's report) steered in: drawn as that agent's row.
+		return {
+			origin: "automation",
+			senderSessionId: payload.senderSessionId,
+			...(typeof payload.senderProjectId === "string" && payload.senderProjectId ? { senderProjectId: payload.senderProjectId } : {}),
+			...(typeof payload.senderDisplayName === "string" && payload.senderDisplayName ? { senderDisplayName: payload.senderDisplayName } : {}),
+		};
+	}
+	if (payload.origin === "automation") {
+		// Pull request feedback steered into the running turn draws as its event.
+		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
+		return {
+			origin: "automation",
+			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel, senderLabel: payload.senderLabel } : {}),
+			...(pullRequestEvent ? { pullRequestEvent } : {}),
+		};
+	}
+	return { origin: "human" };
+}
+
+/**
+ * A queued message's steer the control plane has asked of the agent and not
+ * settled after this long is read as failed. The worker answers within 45 s or
+ * the request expires, and the control plane records the expiry the next time
+ * the worker polls; a worker gone silent never does, and the message must not
+ * read as steering forever. The margin covers clock skew.
+ */
+export const QUEUED_STEER_STALE_MS = 90_000;
+
+/** Whether a queued message's steer request is past the time it can be answered in. */
+function queuedSteerStale(requested: CloudCpClientEvent, now: number | undefined): boolean {
+	return now !== undefined && Date.parse(requested.createdAt) + QUEUED_STEER_STALE_MS <= now;
+}
+
+/** The row's error for a queued message whose steer failed: why, that it is back in the queue, and how to retry. */
+export function couldNotSteer(reason?: string): string {
+	const why = reason?.trim().replace(/\.$/, "");
+	return `Couldn't steer${why ? `: ${why}` : ""}. It's back in the queue; select Steer to try again.`;
+}
+
+/**
+ * Why the agent did not take the steer of each queued message whose last
+ * steer failed, by its turn: the message is back in the queue, in its place,
+ * and its row says so. A steer asked or taken since clears it. With now, a
+ * steer left unanswered past QUEUED_STEER_STALE_MS has failed too.
+ */
+export function cloudQueuedSteerErrors(events: readonly CloudCpClientEvent[], now?: number): Record<string, string> {
+	const errors: Record<string, string> = {};
+	const pending = new Map<string, CloudCpClientEvent>();
+	for (const event of events) {
+		const queuedTurnID = queuedSteerTurnID(event);
+		if (!queuedTurnID) continue;
+		delete errors[queuedTurnID];
+		pending.delete(queuedTurnID);
+		if (event.type === "chat.turn_steer_requested") pending.set(queuedTurnID, event);
+		if (event.type !== "chat.turn_steer_failed") continue;
+		const reason = eventPayload(event).error;
+		errors[queuedTurnID] = couldNotSteer(typeof reason === "string" ? reason : undefined);
+	}
+	for (const [queuedTurnID, requested] of pending) {
+		if (queuedSteerStale(requested, now)) errors[queuedTurnID] = couldNotSteer("the agent did not answer in time");
+	}
+	return errors;
+}
+
+/**
+ * The queued messages being steered into the running turn: asked of the agent,
+ * not answered, and not past QUEUED_STEER_STALE_MS at now. They stay in the
+ * queue, marked steering, until the agent answers.
+ */
+export function cloudSteeringQueuedTurns(events: readonly CloudCpClientEvent[], now?: number): Set<string> {
+	const pending = new Map<string, CloudCpClientEvent>();
+	const ended = new Set<string>();
+	for (const event of events) {
+		const queuedTurnID = queuedSteerTurnID(event);
+		if (queuedTurnID) {
+			if (event.type === "chat.turn_steer_requested") pending.set(queuedTurnID, event);
+			else pending.delete(queuedTurnID);
+			continue;
+		}
+		const turnID = eventTurnID(event);
+		if (turnID && (event.type === "chat.turn_interrupted" || event.type === "chat.turn_started" || event.type === "chat.turn_completed" || event.type === "chat.turn_aborted")) ended.add(turnID);
+	}
+	return new Set([...pending].filter(([turnID, requested]) => !ended.has(turnID) && !queuedSteerStale(requested, now)).map(([turnID]) => turnID));
+}
+
+/** When the next unanswered queued-message steer turns stale after `after`, or undefined with none left. */
+export function nextQueuedSteerDeadline(events: readonly CloudCpClientEvent[], after: number): number | undefined {
+	const pending = new Map<string, CloudCpClientEvent>();
+	for (const event of events) {
+		const queuedTurnID = queuedSteerTurnID(event);
+		if (!queuedTurnID) continue;
+		if (event.type === "chat.turn_steer_requested") pending.set(queuedTurnID, event);
+		else pending.delete(queuedTurnID);
+	}
+	const deadlines = [...pending.values()].map((event) => Date.parse(event.createdAt) + QUEUED_STEER_STALE_MS).filter((deadline) => deadline > after);
+	return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
+}
+
+/** A refused or unreachable queued steer, as the row's error. */
+function queuedSteerRefusal(error: unknown): Error {
+	if (!(error instanceof CloudCpError)) {
+		return new Error(couldNotSteer(error instanceof TypeError || !(error instanceof Error)
+			? "Orchestrator Cloud could not be reached" : error.message));
+	}
+	switch (error.code) {
+		case "TURN_NOT_STEERABLE":
+			return new Error(couldNotSteer("the agent's running turn can't take guidance"));
+		case "STEER_CONTENT_UNSUPPORTED":
+			return new Error(couldNotSteer("a steer carries text alone, and this message has files"));
+		case "TURN_NOT_QUEUED":
+			return new Error("This message is no longer queued: the agent started on it, or it ended.");
+		case "STEER_IN_PROGRESS":
+			return new Error("This message is already being steered into the running turn.");
+		default:
+			return new Error(couldNotSteer(error.message));
+	}
+}
+
 /**
  * The model and effort a turn sent without them runs: the last a message was
  * sent with. A session's first prompt carries the model it launched with, and
@@ -275,6 +537,19 @@ export function ownMessageTurns(events: readonly CloudCpClientEvent[] | undefine
  * when there is nothing left to delete: the agent already ran it, and the
  * dock lets it go with the next read.
  */
+/**
+ * A delete that came too late: the agent had already taken the queued message
+ * as a steer, so it was delivered. Said in the chat as well as on the row,
+ * which leaves the queue with the steer.
+ */
+export class AlreadyDeliveredError extends Error {
+	readonly code: string = "ALREADY_DELIVERED_ERROR";
+	constructor() {
+		super("Not deleted: the agent had already taken this message as a steer into its running turn, so it was delivered.");
+		this.name = "AlreadyDeliveredError";
+	}
+}
+
 function queuedDeleteRefusal(error: unknown): Error | undefined {
 	if (!(error instanceof CloudCpError)) return error instanceof Error ? error : new Error("The message could not be deleted. Try again.");
 	switch (error.code) {
@@ -286,6 +561,10 @@ function queuedDeleteRefusal(error: unknown): Error | undefined {
 			return new Error("This message is no longer queued, so it was not deleted. If the agent started on it, stop that turn instead.");
 		case "SESSION_TERMINATED":
 			return new Error("This session has ended, so this message can no longer be deleted.");
+		case "ALREADY_STEERED":
+			return new AlreadyDeliveredError();
+		case "STEER_IN_PROGRESS":
+			return new Error("This message is being steered into the running turn, so it can't be deleted now. Try again once the steer settles.");
 		case "forbidden":
 			return new Error("Only the person who sent this message, whoever started the session, or a workspace admin can delete it.");
 		default:
@@ -305,13 +584,8 @@ const STREAM_FLUSH_MS = 32;
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
 export const CHAT_EVENTS_FALLBACK_POLL_MS = 1_000;
-/**
- * How long a closed chat keeps its events: reopened within it, the
- * conversation shows at once and only what is newer is read. React Query's
- * default (5 min) made a chat reopened after a short break read its whole
- * history again behind a blank screen.
- */
-export const CHAT_EVENTS_CACHE_MS = 60 * 60_000;
+// Kept where the chat reads it; other readers prefetch with the same lifetime.
+export { CHAT_EVENTS_CACHE_MS };
 
 /**
  * Feeds a Cloud session's chat events into its cached list as the control
@@ -355,6 +629,84 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	return useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
 }
 
+const PLAN_REFUSAL_CODE_ALTERNATION = [...PLAN_REFUSAL_CODES].join("|");
+// Failed MCP tools also report the code in parentheses or a JSON `code` field.
+// A bare code is not enough: a failing test or grep can print it too.
+const PLAN_REFUSAL_PATTERN = new RegExp(
+	`\\((${PLAN_REFUSAL_CODE_ALTERNATION})\\)|"code"\\s*:\\s*"(${PLAN_REFUSAL_CODE_ALTERNATION})"`,
+);
+const CLI_PLAN_REFUSAL_PATTERN = new RegExp(`^\\s*(?:[\\w./][\\w./-]*\\s+=>\\s+)?ao: (${PLAN_REFUSAL_CODE_ALTERNATION}): \\S`);
+
+/** A command or MCP tool that failed, by the same rule the timeline rows use. */
+function failedTool(item: ConversationItem): item is ConversationItem & { kind: "activity" } {
+	if (item.kind !== "activity") return false;
+	if (item.activityKind === "command") return item.status === "failed";
+	if (item.activityKind !== "mcp_tool") return false;
+	return item.status === "failed" || item.detail?.success === false || Boolean(item.detail?.error);
+}
+
+/**
+ * The plan refusal code a tool reported, if any. An agent's own call to
+ * the control plane (an orchestrator spawning a worker) is refused inside the
+ * sandbox, so the tool's output is the only place this desktop sees it. A
+ * command reports it in its output, an MCP tool in its error.
+ */
+export function planRefusalCode(item: ConversationItem): string | undefined {
+	if (item.kind === "activity" && item.activityKind === "command" && typeof item.detail?.output === "string") {
+		// A shell loop can finish successfully after individual spawns are refused.
+		for (const line of item.detail.output.split(/\r?\n/)) {
+			const match = CLI_PLAN_REFUSAL_PATTERN.exec(line);
+			if (match) return match[1];
+		}
+	}
+	if (!failedTool(item) || item.activityKind !== "mcp_tool") return undefined;
+	const text = [item.detail?.error, item.detail?.output].filter((part): part is string => typeof part === "string").join("\n");
+	const match = PLAN_REFUSAL_PATTERN.exec(text);
+	return match?.[1] ?? match?.[2];
+}
+
+/**
+ * Why the agent's request was refused, with Upgrade for an org that can buy a
+ * plan. A shared session runs on its owner's plan, not the viewer's org, so a
+ * guest sees neither this org's plan nor a link to its billing.
+ */
+function PlanLimitNotice({ code, shared, onDismiss }: { code: string; shared: boolean; onDismiss: () => void }) {
+	const { data, offering } = useCloudBilling();
+	const plan = shared ? undefined : data?.limits?.plan ?? data?.plan;
+	const planName = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : undefined;
+	const limit = data?.limits?.maxRunningSandboxes;
+	const canUpgrade = offering.selfServeBilling && offering.canManageBilling;
+	// The free hour being used is not a full plan: a trial is what lets them start.
+	const freeCloudUsed = code === FREE_CLOUD_USED_CODE;
+	const reason = freeCloudUsed ? appI18n.t("cloud.planLimit.freeCloudUsed")
+		: !code.endsWith("_SLOTS_FULL") ? appI18n.t("cloud.planLimit.refused")
+		: !planName ? appI18n.t("cloud.planLimit.slotsFull")
+			: typeof limit === "number" && Number.isFinite(limit) && limit > 0
+				? appI18n.t("cloud.planLimit.slotsFullWithLimit", { plan: planName, limit })
+				: appI18n.t("cloud.planLimit.slotsFullOnPlan", { plan: planName });
+	const nextStep = freeCloudUsed
+		? appI18n.t(canUpgrade ? "cloud.planLimit.freeCloudUsedNext" : "cloud.planLimit.freeCloudUsedAskAdmin")
+		: appI18n.t(canUpgrade ? "cloud.planLimit.stopOrUpgrade" : "cloud.planLimit.stopOrContactAdmin");
+	return (
+		<ComposerErrorNotice
+			title={appI18n.t("cloud.planLimit.title")}
+			message={shared ? appI18n.t("cloud.planLimit.contactOwner") : <>{reason}<span className="block">{nextStep}</span></>}
+			onDismiss={onDismiss}
+			action={!shared && canUpgrade ? (
+				<Button
+					type="button"
+					variant="link"
+					className="mt-1"
+					onClick={() => {
+						openCloudUpgrade(freeCloudUsed ? "free_cloud_used" : "limit_notice");
+					}}
+				>
+					{appI18n.t("cloud.planLimit.upgrade")}
+				</Button>
+			) : undefined}
+		/>
+	);
+}
 /** A worker's turn_plan activity as the turn's plan, or undefined when it carries none. */
 function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefined {
 	const raw = detail.plan;
@@ -366,7 +718,7 @@ function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefine
 		const step = value as Record<string, unknown>;
 		if (typeof step.text !== "string") return [];
 		const status = step.status === "in_progress" || step.status === "completed" ? step.status : "pending";
-		return [{ text: step.text, status }];
+		return [{ text: step.text, status, ...(step.worked === true ? { worked: true } : {}) }];
 	});
 	return {
 		steps,
@@ -470,11 +822,63 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 	const model = typeof payload.model === "string" ? payload.model.trim() : "";
 	if (!model) return undefined;
 	const harness = typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent;
+	const used = payload.reason === "plan" && typeof payload.usedModel === "string" ? payload.usedModel : "";
 	return {
 		kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
 		activityKind: "system", status: "completed",
-		summary: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
+		summary: used
+			? appI18n.t("chat.cloudModelNotOnGooglePlanNotice", { model, used })
+			: appI18n.t("chat.cloudModelUnavailableNotice", { model, agent: agentLabel(harness) }),
 		detail: { event: "session.model_unavailable" },
+		createdAt: event.createdAt,
+	};
+}
+
+/**
+ * While an agent switch runs, the transcript ends with its "Switching" line, as
+ * a local switch draws one, until the control plane's "Switched" line for it
+ * arrives.
+ */
+function withRunningAgentSwitch(items: ConversationItem[], running: (AgentSwitchTransition & { id: string; createdAt: string }) | undefined): ConversationItem[] {
+	if (!running?.targetHarness) return items;
+	const switchedAt = Date.parse(running.createdAt);
+	const arrived = items.some((item) =>
+		item.kind === "activity" && item.detail?.event === "provider_switch" &&
+		item.detail.targetHarness === running.targetHarness && Date.parse(item.createdAt) >= switchedAt);
+	if (arrived) return items;
+	const last = items.reduce((highest, item) => Math.max(highest, item.sequence), 0);
+	const marker: ConversationActivity = {
+		kind: "activity", id: `cloud-agent-switching-${running.id}`, sequence: last + 0.5, revision: 0,
+		activityKind: "system", status: "running",
+		summary: appI18n.t("agentSwitch.switching"),
+		detail: {
+			event: "provider_switch", switching: true,
+			sourceHarness: running.sourceHarness, targetHarness: running.targetHarness,
+			sourceModel: running.sourceModel, targetModel: running.targetModel, targetEffort: running.targetReasoningEffort,
+		},
+		createdAt: running.createdAt,
+	};
+	return [...items, marker];
+}
+
+/** Where the session's agent changed: the "Switched" line a local provider switch draws. */
+function agentSwitchedActivity(event: CloudCpClientEvent): ConversationActivity | undefined {
+	const payload = eventPayload(event) as Record<string, unknown>;
+	const text = (key: string) => {
+		const value = payload[key];
+		return typeof value === "string" && value ? value : undefined;
+	};
+	const sourceHarness = text("sourceHarness");
+	const targetHarness = text("targetHarness");
+	if (!sourceHarness || !targetHarness) return undefined;
+	return {
+		kind: "activity", id: `cloud-agent-switched-${event.sequence}`, sequence: event.sequence, revision: 1,
+		activityKind: "system", status: "completed",
+		summary: appI18n.t("agentSwitch.switchedFromTo", { from: agentLabel(sourceHarness), to: agentLabel(targetHarness) }),
+		detail: {
+			event: "provider_switch", sourceHarness, targetHarness,
+			sourceModel: text("sourceModel"), targetModel: text("targetModel"), targetEffort: text("targetReasoningEffort"),
+		},
 		createdAt: event.createdAt,
 	};
 }
@@ -521,10 +925,8 @@ export function cloudSetupStartupSteps(session: WorkspaceSession, events: readon
 /** The workspace startup failure a Cloud Chat session shows as a failed local start: a failed checkout, Setup or agent start. */
 function workspaceStartupFailure(session: WorkspaceSession): Extract<CloudStartupProblem, { phase: "failed" }> | undefined {
 	const problem = cloudStartupProblem(session);
-	return problem?.phase === "failed" && isWorkspaceStartupError(problem.code) ? problem : undefined;
+	return isWorkspaceFailure(problem) ? problem : undefined;
 }
-
-const startupStepOrder = ["worktree", "setup", "agent"] as const;
 
 /**
  * The startup checklist of a Cloud Chat session, the one a local Chat start
@@ -538,23 +940,26 @@ export function cloudStartupChecklist(
 	events: readonly CloudCpClientEvent[],
 	failure: Extract<CloudStartupProblem, { phase: "failed" }> | undefined,
 	retrying: boolean,
-): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError"> | undefined {
+): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError" | "provisionErrorDetail"> | undefined {
 	if (!failure) {
 		const steps = cloudSetupStartupSteps(session, events);
 		return steps ? { provisionState: "provisioning", provisionSteps: steps } : undefined;
 	}
-	const failedStep = failure.code === "project_setup_failed" ? "setup" : failure.code === "agent_start_failed" ? "agent" : "worktree";
-	const failedIndex = startupStepOrder.indexOf(failedStep);
+	const failedStep = cloudFailedStartupStep(failure.code ?? "");
+	const failedIndex = CLOUD_STARTUP_STEPS.indexOf(failedStep);
 	const setup = latestSetupRun(session, events);
 	const setupStartedAt = retrying && failedStep === "setup" && setup?.status === "running" ? setup.startedAt : undefined;
 	return {
 		provisionState: retrying ? "provisioning" : "failed",
-		provisionSteps: startupStepOrder.map((id, index): SessionProvisionStep => ({
+		provisionSteps: CLOUD_STARTUP_STEPS.map((id, index): SessionProvisionStep => ({
 			id,
 			status: index < failedIndex ? "done" : index === failedIndex ? "running" : "pending",
 			...(id === "setup" && setupStartedAt ? { startedAt: setupStartedAt } : {}),
 		})),
-		provisionError: [failure.message, failure.detail && `Output: ${failure.detail}`].filter(Boolean).join(" "),
+		provisionError: failure.message,
+		// Git's output and the repositories' state for a failed checkout, or a
+		// step's output: shown as printed, under the message that names it.
+		...(failure.detail ? { provisionErrorDetail: failure.detail } : {}),
 	};
 }
 
@@ -585,9 +990,87 @@ export function withoutFailedSetupAttempts(items: ConversationItem[], startFaile
 }
 
 /**
+ * Who ended the session, from a chat.turn_interrupted's endedBy: the orchestrator,
+ * the viewer, another person, or nobody known (absent, or a kind this desktop does
+ * not know).
+ */
+export function sessionEndedBy(endedBy: unknown, viewerUserId: string | undefined): SessionEndedBy {
+	if (!endedBy || typeof endedBy !== "object") return { kind: "unknown" };
+	const { kind, userId, name } = endedBy as { kind?: unknown; userId?: unknown; name?: unknown };
+	if (kind === "orchestrator") return { kind: "orchestrator" };
+	if (kind === "automation") return { kind: "automation" };
+	if (kind !== "user") return { kind: "unknown" };
+	return personActor(userId, name, viewerUserId);
+}
+
+/**
+ * Who stopped the turn, from a chat.turn_interrupted's stoppedBy: the viewer or
+ * another person, or undefined when it names nobody this desktop can read (absent,
+ * malformed, or a kind it does not know), which keeps the plain Stop line.
+ */
+export function turnStoppedBy(stoppedBy: unknown, viewerUserId: string | undefined): TurnStoppedBy | undefined {
+	if (!stoppedBy || typeof stoppedBy !== "object") return undefined;
+	const { kind, userId, name } = stoppedBy as { kind?: unknown; userId?: unknown; name?: unknown };
+	if (kind !== "user" || typeof userId !== "string" || userId === "") return undefined;
+	return personActor(userId, name, viewerUserId);
+}
+
+/** A person an event names: the viewer, or someone else with their trimmed name when given. */
+function personActor(userId: unknown, name: unknown, viewerUserId: string | undefined): { kind: "you" } | { kind: "user"; name?: string } {
+	if (viewerUserId && userId === viewerUserId) return { kind: "you" };
+	const trimmed = typeof name === "string" ? name.trim() : "";
+	return trimmed ? { kind: "user", name: trimmed } : { kind: "user" };
+}
+
+/**
  * The name to show on a prompt in a shared session: another participant's,
  * never the viewer's own, and nothing for a message no person sent.
  */
+/**
+ * The people and teams a message or steer named, as its event recorded them,
+ * for drawing chips, and the aside it started (a dashed box with the aside icon).
+ */
+/** A message "Also send to agent" sent carries its thread: drawn as a card, not its text. */
+function fromAsideItem(payload: EventPayload): Pick<ConversationMessage, "fromAside"> {
+	const thread = fromAsideOf(payload as Record<string, unknown>);
+	if (!thread) return {};
+	return {
+		fromAside: {
+			asideId: thread.asideId,
+			...(thread.quote ? { quote: thread.quote } : {}),
+			...(thread.anchorExcerpt ? { anchorExcerpt: thread.anchorExcerpt } : {}),
+			...(thread.requestText ? { requestText: thread.requestText } : {}),
+			// A framed send says how many comments it covers; an older one doesn't.
+			...(thread.commentCount !== undefined || thread.requestText !== undefined || thread.sinceSent ? { framed: true } : {}),
+			...(thread.sinceSent ? { sinceSent: true, ...(thread.previouslySentAt ? { previouslySentAt: thread.previouslySentAt } : {}) } : {}),
+			...(thread.commentCount !== undefined ? { commentCount: thread.commentCount } : {}),
+			...(thread.omittedComments ? { omittedComments: thread.omittedComments } : {}),
+			comments: thread.comments.map(({ authorName, text }) => ({ authorName, text })),
+		},
+	};
+}
+
+function mentionsOf(payload: EventPayload): { mentions?: ReturnType<typeof parseEventMentions>; asideId?: string } {
+	const mentions = parseEventMentions(payload.mentions);
+	const asideId = typeof payload.asideId === "string" && payload.asideId !== "" ? payload.asideId : undefined;
+	return { ...(mentions.length > 0 ? { mentions } : {}), ...(asideId ? { asideId } : {}) };
+}
+
+/**
+ * A send the control plane refused for a mention, or paused because it carried
+ * mentions (429 rate_limited), said in the reader's words. Nothing was stored:
+ * it takes the validation code, so the composer hands the draft back unsent.
+ */
+function mentionRefusedError(error: unknown, withMentions: boolean): unknown {
+	const seconds = withMentions ? mentionRateLimit(error) : undefined;
+	if (seconds !== undefined) {
+		return Object.assign(new AoError("validation_error", appI18n.t("mention.refused.rateLimited", { seconds }), { cause: error }), { status: 429 });
+	}
+	const reason = mentionRefusal(error);
+	if (!reason) return error;
+	return Object.assign(new AoError("validation_error", appI18n.t(mentionRefusalKey(reason)), { cause: error }), { status: 422 });
+}
+
 function promptAuthorName(payload: EventPayload, viewerUserId: string | undefined): string | undefined {
 	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
 	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
@@ -598,6 +1081,7 @@ export function fromSessionChatSettings(shared: CloudCpSessionChatSettings | und
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
 		...(shared?.reasoningEffort ? { reasoningEffort: shared.reasoningEffort } : {}),
+		...(shared?.fastMode ? { fastMode: true } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { executionMode: "plan" as const } : {}),
 	};
@@ -608,6 +1092,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessi
 	return {
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.fastMode ? { fastMode: true } : {}),
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.executionMode === "plan" ? { mode: "read-only" as const } : {}),
 	};
@@ -663,7 +1148,7 @@ export function cloudAnnotationContent(excerpts: readonly ChatDraftExcerptRefere
 				snapshot = displaySnapshot;
 			}
 			return {
-				type: "excerpt", text: excerpt.text, snapshot, annotationId: excerpt.id, annotationOrder: excerpt.order,
+				type: "excerpt", text: excerpt.text, comment: excerpt.comment, snapshot, annotationId: excerpt.id, annotationOrder: excerpt.order,
 				sourceConversationId: excerpt.conversationId, sourceMessageId: excerpt.messageId, sourceRevision: excerpt.revision,
 			};
 		}),
@@ -682,7 +1167,7 @@ function eventContent(payload: EventPayload): ConversationContentSummary[] | und
 		const snapshot = isExcerptSnapshot(block.snapshot) ? block.snapshot : undefined;
 		if (block.type === "excerpt" && (typeof block.text === "string" || snapshot?.badgeOnly === true)) {
 			return [{
-				type: "excerpt", text: text(block.text) ?? "", annotationId: text(block.annotationId), annotationOrder: number(block.annotationOrder),
+				type: "excerpt", text: text(block.text) ?? "", comment: text(block.comment), annotationId: text(block.annotationId), annotationOrder: number(block.annotationOrder),
 				sourceConversationId: text(block.sourceConversationId), sourceMessageId: text(block.sourceMessageId), sourceRevision: number(block.sourceRevision), snapshot,
 			}];
 		}
@@ -696,14 +1181,126 @@ function eventContent(payload: EventPayload): ConversationContentSummary[] | und
 }
 
 /**
+ * Whether the items show any of the conversation: a message, or a step of one
+ * of its turns. Session and pull request updates, comments between people and
+ * an edit whose message is not loaded show none of it.
+ */
+export function showsConversation(items: readonly ConversationItem[]): boolean {
+	return items.some((item) => item.kind === "message" || item.turnId !== undefined);
+}
+
+/**
  * The chat of a Cloud session from its events. `partial`: the events are the
  * newest part of the history (older pages load on demand), so the first of
  * them is not the session's first.
  */
-export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
+/**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn: its reset, whether it runs again on its own, and why it could not. Only a
+ * held turn is offered Resume and auto-resume (the chat's limit strip); a usage
+ * limit the control plane does not hold shows as a failure only. A reset that
+ * belongs to an account the session left is not shown, so the strip offers Resume.
+ */
+function cloudHeldUsageLimit(
+	session: WorkspaceSession,
+	turns: ReadonlyMap<string, ConversationTurn>,
+	humanMessages: ReadonlyMap<string, ConversationMessage>,
+): ConversationTurn | undefined {
+	const hold = session.cloud?.agentUsageLimit;
+	const turn = hold ? turns.get(hold.turnId) : undefined;
+	if (!hold || turn?.state !== "failed") return undefined;
+	turn.usageLimit = {
+		autoResume: hold.autoResume && !hold.accountChanged,
+		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
+		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
+	};
+	// The control plane runs the same turn again, its prompt as it was.
+	turn.providerTurnId = turn.id;
+	if (humanMessages.has(turn.id)) turn.hasHumanPrompt = true;
+	else turn.hasEventPrompt = true;
+	return turn;
+}
+
+/**
+ * Marks the chat's latest turn refused for its login when it failed while the
+ * agent has no working Cloud connection, so the chat offers the login once and
+ * holds new messages until it takes, as a local chat does. The control plane
+ * reports a refused login only as the agent's error text, and the connection
+ * it invalidates on that refusal is what says the login is the cause.
+ */
+export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSignedOut: boolean): ConversationSnapshot {
+	if (!agentSignedOut) return snapshot;
+	const latest = snapshot.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled");
+	if (latest?.state !== "failed" || latest.failureCode || latest.usageLimit) return snapshot;
+	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
+}
+
+/**
+ * Records on a turn the artifacts its agent created or edited, from the
+ * session's artifact.changed events the agent's own sync appended, as local
+ * Chat's turn.artifacts: they become the turn's artifact cards.
+ */
+function addTurnArtifacts(turn: ConversationTurn, payload: unknown) {
+	const change = payload as { agent?: unknown; changed?: unknown; added?: unknown };
+	if (change.agent !== true || !Array.isArray(change.changed)) return;
+	const added = new Set(Array.isArray(change.added) ? change.added.filter((path): path is string => typeof path === "string") : []);
+	const artifacts = turn.artifacts ?? [];
+	for (const path of change.changed) {
+		if (typeof path !== "string" || path === "") continue;
+		const status = added.has(path) ? "added" : "modified";
+		const known = artifacts.find((artifact) => artifact.path === path);
+		if (!known) artifacts.push({ path, status });
+	}
+	if (artifacts.length > 0) turn.artifacts = artifacts;
+}
+
+/** A question the agent asked in its turn, as the user_input activity local Chat answers in its dock. */
+export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined): ConversationActivity | undefined {
+	const payload = eventPayload(event) as Record<string, unknown>;
+	const requestId = typeof payload.requestId === "string" ? payload.requestId : undefined;
+	const mode = payload.mode === "url" ? "url" : payload.mode === "form" ? "form" : undefined;
+	if (!requestId || !mode) return undefined;
+	const message = typeof payload.message === "string" ? payload.message : undefined;
+	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
+	if (mode === "form" && !schema) return undefined;
+	return {
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: turnID, sequence: event.sequence, revision: 1,
+		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
+		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
+		createdAt: event.createdAt,
+	} as ConversationActivity;
+}
+
+function settledCloudActivityStatus(status: unknown): ConversationActivity["status"] {
+	return status === "completed" || status === "failed" || status === "cancelled" ? status : "running";
+}
+
+const TURN_OUTCOME_EVENTS = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
+const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
+const CHAT_COMPACTED_EVENT = "chat.compacted";
+
+/** A Cloud chat's conversation branches (getChatBranches), and whether its answered messages can be edited and run again. */
+export interface CloudChatBranchView {
+	hiddenTurnIds: ReadonlySet<string>;
+	branchPoints: ConversationBranchPoint[];
+	activeBranchId: string;
+}
+
+export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false, branches, editable = false }: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
+	const turnEnds = new Map<string, number>();
 	const assistant = new Map<string, ConversationMessage>();
 	const approvals = new Map<string, ConversationActivity>();
+	const inputs = new Map<string, ConversationActivity>();
+	const retries = new Map<ConversationActivity, number>();
+	// The last event that updated an answer or a step: its timeline sequence stays where it began.
+	const lastUpdated = new WeakMap<ConversationItem, number>();
+	// The latest turn that ran: agent artifact changes belong to it, also
+	// those that sync just after it ends (the worker never holds a turn's end
+	// for its artifact sync), until the next turn starts. A page of history
+	// that begins inside a turn knows it only by that turn's output.
+	let liveTurn: string | undefined;
+	let lastOutputTurn: string | undefined;
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
@@ -714,6 +1311,20 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// before the agent started on it from one that ran.
 	const promptedTurns = new Set<string>();
 	const startedTurns = new Set<string>();
+	// Which turns an agent has taken: the worker reports a turn's capabilities
+	// once its agent opened the turn, before the agent's first output. A worker
+	// can take a turn while it still checks out the project, so a start alone is
+	// not the agent working. capabilityTurns tells a worker that reports them
+	// from an older one that never does.
+	const agentTurns = new Set<string>();
+	const capabilityTurns = new Set<string>();
+	// Which worker (its epoch) took each turn, and the workers whose agent has
+	// opened a turn: a later turn on such a worker finds the project set up
+	// and the agent running, so it is the agent's from its start, as before.
+	// Only a worker's first turn (a new session, a restore, a wake) waits.
+	const turnEpochs = new Map<string, number>();
+	const agentEpochs = new Set<number>();
+	let currentEpoch: number | undefined;
 	// Queued messages the person deleted (turn_interrupted of reason deleted).
 	const withdrawnTurns = new Set<string>();
 	let usage: ConversationUsage | undefined;
@@ -737,7 +1348,37 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const runSequence = (run: ScriptRun) =>
 		run.phase === "setup" && firstPrompt !== undefined && firstPrompt < run.firstSequence && run.firstSequence < firstTurnStart
 			? firstPrompt - 0.5 : run.firstSequence;
+	// A steer's aside is anchored on the event its request returned
+	// (chat.turn_steer_requested); its chat.turn_steered finds it by clientMessageId.
+	const steerAsides = new Map<string, string>();
 	for (const event of events) {
+		if (event.type !== "chat.turn_steer_requested") continue;
+		const asideId = asideIdOf(event);
+		const key = eventPayload(event).clientMessageId;
+		if (asideId && typeof key === "string" && key !== "") steerAsides.set(key, asideId);
+	}
+	let compactedAt: string | undefined;
+	const hiddenRetrySources = new Set<string>();
+	for (const event of events) {
+		// Comments are between people: they show in the comment pane, never in the conversation.
+		if (event.type === ASIDE_REPLY_EVENT || ASIDE_STATE_EVENTS.has(event.type)) continue;
+		// A branch not shown leaves the conversation, as a local chat's does. A retry there still
+		// used up its failed turn's one retry, which the control plane would answer with it again.
+		if (branches?.hiddenTurnIds.size && branches.hiddenTurnIds.has(eventTurnID(event) ?? "")) {
+			const retryOf = event.type === "chat.user_message" ? eventPayload(event).retryOfTurnId : undefined;
+			if (typeof retryOf === "string") hiddenRetrySources.add(retryOf);
+			continue;
+		}
+		if (event.type === CHAT_BRANCH_ACTIVATED_EVENT) continue;
+		if (event.type === CHAT_COMPACTED_EVENT) {
+			compactedAt = event.createdAt;
+			items.push({
+				kind: "activity", id: `cloud-compaction-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed", summary: "Compacted: the agent restarts from a summary",
+				detail: { event: "compaction", restartsFromSummary: true }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		if (event.type === "chat.user_message_edited") {
 			// The edit of a message still queued: it reads as edited, in place,
 			// and starts nothing of its own. One whose message is not loaded has
@@ -748,6 +1389,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				const attachments = eventAttachments(event);
 				edited.text = text;
 				delete edited.content;
+				// An edited thread send (an older app could edit one) is its new text,
+				// not the thread its card showed.
+				delete edited.fromAside;
+				delete edited.continuation;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -755,6 +1400,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		const turnID = eventTurnID(event);
+		// A turn ends at its own outcome; a late event naming it (a steer that failed after it) does not move that.
+		if (turnID && (TURN_OUTCOME_EVENTS.has(event.type) || !turnEnds.has(turnID))) turnEnds.set(turnID, event.sequence);
 		if (turnID && !turns.has(turnID)) {
 			// A turn starts with its prompt. One whose first event here is any
 			// other began before the loaded events (a page starts inside the
@@ -771,23 +1418,94 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					: { id: turnID, state: "queued", requestedAt: event.createdAt }),
 				...(promptAbove ? { anchorSequence: windowStart - 1 + (event.sequence - windowStart + 1) / windowSpan } : {}),
 			});
+			// Its start is above the loaded events, and so is whatever its agent did.
+			if (startedEarlier) agentTurns.add(turnID);
 		}
-		if (turnID && event.type === "chat.user_message") promptedTurns.add(turnID);
+		if (turnID && event.type === "chat.user_message") {
+			promptedTurns.add(turnID);
+			const retryOf = eventPayload(event).retryOfTurnId;
+			if (typeof retryOf === "string") turns.get(turnID)!.retryOfTurnId = retryOf;
+			if (eventPayload(event).origin !== "automation") turns.get(turnID)!.hasHumanPrompt = true;
+			else if (!eventPayload(event).agentWake) turns.get(turnID)!.hasEventPrompt = true;
+		}
+		if (event.type === "worker.connected" || event.type === "worker.ready") {
+			const epoch = eventPayload(event).epoch;
+			if (typeof epoch === "number") currentEpoch = epoch;
+		}
+		if (event.type === CLOUD_ARTIFACT_CHANGED_EVENT) {
+			const owner = liveTurn ?? lastOutputTurn;
+			const turn = owner ? turns.get(owner) : undefined;
+			if (turn && turn.state !== "queued") addTurnArtifacts(turn, eventPayload(event));
+			continue;
+		}
+		if (turnID && (event.type === "chat.assistant_delta" || event.type === "chat.activity")) lastOutputTurn = turnID;
 		if (turnID && event.type === "chat.turn_started") {
+			liveTurn = turnID;
 			const turn = turns.get(turnID)!;
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
+			delete turn.usageLimit;
 			startedTurns.add(turnID);
+			// A worker took it: the agent was given the message, so a failure is
+			// one a retry may send again (retryTurn refuses any other).
+			turn.providerTurnId = turnID;
+			// A new attempt (a retry, a new worker) waits for its own agent.
+			agentTurns.delete(turnID);
+			const epoch = eventPayload(event).workerEpoch;
+			if (typeof epoch === "number") {
+				turnEpochs.set(turnID, epoch);
+				// The worker that took a turn is connected, unless a newer one
+				// connected since: a page that begins after the connection still
+				// knows the current worker.
+				if (currentEpoch === undefined || epoch > currentEpoch) currentEpoch = epoch;
+			} else turnEpochs.delete(turnID);
 		}
-		if (turnID && event.type === "chat.turn_capabilities" && eventPayload(event).steering === true) {
-			steerableTurns.add(turnID);
+		if (turnID && event.type === "chat.turn_capabilities") {
+			agentTurns.add(turnID);
+			const epoch = turnEpochs.get(turnID);
+			if (epoch !== undefined) agentEpochs.add(epoch);
+			capabilityTurns.add(turnID);
+			if (eventPayload(event).steering === true) steerableTurns.add(turnID);
+		}
+		if (turnID && (event.type === "chat.assistant_delta" || event.type === "chat.activity" || event.type === "chat.approval_requested")) {
+			agentTurns.add(turnID);
+			const epoch = turnEpochs.get(turnID);
+			if (epoch !== undefined) agentEpochs.add(epoch);
 		}
 		if (turnID && (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted" || event.type === "chat.turn_aborted")) {
 			const turn = turns.get(turnID)!;
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
+			// The session ended under the turn: nobody stopped it. A control plane
+			// that predates reasons sends none, which keeps reading as a Stop.
+			if (event.type === "chat.turn_interrupted" && eventPayload(event).reason === "session_ended") {
+				turn.sessionEnded = sessionEndedBy(eventPayload(event).endedBy, viewerUserId);
+			} else {
+				delete turn.sessionEnded;
+			}
+			// A person's Stop carries no reason; the control plane names who stopped
+			// it, so a teammate's Stop does not read as the viewer's own.
+			const stoppedBy = event.type === "chat.turn_interrupted" && eventPayload(event).reason === undefined
+				? turnStoppedBy(eventPayload(event).stoppedBy, viewerUserId) : undefined;
+			if (stoppedBy) turn.stoppedBy = stoppedBy;
+			else delete turn.stoppedBy;
 			const error = eventPayload(event).error;
 			turn.errorMessage = typeof error === "string" ? error : undefined;
+			// The cloud sends a quota refusal as its raw failure and never marks it,
+			// so the turn is marked here: it then reads as a usage limit, with the
+			// provider's sentence instead of the transport dump.
+			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
+			const markedLimit = event.type === "chat.turn_aborted" && eventPayload(event).reason === "usage_limit";
+			const resetsAt = markedLimit ? eventPayload(event).resetsAt : undefined;
+			if (limit || markedLimit) {
+				if (limit) turn.errorMessage = limit;
+				turn.usageLimit = { autoResume: false, ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
+			} else if (turn.state === "failed" && turn.errorMessage) {
+				// Any other failed ACP prompt shows the agent's own words, never the
+				// worker's JSON-RPC envelope or the adapter's stderr.
+				turn.errorMessage = cloudTurnFailureMessage(turn.errorMessage) || undefined;
+			}
 			// No agent started on it: its prompt is loaded with no start after it
 			// (a turn starts after its prompt), or it ended at attempt 0, never
 			// claimed, which holds on a page without its prompt too.
@@ -795,7 +1513,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// author_cannot_write), which holds on a page holding only its end.
 			const notRun = event.type === "chat.turn_aborted" && eventPayload(event).reason === "author_cannot_write";
 			const neverStarted = notRun || (!startedTurns.has(turnID) && (promptedTurns.has(turnID) || eventPayload(event).attempt === 0));
-			if (event.type === "chat.turn_interrupted" && eventPayload(event).reason === "deleted") {
+			if (event.type === "chat.turn_interrupted" && (eventPayload(event).reason === "deleted" || eventPayload(event).reason === "steered")) {
+				// Deleted: the person took the queued message back. Steered: it
+				// went into the running turn instead, where its chat.turn_steered
+				// row shows it.
 				// The person took the queued message back: it leaves the
 				// conversation, as a local chat drops a queued message deleted from
 				// its dock. Any other ending (a switch to the terminal, an older
@@ -852,6 +1573,29 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			}
 			continue;
 		}
+		if (event.type === "chat.input_requested") {
+			const activity = cloudInputActivity(event, turnID);
+			if (activity && !inputs.has(activity.requestId!)) {
+				inputs.set(activity.requestId!, activity);
+				items.push(activity);
+			}
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const payload = eventPayload(event);
+			const activity = inputs.get(typeof payload.requestId === "string" ? payload.requestId : "");
+			const answered = (payload as { action?: unknown }).action;
+			const action = answered === "accept" || answered === "decline" || answered === "cancel" ? answered : undefined;
+			if (activity && action) {
+				const content = (payload as { content?: unknown }).content;
+				activity.status = "resolved";
+				activity.inputResponse = action === "accept" && content && typeof content === "object" && !Array.isArray(content)
+					? { action, content: content as Record<string, unknown> }
+					: { action };
+				activity.revision += 1;
+			}
+			continue;
+		}
 		if (turnID && event.type === "chat.activity") {
 			const raw = eventPayload(event).activity;
 			if (!raw || typeof raw !== "object") continue;
@@ -876,12 +1620,48 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				}
 				continue;
 			}
+			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
+				const key = `${turnID}:${value.id}`;
+				const previous = activities.get(key);
+				if (previous) {
+					previous.summary = value.summary;
+					previous.detail = { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined };
+					previous.status = value.status === "completed" ? "completed" : "running";
+					previous.revision++;
+					retries.set(previous, event.sequence);
+					continue;
+				}
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
+					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				retries.set(activity, event.sequence);
+				items.push(activity);
+				continue;
+			}
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			// A page the agent rendered (ao render, html_render) is the one
+			// exception: the control plane records it, and it is framed only when
+			// it names a render of this session, which the control plane serves.
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
-				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (activities.has(key)) continue;
+				const render = session.cloud?.orgId ? readCloudRenderRef(detail as ConversationActivity["detail"], session.cloud.orgId, session.id) : undefined;
+				if (render) {
+					const activity: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title,
+						detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, activity);
+					items.push(activity);
+					continue;
+				}
+				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary,
@@ -891,11 +1671,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				items.push(activity);
 				continue;
 			}
-			if (!["command", "file_change", "reasoning", "plan", "mcp_tool"].includes(value.kind)) continue;
+			if (!["command", "file_change", "reasoning", "plan", "mcp_tool", "error"].includes(value.kind)) continue;
 			const key = `${turnID}:${value.id}`;
 			const previous = activities.get(key);
 			if (previous) {
-				previous.status = value.status === "completed" || value.status === "failed" ? value.status : "running";
+				previous.status = settledCloudActivityStatus(value.status);
 				previous.summary = typeof value.summary === "string" ? value.summary : previous.summary;
 				previous.detail = { ...previous.detail, ...detail };
 				if (typeof detail.textDelta === "string") previous.detail.text = (previous.detail.text ?? "") + detail.textDelta;
@@ -905,13 +1685,14 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					previous.detail.outputMayBePartial = true;
 				}
 				previous.revision++;
+				lastUpdated.set(previous, event.sequence);
 			} else {
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence,
 					// The provider's own item id, which a subagent's steps name as their parent.
 					providerItemId: value.id,
 					revision: 1, activityKind: value.kind as ConversationActivity["activityKind"],
-					status: value.status === "completed" || value.status === "failed" ? value.status : "running",
+					status: settledCloudActivityStatus(value.status),
 					summary: typeof value.summary === "string" ? value.summary : value.kind,
 					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : undefined,
 						output: typeof detail.outputDelta === "string" ? detail.outputDelta : typeof detail.output === "string" ? detail.output : undefined },
@@ -942,6 +1723,22 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			if (activity) items.push(activity);
 			continue;
 		}
+		if (event.type === "chat.agent_switched") {
+			const activity = agentSwitchedActivity(event);
+			if (!activity) continue;
+			// A message sent while the switch ran was held for the new agent, which
+			// answers it: the line goes above it, where a local switch (done before
+			// the message is sent) draws it.
+			const held = items.findIndex((item) => item.kind === "message" && item.role === "user" &&
+				item.turnId !== undefined && turns.get(item.turnId)?.state === "queued");
+			if (held >= 0) {
+				activity.sequence = items[held].sequence - 0.5;
+				items.splice(held, 0, activity);
+			} else {
+				items.push(activity);
+			}
+			continue;
+		}
 		if (event.type === "workspace.setup") {
 			// The newest setup run that began before this summary is the run it summarizes.
 			let covering = -1;
@@ -968,6 +1765,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
 			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
 			const senderDisplayName = automation && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			// A pull request event (failing CI, a review, merge conflicts) draws as that event.
+			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1,
 				turnId: turnID, role: "user", origin: automation ? "automation" : "human",
@@ -979,7 +1778,13 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId, senderProjectId, senderDisplayName,
+				...(automation ? {} : mentionsOf(payload)),
+				...(automation ? {} : fromAsideItem(payload)),
+				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
+				// The control plane edits and runs again a person's own typed text.
+				...(editable && !automation && !content && fromAsideItem(payload).fromAside === undefined && payload.authorUserId === viewerUserId ? { editAvailable: true } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
 			};
 			items.push(message);
@@ -987,12 +1792,23 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		if (!text) continue;
+		// A queued message being steered stays in the queue, marked steering
+		// (cloudSteeringQueuedTurns); its failure is the row's reason.
+		if (event.type === "chat.turn_steer_requested" || event.type === "chat.turn_steer_failed") continue;
 		if (event.type === "chat.turn_steered") {
-			const clientMessageID = eventPayload(event).clientMessageId;
+			const payload = eventPayload(event);
+			const clientMessageID = payload.clientMessageId;
+			const steerMentions = mentionsOf(payload);
+			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId: turnID, sequence: event.sequence,
 				revision: 1, activityKind: "system", status: "completed", summary: `Steered: ${text}`,
-				detail: { event: "steer", text, origin: "human", clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined },
+				detail: {
+					event: "steer", text, ...steerOrigin(payload), clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
+					// Deleted while the agent was taking it: it got the message anyway.
+					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
+					...steerMentions, ...(steerAside ? { asideId: steerAside } : {}),
+				},
 				createdAt: event.createdAt,
 			});
 			continue;
@@ -1006,6 +1822,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (previous) {
 			previous.text += text;
 			previous.revision += 1;
+			lastUpdated.set(previous, event.sequence);
 			continue;
 		}
 		const message: ConversationMessage = {
@@ -1025,6 +1842,18 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		});
 	}
+	// A retry settles once the agent carries on in its turn, or the turn ends, as local Chat's.
+	for (const [retry, through] of retries) {
+		if (retry.status !== "running" || !retry.turnId) continue;
+		const turnState = turns.get(retry.turnId)?.state;
+		// Only the agent's own progress counts: a later error or retry notice is not it carrying on.
+		const resumed = items.some((item) => item.turnId === retry.turnId && (lastUpdated.get(item) ?? item.sequence) > through && item !== retry
+			&& !(item.kind === "message" && item.role === "user")
+			&& !(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")));
+		if (turnState === "running" && !resumed) continue;
+		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
+		retry.revision++;
+	}
 	for (const activity of activities.values()) {
 		const turnState = activity.turnId ? turns.get(activity.turnId)?.state : undefined;
 		if (activity.status === "running" && activity.turnId && turnState !== "running") {
@@ -1037,6 +1866,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	for (const message of assistant.values()) {
 		if (!message.turnId || turns.get(message.turnId)?.state !== "running") message.streaming = false;
 	}
+	for (const input of inputs.values()) {
+		if (input.status === "pending" && input.turnId && turns.get(input.turnId)?.state !== "running") {
+			input.status = "cancelled";
+			input.revision += 1;
+		}
+	}
 	for (const approval of approvals.values()) {
 		if (approval.status === "pending" && approval.turnId && ["completed", "interrupted", "failed"].includes(turns.get(approval.turnId)?.state ?? "")) {
 			approval.status = "cancelled";
@@ -1045,36 +1880,91 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	// A withdrawn message shows nowhere: not its bubble, its files or its edits.
 	const shownItems = withdrawnTurns.size > 0 ? items.filter((item) => !item.turnId || !withdrawnTurns.has(item.turnId)) : items;
+	for (const source of hiddenRetrySources) {
+		const turn = turns.get(source);
+		if (turn) turn.hasRetryAttempt = true;
+	}
 	const orderedTurns = [...turns.values()];
 	// The first durable send may wait briefly for the worker to claim it. It is
 	// the active request; only later messages should appear in the queue. While
 	// the project's Setup runs, or after the checkout, Setup or the agent's start
 	// failed, it is not: nothing works on it until the workspace is ready, and
 	// the startup checklist (cloudStartupChecklist) shows that instead.
-	if (!orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
+	// Only while a worker is coming for it: a session whose start failed, that
+	// is paused, or whose state is unknown has none, so its messages stay
+	// queued (the shared model's delivery). The promoted message is not the
+	// worker's until chat.turn_started: it cannot be stopped or steered.
+	const facts = cloudSessionFacts(session);
+	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
+	// The turn its agent's usage limit holds keeps the queue behind it: nothing in it is the worker's yet.
+	const heldLimit = cloudHeldUsageLimit(session, turns, humanMessages);
+	if (workerComing && !heldLimit && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
 		const next = orderedTurns.find((turn) => turn.state === "queued");
 		if (next) {
 			next.state = "running";
+			next.unclaimed = true;
 			// Its working time starts once a Setup it waited on ended, not when
 			// it was sent: Setup time is not agent time.
 			const setupEnd = [...scriptRuns.values()].filter((run) => run.phase === "setup" && run.status !== "running").at(-1)?.lastEventAt;
 			if (setupEnd && Date.parse(setupEnd) > Date.parse(next.requestedAt)) next.startedAt = setupEnd;
 		}
 	}
+	// A running turn no agent has taken yet (sent while the session starts, or
+	// taken by a worker still checking out) reads as getting ready. A worker
+	// that never reports capabilities finished a turn without them; its turns
+	// read as running from their start, as before. That goes by worker: a newer
+	// one that reports them still shows its own start. A turn whose worker is
+	// not known (one too old to say) goes by every such turn.
+	const silentEpochs = new Set<number>();
+	let silentUnknownWorker = false;
+	for (const turn of orderedTurns) {
+		if (turn.state !== "completed" || !startedTurns.has(turn.id) || capabilityTurns.has(turn.id)) continue;
+		const epoch = turnEpochs.get(turn.id);
+		if (epoch === undefined) silentUnknownWorker = true;
+		else silentEpochs.add(epoch);
+	}
+	for (const turn of orderedTurns) {
+		if (turn.state !== "running" || agentTurns.has(turn.id)) continue;
+		// A turn a worker took goes by that worker; one no worker has taken
+		// yet, by the connected worker, if any (a paused session's worker is
+		// gone, so its turn waits for the next one).
+		const epoch = turnEpochs.get(turn.id) ?? (session.runtimeConnected ? currentEpoch : undefined);
+		if (epoch === undefined ? silentUnknownWorker : silentEpochs.has(epoch) || agentEpochs.has(epoch)) continue;
+		turn.agentPending = true;
+	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
+	// By each turn's last event, not first: a partial page can load a later turn's queued prompt before an earlier turn's end.
+	const continueTurn = orderedTurns.some((turn) => turn.state === "queued" || turn.state === "running") ? undefined : orderedTurns
+		.filter((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt !== undefined))
+		.reduce<ConversationTurn | undefined>((latest, turn) => !latest || (turnEnds.get(turn.id) ?? 0) >= (turnEnds.get(latest.id) ?? 0) ? turn : latest, undefined);
+	// A cloud Claude worker also sends its quota refusal, or the API error that
+	// failed the turn, as the turn's reply. A local turn has no reply there, only
+	// the outcome carrying the sentence, so the echo is dropped and the two read
+	// the same. A reply that says more than the failure stays.
+	const echoesLimit = (item: ConversationItem) => {
+		if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) return false;
+		const turn = turns.get(item.turnId);
+		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
+	};
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",
-		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems,
+		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !echoesLimit(item)),
 		latestSequence: events.at(-1)?.sequence ?? 0, oldestSequence: events[0]?.sequence ?? 1,
-		hasMoreBefore: partial, settings: {}, capabilities: activeTurn && steerableTurns.has(activeTurn.id) ? ["steer"] : [],
+		hasMoreBefore: partial, settings: {},
+		// A Cloud edit starts the agent afresh from a record of the turns before it.
+		capabilities: [...(activeTurn && steerableTurns.has(activeTurn.id) ? ["steer"] : []), ...(editable ? ["prompt_replay", "embedded_context"] : [])],
+		continueTurnId: continueTurn?.state === "interrupted" ? continueTurn.id : "",
 		...(usage ? { usage } : {}),
+		...(compactedAt ? { compactedAt } : {}),
+		...(branches && branches.activeBranchId !== "main" ? { activeBranchId: branches.activeBranchId } : {}),
+		...(branches?.branchPoints.length ? { branchPoints: branches.branchPoints } : {}),
 		// File captures reach a Cloud agent inlined in the message text.
 		supportsFileReferences: true,
 	};
 }
 
-// Where a Freestyle (and Docker) sandbox checks the repository out.
+// Where a boat, Freestyle (and Docker) sandbox checks the repository out.
 const SANDBOX_CHECKOUT_ROOT = "/workspace/repository/";
 
 /**
@@ -1100,6 +1990,11 @@ function isWorkerUnavailable(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "WORKER_UNAVAILABLE";
 }
 
+// The control plane's answer for a worker still preparing its workspace.
+function isWorkerStarting(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === WORKER_STARTING_CODE;
+}
+
 // The control plane reports a worker that did not answer in time as
 // TRANSPORT_TIMEOUT (the queued request expired) or WORKER_TIMEOUT (its own
 // wait for the answer ran out): both are a slow worker, not a failure.
@@ -1115,6 +2010,9 @@ function isTransportTimeout(error: unknown): boolean {
 function isWorkerOperationFailed(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "WORKER_OPERATION_FAILED";
 }
+// The list changes when the agent restarts (terminalGeneration is in the key)
+// or the worker refreshes the owner's skills, every five minutes.
+const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -1130,16 +2028,20 @@ function modelsRetryDelay(failures: number, error: unknown): number {
 	return isWorkerOperationFailed(error) ? Math.min(2_000 * 2 ** failures, 15_000) : Math.min(1_000 * 2 ** failures, 30_000);
 }
 
+const COMPOSER_FILES_STALE_MS = 30_000;
+
 export function CloudSessionChatSurface({
 	session,
 	headerActions,
 	sessionTabAction,
-	sessionTabActionPinned = false,
 	onOpenFiles,
 	onOpenFile,
 	onOpenArtifact,
+	onOpenFileAnnotation,
 	controllerTransitioning,
 	newWorkDisabled,
+	accountMoving,
+	accountMoveQueues,
 	onConversationWorkChange,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
@@ -1162,8 +2064,45 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
+	sideChatContainer,
+	onSideChatsChange,
+	subagentContainer,
+	onRevealSubagents,
+	onSubagentsAvailableChange,
 }: {
 	session: WorkspaceSession;
+	/**
+	 * What an orchestrator's chat (Orchestrator V2) changes, as SessionChatSurface
+	 * takes them for a local one: which items show, the empty chat's heading,
+	 * lead and prompts, a tray under the composer, a block at the top of the
+	 * thread, opening docked, and hiding the composer. Omitted, the chat is
+	 * the ordinary session chat.
+	 */
+	itemFilter?: (items: ConversationItem[]) => ConversationItem[];
+	welcomeHeading?: string;
+	welcomeLead?: ReactNode;
+	welcomePrompts?: boolean;
+	composerTray?: ReactNode;
+	timelineStart?: ReactNode;
+	timelineStartWithOlder?: boolean;
+	openDocked?: boolean;
+	hideComposer?: boolean;
+	/** Where the inspector's Side chat tab shows this session's side chats. */
+	sideChatContainer?: HTMLDivElement | null;
+	onSideChatsChange?: (state: SideChatsState) => void;
+	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
+	subagentContainer?: HTMLDivElement | null;
+	onRevealSubagents?: () => void;
+	onSubagentsAvailableChange?: (available: boolean) => void;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -1179,8 +2118,6 @@ export function CloudSessionChatSurface({
 	workspaceFileActive?: boolean;
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
-	/** Keep the session tab's action showing at rest, while an interface switch is in flight. */
-	sessionTabActionPinned?: boolean;
 	/** The Cloud reviewer terminal, shown as its own tab beside the chat as in local sessions. */
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
@@ -1202,8 +2139,13 @@ export function CloudSessionChatSurface({
 	onOpenFile?: (path: string) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
+	/** Opens a sent file reference's file at its lines, once the control plane has resolved them. */
+	onOpenFileAnnotation?: OpenFileAnnotation;
 	controllerTransitioning?: boolean;
 	newWorkDisabled?: boolean;
+	/** The handoff is an account move; see ChatWorkspace. */
+	accountMoving?: boolean;
+	accountMoveQueues?: boolean;
 	onConversationWorkChange?: (state: {
 		controllerBusy: boolean;
 		hasRunningTurn: boolean;
@@ -1214,13 +2156,30 @@ export function CloudSessionChatSurface({
 	const openSessionLink = useSessionLinkNavigation(undefined, "cloud");
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser);
 	const { client, ready, userId, baseUrl } = useCloudCp();
+	// Sent file references resolve through the control plane. One that cannot
+	// resolve them (an older one) marks this resolver unsupported, so the chips
+	// show their captures alone and offer no opening.
+	const cloudOrgId = cloud?.orgId;
+	// A worker coming back clears the mark, as a replacement may resolve them.
+	const fileAnnotationResolver = useMemo(() => {
+		if (!cloudOrgId) return undefined;
+		const unsupported = { current: false };
+		return { queryKey: cloudFileReferenceQueryKey(baseUrl, cloudOrgId, session.id), resolve: resolveCloudFileReference(client, cloudOrgId, unsupported), unsupported };
+	}, [baseUrl, client, cloudOrgId, session.id]);
+	useCloudFileReferenceEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: Boolean(cloudOrgId && ready), unsupported: fileAnnotationResolver?.unsupported });
+	const restoreSession = useRestoreSession();
+	// The archived session a sent message is restoring, so the composer shows the
+	// restore. Kept by id: this surface outlives the session it shows.
+	const [restoringId, setRestoringId] = useState<string>();
 	// A shared session's live state: who else has it open, who holds its
 	// composer (the lock on talking to the agent), and the model and settings
 	// its owner chose.
 	const live = useCloudSessionLive(cloud?.orgId, session.id, Boolean(cloud && ready && session.isTerminated !== true));
-	// Who this person is, as the server sees them on the live stream; the
-	// remembered account only until the stream says.
-	const me = live?.you || userId;
+	// Who this person is, as the server sees them: on the live stream, else
+	// GET /me (its user ids name message and comment authors; the sign-in's
+	// own id is the identity provider's), the sign-in's only until either says.
+	const cloudMeId = useCloudMeUserId(Boolean(cloud));
+	const me = live?.you || cloudMeId || userId;
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
 	const settingsLocked = Boolean(live && !live.canConfigure);
@@ -1229,24 +2188,34 @@ export function CloudSessionChatSurface({
 	// setup checklist under the opening message, with Retry. Retry asks the running
 	// worker to prepare the workspace again; until it reports, the step runs again.
 	const workspaceFailure = workspaceStartupFailure(session);
+	// The failure shown, by session: a retry's error belongs to the failure it retried.
+	const failureKey = workspaceFailure ? `${session.id}:${workspaceFailure.at ?? workspaceFailure.message}` : undefined;
 	const [retriedFailureAt, setRetriedFailureAt] = useState<string>();
 	const rerunning = retriedFailureAt !== undefined && retriedFailureAt === workspaceFailure?.at;
 	// Ends a retry still waiting for an idle-paused workspace's worker when Chat goes away.
 	const retryAbort = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => retryAbort.current?.abort(), []);
+	// A resume or workspace retry of this session already in flight, from any view: Retry waits for it.
+	const startRequestInFlight = useCloudSessionStartRequestInFlight(cloud?.orgId, session.id);
+	const [retryFailures, setRetryFailures] = useState(0);
 	const retryStart = useMutation({
-		mutationFn: () => {
+		mutationFn: ({ orgId, sessionId }: { orgId: string; sessionId: string; failureKey?: string }) => {
 			retryAbort.current?.abort();
 			const abort = new AbortController();
 			retryAbort.current = abort;
-			return requestWorkspaceRetry(client, cloud?.orgId ?? "", session.id, abort.signal);
+			return requestWorkspaceRetry(client, orgId, sessionId, abort.signal);
 		},
+		onError: () => setRetryFailures((count) => count + 1),
 		onSuccess: () => {
 			setRetriedFailureAt(workspaceFailure?.at);
 			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 			void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
 		},
 	});
+	// A failed retry's reason, shown only while the failure it retried is the one shown.
+	const retryError = retryStart.isError && failureKey !== undefined && retryStart.variables?.failureKey === failureKey
+		? startupRetryErrorText(appI18n.t, retryStart.error)
+		: undefined;
 	const settingsKey = `cloud-chat-settings:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const nativeKey = `cloud-chat-native:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const projectKey = `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${session.provider}`;
@@ -1276,10 +2245,18 @@ export function CloudSessionChatSurface({
 	const catalogSyncRef = useRef({ key: settingsKey, version: 0 });
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
+	// An older control plane refuses fastMode and lists no model with supportsFast.
+	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
-			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(next));
+			const { models: listed, pendingModel: pending } = listedModelsRef.current;
+			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
+			const leftOut = next.fastMode && !model?.supportsFast;
+			if (leftOut) setFastLeftOut(settingsKey);
+			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
+			if (!leftOut) setFastLeftOut(undefined);
 		},
 	});
 	const updateSettings = (next: CloudTurnSettings) => {
@@ -1301,6 +2278,10 @@ export function CloudSessionChatSurface({
 	// list reports the worker connected, however long that takes. The catalog is
 	// always stale, so a reconnect the session list sees refreshes it too.
 	const workerConnected = session.runtimeConnected === true;
+	// A worker that has just connected can still be preparing the workspace (a
+	// slow checkout takes minutes) and answers nothing until it is ready, so the
+	// catalog waits for that too (useCloudWorkspaceReady).
+	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
 	// The owner opening a shared session whose settings were never set makes
@@ -1318,10 +2299,11 @@ export function CloudSessionChatSurface({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
 		// catalog for each new worker, including the one a restore starts,
-		// instead of keeping an answer from a worker that is gone.
-		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workerConnected && session.isTerminated !== true &&
-			(session.provider === "codex" || session.provider === "claude-code")),
+		// instead of keeping an answer from a worker that is gone. An agent
+		// switch keeps the worker generation, so the agent keys it too.
+		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
+		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true &&
+			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
@@ -1331,14 +2313,22 @@ export function CloudSessionChatSurface({
 		// query waits for the next connection instead. A worker's first catalog
 		// read can outlast one request (it prepares the agent's tools first), so
 		// a timed-out request is asked again a few times before it shows.
+		// A worker still preparing its workspace (WORKER_STARTING, or a timeout
+		// from a control plane that predates it) is asked again after the
+		// session's shared backoff, as long as it stays connected and the
+		// session's starting budget lasts (cloud-worker-starting).
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
-			(isWorkerUnavailable(error) || (isTransportTimeout(error) && failures < 3) ||
+			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || (isTransportTimeout(error) && failures < 3) ||
 				(isWorkerOperationFailed(error) && failures < MODELS_FAILED_RETRIES) ||
 				(isAgentSettingUp(error) && failures < AGENT_SETUP_RETRIES)),
-		retryDelay: modelsRetryDelay,
+		// WORKER_STARTING is asked again after its Retry-After; a timeout or an
+		// absent worker keeps the catalog's own quicker retry.
+		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
+			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
+			: modelsRetryDelay(failures, error),
 		queryFn: async ({ signal }) => {
 			const selectionVersionAtFetch = catalogSyncRef.current.version;
-			const catalog = await client.listChatModels(cloud!.orgId, session.id, { signal });
+			const catalog = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatModels(cloud!.orgId, session.id, { signal }));
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
@@ -1348,11 +2338,32 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch };
 		},
 	});
+	const skillsQuery = useQuery({
+		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
+		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true),
+		staleTime: CLOUD_SKILLS_POLL_MS,
+		refetchInterval: CLOUD_SKILLS_POLL_MS,
+		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
+			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < 3),
+		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
+			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
+			: modelsRetryDelay(failures, error),
+		queryFn: async ({ signal }) =>
+			(await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatSkills(cloud!.orgId, session.id, { signal }))).skills,
+	});
+	const skills = useMemo<ChatSkill[]>(
+		() => (skillsQuery.data ?? []).map((skill) => ({ ...skill, displayName: skill.displayName || skill.name })),
+		[skillsQuery.data],
+	);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
 	const eventsQuery = useQuery({
 		queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id],
 		enabled: Boolean(cloud && ready),
 		gcTime: CHAT_EVENTS_CACHE_MS,
+		// Each opening needs a history read, even within the cache's freshness
+		// window, to exclude refusals that happened while the chat was closed.
+		staleTime: 0,
+		refetchOnMount: "always",
 		// The event stream delivers events as they are committed; the poll only
 		// catches what a dropped or not-yet-open stream missed. An open stream
 		// counts from the moment it opens, so an idle chat slows down at once.
@@ -1360,6 +2371,14 @@ export function CloudSessionChatSurface({
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});
+	// An orchestrator still starting in place for the first time (no worker has
+	// ever connected, so it is not waking) has no history: it starts with no
+	// message. Decided as the session opens, so a worker that connects before
+	// the first read answers does not turn it into one being restored.
+	const opensNew = session.kind === "orchestrator" && cloudChatStartingInPlace(session) && !cloud?.workerEpoch;
+	const [opened, setOpened] = useState({ id: session.id, isNew: opensNew });
+	if (opened.id !== session.id) setOpened({ id: session.id, isNew: opensNew });
+	const openedNew = opened.id === session.id ? opened.isNew : opensNew;
 	// What the list holds of the history; older pages load on demand. Kept as
 	// long as the list is, so a kept list never reads as the whole history.
 	const historyKey = cloudChatHistoryKey(cloud?.orgId ?? "", session.id);
@@ -1373,11 +2392,15 @@ export function CloudSessionChatSurface({
 	const loadOlder = useCallback((recent?: boolean) => {
 		if (cloud) void loadOlderCloudChatEvents(queryClient, client, cloud.orgId, session.id, { recent }).catch(() => {});
 	}, [client, cloud, queryClient, session.id]);
-	// The half hour before the first page follows it at once.
+	// The half hour before the first page follows it at once, or once a page
+	// another read has in flight lands: a read under way (the timeline filling
+	// a view no row fills yet) turns this one away, and the half hour must still
+	// be read before the read back starts.
 	const recentPending = Boolean(history?.recentPending && eventsQuery.data);
+	const olderInFlight = Boolean(history?.loadingOlder);
 	useEffect(() => {
-		if (recentPending) loadOlder(true);
-	}, [loadOlder, recentPending]);
+		if (recentPending && !olderInFlight) loadOlder(true);
+	}, [loadOlder, olderInFlight, recentPending]);
 	const onLoadOlder = useCallback(() => loadOlder(), [loadOlder]);
 	// Until the worker lists its models (it starts the agent to ask, after a
 	// sandbox waking from a pause has come back), the picker shows the control
@@ -1387,7 +2410,8 @@ export function CloudSessionChatSurface({
 	const catalogAgent = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider);
 	const catalogQuery = useQuery({
 		queryKey: ["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
-		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true && !modelsQuery.data),
+		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true &&
+			(!modelsQuery.data || session.provider === "agy")),
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -1410,21 +2434,44 @@ export function CloudSessionChatSurface({
 		(!eventsQuery.data || (!lastChosen && catalogQuery.isPending && catalogQuery.fetchStatus !== "idle"));
 	// Named from the session's own list, as New Task names Cloud's catalog: Claude's
 	// "haiku" is the model its description names, which this worker's CLI runs.
-	const listedModels = useMemo(() => (modelsQuery.data?.models ?? catalogQuery.data?.models ?? []).map((model) => ({
+	const agyFallbackCatalog = session.provider === "agy" && modelsQuery.data && !modelsQuery.data.accountListed && (catalogQuery.data?.models.length ?? 0) > 0;
+	const listedModels = useMemo(() => ((agyFallbackCatalog ? catalogQuery.data?.models : modelsQuery.data?.models) ?? catalogQuery.data?.models ?? []).map((model) => ({
 		...model,
 		displayName: cloudModelLabel(session.provider, model),
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
-	})), [catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
+	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
-	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
+	const accountLacksPick = session.provider === "agy" && Boolean(modelsQuery.data?.accountListed) &&
+		!listedModels.some((model) => model.id === settings.model);
+	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model && !accountLacksPick ? settings : {
 		...settings,
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
+	}, [accountLacksPick, pendingEffort, pendingModel, settings]);
+	listedModelsRef.current = { models: listedModels, pendingModel };
+	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
+		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
+		: undefined;
+	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
+	const fastSharedRef = useRef<string | undefined>(undefined);
+	const [fastShareAttempt, setFastShareAttempt] = useState(0);
+	useEffect(() => {
+		if (!fastShareKey || fastSharedRef.current === fastShareKey || settingsRef.current.key !== settingsKey) return;
+		fastSharedRef.current = fastShareKey;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		shareSettingsNow(settingsRef.current.settings, {
+			onError: () => {
+				if (fastSharedRef.current !== fastShareKey) return;
+				fastSharedRef.current = undefined;
+				retry = setTimeout(() => setFastShareAttempt((attempt) => attempt + 1), CLOUD_SETTINGS_SHARE_RETRY_MS);
+			},
+		});
+		return () => clearTimeout(retry);
+	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
 	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
@@ -1449,16 +2496,21 @@ export function CloudSessionChatSurface({
 		});
 		return () => { active = false; };
 	}, [client, cloud?.orgId, ready, session.id]);
+	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
+		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
 		const native = modelsQuery.data;
-		if (!modelsQuery.isFetchedAfterMount || !native) return;
+		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
 		const chosenSince = native.selectionVersionAtFetch !== manualSelectionRef.current.version;
 		catalogSyncRef.current = { key: settingsKey, version: manualSelectionRef.current.version };
 		const current = settingsRef.current.key === settingsKey ? settingsRef.current.settings : readSettings();
 		// A model picked from the local list before the catalog arrived is kept
 		// only if this worker can run it; otherwise the worker's own model applies.
 		const catalog = native.models ?? [];
-		const runnable = !current.model || catalog.length === 0 || catalog.some((model) => model.id === current.model);
+		const accountCatalog = catalogQuery.data?.models ?? [];
+		const runnable = !current.model || catalog.length === 0 ||
+			catalog.some((model) => model.id === current.model) ||
+			(session.provider === "agy" && !native.accountListed && accountCatalog.some((model) => model.id === current.model));
 		// The worker's own model applies where nothing is picked, and when it
 		// changed since it was last seen (the TUI's /model); a refetch that
 		// reports the same one again leaves a pick made since then alone.
@@ -1474,6 +2526,7 @@ export function CloudSessionChatSurface({
 			...(native.model ? { model: native.model } : {}),
 			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
 		};
+		if (next.fastMode && !(catalog.find((model) => model.id === next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
@@ -1482,7 +2535,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
-	}, [modelsQuery.dataUpdatedAt, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, modelsQuery.dataUpdatedAt, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -1492,17 +2545,23 @@ export function CloudSessionChatSurface({
 		if (!events?.length) return;
 		const seen = seenEventRef.current?.sessionId === session.id ? seenEventRef.current.sequence : undefined;
 		seenEventRef.current = { sessionId: session.id, sequence: events.at(-1)!.sequence };
+		// New events say when a worker connects (its workspace is being
+		// prepared) and when the workspace is ready, ahead of any request.
+		if (cloud) {
+			for (const event of events) if (seen === undefined || event.sequence > seen) recordCloudWorkspaceStartupEvent(cloud.orgId, session.id, event);
+		}
 		if (seen === undefined || session.runtimeConnected === true) return;
 		if (events.some((event) => event.sequence > seen && (event.type === "worker.connected" || event.type === "worker.ready"))) {
 			void refreshCloudSessionLifecycle(queryClient);
 		}
-	}, [eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
+	}, [cloud?.orgId, eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
 	const invalidate = () =>
 		queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id] });
 	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
 	// A guest's grant is per session, so their chat box opens only once the
 	// server has said which role this session gives them.
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
@@ -1526,10 +2585,24 @@ export function CloudSessionChatSurface({
 				name: attachment.name || "attachment", data: attachment.data,
 			}, { signal }))));
 	}, [attachmentSource, cloudAttachments, readOnly, session.isTerminated]);
+	// The newest accepted send's event per session, so a later send that fails
+	// cannot hide an earlier one still waiting for its turn. Sequences only grow,
+	// so a record stops mattering once the chat has read that far.
+	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
 	const send = useMutation({
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] } }) => {
-			if (!cloud) throw new Error("Cloud session context is unavailable.");
-			const selectedSettings: CloudTurnSettings = settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
+		// `sessionId` and `orgId` name the session the send went to: this surface
+		// outlives it, and a send that first restored an archived session can run
+		// after another session was opened here.
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; sessionId: string; orgId?: string }) => {
+			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
+			// The picks, mode and composer lease below are the shown session's. A
+			// message to a session no longer shown goes without them, and its worker
+			// derives them from that session.
+			const shown = sessionId === session.id && orgId === cloud.orgId;
+			// A message sent with an agent switch goes to the new agent, which
+			// starts on the model and effort the switch named: the old agent's
+			// picks are not its.
+			const selectedSettings: CloudTurnSettings = shown && !afterSwitch && settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
@@ -1537,34 +2610,57 @@ export function CloudSessionChatSurface({
 				? selectedSettings.approvalMode : undefined;
 			const turnModel = listedModels.find((model) => model.id === (selectedSettings.model ?? pendingModel)) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
-			const composerEpoch = leaseRef.current.epoch;
+			const composerEpoch = shown ? leaseRef.current.epoch : undefined;
 			const request = {
 				text,
 				...(attachmentIds?.length ? { attachmentIds } : {}),
 				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
 				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
 				...(composerEpoch !== undefined ? { composerEpoch } : {}),
+				// The agent reads the text, where each chip is written as @Name; the
+				// people and teams it names travel beside it.
+				...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
+				...(continuation ? { continuation } : {}),
 			};
 			const message = cloudMessageBody(text, display);
-			if (!message.content) return client.sendSessionMessage(cloud.orgId, session.id, request, { idempotencyKey: clientMessageId });
+			// A session whose work is moving takes no messages; the user is told
+			// why in their language (SESSION_MOVING).
+			const post = (body: typeof request) =>
+				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId }).catch((error: unknown) => {
+					throw withMoveStateText(error);
+				});
 			try {
-				return await client.sendSessionMessage(cloud.orgId, session.id, { ...request, ...message }, { idempotencyKey: clientMessageId });
+				if (!message.content) return await post(request);
+				try {
+					return await post({ ...request, ...message });
+				} catch (error) {
+					// A control plane from before message displays refuses the fields,
+					// and one that finds the display text missing from the text refuses
+					// it (both 400). The text already carries the quotes and captures,
+					// so it goes as text alone, with the same key.
+					if (!(error instanceof CloudCpError) || error.status !== 400) throw error;
+					return await post(request);
+				}
 			} catch (error) {
-				// A control plane from before message displays refuses the fields,
-				// and one that finds the display text missing from the text refuses
-				// it (both 400). The text already carries the quotes and captures,
-				// so it goes as text alone, with the same key.
-				if (!(error instanceof CloudCpError) || error.status !== 400) throw error;
-				return client.sendSessionMessage(cloud.orgId, session.id, request, { idempotencyKey: clientMessageId });
+				throw mentionRefusedError(error, Boolean(mentions?.length));
 			}
 		},
-		onSuccess: () => {
+		onSuccess: (data, { sessionId }) => {
 			// The send released the lease to whoever is next in line.
-			leaseRef.current.sent();
+			if (sessionId === session.id) leaseRef.current.sent();
+			const sequence = data?.event?.sequence;
+			if (typeof sequence === "number") {
+				setAcceptedThrough((current) => (current[sessionId] ?? 0) >= sequence ? current : { ...current, [sessionId]: sequence });
+			}
+			// A message that tags people started an aside: it opens beside the
+			// conversation of the session the send went to.
+			const asideId = data && typeof data === "object" && "event" in data ? asideIdOf(data.event) : undefined;
+			if (asideId) openAside(sessionId, asideId);
 			void invalidate();
 		},
 	});
@@ -1602,13 +2698,20 @@ export function CloudSessionChatSurface({
 		onSuccess: () => void invalidate(),
 	});
 	const queuedEditOffered = offering.features.includes(QUEUED_EDIT_FEATURE) && !readOnly && session.isTerminated !== true;
+	const chatControls = useCloudChatControls({
+		client, orgId: cloud?.orgId, sessionId: session.id, features: offering.features,
+		disabled: readOnly || session.isTerminated === true, events: eventsQuery.data,
+		composerEpoch: () => leaseRef.current.epoch, refresh: () => void invalidate(),
+	});
 	const ownTurns = useMemo(() => ownMessageTurns(eventsQuery.data, me), [eventsQuery.data, me]);
 	// Only the author's own message, and only one whose text alone is what the
 	// agent receives. The control plane takes an edit of a message with quotes
 	// or captures but drops them, and they are inlined in the text the agent
 	// gets, which the composer cannot rebuild, so such a message offers no Edit.
+	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
+	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length),
+		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside && !message.continuation),
 		[ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the
@@ -1622,12 +2725,39 @@ export function CloudSessionChatSurface({
 	const cancelQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			// The newest event the chat holds: a steer's answer comes after it.
+			const heldThrough = eventsQuery.data?.at(-1)?.sequence ?? 0;
+			let pending = false;
 			try {
-				if (queuedDeleteOffered) await client.deleteQueuedMessage(cloud.orgId, session.id, turnId);
+				if (queuedDeleteOffered) pending = (await client.deleteQueuedMessage(cloud.orgId, session.id, turnId)).pending === true;
 				else await client.cancelTurn(cloud.orgId, session.id, turnId);
 			} catch (error) {
 				const refusal = queuedDeleteRefusal(error);
 				if (refusal) throw refusal;
+				return;
+			}
+			if (!pending) return;
+			// The agent was taking the message as a steer: its answer decides.
+			// Deleted if it did not take it; delivered, and said so, if it did.
+			// Read from the events the chat already holds on, not from the
+			// session's first event.
+			let after = heldThrough;
+			const deadline = Date.now() + QUEUED_STEER_STALE_MS;
+			while (Date.now() < deadline) {
+				let page: Awaited<ReturnType<typeof client.listChatEvents>>;
+				try {
+					page = await client.listChatEvents(cloud.orgId, session.id, { after, limit: 100 });
+				} catch {
+					await new Promise((resolve) => setTimeout(resolve, 1000));
+					continue;
+				}
+				for (const event of page.events) {
+					const payload = eventPayload(event);
+					if (event.type === "chat.turn_interrupted" && payload.turnId === turnId && payload.reason === "deleted") return;
+					if (event.type === "chat.turn_steered" && payload.queuedTurnId === turnId) throw new AlreadyDeliveredError();
+				}
+				after = page.nextAfter > after ? page.nextAfter : after;
+				if (!page.hasMore) await new Promise((resolve) => setTimeout(resolve, 500));
 			}
 		},
 		onSettled: () => void invalidate(),
@@ -1656,18 +2786,140 @@ export function CloudSessionChatSurface({
 		} : undefined;
 	}, [approvalModes, selectedModelName, sessionApprovalModes, shownApprovalMode, wantedApprovalMode]);
 	const startFailed = Boolean(workspaceFailure);
-	// The chat is the tab in front: not a file, terminal or reviewer tab.
+	// A connected worker reporting agent_start_failed is a live VM whose turn queue is held, not a dead controller.
+	const agentStartBlocked = workspaceFailure?.code === "agent_start_failed" && session.runtimeConnected === true;
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
-	const startStopped = startFailed && !rerunning;
+	// Latest-render hold and retry state, read when a send finishes.
+	const retryGate = useRef<{ sessionId: string; failureKey?: string; blocked: boolean; busy: boolean }>({ sessionId: session.id, blocked: false, busy: false });
+	retryGate.current = { sessionId: session.id, failureKey, blocked: agentStartBlocked, busy: retryStart.isPending || startRequestInFlight || rerunning };
+	const startStopped = startFailed && !rerunning && !agentStartBlocked;
+	// Opening a mention lands on its message. With nothing cached for the
+	// session yet, the message shows from the notification's own text (at its
+	// own sequence, so the real event takes its row) until the rest loads.
+	const mentionFocus = useMentionFocus(session.id);
+	const fallbackEvents = useMemo(
+		() => eventsQuery.data === undefined ? mentionFallbackEvents(mentionFocus) : undefined,
+		[eventsQuery.data, mentionFocus],
+	);
+	// The clock a queued message's unanswered steer is read against, moved on
+	// when the oldest one would turn stale, so it then shows as failed.
+	const [steerClock, setSteerClock] = useState(() => Date.now());
+	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(eventsQuery.data ?? [], steerClock), [eventsQuery.data, steerClock]);
+	useEffect(() => {
+		if (steerDeadline === undefined) return;
+		const timer = window.setTimeout(() => setSteerClock(Date.now()), steerDeadline - Date.now() + 250);
+		return () => window.clearTimeout(timer);
+	}, [steerClock, steerDeadline]);
+	// Choosing another agent only records the choice; the switch runs with the next message.
+	const cloudSwitch = useCloudAgentSwitch(session);
+	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const pendingSwitch = chosenSwitch?.harness !== session.provider ? chosenSwitch : undefined;
+	// A pick whose agent the session now runs is done; one is dropped when another tab
+	// comes forward, so a message typed on coming back cannot go to an agent no longer meant.
+	useEffect(() => {
+		if (chosenSwitch && (chosenSwitch.harness === session.provider || !chatInFront)) setChosenSwitch(undefined);
+	}, [chatInFront, chosenSwitch, session.provider]);
+	const [switchError, setSwitchError] = useState<unknown>();
+	useEffect(() => {
+		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
+	}, [switchError]);
+	const runningSwitch = cloudSwitch.running;
+	// The agent runs on its creator's login, so only the creator can fix a refused
+	// one from here; a teammate in a shared session sees the failure as it is.
+	const ownSession = session.cloud?.shared !== true && (!session.cloud?.createdByUserId || session.cloud.createdByUserId === me);
+	const providerConnections = useProviderConnections(ownSession && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider));
+	const restoreInFlight = useSessionRestoreInFlight(session);
+	const agentSignedOut = ownSession && providerConnections.isSuccess &&
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider) &&
+		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
-		const projected = toSnapshot(session, eventsQuery.data ?? [], me, { partial: history?.hasOlder });
+		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : eventsQuery.data ?? fallbackEvents ?? [], me, {
+			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
+		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
-		const items = withoutFailedSetupAttempts(projected.items, startFailed);
+		const failedSetupDropped = withoutFailedSetupAttempts(projected.items, startFailed);
+		const items = withRunningAgentSwitch(failedSetupDropped, runningSwitch);
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
-		return { ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } };
-	}, [eventsQuery.data, history?.hasOlder, me, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
+	const shownSnapshot = useMemo(
+		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
+		[itemFilter, snapshot],
+	);
+	// A turn that just failed may be the control plane refusing the agent's login,
+	// which it records on the connection: read the connections again to know.
+	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
+	const seenFailedTurn = useRef(latestFailedTurn);
+	useEffect(() => {
+		if (!ownSession || seenFailedTurn.current === latestFailedTurn) return;
+		seenFailedTurn.current = latestFailedTurn;
+		if (latestFailedTurn) void queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+	}, [latestFailedTurn, ownSession, queryClient]);
+	// Newest events that show none of the conversation (a paused session's pull
+	// request updates can fill a page and its half hour; comments between people,
+	// or an edit whose message is older, show none either) read further back, a
+	// bounded number of pages per list, until some of it shows or nothing older
+	// remains; "Load earlier messages" reads on from there. Until the read back
+	// ends the history reads as pending, never as a new chat's.
+	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
+	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
+	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const conversationOf = useRef({ session, me });
+	conversationOf.current = { session, me };
+	useEffect(() => {
+		if (!readBackReady || !cloud) return;
+		void readBackToCloudChat(queryClient, client, cloud.orgId, session.id, {
+			holdsConversation: (events) => showsConversation(toSnapshot(conversationOf.current.session, events, conversationOf.current.me, { partial: true }).items),
+		}).catch(() => {});
+	}, [client, cloud, queryClient, readBackReady, session.id]);
+	// Refusals present when this chat opened are history; a new refusal while
+	// it is open explains the limit above the composer.
+	const refusalKey = `${cloud?.orgId ?? ""}:${session.id}`;
+	const refusalBaseline = useRef<{ key: string; openedAt: number; through: number; seen?: Set<string> }>(undefined);
+	const [planRefusal, setPlanRefusal] = useState<{ key: string; code: string }>();
+	useEffect(() => {
+		const key = refusalKey;
+		if (refusalBaseline.current?.key !== key) {
+			refusalBaseline.current = { key, openedAt: Date.now(), through: 0 };
+			setPlanRefusal(undefined);
+		}
+		const baseline = refusalBaseline.current;
+		// Events cached from an earlier opening are history too, until refetched.
+		if (eventsQuery.dataUpdatedAt < baseline.openedAt) return;
+		const refusals = snapshot.items.filter((item) => planRefusalCode(item));
+		if (!baseline.seen) {
+			// Stream writes also advance dataUpdatedAt. Wait for opening history
+			// to finish before deciding which failures were already present.
+			if (!eventsQuery.isSuccess || eventsQuery.fetchStatus !== "idle") return;
+			baseline.seen = new Set(refusals.map((item) => item.id));
+			baseline.through = eventsQuery.data?.at(-1)?.sequence ?? 0;
+			return;
+		}
+		// Older pages can add failed tools after opening. Only an activity
+		// updated beyond the last observed event can report a new refusal.
+		const updated = new Set<string>();
+		for (const event of eventsQuery.data ?? []) {
+			if (event.sequence <= baseline.through || event.type !== "chat.activity") continue;
+			const activity = eventPayload(event).activity;
+			if (activity && typeof activity === "object" && "id" in activity) updated.add(`cloud-activity-${eventTurnID(event)}:${activity.id}`);
+		}
+		baseline.through = Math.max(baseline.through, eventsQuery.data?.at(-1)?.sequence ?? 0);
+		let code: string | undefined;
+		for (const item of refusals) {
+			if (baseline.seen.has(item.id) || !updated.has(item.id)) continue;
+			const refusal = planRefusalCode(item);
+			if (!refusal) continue;
+			baseline.seen.add(item.id);
+			code ??= refusal;
+			if (!cloud?.shared) reportPlanRefusal(refusal, false, "chat");
+		}
+		if (!code) return;
+		setPlanRefusal({ key, code });
+	}, [cloud?.shared, eventsQuery.data, eventsQuery.dataUpdatedAt, eventsQuery.fetchStatus, eventsQuery.isSuccess, refusalKey, snapshot]);
 	// The brief this device started the session with: shown from the first frame,
 	// until the control plane's chat holds the session's first human message, and
 	// timed from when it was sent, so the start reads as one conversation.
@@ -1686,14 +2938,19 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (opening && chatHasHumanMessage && openingSettled && cloud?.orgId) forgetCloudOpening(queryClient, cloud.orgId, session.id);
 	}, [chatHasHumanMessage, cloud?.orgId, opening, openingSettled, queryClient, session.id]);
-	// While Setup runs, or once the checkout, Setup or the agent's start failed,
-	// the session reads as a local start does: the startup checklist in place of a
-	// working timer, and messages that send in order once the agent starts.
+	const heldQueueNotice = agentStartBlocked && openingSettled && !rerunning ? workspaceFailure : undefined;
+	const heldQueueKey = heldQueueNotice ? `${failureKey}:${retryFailures}` : undefined;
+	const [dismissedHeldQueueKey, setDismissedHeldQueueKey] = useState<string>();
+	const showHeldQueueNotice = Boolean(heldQueueNotice && heldQueueKey !== dismissedHeldQueueKey);
 	const chatSession = useMemo<WorkspaceSession>(() => {
-		const startup = cloudStartupChecklist(session, eventsQuery.data ?? [], workspaceFailure, rerunning);
+		const startup = cloudStartupChecklist(session, eventsQuery.data ?? [], heldQueueNotice ? undefined : workspaceFailure, rerunning);
 		return startup ? { ...session, ...startup } : session;
-	}, [eventsQuery.data, rerunning, session, workspaceFailure]);
+	}, [eventsQuery.data, heldQueueNotice, rerunning, session, workspaceFailure]);
 	const activeTurn = snapshot.turns.find((turn) => turn.state === "running");
+	// The running turn a worker took: the only one Stop or a steer acts on. A
+	// message shown as running that no worker has taken yet (unclaimed) is still
+	// queued on the control plane, and cancelling it would withdraw it.
+	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
 	// A palette chat hit opens here scrolled to its message. A reply hit names
 	// the reply by its first event, which is the reply's own sequence.
 	const snapshotRef = useRef(snapshot);
@@ -1709,40 +2966,107 @@ export function CloudSessionChatSurface({
 		navigateToMessage({ id: target.id, text: target.text, messageId: reply?.id ?? target.messageId });
 	}, [navigateToMessage]);
 	useChatMessageFocus(sessionUiKey(session.id), undefined, eventsQuery.isSuccess, focusMessage);
+	// A message the control plane accepted whose event this chat has not read yet.
+	// Its turn is not in the snapshot until then, but a next message would wait
+	// behind it all the same. A refused send records nothing, and another
+	// session's send is not this chat's.
+	const acceptedSequence = acceptedThrough[session.id];
+	const sendAwaitingTurn = acceptedSequence !== undefined &&
+		(eventsQuery.data?.at(-1)?.sequence ?? 0) < acceptedSequence;
 	// A next-message suggestion once a turn settles, as a local chat offers, only
 	// while this person can send and the chat is in front.
 	const promptSuggestion = useCloudPromptSuggestion(session, snapshot,
-		chatInFront && !send.isPending && !activeTurn && !startStopped && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
+		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startFailed && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
 	useEffect(() => {
 		onConversationWorkChange?.({
-			controllerBusy: snapshot.controller.state === "busy",
-			hasRunningTurn: Boolean(activeTurn),
+			controllerBusy: snapshot.controller.state === "busy" || sideWork,
+			hasRunningTurn: Boolean(activeTurn) || sideWork,
 			queuedTurnCount,
 		});
-	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state]);
+	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
 	const interrupt = useMutation({
 		mutationFn: async () => {
-			if (!cloud || !activeTurn) return;
-			await client.cancelTurn(cloud.orgId, session.id, activeTurn.id);
+			if (!cloud || !workerTurn) return;
+			await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
 		},
 		onSettled: () => void invalidate(),
 	});
+	// The turn its agent's usage limit holds: Resume runs it again now, and
+	// auto-resume runs it at the reset. Both answer with the hold as it is now,
+	// which the session's next read carries.
+	const refreshHeldLimit = () => {
+		void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
+		void invalidate();
+	};
+	const resumeHeldLimit = useMutation({
+		mutationFn: async (turnId: string) => {
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
+			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimitAutoResume = useMutation({
+		mutationFn: async ({ turnId, enabled }: { turnId: string; enabled: boolean }) => {
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
+			return client.setSessionAgentUsageLimitAutoResume(cloud.orgId, session.id, turnId, enabled);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimit = session.cloud?.agentUsageLimit;
+	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
+		retry: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		// The control plane runs the held turn ahead of the messages queued behind it.
+		resumeOnPick: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		pending: resumeHeldLimit.isPending,
+		error: resumeHeldLimit.error ? apiErrorMessage(resumeHeldLimit.error) : undefined,
+		turnId: resumeHeldLimit.variables,
+		setAutoResume: (turnId, enabled) => heldLimitAutoResume.mutateAsync({ turnId, enabled }),
+		autoResumePending: heldLimitAutoResume.isPending,
+		autoResumeError: heldLimitAutoResume.error ? apiErrorMessage(heldLimitAutoResume.error) : undefined,
+		autoResumeTurnId: heldLimitAutoResume.variables?.turnId,
+	} : undefined;
 	const decide = useMutation({
-		mutationFn: async ({ requestId, decisionId }: { requestId: string; decisionId: string }) => {
+		mutationFn: async ({ requestId, decisionId }: { requestId: string; decisionId: string; key: string; leavesPlanFor?: ApprovalMode }) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
 			await client.decideChatApproval(cloud.orgId, session.id, requestId, decisionId);
+		},
+		// An approved plan ends Plan mode, as it does in local Chat: the agent
+		// carries on in the mode it was approved with, and so do later turns.
+		onSuccess: (_, { key, leavesPlanFor }) => {
+			if (!leavesPlanFor || settingsRef.current.key !== key) return;
+			const current = settingsRef.current.settings;
+			updateSettings({
+				...current,
+				executionMode: "agent",
+				approvalMode: sessionApprovalModes.includes(leavesPlanFor) ? leavesPlanFor : current.approvalMode,
+			});
 		},
 		onSettled: () => void invalidate(),
 	});
 	const steer = useMutation({
-		mutationFn: async ({ text, clientMessageId }: { text: string; clientMessageId?: string }) => {
-			if (!cloud || !activeTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
+		mutationFn: async ({ text, clientMessageId, mentions }: { text: string; clientMessageId?: string; mentions?: ComposerMention[] }) => {
+			if (!cloud || !workerTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
-			const accepted = await client.steerTurn(cloud.orgId, session.id, activeTurn.id,
-				{ text, ...(composerEpoch !== undefined ? { composerEpoch } : {}) }, { idempotencyKey: key });
+			let accepted;
+			try {
+				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
+					text,
+					...(composerEpoch !== undefined ? { composerEpoch } : {}),
+					...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
+				}, { idempotencyKey: key });
+			} catch (error) {
+				// A refused mention sent nothing: the steer goes back to the draft.
+				const refused = mentionRefusedError(error, Boolean(mentions?.length));
+				if (refused !== error) return { status: "not-accepted" as const, reason: (refused as Error).message };
+				throw error;
+			}
 			leaseRef.current.sent();
+			// Guidance that tags people started an aside: it opens beside the conversation.
+			const steerAside = asideIdOf(accepted.event);
+			if (steerAside) openAside(session.id, steerAside);
 			let after = accepted.event.sequence;
 			for (let attempt = 0; attempt < 60; attempt++) {
 				const page = await client.listChatEvents(cloud.orgId, session.id, { after, limit: 100 });
@@ -1758,6 +3082,64 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
+	// A queued message steered into the running turn (the queue's Steer). The
+	// control plane records the request and its outcome on the queued turn's
+	// events, so the chat reads them back after a remount: the message shows as
+	// steering until the agent takes it, and back in the queue, with the reason,
+	// when it does not. Without queued-steer the queue offers no Steer: a
+	// control plane that cannot record it would leave the message queued.
+	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
+	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
+	// One id per stopped turn until the control plane answers, so a click after an unanswered Continue cannot send it twice.
+	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number }>(undefined);
+	// A continuation in history, even one deleted since (a single read can hold both), settles a Continue whose answer was lost.
+	const latestContinuation = useMemo(() => (eventsQuery.data ?? []).findLast((event) =>
+		event.type === "chat.user_message" && eventPayload(event).continuation === true)?.sequence ?? 0, [eventsQuery.data]);
+	useEffect(() => {
+		const intent = continueIntent.current;
+		if (!intent) return;
+		if (latestContinuation > intent.sequence || (!snapshot.continueTurnId && snapshot.latestSequence > intent.sequence)) continueIntent.current = undefined;
+	}, [latestContinuation, snapshot.continueTurnId, snapshot.latestSequence]);
+	const steerQueued = useMutation({
+		mutationFn: async (turnId: string) => {
+			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			const composerEpoch = leaseRef.current.epoch;
+			let after: number;
+			try {
+				const accepted = await client.steerQueuedMessage(cloud.orgId, session.id, turnId,
+					composerEpoch !== undefined ? { composerEpoch } : {}, { idempotencyKey: crypto.randomUUID() });
+				after = accepted.event.sequence;
+			} catch (error) {
+				throw queuedSteerRefusal(error);
+			}
+			leaseRef.current.sent();
+			const deadline = Date.now() + QUEUED_STEER_STALE_MS;
+			while (Date.now() < deadline) {
+				let page: Awaited<ReturnType<typeof client.listChatEvents>>;
+				try {
+					page = await client.listChatEvents(cloud.orgId, session.id, { after, limit: 100 });
+				} catch {
+					// The steer is recorded; its outcome reaches the chat's events
+					// once the connection is back. Ask again.
+					await new Promise((resolve) => setTimeout(resolve, 1000));
+					continue;
+				}
+				for (const event of page.events) {
+					if (eventPayload(event).queuedTurnId !== turnId) continue;
+					if (event.type === "chat.turn_steered") return;
+					// Deleted while it was being steered: the delete says how it ended.
+					if (event.type === "chat.turn_steer_failed" && eventPayload(event).deleteRequested === true) return;
+					if (event.type === "chat.turn_steer_failed") throw new Error(cloudQueuedSteerErrors([event])[turnId]);
+				}
+				after = page.nextAfter > after ? page.nextAfter : after;
+				await new Promise((resolve) => setTimeout(resolve, 500));
+			}
+			throw new Error(couldNotSteer("the agent did not answer in time"));
+		},
+		onSettled: () => void invalidate(),
+	});
+	const queuedSteerErrors = useMemo(() => cloudQueuedSteerErrors(eventsQuery.data ?? [], steerClock), [eventsQuery.data, steerClock]);
+	const steeringQueuedTurnIds = useMemo(() => cloudSteeringQueuedTurns(eventsQuery.data ?? [], steerClock), [eventsQuery.data, steerClock]);
 	const planOptions: ChatConfigOption[] | undefined =
 		session.provider === "claude-code" && modelsQuery.data?.modes?.includes("plan")
 			? [{
@@ -1789,6 +3171,9 @@ export function CloudSessionChatSurface({
 		...(selectedModel?.efforts?.length
 			? [{ id: "effort", name: "Effort", category: "thought_level", type: "select" as const, currentValue: shownSettings.reasoningEffort ?? selectedModel.defaultEffort, choices: selectedModel.efforts.map((value) => ({ value, name: formatEffortLabel(value, appI18n.t) })) }]
 			: []),
+		...(selectedModel?.supportsFast
+			? [{ id: "fast", name: "Fast mode", category: "model_config", type: "boolean" as const, currentBoolean: Boolean(shownSettings.fastMode), choices: [] }]
+			: []),
 	] : [];
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
@@ -1818,43 +3203,77 @@ export function CloudSessionChatSurface({
 	}, [client, cloud, onOpenFile, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
-	// (shortly after typing stops), and an empty query lists its top level.
-	const [fileQuery, setFileQuery] = useState<string>();
-	const [debouncedFileQuery, setDebouncedFileQuery] = useState<string>();
+	// (shortly after typing stops). An empty query lists the folder the `@` menu
+	// has open, its top level at first, folders included so the menu can open them.
+	type FileQuery = { query: string; folder?: string };
+	const [fileQuery, setFileQuery] = useState<FileQuery>();
+	const [debouncedFileQuery, setDebouncedFileQuery] = useState<FileQuery>();
+	const onFileQuery = useCallback((query: string, folder?: string) => setFileQuery({ query, folder }), []);
 	useEffect(() => {
 		if (fileQuery === undefined) return;
-		const timer = window.setTimeout(() => setDebouncedFileQuery(fileQuery.trim()), fileQuery ? 150 : 0);
+		const timer = window.setTimeout(() => setDebouncedFileQuery({ query: fileQuery.query.trim(), folder: fileQuery.folder }), fileQuery.query ? 150 : 0);
 		return () => window.clearTimeout(timer);
 	}, [fileQuery]);
-	const filesQuery = useQuery<{ paths: string[]; truncated: boolean }>({
-		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery ?? ""],
-		enabled: Boolean(cloud && ready && workerConnected && session.isTerminated !== true && debouncedFileQuery !== undefined),
-		staleTime: 30_000,
-		retry: false,
+	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
+	const filesQuery = useQuery<ComposerFileList>({
+		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
+		// A worker still preparing its workspace is not asked (useCloudWorkspaceReady),
+		// and a "still starting" answer is asked again after the session's
+		// backoff, so the list shows what it had rather than an error.
+		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true && debouncedFileQuery !== undefined),
+		staleTime: COMPOSER_FILES_STALE_MS,
+		...cloudWorkerReadRetry(cloud?.orgId ?? "", session.id, () => false),
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
-			if (!debouncedFileQuery) {
-				const tree = await client.getWorkspaceReviewTree(cloud!.orgId, session.id, undefined, { signal });
-				return { paths: tree.entries.filter((entry) => entry.type === "file").map((entry) => entry.path), truncated: true };
+			const query = debouncedFileQuery?.query ?? "";
+			if (!query) {
+				const folder = listedFolder ?? "";
+				const tree = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.getWorkspaceReviewTree(cloud!.orgId, session.id, folder ? folder.replace(/\/$/, "") : undefined, { signal }));
+				// A folder ends in a slash, as the menu's folder rows do.
+				return {
+					paths: tree.entries.map((entry) => {
+						const path = folder && !entry.path.startsWith(folder) ? `${folder}${entry.path}` : entry.path;
+						return entry.type === "dir" ? `${path.replace(/\/$/, "")}/` : path;
+					}),
+					truncated: tree.truncated,
+				};
 			}
-			const found = await client.searchWorkspaceReview(cloud!.orgId, session.id, { query: debouncedFileQuery, limit: 100 }, { signal });
-			return { paths: found.results.filter((result) => !result.binary).map((result) => result.path), truncated: found.truncated || Boolean(found.nextCursor) };
+			for (let length = query.length - 1; length > 0; length--) {
+				const key = ["cloud-composer-files", cloud?.orgId ?? "", session.id, query.slice(0, length)];
+				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);
+				if (narrowed) return narrowed;
+			}
+			return cloudWorkerRequest(cloud!.orgId, session.id, () => searchComposerFiles(client, cloud!.orgId, session.id, query, signal));
 		},
 	});
 	// The composer's agent and model picker, with the agent's mark, as a local
-	// chat has. A Cloud session keeps the agent it started with, so the picker
-	// offers only its models; another agent is a new task.
+	// chat has. Where the control plane can switch the session's agent, choosing
+	// another one records the choice and the next message switches to it, as a
+	// local chat does; otherwise the picker offers only the session's models.
 	// Its models are Cloud's for the account (cloudOrgId), as every Cloud picker's are.
+	const agentSwitchAllowed = cloudSwitch.available && !readOnly;
+	// The account the session runs on sits in the picker's bottom row, as a local chat's does.
+	const accountSwitch = useCloudSessionAccountSwitch(session);
+	const account = readOnly || newWorkDisabled ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo<AgentSwitchProps>(() => ({
 		projectId: session.workspaceId,
 		cloudOrgId: cloud?.orgId,
-		agents: [{ id: session.provider, label: agentLabel(session.provider) }],
-		onPendingChange: () => undefined,
-		disabled: true,
+		agents: agentSwitchAllowed ? cloudSwitch.agents : [{ id: session.provider, label: agentLabel(session.provider) }],
+		pending: agentSwitchAllowed ? pendingSwitch : undefined,
+		onPendingChange: agentSwitchAllowed ? setChosenSwitch : () => undefined,
+		// Switching is refused while the agent is working or a switch runs.
+		disabled: !agentSwitchAllowed || Boolean(activeTurn) || cloudSwitch.switching,
 		harnessView: "cloud",
-	}), [cloud?.orgId, session.provider, session.workspaceId]);
+		account,
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
+	const pickerModels = useMemo(() => [
+		...listedModels,
+		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
+			.filter((model) => !listedModels.some((listed) => listed.id === model.id))
+			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
+	], [catalogQuery.data, listedModels, session.provider]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
-	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, listedModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
+	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
 	// With no list of the session's own yet, Claude's choices come from the device's
 	// own catalog, which marks its own default: not the session's either until its
 	// messages have loaded.
@@ -1862,28 +3281,361 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const subagentPanel = useMemo(
+		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+			? undefined
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
+		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
+	);
+	// Side chats: a person's own conversations with a second copy of the agent,
+	// run in this session's sandbox and kept by the control plane.
+	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideSnapshotRef = useRef(snapshot);
+	sideSnapshotRef.current = snapshot;
+	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
+	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
+		toMessage: (request: SideChatSendRequest) => {
+			const extra = btwExtras.current.get(request.clientMessageId);
+			const excerpts = (request.references ?? []) as ChatDraftExcerptReference[];
+			const fileReferences = extra?.fileReferences ?? [];
+			const attachmentIds = [...(request.resources ?? []).flatMap((resource) => cloudAttachmentIdOf(resource.uri) ?? []), ...(extra?.attachmentIds ?? [])];
+			const numbered = excerpts.some((ref) => ref.snapshot?.referenceFormat === "numbered-v1") || fileReferences.some((ref) => ref.referenceFormat === "numbered-v1");
+			const body = request.text;
+			const agentText = numbered
+				? body + formatNumberedAnnotations(excerpts, fileReferences)
+				: formatCapturedFileReferences(body, fileReferences) + (excerpts.length ? cloudExcerptText(excerpts, sideSnapshotRef.current) : "");
+			const content = cloudAnnotationContent(excerpts, fileReferences);
+			return {
+				text: body === "" ? agentText.replace(/^\s+/, "") : agentText,
+				...(content.length ? { displayText: body, content } : {}),
+				...(attachmentIds.length ? { attachmentIds } : {}),
+			};
+		},
+	}) : undefined, [client, cloud?.orgId]);
+	// A side composer's files go to the session's attachments, as the main composer's do.
+	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
+		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
+		return Promise.all(items.map(async (item) => {
+			const name = item.name || "attachment";
+			const size = item.file && !item.data ? item.file.size : Math.floor(item.data.length * 3 / 4);
+			if (size > cloudAttachments.maxBytes) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", `${name} is larger than a Cloud chat file may be.`);
+			const file = item.file && !item.data ? { name, bytes: new Uint8Array(await item.file.arrayBuffer()) } : { name, data: item.data };
+			return cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, file));
+		}));
+	}, [attachmentSource, cloudAttachments]);
+	const sideUiSessionId = sessionUiKey(session.id);
+	const openSideInspector = useCallback(() => {
+		const ui = useUiStore.getState();
+		ui.setInspectorView(sideUiSessionId, "sideChat");
+		ui.setInspectorOpen(sideUiSessionId, true);
+	}, [sideUiSessionId]);
+	const sideComposerOptions = useMemo(() => ({
+		filePaths: filesQuery.data?.paths,
+		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
+		pasteAsFiles: true,
+	}), [filesQuery.data?.paths]);
+	const sideChats = useIndependentSideChats(
+		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		(annotation) => {
+			onSelectChat?.();
+			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
+		},
+		() => useUiStore.getState().setInspectorOpen(sideUiSessionId, false),
+		Boolean(sideEnabled && sideBackend),
+		undefined,
+		sideBackend,
+		sideComposerOptions,
+	);
+	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	// The inspector hides its Side chat tab while this surface will not host side
+	// chats, such as when a shared session's role turns to viewer.
+	const sideHosted = Boolean(sideEnabled && sideBackend);
+	const reportedSideState = useRef<SideChatsState | undefined>(undefined);
+	useEffect(() => {
+		if (!sideHosted) {
+			reportedSideState.current = { present: false, creating: false, unavailable: true };
+			onSideChatsChange?.(reportedSideState.current);
+			return;
+		}
+		// Coming back, clear the hidden state before the list has reloaded.
+		if (sideChatsPresent === undefined && !reportedSideState.current?.unavailable) return;
+		reportedSideState.current = { present: sideChatsPresent, creating: sideChats.pending };
+		onSideChatsChange?.(reportedSideState.current);
+	}, [onSideChatsChange, sideChats.pending, sideChatsPresent, sideHosted]);
+	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
+	const attachToSide = useAttachSelectionToSide(sideUiSessionId, session.id, sideChats, openSideInspector);
+	// The row a mention opens at: the message, or the steer its event asked for.
+	const mentionFocusItemId = useMemo(() => {
+		if (!mentionFocus || mentionFocus.sequence === undefined) return undefined;
+		const sequence = mentionFocus.sequence;
+		const requested = eventsQuery.data?.find((event) => event.sequence === sequence && event.type === "chat.turn_steer_requested");
+		const steerKey = requested ? eventPayload(requested).clientMessageId : undefined;
+		const steerRow = snapshot.items.find((item) => item.kind === "activity" && item.detail?.event === "steer" &&
+			(typeof steerKey === "string" ? item.detail.clientMessageId === steerKey : item.sequence === sequence));
+		// An agent's answer (a thread opened from the threads view) is found by its first event.
+		const answer = steerRow ? undefined : snapshot.items.find((item) => item.kind === "message" && item.role === "assistant" && item.sequence === sequence);
+		return steerRow?.id ?? answer?.id ?? mentionMessageId(sequence);
+	}, [eventsQuery.data, mentionFocus, snapshot.items]);
+	const mentionFocusLoaded = eventsQuery.data !== undefined;
+	const chatMentionFocus = useMemo(
+		() => mentionFocus && mentionFocusItemId ? { messageId: mentionFocusItemId, key: `${mentionFocus.nonce}:${mentionFocusLoaded ? "loaded" : "fallback"}` } : undefined,
+		[mentionFocus, mentionFocusItemId, mentionFocusLoaded],
+	);
+	const mentionFocusSession = session.id;
+	const onMentionFocusDone = useCallback((key: string | number) => {
+		// Shown from the notification's text, it lands again once the conversation loads.
+		const [nonce, source] = String(key).split(":");
+		if (source === "loaded") clearMentionFocus(mentionFocusSession, Number(nonce));
+	}, [mentionFocusSession]);
+	useEffect(() => {
+		if (mentionFocus && mentionFocus.sequence === undefined) clearMentionFocus(mentionFocus.sessionId, mentionFocus.nonce);
+	}, [mentionFocus]);
+	// The @ menu: people who can open this session and the workspace's teams, as
+	// the control plane lists them, on a control plane that has mentions.
+	const { org: activeOrg } = useCloudOrg();
+	// Mentions and comment threads show only while the control plane offers
+	// them; without the feature this session draws as it did before them.
+	const mentionsOffered = offering.features.includes(MENTIONS_FEATURE);
+	const inboxSupport = useCloudInboxSupport(baseUrl);
+	const mentionsOn = Boolean(cloud && ready && mentionsOffered && inboxSupport === "supported" && session.isTerminated !== true && !readOnly);
+	const [mentionQuery, setMentionQuery] = useState<string>();
+	const [settledMentionQuery, setSettledMentionQuery] = useState<string>();
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSettledMentionQuery(mentionQuery), mentionQuery ? 150 : 0);
+		return () => window.clearTimeout(timer);
+	}, [mentionQuery]);
+	const mentionCandidates = useQuery<CloudCpMentionCandidates>({
+		queryKey: ["cloud-mention-candidates", baseUrl, cloud?.orgId ?? "", session.id, (settledMentionQuery ?? "").trim()],
+		enabled: mentionsOn && settledMentionQuery !== undefined,
+		staleTime: 30_000,
+		retry: false,
+		placeholderData: (previous) => previous,
+		queryFn: ({ signal }) => probeCloudInbox(baseUrl, () =>
+			client.listMentionCandidates(cloud?.orgId ?? "", session.id, { q: (settledMentionQuery ?? "").trim(), limit: 20 }, { signal })),
+	});
+	const composerMentions = useMemo<ComposerMentionSource | undefined>(() => mentionsOn ? {
+		onQuery: setMentionQuery,
+		candidates: mentionCandidates.data,
+		workspaceName: activeOrg?.id === cloud?.orgId ? mentionWorkspaceName(activeOrg?.displayName) : undefined,
+		selfUserId: me,
+	} : undefined, [activeOrg?.displayName, activeOrg?.id, cloud?.orgId, me, mentionCandidates.data, mentionsOn]);
+	// A chip naming this person, or a team a mention reached them through, is tinted.
+	// Read from the cache: the shell's bell is the inbox's one fetching observer.
+	const inbox = useCachedQueryData<CloudCpNotificationListResponse>(cloudInboxQueryKey(baseUrl, userId), true);
+	const mentionTint = useMemo<MentionTint>(() => {
+		const teamIds = new Set<string>();
+		for (const row of inbox?.items ?? []) {
+			const teamId = mentionMetadata(row)?.teamId;
+			if (teamId) teamIds.add(teamId);
+		}
+		if (mentionFocus?.teamId) teamIds.add(mentionFocus.teamId);
+		return { userId: me || undefined, teamIds };
+	}, [inbox?.items, me, mentionFocus?.teamId]);
+	// Comments: threads between people about a message (a tagged message
+	// starts one too). The list gives every message's comment icon, its unread
+	// state and the passages to highlight; a control plane without comments
+	// answers it with an error, and then every message draws as before.
+	const chatEvents = eventsQuery.data ?? fallbackEvents;
+	const asidesOn = Boolean(cloud && ready && mentionsOffered);
+	const asides = useQuery<CloudCpAsideListResponse>({
+		queryKey: cloudAsidesKey(cloud?.orgId ?? "", session.id),
+		enabled: asidesOn,
+		staleTime: 30_000,
+		retry: 1,
+		queryFn: ({ signal }) => client.listSessionAsides(cloud?.orgId ?? "", session.id, { signal }),
+	});
+	// A new tagged message, comment, resolve or reopen: read the list again.
+	const newestAsideEvent = useMemo(() => (chatEvents ?? []).reduce((newest, event) =>
+		(event.type === ASIDE_REPLY_EVENT && asideReplyOf(event)) || ASIDE_STATE_EVENTS.has(event.type) || asideIdOf(event) ? Math.max(newest, event.sequence) : newest, 0), [chatEvents]);
+	// The newest thread event the list has been read against; undefined until the
+	// conversation loads, so a first thread after none (0) still reads it again.
+	// The first history to load may hold a thread event the list (read before
+	// it) does not know, so a conversation with any reads the list once more.
+	const asidesSeen = useRef<number | undefined>(undefined);
+	const chatEventsLoaded = chatEvents !== undefined;
+	useEffect(() => {
+		if (!asidesOn || !chatEventsLoaded) return;
+		const first = asidesSeen.current === undefined;
+		if (asidesSeen.current === newestAsideEvent || (first && newestAsideEvent === 0)) {
+			asidesSeen.current = newestAsideEvent;
+			return;
+		}
+		asidesSeen.current = newestAsideEvent;
+		void queryClient.invalidateQueries({ queryKey: cloudAsidesKey(cloud?.orgId ?? "", session.id) });
+	}, [asidesOn, chatEventsLoaded, cloud?.orgId, newestAsideEvent, queryClient, session.id]);
+	const openAsideState = useOpenAside(session.id);
+	const shownAside = cloud && chatInFront && mentionsOffered ? openAsideState : undefined;
+	const commentMarkers = useMemo<CommentMarkers | undefined>(() => {
+		if (!asidesOn || !asides.isSuccess) return undefined;
+		const open = (asides.data?.items ?? []).filter(asideIsOpen);
+		return {
+			canComment: session.isTerminated !== true,
+			forMessage: (sequence, asideId) => {
+				const threads = open
+					.filter((aside) => (asideId !== undefined && aside.asideId === asideId) || (sequence !== undefined && aside.anchor.sequence === sequence))
+					.sort((a, b) => (Date.parse(b.lastReplyAt ?? "") || 0) - (Date.parse(a.lastReplyAt ?? "") || 0));
+				if (threads.length === 0) return undefined;
+				const ids = threads.map((aside) => aside.asideId);
+				const active = (shownAside?.asideId !== undefined && ids.includes(shownAside.asideId)) || (sequence !== undefined && shownAside?.messageSequence === sequence);
+				const comments: MessageComments = {
+					state: active ? "active" : threads.some((aside) => aside.unread) ? "unread" : "idle",
+					asideIds: ids,
+					quotes: threads.flatMap((aside) => aside.quote ? [{ asideId: aside.asideId, quote: aside.quote, active: shownAside?.asideId === aside.asideId }] : []),
+				};
+				return comments;
+			},
+			openMessage: (sequence, comments) => {
+				if (comments.asideIds.length === 1) toggleAside(session.id, comments.asideIds[0]!);
+				else if (shownAside?.messageSequence === sequence) closeAside(session.id);
+				else openMessageComments(session.id, sequence);
+			},
+			openThread: (asideId) => openAside(session.id, asideId),
+			startComment: (draft) => openCommentDraft(session.id, draft),
+		};
+	}, [asides.data?.items, asides.isSuccess, asidesOn, session.id, session.isTerminated, shownAside?.asideId, shownAside?.messageSequence]);
+	const attentive = useWindowAttention();
+	// Opened from a notification with nothing cached: what it said shows until the thread loads.
+	const asideFallback = useMemo<AsideFallback | undefined>(() => mentionFocus && shownAside?.asideId && mentionFocus.asideId === shownAside.asideId && mentionFocus.body.trim() !== ""
+		? { kind: mentionFocus.kind, body: mentionFocus.body, authorName: mentionFocus.authorName, createdAt: mentionFocus.createdAt }
+		: undefined, [mentionFocus, shownAside?.asideId]);
+	const paneWorkspace = cloud && activeOrg?.id === cloud.orgId ? mentionWorkspaceName(activeOrg?.displayName) : undefined;
+	// Whether a thread's message is on screen: shown, gone (its sequence is
+	// within the loaded history but nothing draws it: a withdrawn or rolled back
+	// message), or unknown (older than what is loaded).
+	const anchorShown = useMemo(() => {
+		const sequences = new Set<number>();
+		const tagged = new Set<string>();
+		for (const item of snapshot.items) {
+			if (item.kind === "message") {
+				if (item.sequence !== undefined) sequences.add(item.sequence);
+				if (item.asideId) tagged.add(item.asideId);
+			} else if (item.detail?.event === "steer") {
+				if (item.sequence !== undefined) sequences.add(item.sequence);
+				if (item.detail.asideId) tagged.add(item.detail.asideId);
+			}
+		}
+		const oldest = chatEvents?.[0]?.sequence;
+		const newest = chatEvents?.at(-1)?.sequence;
+		return (aside: Pick<CloudCpAside, "asideId" | "anchor">): boolean | undefined => {
+			if (tagged.has(aside.asideId) || sequences.has(aside.anchor.sequence)) return true;
+			// Outside the loaded history (older, or newer than its tail) nothing is known.
+			return oldest === undefined || newest === undefined || aside.anchor.sequence < oldest || aside.anchor.sequence > newest ? undefined : false;
+		};
+	}, [chatEvents, snapshot.items]);
+	const listedThreads = shownAside?.messageSequence !== undefined
+		? (asides.data?.items ?? []).filter((aside) => asideIsOpen(aside) && aside.anchor.sequence === shownAside.messageSequence)
+		: [];
+	const asidePane = !shownAside || !cloud ? undefined : shownAside.draft ? (
+		<CloudCommentDraftPane
+			draft={shownAside.draft}
+			focusKey={shownAside.focusKey}
+			key={`draft:${shownAside.focusKey ?? 0}`}
+			onClose={() => closeAside(session.id)}
+			orgId={cloud.orgId}
+			sessionId={session.id}
+			sessionTitle={session.title}
+			workspaceName={paneWorkspace}
+		/>
+	) : shownAside.asideId ? (
+		<CloudAsidePane
+			asideId={shownAside.asideId}
+			attentive={attentive}
+			canPrompt={!readOnly}
+			ended={session.isTerminated === true}
+			events={eventsQuery.data}
+			fallback={asideFallback}
+			focusKey={shownAside.focusKey}
+			key={shownAside.asideId}
+			anchorShown={anchorShown}
+			onClose={() => closeAside(session.id)}
+			orgId={cloud.orgId}
+			sessionId={session.id}
+			sessionTitle={session.title}
+			workspaceName={paneWorkspace}
+		/>
+	) : listedThreads.length > 0 ? (
+		<CommentThreadListView
+			onClose={() => closeAside(session.id)}
+			onOpen={(asideId) => openAside(session.id, asideId)}
+			sessionTitle={session.title}
+			threads={listedThreads.map((aside) => ({
+				asideId: aside.asideId,
+				...(aside.quote ? { quote: aside.quote } : {}),
+				...(aside.startedBy ? { startedBy: aside.startedBy.name } : {}),
+				replyCount: aside.replyCount,
+				...(aside.lastReplyAt ? { lastAt: aside.lastReplyAt } : {}),
+				unread: aside.unread,
+			}))}
+		/>
+	) : undefined;
+	const failedCommand =
+		shareSettings.error instanceof Error
+			? shareSettings.error
+			: interrupt.error instanceof Error
+			? interrupt.error
+			: decide.error instanceof Error
+				? decide.error
+				: steer.error instanceof Error
+					? steer.error
+				// A delete the agent beat: the row left with the steer, so the chat says it.
+				: cancelQueued.error instanceof AlreadyDeliveredError
+					? cancelQueued.error
+			: eventsQuery.error instanceof Error
+					? eventsQuery.error
+				: chatControls.branchesFailed
+					? new AoError("CLOUD_CHAT_BRANCHES_FAILED", appI18n.t("cloud.chat.branchesFailed"))
+				: send.error instanceof Error
+					? send.error
+					: undefined;
+	// A control-plane failure says what to do next; its raw text stays one click away.
+	const commandFailure = failedCommand ? describeCloudError(failedCommand, appI18n.t, failedCommand.message) : undefined;
 	return (
+		<CommentMarkersContext.Provider value={commentMarkers}>
+		<MentionTintContext.Provider value={mentionTint}>
 		<CloudAttachmentSourceProvider source={attachmentSource}>
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
+		{accountSwitch.dialog}
+		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
+		<ForkSessionContext.Provider value={session}>
 		<ChatWorkspace
-			snapshot={snapshot}
+			snapshot={shownSnapshot}
+			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
 			// session says nothing of its messages, so it opens as one that has some.
-			historyPending={Boolean(cloud && ready) && eventsQuery.data === undefined && !eventsQuery.isError}
+			// A new orchestrator (openedNew) has none, so it opens as the new chat it
+			// is, not docked as one being restored for the moment the read takes. A
+			// worker may start with its task, and a woken session has history: both
+			// wait for the read. A read that found only session and pull request
+			// updates is still pending while it reads back to a message (readingBack).
+			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
 			hasOlder={history?.hasOlder}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
+			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
 			models={models}
+			subagentPanel={subagentPanel}
+			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
+			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
+			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
+				if (id === "fast" && "enabled" in choice) {
+					updateSettings({ ...settingsRef.current.settings, fastMode: choice.enabled || undefined });
+					return;
+				}
 				if (!("value" in choice)) return;
-				if (id === "model") updateSettings({ ...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined });
+				if (id === "model") updateSettings({
+					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
+					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
+				});
 				else if (id === "effort") updateSettings({ ...settingsRef.current.settings, reasoningEffort: choice.value });
 				else if (id === "mode" && planOptions?.[0].choices.some((option) => option.value === choice.value)) {
 					updateSettings({ ...settingsRef.current.settings, executionMode: choice.value === "plan" ? "plan" : "agent" });
@@ -1907,6 +3659,19 @@ export function CloudSessionChatSurface({
 					...(shownOnly("reasoningEffort") ? { reasoningEffort: undefined } : {}),
 				});
 			}}
+			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
+			retryControl={heldLimitControl ?? chatControls.retryControl}
+			onEditMessage={chatControls.onEditMessage}
+			editMessagePending={chatControls.editMessagePending}
+			editMessageError={chatControls.editMessageError}
+			onActivateBranch={chatControls.onActivateBranch}
+			activateBranchPending={chatControls.activateBranchPending}
+			activateBranchTarget={chatControls.activateBranchTarget}
+			activateBranchError={chatControls.activateBranchError}
+			onCompact={chatControls.onCompact}
+			compacting={chatControls.compacting}
+			compactUnavailable={chatControls.compactUnavailable}
+			compactNote={chatControls.onCompact ? appI18n.t("cloud.chat.compactNote") : undefined}
 			showApprovalMode={sessionApprovalModes.length > 0}
 			approvalModes={approvalModes}
 			approvalModeLimits={approvalModeLimits}
@@ -1919,28 +3684,78 @@ export function CloudSessionChatSurface({
 				if (mode) updateSettings({ ...settingsRef.current.settings, approvalMode: mode });
 			} : undefined}
 			rememberedPermissionMode={rememberedMode.key === projectKey ? rememberedMode.mode : readRememberedApprovalMode(projectKey)}
-			onDecide={(requestId, decisionId) => decide.mutate({ requestId, decisionId })}
+			onResolveInput={readOnly ? undefined : async (requestId, action, content) => {
+				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
+				try {
+					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+				} finally {
+					void invalidate();
+				}
+			}}
+			onDecide={(requestId, decisionId) => decide.mutate({
+				requestId, decisionId, key: settingsKey,
+				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
+			})}
 			busy={send.isPending}
 			controllerTransitioning={controllerTransitioning}
 			newWorkDisabled={newWorkDisabled}
-			commandError={
-				shareSettings.error instanceof Error
-					? shareSettings.error.message
-					: interrupt.error instanceof Error
-					? interrupt.error.message
-					: decide.error instanceof Error
-						? decide.error.message
-						: steer.error instanceof Error
-							? steer.error.message
-					: eventsQuery.error instanceof Error
-							? eventsQuery.error.message
-						: send.error instanceof Error
-							? send.error.message
-							: modelsError
-			}
+			accountMoving={accountMoving}
+			accountMoveQueues={accountMoveQueues}
+			commandError={commandFailure ? commandFailure.summary : modelsError}
+			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
-			composerNotice={live ? <SharedComposerNotice live={live} lease={lease} userId={me} /> : undefined}
-			composerLockedPlaceholder={readOnly
+			composerNotice={
+				<>
+					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{switchError ? (
+						<ComposerErrorNotice
+							title={appI18n.t("agentSwitch.couldNotSwitch")}
+							message={apiErrorMessage(switchError)}
+							onDismiss={() => setSwitchError(undefined)}
+						/>
+					) : accountSwitch.error ? (
+						<ComposerErrorNotice
+							title={appI18n.t("settings.agentAccounts.switchFailed")}
+							message={accountSwitch.error}
+							onDismiss={accountSwitch.clearError}
+						/>
+					) : showHeldQueueNotice && heldQueueNotice ? (
+						<>
+						<ComposerErrorNotice
+							title={appI18n.t("cloud.startupError.title")}
+							message={retryError ?? heldQueueNotice.message}
+							onDismiss={() => setDismissedHeldQueueKey(heldQueueKey)}
+							action={(
+								<Button
+									type="button"
+									variant="link"
+									className="mt-1"
+									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
+									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); }}
+								>
+									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
+								</Button>
+							)}
+						/>
+						{live && sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
+						<>
+							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					// Nothing else is in the composer's notice slot (an owner alone in a live
+					// session included): the plan's usage warning may take it.
+					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} />}
+				</>
+			}
+			// Only the sharer's organization can restore it, and a message to an archived
+			// session would wait unanswered, so a guest cannot send one whatever their role.
+			composerLockedPlaceholder={session.isTerminated === true && cloud?.shared
+				? appI18n.t("chat.shared.archived")
+				: session.isTerminated === true && restoreInFlight
+				? appI18n.t("shell.restoringSession")
+				: readOnly
 				? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : "chat.shared.checkingAccess")
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
@@ -1950,12 +3765,35 @@ export function CloudSessionChatSurface({
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
 			onOpenArtifact={onOpenArtifact}
-			onInterrupt={activeTurn ? () => interrupt.mutate() : undefined}
-			onSteer={activeTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId) => {
-				if (attachments?.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
-				return steer.mutateAsync({ text, clientMessageId });
+			onOpenFileAnnotation={onOpenFileAnnotation}
+			fileAnnotationResolver={fileAnnotationResolver}
+			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
+			// A picked agent takes the next message, which a Continue to the running agent would leave pending.
+			onContinueTurn={continueOffered && !pendingSwitch ? () => {
+				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
+				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: snapshot.latestSequence };
+				const intent = continueIntent.current;
+				return send.mutateAsync({
+					sessionId: session.id,
+					orgId: cloud?.orgId,
+					text: CONTINUE_STOPPED_TURN_PROMPT,
+					continuation: true,
+					clientMessageId: intent.clientMessageId,
+				}).then((sent) => {
+					// Accepted: a later Continue of the same Stop (after this one is deleted from the queue) is a new message.
+					if (continueIntent.current === intent) continueIntent.current = undefined;
+					return sent;
+				});
+			} : undefined}
+			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
+				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
+				return steer.mutateAsync({ text, clientMessageId, mentions });
 			} : undefined}
 			steerPending={steer.isPending}
+			onPromoteQueuedTurn={queuedSteerOffered && workerTurn && snapshot.capabilities?.includes("steer") ? (turnId) => steerQueued.mutateAsync(turnId) : undefined}
+			promoteQueuedTurnPendingTurnId={steerQueued.isPending ? steerQueued.variables : undefined}
+			queuedSteerErrors={queuedSteerErrors}
+			steeringQueuedTurnIds={steeringQueuedTurnIds}
 			onEditQueuedTurn={queuedEditOffered ? (turnId, text) => editQueued.mutateAsync({ turnId, text }) : undefined}
 			canEditQueuedMessage={canEditQueuedMessage}
 			editQueuedTurnPendingTurnId={editQueued.isPending ? editQueued.variables?.turnId : undefined}
@@ -1964,15 +3802,31 @@ export function CloudSessionChatSurface({
 			cancelQueuedTurnPendingTurnId={cancelQueued.isPending ? cancelQueued.variables : undefined}
 			showSteerButton
 			excerptsEnabled
+			// Agent actions only for people who can prompt it (the same rule as a thread's Also send to agent).
+			canAskAgent={!readOnly && session.isTerminated !== true}
 			fileReferencesEnabled
 			filePaths={filesQuery.data?.paths}
 			filePathsTruncated={filesQuery.data?.truncated}
-			onFileQuery={setFileQuery}
+			onFileQuery={onFileQuery}
 			fileReferenceDelivery="text"
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
-			onSend={(text, _attachments, clientMessageId, excerpts, fileReferences, displayText) => {
+			onSend={async (text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
+				// /btw opens a side chat and asks it there; the main chat keeps its place.
+				const btw = sideEnabled && sideBackend && !mentions?.length ? /^\/btw(?:\s+|$)/i.exec(displayText ?? text) : null;
+				if (btw) {
+					const { displayText: shown, attachmentIds } = cloudMessageAttachments(text, displayText, []);
+					const question = shown.slice(btw[0].length).trim();
+					openSideInspector();
+					const handoffId = clientMessageId ?? crypto.randomUUID();
+					const side = await sideChats.create(undefined, true, handoffId);
+					if (question || excerpts?.length || attachmentIds.length || fileReferences?.length) {
+						btwExtras.current.set(handoffId, { attachmentIds, fileReferences: fileReferences ?? [] });
+						await sideChats.send(side.id, question, [], excerpts, true, handoffId);
+					}
+					return SENT_OUTSIDE_TRANSCRIPT;
+				}
 				// Staged cloud files travel as the message's attachment ids, and the
 				// worker writes the real paths: no reference reaches the agent or the
 				// transcript. New attachments share one numbered reference section;
@@ -1983,22 +3837,83 @@ export function CloudSessionChatSurface({
 					: cloudMessageAttachments(text, displayText, fileReferences);
 				const content = cloudAnnotationContent(excerpts, fileReferences);
 				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
-				return send.mutateAsync({
+				// The session this send targets: a retry after it must not follow a later switch.
+				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
+				const sendMessage = (afterSwitch?: boolean) => send.mutateAsync({
+					sessionId: session.id,
+					orgId: cloud?.orgId,
 					// A message of only files and captures or quotes starts with them.
 					text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
 					attachmentIds: message.attachmentIds,
 					clientMessageId,
 					...(content.length ? { display: { text: message.displayText, content } } : {}),
+					...(mentions?.length ? { mentions } : {}),
+					...(afterSwitch ? { afterSwitch } : {}),
 				});
+				// A new message replaces an earlier switch's failure.
+				setSwitchError(undefined);
+				const deliver = () => {
+					if (!pendingSwitch) {
+						return sendMessage().then((sent) => {
+							const gate = retryGate.current;
+							if (gate.sessionId === retryTarget.sessionId && gate.blocked && !gate.busy) retryStart.mutate({ ...retryTarget, failureKey: gate.failureKey });
+							return sent;
+						});
+					}
+					// The switch starts first; the message, sent while it runs, waits for
+					// the new agent. Nothing was sent if the switch is refused, so the
+					// draft stays and the pick is dropped.
+					return cloudSwitch.start(pendingSwitch).then(
+						() => {
+							setChosenSwitch(undefined);
+							if (cloud) {
+								const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pendingSwitch.harness}`;
+								rememberAgentSwitchPick(targetKey, pendingSwitch);
+								// Settings held from an earlier spell on that agent (a switch back) are
+								// stale now: drop them, so the agent's saved choice is read once it runs.
+								setSelected((current) => current.key === targetKey ? { key: "", settings: {} } : current);
+							}
+							return sendMessage(true);
+						},
+						(error: unknown) => {
+							setChosenSwitch(undefined);
+							setSwitchError(error);
+							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+						},
+					);
+				};
+				// An archived session is restored by sending to it, as a local one is: the
+				// message goes once the control plane took the restore, and none goes if it
+				// refused. One shared from another organization is the sharer's to restore.
+				if (session.isTerminated !== true || readOnly || cloud?.shared) return deliver();
+				const restoring = session.id;
+				setRestoringId(restoring);
+				return restoreSession(restoring, undefined, cloud?.orgId).then((restored) => {
+					if (restored.status !== "success") {
+						throw Object.assign(new Error(restored.message), { code: "SESSION_RESTORE_FAILED" });
+					}
+					return deliver();
+				}).finally(() => setRestoringId((current) => current === restoring ? undefined : current));
 			}}
 			session={chatSession}
 			settingsReady={!startStopped}
-			onResumeAgent={workspaceFailure ? () => retryStart.mutate() : undefined}
-			resumingAgent={retryStart.isPending}
-			resumeError={retryStart.error instanceof Error ? retryStart.error.message : undefined}
+			// Retry is never dropped: a resume or checkout already in flight is
+			// bounded (START_REQUEST_TIMEOUT_MS), and requestWorkspaceRetry waits
+			// out a worker that is still waking, so a click is a real request or
+			// an error shown here.
+			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); } : undefined}
+			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
+			resumeError={retryError}
 			sessionRole={session.kind}
+			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
+			welcomeLead={welcomeLead}
+			welcomePrompts={welcomePrompts}
+			composerTray={composerTray}
+			timelineStart={timelineStart}
+			timelineStartWithOlder={timelineStartWithOlder}
+			hideComposer={hideComposer}
+			{...(openDocked ? { historyUnread: true } : {})}
 			sessionTabAction={sessionTabAction}
-			sessionTabActionPinned={sessionTabActionPinned}
 			sessionTitle={session.title}
 			// The chat tab renames the session as a local one does; the rename
 			// updates the cached session lists itself, and this catches up the rest.
@@ -2011,6 +3926,10 @@ export function CloudSessionChatSurface({
 			promptSuggestion={promptSuggestion}
 			annotationNavigationRequest={annotationNavigation.request}
 			onAnnotationNavigationHandled={annotationNavigation.handled}
+			composerMentions={composerMentions}
+			sidePane={asidePane}
+			focusMessage={chatMentionFocus}
+			onFocusMessageDone={onMentionFocusDone}
 			reviewerTarget={reviewerTarget}
 			onSelectChat={onSelectChat}
 			shellTerminals={shellTerminals}
@@ -2026,7 +3945,10 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>
+		</MentionTintContext.Provider>
+		</CommentMarkersContext.Provider>
 	);
 }

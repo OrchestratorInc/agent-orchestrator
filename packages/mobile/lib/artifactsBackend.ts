@@ -36,7 +36,15 @@ export type ArtifactsBackend = {
 	/** Whether this person may delete a file or restore a version (on Cloud, the session's creator). */
 	canChange: boolean;
 	list(sessionId: string, signal?: AbortSignal): Promise<SessionArtifact[]>;
+	/**
+	 * Sets shareUrl on each file whose link the person's own Cloud list has,
+	 * for a list read elsewhere (the board's poll). Absent where list's links
+	 * need no checking.
+	 */
+	verifyLinks?(sessionId: string, files: SessionArtifact[]): Promise<SessionArtifact[]>;
 	text(sessionId: string, path: string, signal?: AbortSignal): Promise<string>;
+	/** A file's bytes as stored, to check them against a hash (Cloud). */
+	bytes?(sessionId: string, path: string, signal?: AbortSignal): Promise<ArrayBuffer>;
 	/** An HTML artifact as a page to draw (a daemon writes AO's theme in; Cloud's is as written). */
 	page(sessionId: string, path: string, signal?: AbortSignal): Promise<string>;
 	/** Where an image file loads from; undefined for a path that cannot be requested. */
@@ -66,6 +74,14 @@ export type ArtifactsBackend = {
 	restore(sessionId: string, path: string, version: number): Promise<void>;
 	/** Asks for fresh access after a load was refused for an expired one (Cloud). */
 	renew?(): void;
+	/**
+	 * A machine's held backend only (see heldBackend): whether its connection is
+	 * verified now, and a wait for it. While it is not, what is on screen stays,
+	 * but a new request carrying the credential (a retry, a reload, a download, a
+	 * view mounted fresh) waits for it.
+	 */
+	verified?(): boolean;
+	whenVerified?(signal?: AbortSignal): Promise<void>;
 };
 
 export function daemonArtifactsBackend(config: ServerConfig): ArtifactsBackend {

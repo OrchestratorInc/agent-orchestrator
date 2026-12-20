@@ -2,26 +2,24 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func (s *Service) sideReferenceContext(ctx context.Context, source *Controller, ref ports.ChatExcerptReference) (string, error) {
-	msg := ports.ChatUserMessage{Excerpts: []ports.ChatExcerptReference{ref}}
-	if err := hydrateExcerptReferences(ctx, source, &msg); err != nil {
+func sideReferenceContext(ctx context.Context, transcript *excerptTranscript, ref ports.ChatExcerptReference) (string, error) {
+	if err := validateExcerptReferences([]ports.ChatExcerptReference{ref}, transcript.controller.conversation.ID); err != nil {
 		return "", err
 	}
-	if len(msg.Content) != 1 || msg.Content[0].Excerpt == nil {
-		return "", ErrExcerptStale
+	_, user, assistant, err := transcript.resolve(ctx, ref)
+	if err != nil {
+		return "", err
 	}
-	var b strings.Builder
-	excerpt := msg.Content[0].Excerpt
-	fmt.Fprintf(&b, "user:\n---\n%s\n---\nassistant:\n---\n%s\n---\n", excerpt.UserMessage, excerpt.AssistantMessage)
-	return b.String(), nil
+	return fmt.Sprintf("user:\n---\n%s\n---\nassistant:\n---\n%s\n---\n", user, assistant), nil
 }
 
 // sideSeedHistory freezes visible completed history for reconstructed sides,
@@ -115,7 +113,7 @@ func sideIdentityPrompt(inherited string) string {
 // Side conversations must be recoverable independently of their parent.
 func validateSideProvider(caps ports.ChatCapabilities) error {
 	if !caps.Has(ports.ChatCapabilityResume) {
-		return fmt.Errorf("%w: side chats require conversation resume", ErrSideProviderUnsupported)
+		return errors.Errorf("%w: side chats require conversation resume", ErrSideProviderUnsupported)
 	}
 	return nil
 }

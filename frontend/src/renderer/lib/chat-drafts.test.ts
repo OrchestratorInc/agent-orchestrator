@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { captureFileReference } from "../../shared/chat-file-reference";
 import { writeChatFileReferences } from "./chat-drafts";
 import { describe, expect, it, vi } from "vitest";
@@ -25,6 +26,7 @@ import {
 	markChatInlineEditDeliveryAccepted,
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
+	chatDraftCanvasCommentIds,
 	prepareChatInlineEditDelivery,
 	readChatSessionDraft,
 	restoreUnsentChatComposerDelivery,
@@ -32,6 +34,7 @@ import {
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
 	writeChatComposerText,
+	writeChatComposerResetContext,
 	writeChatExcerptReferences,
 	writeChatInlineEdit,
 	type DraftStorage,
@@ -68,6 +71,27 @@ it("persists and prepares a chart-only annotation without inventing selected tex
 	const invalid = { ...ref, snapshot: { ...ref.snapshot, rawText: "" } };
 	writeChatExcerptReferences("invalid-chart-draft", [invalid], storage);
 	expect(readChatSessionDraft("invalid-chart-draft", storage).composer.excerpts ?? []).not.toContainEqual(invalid);
+});
+
+it("keeps an annotation added while an annotated send is in flight, without resending the sent text", () => {
+	const storage = new MemoryStorage();
+	const scope = "annotate-during-delivery";
+	const sent = { id: "sent", conversationId: "c", messageId: "m", revision: 1, role: "assistant" as const, text: "first", comment: "shorter" };
+	const added = { ...sent, id: "added", text: "second", comment: undefined };
+	const edited = { ...sent, comment: "much shorter" };
+	writeChatComposerText(scope, "question", storage);
+	writeChatExcerptReferences(scope, [sent], storage);
+	const prepared = prepareChatComposerDelivery(scope, { kind: "send", optimistic: true, composerText: "question", requestText: "question", attachments: [], excerpts: [sent], clientMessageId: "annotated" }, storage);
+	expect(prepared.ok && prepared.mutation.draft).toBeUndefined();
+	const delivery = prepared.ok ? prepared.mutation : undefined;
+	expect(writeChatExcerptReferences(scope, [edited, added], storage).ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.revision).toBe(delivery?.revision);
+	markChatComposerDeliveryAccepted(scope, "annotated", delivery!.revision, storage);
+	expect(clearAcceptedChatComposer(scope, delivery!.revision, storage).cleared).toBe(true);
+	const composer = readChatSessionDraft(scope, storage).composer;
+	expect(composer.text).toBe("");
+	expect(composer.excerpts).toEqual([edited, added]);
+	expect(readChatSessionDraft(scope, storage).composer.delivery).toBeUndefined();
 });
 
 it("refuses file reference writes during reserved preparation and accepts them after release", () => {
@@ -138,12 +162,13 @@ describe("optimistic composer drafts", () => {
 		expect(readChatSessionDraft("empty-next-draft", storage).composer.delivery).toBeUndefined();
 	});
 
-	it.each(["empty", "text", "attachment"])("keeps the rejected original alongside a %s next draft", (kind) => {
+	it.each(["empty", "text", "attachment", "reset"])("keeps the rejected original alongside a %s next draft", (kind) => {
 		const storage = new MemoryStorage();
 		const prepared = prepareChatComposerDelivery("rejected", input, storage);
 		if (!prepared.ok) throw new Error("Failed to prepare test delivery");
 		if (kind === "text") writeChatComposerText("rejected", "next draft", storage);
 		if (kind === "attachment") writeChatAttachments("rejected", [next], storage);
+		if (kind === "reset") writeChatComposerResetContext("rejected", true, storage);
 		expect(clearRejectedChatComposerDelivery("rejected", input.clientMessageId, prepared.mutation.revision, storage).ok).toBe(true);
 		const restored = readChatSessionDraft("rejected", storage).composer;
 		if (kind === "empty") {
@@ -153,6 +178,7 @@ describe("optimistic composer drafts", () => {
 			expect(restored.text).toBe(kind === "text" ? "next draft" : "");
 			expect(restored.attachments).toEqual(kind === "attachment" ? [next] : []);
 			expect(restored.delivery).toEqual(prepared.mutation);
+			if (kind === "reset") expect(restored.resetContext).toBe(true);
 		}
 	});
 
@@ -1472,3 +1498,35 @@ describe("unsent composer sends", () => {
 		expect(readChatSessionDraft("keep", storage).unsent).toBeUndefined();
 	});
 });
+
+it("keeps a delivery's canvas comment ids, so a recovered send still marks them sent", () => {
+	const storage = new MemoryStorage();
+	const scope = "canvas-comments-delivery";
+	writeChatComposerText(scope, "fix these", storage);
+	const prepared = prepareChatComposerDelivery(scope, { kind: "send", composerText: "fix these", requestText: "[comments] fix these", attachments: [], canvasCommentIds: ["c1", "c2"], clientMessageId: "canvas" }, storage);
+	expect(prepared.ok && prepared.mutation.canvasCommentIds).toEqual(["c1", "c2"]);
+	// A remounted composer recovers the saved delivery without the ids it formatted.
+	expect(readChatSessionDraft(scope, storage).composer.delivery?.canvasCommentIds).toEqual(["c1", "c2"]);
+	const recovered = prepareChatComposerDelivery(scope, { kind: "send", composerText: "fix these", requestText: "[comments] fix these", attachments: [], canvasCommentIds: [], clientMessageId: "canvas" }, storage);
+	expect(recovered.ok && recovered.recovered && recovered.mutation.canvasCommentIds).toEqual(["c1", "c2"]);
+	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
+	// Parked in the unsent strip, the message still keeps them from another one.
+	expect(parkChatComposerDelivery(scope, "canvas", storage).ok).toBe(true);
+	expect(chatDraftCanvasCommentIds(scope, storage)).toEqual(["c1", "c2"]);
+});
+
+ it("keeps a fresh-session receipt through recovery and restores its reset after refusal", () => {
+	const scope = "reset-recovery";
+	const storage = new MemoryStorage();
+	expect(writeChatComposerResetContext(scope, true, storage).ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBe(true);
+	writeChatComposerText(scope, "fresh message", storage);
+	const prepared = prepareChatComposerDelivery(scope, { resetContext: true, kind: "send", optimistic: true, composerText: "fresh message", attachments: [], requestText: "fresh message", clientMessageId: "fresh-id" }, storage);
+	expect(prepared.ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.resetContext).toBeUndefined();
+	expect(readChatSessionDraft(scope, storage).composer.delivery?.resetContext).toBe(true);
+	const retry = prepareChatComposerDelivery(scope, { kind: "send", composerText: "", attachments: [], requestText: "", clientMessageId: "other-id" }, storage);
+	expect(retry.mutation).toMatchObject({ resetContext: true, clientMessageId: "fresh-id" });
+	const rejected = clearRejectedChatComposerDelivery(scope, "fresh-id", prepared.mutation!.revision, storage);
+	expect(rejected.draft.composer).toMatchObject({ resetContext: true, text: "fresh message" });
+ });

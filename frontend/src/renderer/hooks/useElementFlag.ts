@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 // Publishes UI state as an attribute that CSS can select, in place of a
 // container-level `:has()` such as `body:has(.x) .y`. Chromium re-checks a
@@ -14,7 +14,7 @@ const documentFlagCounts = new Map<string, number>();
  * two callers (say, two live browser panels) do not clear each other's flag.
  */
 export function useDocumentFlag(name: string, active: boolean) {
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!active || typeof document === "undefined") return;
 		const root = document.documentElement;
 		documentFlagCounts.set(name, (documentFlagCounts.get(name) ?? 0) + 1);
@@ -41,11 +41,37 @@ export function useAncestorFlag(
 	name: string,
 	active: boolean,
 ) {
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!active) return;
 		const ancestor = ref.current?.closest(ancestorSelector);
 		if (!ancestor) return;
 		ancestor.setAttribute(name, "");
 		return () => ancestor.removeAttribute(name);
 	}, [ref, ancestorSelector, name, active]);
+}
+
+/**
+ * Sets `name` on every ancestor of `ref`'s element up through the first
+ * ancestor matching `stopSelector` (inclusive), replacing chained
+ * `container > div:has([data-x])` selectors that otherwise force Blink to
+ * check `div:has(...)` on every DOM insert across the whole app.
+ */
+export function useAncestorsUntilFlag(
+	ref: RefObject<Element | null>,
+	stopSelector: string,
+	name: string,
+	active: boolean,
+) {
+	useLayoutEffect(() => {
+		if (!active) return;
+		const marked: Element[] = [];
+		for (let cur = ref.current?.parentElement ?? null; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+			cur.setAttribute(name, "");
+			marked.push(cur);
+			if (cur.matches(stopSelector)) break;
+		}
+		return () => {
+			for (const el of marked) el.removeAttribute(name);
+		};
+	}, [ref, stopSelector, name, active]);
 }

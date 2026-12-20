@@ -2,11 +2,14 @@ package opencodev2
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -74,7 +77,7 @@ func TestLaunchCommandIsolatesDataHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"env", "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home"), "/bin/opencode", "--standalone"}
+	want := []string{"env", "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home"), "OPENCODE_DB=opencode.db", "/bin/opencode", "--standalone"}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -82,5 +85,28 @@ func TestLaunchCommandIsolatesDataHome(t *testing.T) {
 		if argv[i] != want[i] {
 			t.Fatalf("argv = %#v, want %#v", argv, want)
 		}
+	}
+}
+
+func TestLaunchDataHomeReservesTimeUnderCredentialContention(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	home, err := DataHome(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := opencode.LockV2Credentials(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	got, err := LaunchDataHome(ctx, "unused", "", "", nil)
+	if err != nil || got != home || ctx.Err() != nil {
+		t.Fatalf("launch exhausted its remaining time: %q, %v, %v", got, err, ctx.Err())
+	}
+	cancel()
+	if _, err := LaunchDataHome(ctx, "unused", "", "", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("explicit cancellation ignored: %v", err)
 	}
 }

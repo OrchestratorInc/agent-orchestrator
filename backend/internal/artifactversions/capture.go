@@ -7,8 +7,6 @@ package artifactversions
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"mime"
 	"os"
@@ -17,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -320,7 +320,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}, MaxVersionsPerFile)
 	if err != nil {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, fmt.Errorf("record version: %w", err)
+		return "", false, errors.Errorf("record version: %w", err)
 	}
 	for _, sum := range pruned {
 		c.removeUnreferenced(ctx, id, blobs, sum)
@@ -382,6 +382,25 @@ func (c *Capturer) Sync(ctx context.Context, sess domain.SessionRecord, relPath 
 // the copy fails with ErrUnsettled, and one over MaxFileBytes with ErrTooLarge.
 func (c *Capturer) Snapshot(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
 	return c.recordNow(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
+}
+
+// SnapshotSession keeps every artifact file of sess as it is now, with no
+// settle window. A Chat turn calls it as it starts, so a fork of an earlier
+// turn can copy the artifacts as that turn left them. A file too large to
+// version, or one changing while it is read, is skipped.
+func (c *Capturer) SnapshotSession(ctx context.Context, sess domain.SessionRecord) error {
+	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
+	files, err := sessionartifacts.List(ctx, dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, f := range files {
+		if _, err := c.Snapshot(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
+			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // recordNow snapshots one file under the capture lock and returns the sha256

@@ -94,6 +94,7 @@ const (
 	AgentReadinessReasonAuthNotApplicable       = "auth_not_applicable"
 	AgentReadinessReasonAuthCheckUnsupported    = "auth_check_unsupported"
 	AgentReadinessReasonAuthCheckInconclusive   = "auth_check_inconclusive"
+	AgentReadinessReasonAuthNoConnections       = "auth_no_connections"
 	AgentReadinessReasonAuthCheckTimeout        = "auth_check_timeout"
 	AgentReadinessReasonAuthCheckFailed         = "auth_check_failed"
 	AgentReadinessReasonAuthSkippedNotInstalled = "auth_skipped_not_installed"
@@ -269,6 +270,7 @@ func displayAccountField(value string) string {
 type AgentReadinessSnapshot struct {
 	ID                 string                         `json:"id"`
 	Label              string                         `json:"label"`
+	CanStopTurn        bool                           `json:"canStopTurn,omitempty"`
 	Installation       AgentInstallationObservation   `json:"installation"`
 	Authentication     AgentAuthenticationObservation `json:"authentication"`
 	EffectiveReadiness AgentEffectiveReadiness        `json:"effectiveReadiness" enum:"ready,not_ready,unknown"`

@@ -57,6 +57,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 			getTeamShareAccess: async (_org: string, _project: string, _session: string | undefined, teamId: string) => ({ members: mocks.teamMembers[teamId] ?? [] }),
 			listShareCandidates: async () => ({ candidates: mocks.candidates }),
 			listShareLinks: async () => ({ links: [] }),
+			listOrgMembers: async () => ({ members: [{ userId: "u-asha" }, { userId: "u-farah" }, { userId: "u-ben" }, { userId: "u-dana" }] }),
 			createShareGrants: async (...args: unknown[]) => {
 				mocks.calls.push(["createShareGrants", ...args]);
 				await held("createShareGrants");
@@ -93,12 +94,12 @@ const entry = (grantId: string, subject: CloudCpShareEntry["subject"], extra: Pa
 	grantId, subject, scope: "session", sessionId: "sess", projectId: "proj", projectName: "storefront", role: "viewer", modeCap: "read-only", deniedCommands: [], source: "direct", createdAt: "2026-10-30T00:00:00Z", ...extra,
 });
 
-function renderDialog(props: { onOpenChange?: (open: boolean) => void; standaloneAgent?: boolean } = {}) {
+function renderDialog(props: { onOpenChange?: (open: boolean) => void; standaloneAgent?: boolean; viewOnly?: boolean } = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = (open: boolean) => (
 		<QueryClientProvider client={client}>
 			<TooltipProvider>
-				<ShareSessionDialog open={open} onOpenChange={props.onOpenChange ?? (() => undefined)} orgId="org" projectId="proj" sessionId="sess" standaloneAgent={props.standaloneAgent} />
+				<ShareSessionDialog open={open} onOpenChange={props.onOpenChange ?? (() => undefined)} orgId="org" projectId="proj" sessionId="sess" standaloneAgent={props.standaloneAgent} viewOnly={props.viewOnly} />
 				<GlobalToast />
 			</TooltipProvider>
 		</QueryClientProvider>
@@ -169,7 +170,8 @@ describe("ShareSessionDialog people and teams", () => {
 		expect(within(list).getByText(/Asha Rao/).textContent).toContain("(you)");
 		expect(within(list).getByText("Owner")).toBeInTheDocument();
 		const workspace = list.querySelector("[data-share-workspace-row]")!;
-		expect(workspace.textContent).toContain("People in Northwind");
+		expect(workspace.textContent).toContain("Everyone in your workspace");
+		expect(workspace.textContent).toContain("Northwind · 4 members");
 		expect(workspace.textContent).toContain("Full access");
 		const rows = [...list.querySelectorAll("[data-share-entry]")];
 		expect(rows.map((element) => element.getAttribute("data-share-row"))).toEqual([
@@ -201,12 +203,28 @@ describe("ShareSessionDialog people and teams", () => {
 		mocks.projectAccess = { entries: [entry("g-data", { kind: "team", teamId: "t-data", teamName: "Data infra", memberCount: 4 }, { scope: "project", sessionId: undefined, source: "team" })] };
 		renderDialog();
 		await screen.findByText("Platform");
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
-		const workspace = await screen.findByText("People in Northwind");
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
+		const workspace = await screen.findByText("Everyone in your workspace");
 		const first = workspace.closest("li")!;
 		expect(first.hasAttribute("data-share-workspace-row")).toBe(true);
 		expect(first.textContent).toContain("Full access");
 		expect(first.parentElement!.firstElementChild).toBe(first);
+	});
+
+	it("still lists the workspace for a project nobody has been added to", async () => {
+		mocks.projectAccess = { entries: [] };
+		renderDialog();
+		await screen.findByText("Platform");
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
+		expect(await screen.findByRole("heading", { name: /Share project/ })).toBeInTheDocument();
+		await waitFor(() => expect(mocks.calls).toContainEqual(["getShareAccess", undefined]));
+		const workspace = await screen.findByText("Everyone in your workspace");
+		const list = workspace.closest("[data-share-access-list]")!;
+		expect(list.querySelectorAll("li")).toHaveLength(1);
+		expect(list.firstElementChild!.hasAttribute("data-share-workspace-row")).toBe(true);
+		expect(screen.getByText("People with access")).toBeInTheDocument();
 	});
 
 	it("shows a team's people its new access at once, before the change is saved", async () => {
@@ -353,12 +371,14 @@ describe("ShareSessionDialog people and teams", () => {
 		expect(row(list, "Platform").textContent).toContain("Can write");
 		const input = await stageCheckout();
 		const field = input.closest("[data-people-field]") as HTMLElement;
-		await userEvent.click(within(field).getByRole("button", { name: /Change access: Can watch/ }));
+		// The staged chip renders after the pick; wait for it rather than racing a busy runner,
+		// where the re-render can take longer than findBy's default second.
+		await userEvent.click(await within(field).findByRole("button", { name: /Change access: Can watch/ }, { timeout: 5_000 }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Can write/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(document.activeElement).toBe(input);
 		await stageCheckout();
-		expect(within(field).getByRole("button", { name: /Change access/ })).toHaveTextContent("Can watch");
+		expect(await within(field).findByRole("button", { name: /Change access/ }, { timeout: 5_000 })).toHaveTextContent("Can watch");
 		view.reopen(false);
 		view.reopen(true);
 		await screen.findByText("Platform");
@@ -376,7 +396,8 @@ describe("ShareSessionDialog people and teams", () => {
 		await within(list).findByText("Platform");
 		await userEvent.click(menuOf(row(list, "Platform")));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Can watch/ }));
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		const projectList = await accessList();
 		await within(projectList).findByText("Data infra");
 		// The project's list is never read again, so what it shows is what the cache holds.
@@ -482,6 +503,24 @@ describe("ShareSessionDialog people and teams", () => {
 		expect(onOpenChange).not.toHaveBeenCalledWith(true);
 	});
 
+	it("shares an AO Cloud automation run's session only to watch, with teams and not people", async () => {
+		renderDialog({ viewOnly: true });
+		await screen.findByText("Platform");
+		expect(screen.getByText("This automation run can only be shared to watch, with teams and by link.")).toBeInTheDocument();
+		const input = await stageCheckout();
+		const field = input.closest("[data-people-field]") as HTMLElement;
+		await userEvent.click(within(field).getByRole("button", { name: /Change access: Can watch/ }));
+		expect(await screen.findByRole("menuitem", { name: /Can watch/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /Can write/ })).toBeNull();
+		fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+		// A person is refused before anything is sent.
+		fireEvent.change(input, { target: { value: "lee@acme.co" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await userEvent.click(screen.getByRole("button", { name: "Share" }));
+		expect(await screen.findByText("Share an automation run with a team or by link, not with a person.")).toBeInTheDocument();
+		expect(mocks.calls.filter((call) => call[0] === "createShareGrants")).toHaveLength(0);
+	});
+
 	it("names a new team after what was typed when New team is picked", async () => {
 		renderDialog();
 		await screen.findByText("Platform");
@@ -497,11 +536,13 @@ describe("ShareSessionDialog people and teams", () => {
 	it("shares the whole project without naming a session, and comes back to the session", async () => {
 		renderDialog();
 		await screen.findByText("Platform");
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project" })).toBeInTheDocument();
 		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
 		await waitFor(() => expect(mocks.calls.some((call) => call[0] === "getShareAccess" && call[1] === undefined)).toBe(true));
-		await userEvent.click(screen.getByRole("button", { name: "Share only this session" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "This session" }));
 		expect(await screen.findByRole("heading", { name: "Share session" })).toBeInTheDocument();
 	});
 

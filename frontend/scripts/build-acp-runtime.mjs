@@ -15,12 +15,12 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
-	patchClaudeContextUsage,
-	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeRetryDetails,
-	patchClaudeStaleIdleDebt,
-	patchClaudeSteerSettlement,
+	patchClaudeMcpServers,
+	patchClaudeBackgroundTasks,
+	patchClaudeHistoryReplay,
+	patchClaudeSharedHost,
+	patchClaudePermissionFallback,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
 } from "./build-acp-runtime-helpers.mjs";
@@ -72,9 +72,10 @@ const claudeAdapter = join(
 	"@agentclientprotocol",
 	"claude-agent-acp",
 	"dist",
+	"v1",
 	"acp-agent.js",
 );
-if (existsSync(markerPath) && existsSync(expectedNode) && existsSync(expectedAdapter)) {
+if (existsSync(markerPath) && existsSync(expectedNode) && existsSync(expectedAdapter) && existsSync(join(outDir, "claude-host.mjs"))) {
 	const marker = JSON.parse(readFileSync(markerPath, "utf8"));
 	if (marker.signature === buildSignature) process.exit(0);
 }
@@ -87,12 +88,12 @@ for (const source of runtimeSources) {
 
 const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
 run(npm.command, npm.args, { cwd: outDir });
-patchClaudeRetryDetails(claudeAdapter);
-patchClaudeContextUsage(claudeAdapter);
 patchClaudeHibernationCheck(claudeAdapter);
-patchClaudeFoldedPromptSettlement(claudeAdapter);
-patchClaudeStaleIdleDebt(claudeAdapter);
-patchClaudeSteerSettlement(claudeAdapter);
+patchClaudeMcpServers(claudeAdapter);
+patchClaudeBackgroundTasks(claudeAdapter);
+patchClaudeSharedHost(claudeAdapter);
+patchClaudeHistoryReplay(claudeAdapter);
+patchClaudePermissionFallback(join(dirname(claudeAdapter), "..", "session-mode.js"), claudeAdapter);
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.

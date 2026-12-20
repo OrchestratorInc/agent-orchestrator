@@ -27,6 +27,13 @@ type fakeConn struct {
 	closed chan struct{}
 }
 
+// AllowsPanes makes the fake a page connection, as the desktop app's is.
+func (f *fakeConn) AllowsPanes() bool { return true }
+
+// plainConn is a connection that does not vouch for itself, like a local
+// program with no Origin: it has only the wsConn methods.
+type plainConn struct{ wsConn }
+
 func newFakeConn() *fakeConn {
 	return &fakeConn{in: make(chan clientMsg, 16), out: make(chan serverMsg, 64), closed: make(chan struct{})}
 }
@@ -336,7 +343,7 @@ func TestBufferedInputReplayUpdatesLastInputAt(t *testing.T) {
 			defer cancel()
 			c := &connState{mgr: mgr, conn: newFakeConn(), ctx: ctx, cancel: cancel, out: newOutQueue(), terms: map[string]*attachment{}, writers: map[string]*inputWriter{}}
 			defer c.cleanup()
-			c.openTerminal("t1", 24, 80, "")
+			c.openTerminal("t1", 24, 80, "", 0)
 			mgr.writeInput("t1", c.lookup("t1"), []byte(tc.data), func() {})
 			replayedAt := time.Now()
 			close(attached)
@@ -760,6 +767,108 @@ func TestServeForwardsShellAgentSnapshots(t *testing.T) {
 		defer src.mu.Unlock()
 		return src.subs == 0
 	})
+}
+
+type fakePanes struct {
+	mu       sync.Mutex
+	send     func(json.RawMessage)
+	reports  []string
+	results  []string
+	closed   int
+	connects int
+}
+
+func (f *fakePanes) ConnectPanes(send func(json.RawMessage)) PaneConn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.send = send
+	f.connects++
+	return fakePaneConn{f}
+}
+
+type fakePaneConn struct{ f *fakePanes }
+
+func (c fakePaneConn) Report(sessionID string, layout json.RawMessage) {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	c.f.reports = append(c.f.reports, sessionID+"="+string(layout))
+}
+
+func (c fakePaneConn) Resolve(result json.RawMessage) {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	c.f.results = append(c.f.results, string(result))
+}
+
+func (c fakePaneConn) Close() {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	c.f.closed++
+}
+
+func TestServeRelaysPaneCommandsLayoutsAndResults(t *testing.T) {
+	src := &fakePanes{}
+	mgr := NewManager(&fakeSource{}, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	mgr.SetPanes(src)
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	go mgr.Serve(ctx, conn)
+
+	conn.in <- clientMsg{Ch: chPanes, Type: msgSubscribe}
+	conn.in <- clientMsg{Ch: chPanes, Type: msgSubscribe} // a second subscribe is ignored
+	conn.in <- clientMsg{Ch: chPanes, Type: msgLayout, SessionID: "s1", Layout: json.RawMessage(`{"selected":"session"}`)}
+	eventually(t, time.Second, func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return len(src.reports) == 1
+	})
+	src.mu.Lock()
+	send, connects, report := src.send, src.connects, src.reports[0]
+	src.mu.Unlock()
+	if connects != 1 || report != `s1={"selected":"session"}` {
+		t.Fatalf("connects = %d, report = %s", connects, report)
+	}
+
+	send(json.RawMessage(`{"id":"pane-1","sessionId":"s1","action":"split"}`))
+	if msg := recv(t, conn, chPanes, msgCommand, time.Second); string(msg.Command) != `{"id":"pane-1","sessionId":"s1","action":"split"}` {
+		t.Fatalf("command = %s", msg.Command)
+	}
+	conn.in <- clientMsg{Ch: chPanes, Type: msgResult, Result: json.RawMessage(`{"id":"pane-1","ok":true}`)}
+	eventually(t, time.Second, func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return len(src.results) == 1 && src.results[0] == `{"id":"pane-1","ok":true}`
+	})
+
+	cancel()
+	eventually(t, time.Second, func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.closed == 1
+	})
+}
+
+func TestServeIgnoresPanesFromAConnectionThatIsNotAPage(t *testing.T) {
+	src := &fakePanes{}
+	mgr := NewManager(&fakeSource{}, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	mgr.SetPanes(src)
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, plainConn{conn})
+
+	conn.in <- clientMsg{Ch: chPanes, Type: msgSubscribe}
+	conn.in <- clientMsg{Ch: chPanes, Type: msgLayout, SessionID: "s1", Layout: json.RawMessage(`{"selected":"session"}`)}
+	// Frames are handled in order, so the pong means the two above were too.
+	conn.in <- clientMsg{Ch: chSystem, Type: msgPing}
+	recv(t, conn, chSystem, msgPong, time.Second)
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if src.connects != 0 || len(src.reports) != 0 {
+		t.Fatalf("connects = %d, reports = %v; a non-page connection must not reach the panes relay", src.connects, src.reports)
+	}
 }
 
 func TestServeSystemPingGetsPong(t *testing.T) {
@@ -1406,5 +1515,123 @@ func TestForgottenViewExitsInsteadOfReattaching(t *testing.T) {
 	typeInto(t, mgr, conn, "t1")
 	if !hasLastInput(mgr, "t1") {
 		t.Fatal("a fresh view's input was not recorded after the old one was forgotten")
+	}
+}
+
+func TestServeForwardsTheReplayBoundaryInOrder(t *testing.T) {
+	pty := newBoundaryPTY()
+	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
+		return pty, nil
+	}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Attach: 7}
+	opened := recv(t, conn, chTerminal, msgOpened, time.Second)
+	if !opened.ReplayBoundary {
+		t.Fatal(`"opened" did not promise a replay boundary`)
+	}
+	if opened.Attach != 7 {
+		t.Fatalf(`"opened" attach = %d, want the open's 7`, opened.Attach)
+	}
+	pty.events <- boundaryEvent{data: []byte("history")}
+	pty.events <- boundaryEvent{end: true}
+	pty.events <- boundaryEvent{data: []byte("live")}
+
+	var seq []string
+	for len(seq) < 3 {
+		m := nextTerminal(t, conn)
+		switch m.Type {
+		case msgData:
+			got, _ := base64.StdEncoding.DecodeString(m.Data)
+			seq = append(seq, string(got))
+		case msgReplayEnd:
+			if m.Attach != 7 {
+				t.Fatalf(`"replay-end" attach = %d, want the open's 7`, m.Attach)
+			}
+			seq = append(seq, "|")
+		}
+	}
+	if strings.Join(seq, ",") != "history,|,live" {
+		t.Fatalf("frames = %v, want history, replay-end, live", seq)
+	}
+}
+
+func TestServeOpenedWithoutABoundaryPromisesNone(t *testing.T) {
+	sp := &fakeSpawner{ptys: []*fakePTY{newFakePTY()}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen}
+	if opened := recv(t, conn, chTerminal, msgOpened, time.Second); opened.ReplayBoundary {
+		t.Fatal(`"opened" promised a replay boundary for a Stream without one`)
+	}
+}
+
+func TestReplayEndComesOnlyFromTheRegisteredAttachment(t *testing.T) {
+	pty := newBoundaryPTY()
+	src := &fakeSource{alive: true, attachFn: func(context.Context, uint16, uint16) (ports.Stream, error) {
+		return pty, nil
+	}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &connState{mgr: mgr, conn: newFakeConn(), ctx: ctx, cancel: cancel, out: newOutQueue(), terms: map[string]*attachment{}, writers: map[string]*inputWriter{}}
+	defer c.cleanup()
+
+	c.openTerminal("t1", 24, 80, "", 1)
+	var frames []serverMsg
+	collect := func(done func() bool) {
+		t.Helper()
+		eventually(t, time.Second, func() bool {
+			frames = append(frames, c.out.drain()...)
+			return done()
+		})
+	}
+	collect(func() bool {
+		for _, m := range frames {
+			if m.Type == msgOpened {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Deregister it as closeTerminal does but keep it running, as queued input does.
+	old := c.lookup("t1")
+	defer old.close()
+	c.mu.Lock()
+	delete(c.terms, "t1")
+	c.mu.Unlock()
+
+	pty.events <- boundaryEvent{data: []byte("history")}
+	pty.events <- boundaryEvent{end: true}
+	pty.events <- boundaryEvent{data: []byte("live")}
+	collect(func() bool {
+		var data []byte
+		for _, m := range frames {
+			if m.Type == msgData {
+				chunk, _ := base64.StdEncoding.DecodeString(m.Data)
+				data = append(data, chunk...)
+			}
+		}
+		return string(data) == "historylive"
+	})
+	for _, m := range frames {
+		if m.Type == msgReplayEnd {
+			t.Fatal(`a deregistered attachment sent "replay-end"`)
+		}
 	}
 }

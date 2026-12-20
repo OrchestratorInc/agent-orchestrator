@@ -130,6 +130,8 @@ type terminateThenFail struct {
 	terminate bool
 }
 
+func (terminateThenFail) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (k terminateThenFail) Kill(_ context.Context, id domain.SessionID) (bool, error) {
 	if k.terminate {
 		rec := k.st.sessions[id]

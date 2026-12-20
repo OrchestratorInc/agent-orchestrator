@@ -6,6 +6,19 @@ import { aoBridge } from "../../lib/bridge";
 import { CloudCpError, type CloudCpShareLink, type CloudCpShareRole } from "../../lib/cloud-cp";
 import { createdShareLinkUrl } from "../../lib/share-links";
 import type { ShareModeCap, ShareScope } from "./accessLabels";
+import {
+	actualLinkCap,
+	broadestLink,
+	DEFAULT_EXPIRY,
+	EXPIRY_HOURS,
+	isTrustedLink,
+	projectLinks,
+	remainingHours,
+	scopeLinks,
+	shareLinkRequest,
+	urlForBroadest,
+	type ShareExpiry,
+} from "../../../../../packages/shared/share/share-access";
 
 /**
  * General access, the one sentence that says who a link lets in.
@@ -20,131 +33,22 @@ import type { ShareModeCap, ShareScope } from "./accessLabels";
  * still works after the dialog closes; elsewhere it makes a new link.
  */
 
-export type ShareExpiry = "24" | "168" | "720" | "never";
-/** Links may write with Standard at most: Trusted is for people you name. */
-export type LinkCap = Extract<ShareModeCap, "read-only" | "standard">;
-
-export const EXPIRY_HOURS: Record<ShareExpiry, number | undefined> = { "24": 24, "168": 168, "720": 720, never: undefined };
-export const DEFAULT_EXPIRY: ShareExpiry = "168";
-
-const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2 };
-const CAP_RANK: Record<string, number> = { "read-only": 1, standard: 2, trusted: 3 };
-const HOUR = 3_600_000;
-
-/** The cap a new link writes with: never Trusted, and a watch-only link is read-only. */
-export function linkCap(role: CloudCpShareRole, cap: ShareModeCap | string | undefined): LinkCap {
-	return role === "editor" && cap !== "read-only" ? "standard" : "read-only";
-}
-
-/**
- * What a live link lets people do. Links no longer offer Trusted, but one
- * made before that still writes with it, and the dialog says so.
- */
-export function actualLinkCap(role: CloudCpShareRole, cap: ShareModeCap | string | undefined): ShareModeCap {
-	if (role !== "editor") return "read-only";
-	return cap === "read-only" || cap === "trusted" ? cap : "standard";
-}
-
-function accessRank(role: CloudCpShareRole, cap: ShareModeCap | string | undefined): number {
-	return (ROLE_RANK[role] ?? 0) * 10 + (CAP_RANK[actualLinkCap(role, cap)] ?? 0);
-}
-
-/** Whether a live link is Trusted, which a new link can never be. */
-export function isTrustedLink(link: Pick<CloudCpShareLink, "role" | "modeCap"> | undefined): boolean {
-	return link !== undefined && actualLinkCap(link.role, link.modeCap) === "trusted";
-}
-
-/** The request that makes a link for one session, or the whole project (no session). */
-export function shareLinkRequest({ scope, role, modeCap, expiresInHours, sessionId }: {
-	scope: ShareScope;
-	role: CloudCpShareRole;
-	modeCap: ShareModeCap;
-	expiresInHours: number | undefined;
-	sessionId: string;
-}) {
-	const editor = role === "editor";
-	return {
-		...(scope === "session" ? { sessionId } : {}),
-		role: editor ? "editor" as const : "viewer" as const,
-		accessScope: "anyone" as const,
-		interaction: editor ? "interact" as const : "view" as const,
-		modeCap: editor ? linkCap(role, modeCap) : "read-only" as const,
-		...(expiresInHours ? { expiresInHours } : {}),
-	};
-}
-
-/** Whether a link still opens anything: active, for anyone, not past its expiry. */
-export function isLiveLink(link: CloudCpShareLink, now: number): boolean {
-	return link.status === "active" && link.accessScope === "anyone" && (!link.expiresAt || Date.parse(link.expiresAt) > now);
-}
-
-/** The live links of exactly this scope: this session's, or the whole project's. */
-export function scopeLinks(all: readonly CloudCpShareLink[], scope: ShareScope, sessionId: string, now: number): CloudCpShareLink[] {
-	return all.filter((link) => isLiveLink(link, now) && (scope === "project" ? !link.sessionId : link.sessionId === sessionId));
-}
-
-/** The whole project's live links, which open every session in it too. */
-export function projectLinks(all: readonly CloudCpShareLink[], now: number): CloudCpShareLink[] {
-	return all.filter((link) => isLiveLink(link, now) && !link.sessionId);
-}
-
-function endsAt(link: Pick<CloudCpShareLink, "expiresAt">): number {
-	return link.expiresAt ? Date.parse(link.expiresAt) : Number.POSITIVE_INFINITY;
-}
-
-/** The link that lets people do the most: writing over watching, then the higher cap, then the later expiry. */
-export function broadestLink(links: readonly CloudCpShareLink[]): CloudCpShareLink | undefined {
-	return [...links].sort((a, b) =>
-		accessRank(b.role, b.modeCap) - accessRank(a.role, a.modeCap) ||
-		endsAt(b) - endsAt(a) ||
-		Date.parse(b.createdAt) - Date.parse(a.createdAt),
-	)[0];
-}
-
-/**
- * Whether a link is as good as another to copy: the same access, and either
- * ending within the hour a copy of it ends in (see remainingHours), or made
- * after it and ending no later, as Copy new link makes one. That second test
- * uses only the control plane's own times: a copy's hours are counted on this
- * device's clock, so with the two clocks apart it can end well over an hour
- * sooner, and Copy new link would then make another on every click.
- */
-function copyOf(link: CloudCpShareLink, of: CloudCpShareLink): boolean {
-	if (link.role !== of.role || actualLinkCap(link.role, link.modeCap) !== actualLinkCap(of.role, of.modeCap)) return false;
-	const [a, b] = [endsAt(link), endsAt(of)];
-	if (a === b || Math.abs(a - b) < HOUR) return true;
-	return a <= b && Date.parse(link.createdAt) >= Date.parse(of.createdAt);
-}
-
-/**
- * The URL to copy for the broadest link: its own when this device made it,
- * else that of a link this device made with the same access standing in for
- * it (see copyOf), the one that ends last. Without this, the copy would rank
- * below the link it copies, and Copy new link would make another on every click.
- */
-export function urlForBroadest(
-	broadest: CloudCpShareLink | undefined,
-	links: readonly CloudCpShareLink[],
-	urls: Readonly<Record<string, string>>,
-): string | undefined {
-	if (!broadest) return undefined;
-	if (urls[broadest.id]) return urls[broadest.id];
-	const copy = links.filter((link) => urls[link.id] && copyOf(link, broadest)).sort((a, b) => endsAt(b) - endsAt(a))[0];
-	return copy ? urls[copy.id] : undefined;
-}
-
-/**
- * Whole hours until a link expires, rounded down so a new link with the same
- * access never outlasts it; undefined when it never expires. Links are made in
- * whole hours, so under an hour left is one hour. null once it has expired:
- * a new link must not bring it back.
- */
-export function remainingHours(link: Pick<CloudCpShareLink, "expiresAt">, now: number): number | undefined | null {
-	if (!link.expiresAt) return undefined;
-	const left = Date.parse(link.expiresAt) - now;
-	if (!(left > 0)) return null;
-	return Math.max(1, Math.floor(left / HOUR));
-}
+export {
+	actualLinkCap,
+	broadestLink,
+	DEFAULT_EXPIRY,
+	EXPIRY_HOURS,
+	isLiveLink,
+	isTrustedLink,
+	linkCap,
+	projectLinks,
+	remainingHours,
+	scopeLinks,
+	shareLinkRequest,
+	urlForBroadest,
+	type LinkCap,
+	type ShareExpiry,
+} from "../../../../../packages/shared/share/share-access";
 
 /**
  * The general access sentence for a link: who it lets in and what writing
@@ -156,35 +60,24 @@ export function anyoneSentence(t: TFunction, scope: ShareScope, role: CloudCpSha
 	return role === "editor" ? t("share.general.anyoneSessionWrite") : t("share.general.anyoneSessionWatch");
 }
 
-/**
- * Whether a workspace is someone's own rather than a team's, so "people in
- * <it>" would read oddly ("people in Asha's organization"). Only the control
- * plane's word for it (`kind`) counts: a name or an offering can't tell (a
- * team can be named after a person, or run on Freestyle only). Unknown (an
- * older control plane, or the workspace still loading) is a team's: naming
- * the workspace's people never understates who can open the session.
- */
-export function isPersonalWorkspace(org: { kind?: string } | undefined): boolean {
-	return org?.kind === "personal";
-}
+export { isPersonalWorkspace, workspaceDisplayName } from "../../../../../packages/shared/share/share-access";
 
 /** "Only people with access" in words that fit the workspace. */
-export function restrictedSentence(t: TFunction, { scope, workspaceName, personal, people }: {
+export function restrictedSentence(t: TFunction, { scope, workspaceKnown, solo, people }: {
 	scope: ShareScope;
-	/** Undefined while it loads or when it couldn't be read. */
-	workspaceName: string | undefined;
-	/** A personal workspace has nobody else in it: "people in Asha's organization" reads oddly. */
-	personal: boolean;
+	/** Whether the workspace that owns the project has been read: false while it loads or when it couldn't be. */
+	workspaceKnown: boolean;
+	/** Nobody else in the workspace can open it: a personal workspace, a team's with only you in it, or a standalone agent. */
+	solo: boolean;
 	/** Whether people can be added above (Teams); without it only links share. */
 	people: boolean;
 }): string {
 	const project = scope === "project";
-	if (personal && people) return project ? t("share.general.restrictedProjectPersonal") : t("share.general.restrictedSessionPersonal");
-	// Without a workspace to name, the plain sentence: "only you" could understate a team's.
-	if (!people || !workspaceName) return project ? t("share.general.restrictedProjectNoPeople") : t("share.general.restrictedSessionNoPeople");
-	return project
-		? t("share.general.restrictedProject", { workspace: workspaceName })
-		: t("share.general.restrictedSession", { workspace: workspaceName });
+	if (solo && people) return project ? t("share.general.restrictedProjectPersonal") : t("share.general.restrictedSessionPersonal");
+	// Without the workspace, the plain sentence: "only you" could understate a team's.
+	if (!people || !workspaceKnown) return project ? t("share.general.restrictedProjectNoPeople") : t("share.general.restrictedSessionNoPeople");
+	// Never the workspace's name: it can be an email, and the list above names it.
+	return project ? t("share.general.restrictedProject") : t("share.general.restrictedSession");
 }
 
 export function expiryText(t: TFunction, link: Pick<CloudCpShareLink, "expiresAt">, locale: string): string {
@@ -212,6 +105,7 @@ export const LINK_EXPIRED = "share-link-expired";
  * and its URL is here, so it can still be copied.
  */
 export class LinkRevokeError extends Error {
+	readonly code: string = "LINK_REVOKE_ERROR";
 	constructor(readonly failed: number, readonly reason: unknown, readonly url?: string) {
 		super(reason instanceof Error ? reason.message : String(reason));
 		this.name = "LinkRevokeError";

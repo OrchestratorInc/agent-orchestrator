@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "../ui/tooltip";
 import { emptySideChatDraft } from "./sideChatDraft";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import type { SideCloseRequest } from "../../../shared/side-close";
 
 const { get, post, put, capture } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), capture: vi.fn() }));
 vi.mock("../../lib/api-client", () => ({
@@ -12,7 +13,15 @@ vi.mock("../../lib/api-client", () => ({
 	apiErrorMessage: (e: unknown) => e instanceof Error ? e.message : "Request failed",
 	getApiBaseUrl: () => "", subscribeApiBaseUrl: () => () => {},
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { sideChats: { capture, confirmClose: async () => {}, getPendingCloses: async () => [], onPendingClosesChanged: () => () => {} } } }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { daemon: { getStatus: async () => ({ state: "ready", pid: 1, port: 3002 }), onStatus: () => () => {} }, sideChats: {
+	protocolVersion: 1, mode: "desktop", capture,
+	requestClose: async (request: SideCloseRequest) => ({
+		protocolVersion: 1, epoch: "test-daemon", revision: 1, recovery: "ready", sessionId: request.sessionId,
+		sides: [{ id: request.sideId, sessionId: request.sessionId, label: request.sideId, operationId: request.requestId, version: request.expectedVersion + 2, status: "closed" }],
+	}),
+	getCloseState: async (sessionId: string) => ({ protocolVersion: 1, epoch: "test-daemon", revision: 0, recovery: "ready", sessionId, sides: [] }),
+	onCloseStateChanged: () => () => {},
+} } }));
 
 const drafts = new Map<string, string>();
 const creations = new Map<string, string>();
@@ -78,10 +87,11 @@ it("accepts a 70 KiB question and captured excerpt when opening another local si
 
 it("reports an oversized recovered draft outside the React state updater", async () => {
 	const hook = await setup();
-	const references = Array.from({ length: 8 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index}`, role: "assistant" }));
+	// The recovered draft already holds the whole 24 KiB of selected text.
+	const references = Array.from({ length: 8 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index} `.padEnd(3 * 1024, "q"), role: "assistant" }));
 	drafts.set("destination-1", JSON.stringify({ ...emptySideChatDraft(), references }));
 	await act(async () => {
-		await expect(hook.result.current.create({ ...references[0], id: "ninth", text: "another quote" })).rejects.toThrow("chat.draft.annotationLimit");
+		await expect(hook.result.current.create({ ...references[0], id: "ninth", text: "another quote" })).rejects.toThrow("chat.draft.excerptTextLimit");
 	});
 	expect(hook.result.current.activeId).toBe("source");
 	expect(JSON.parse(drafts.get("destination-1")!).references).toEqual(references);
@@ -256,7 +266,10 @@ it.each(["intent save","intent capture","clear save","clear capture"])("retains 
   if(stage.startsWith("clear"))capture.mockResolvedValueOnce(undefined);
   capture.mockRejectedValueOnce(new Error("capture failed"));
  }
+ const selectedDestination=hook.result.current.activeId;
  await act(async()=>{await hook.result.current.cancelHandoff("source")});
+ expect(hook.result.current.activeId).toBe(selectedDestination);
+ await act(async()=>{hook.result.current.show("source")});
  expect(hook.result.current.error).toContain("failed");
  // Flush the failed-operation state through the same ordered writer before remount.
  await act(async()=>{await hook.result.current.replaceDraft("source",{...emptySideChatDraft(),text:"newer draft"})});

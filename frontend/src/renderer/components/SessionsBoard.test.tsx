@@ -24,10 +24,14 @@ const {
 	navigateMock,
 	notificationShowMock,
 	postMock,
+	getMock,
 	patchMock,
 	workspaceQueryMock,
 	cloudProjectsMock,
 	spawnCloudOrchestratorMock,
+	offeringMock,
+	participantsMock,
+	shareDialogMock,
 	routerListeners,
 	fakeRouter,
 } = vi.hoisted(() => {
@@ -48,16 +52,30 @@ const {
 		navigateMock: vi.fn(),
 		notificationShowMock: vi.fn(),
 		postMock: vi.fn(),
+		getMock: vi.fn(),
 		patchMock: vi.fn(),
 		workspaceQueryMock: vi.fn(),
 		cloudProjectsMock: vi.fn((): { id: string; config?: object }[] | undefined => undefined),
 		spawnCloudOrchestratorMock: vi.fn(),
+		offeringMock: vi.fn((): Record<string, unknown> => ({ defaultProvider: "coder" })),
+		participantsMock: vi.fn((): ReadonlyMap<string, unknown[]> => new Map()),
+		shareDialogMock: vi.fn(),
 	};
 });
 
 vi.mock("../lib/cloud-orchestrator", () => ({ spawnCloudOrchestrator: spawnCloudOrchestratorMock }));
 
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ defaultProvider: "coder" }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => offeringMock() }));
+vi.mock("../hooks/useSessionParticipants", () => ({ useSessionParticipants: () => participantsMock() }));
+vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => true }));
+vi.mock("./ShareSessionDialog", () => ({
+	ShareSessionDialog: (props: { open: boolean; sessionId?: string; sessionName?: string; projectName?: string; orgId: string; projectId: string; viewOnly?: boolean }) => {
+		shareDialogMock(props);
+		return props.open ? (
+			<div role="dialog" aria-label="Share dialog" data-session={props.sessionId ?? ""} data-session-name={props.sessionName ?? ""} data-project-name={props.projectName ?? ""} data-org={props.orgId} data-project={props.projectId} data-view-only={String(Boolean(props.viewOnly))} />
+		) : null;
+	},
+}));
 
 
 vi.mock("@tanstack/react-router", () => ({
@@ -71,6 +89,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useWorkspaceQuery: workspaceQueryMock,
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	useRemoteProjectQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: undefined, isError: false, isSuccess: false }),
 	useCloudProjectsQuery: () => ({ data: cloudProjectsMock() }),
@@ -102,7 +121,7 @@ vi.mock("../hooks/useSessionMemory", async (importOriginal) => {
 });
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
+	apiClient: { GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
 	apiErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
@@ -170,11 +189,11 @@ function renderBoardWithClient(queryClient: QueryClient, projectId?: string) {
 	);
 }
 
-/** Opens the archive modal from the board's button; its cards mount the frame after it opens. */
+/** Opens the archive modal from the board's button; its rows mount the frame after it opens. */
 async function expandArchive() {
 	await userEvent.click(screen.getByRole("button", { name: /^Archived sessions, \d+$/ }));
 	const dialog = await screen.findByRole("dialog", { name: "Archived sessions" });
-	await within(dialog).findAllByTestId("session-archive-card");
+	await within(dialog).findAllByTestId("session-archive-row");
 	return dialog;
 }
 
@@ -188,6 +207,9 @@ beforeEach(() => {
 	workspaceQueryMock.mockReset().mockReturnValue({ data: [], isError: false });
 	appMemoryMock.mockReset().mockReturnValue({ data: undefined, isError: false });
 	sessionMemoryMock.mockReset().mockReturnValue({ data: undefined, isError: false });
+	offeringMock.mockReset().mockReturnValue({ defaultProvider: "coder" });
+	participantsMock.mockReset().mockReturnValue(new Map());
+	shareDialogMock.mockReset();
 });
 
 describe("SessionsBoard", () => {
@@ -258,6 +280,24 @@ describe("SessionsBoard", () => {
 		expect(screen.queryByText("No orchestrator is running for this project.")).toBeNull();
 	});
 
+	it("offers a guest Leave project in the header of a project shared as a whole, and the owner none", () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const worker = boardSession({ id: "s1", title: "Upgrade to React 20", status: "working", cloud: { orgId: "org-elsewhere", shared: true } });
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", wholeProject: { byName: "Asha" }, sessions: {} } }], isSuccess: true });
+		renderBoard("p1");
+		fireEvent.click(screen.getByRole("button", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "project", orgId: "org-elsewhere", projectId: "p1" });
+		cleanup();
+		// Only some sessions shared: nothing to leave from the project's header.
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", sessions: { s1: {} } } }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
+		cleanup();
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-mine" }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
+	});
+
 	it("keeps Task and the missing-orchestrator notice on the owner's own project", () => {
 		const worker = boardSession({ id: "s1", title: "Upgrade to React 20", status: "working", cloud: { orgId: "org-mine" } });
 		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-mine" }], isSuccess: true });
@@ -312,6 +352,61 @@ describe("SessionsBoard", () => {
 			body: { displayName: "Fix login redirect" },
 		}));
 		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	describe("sharing from a card", () => {
+		const shareName = (title: string) => `Share “${title}”`;
+		function cloudBoard(sessions: WorkspaceSession[], project: Partial<WorkspaceSummary> = {}) {
+			offeringMock.mockReturnValue({ defaultProvider: "coder", features: ["share"], org: { id: "org-mine" } });
+			workspaceQueryMock.mockReturnValue({
+				data: [{ ...workspaceWithSessions(sessions), name: "acme/web", kind: "cloud", cloudOrgId: "org-mine", ...project }],
+				isSuccess: true, isError: false,
+			});
+		}
+
+		it("opens the session's share dialog from its card, without opening the session", async () => {
+			cloudBoard([boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } })]);
+			renderBoard("p1");
+			expect(screen.queryByRole("dialog", { name: "Share dialog" })).toBeNull();
+			await userEvent.click(await screen.findByRole("button", { name: shareName("Fix login") }));
+			const dialog = await screen.findByRole("dialog", { name: "Share dialog" });
+			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1", viewOnly: "false" });
+			expect(navigateMock).not.toHaveBeenCalled();
+		});
+
+		it("shares an AO Cloud automation run's session from its card only to watch", async () => {
+			cloudBoard([
+				boardSession({ id: "s1", title: "Nightly debt", status: "working", cloud: { orgId: "org-mine", automationRunId: "run-1" } }),
+				boardSession({ id: "s2", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } }),
+			]);
+			renderBoard("p1");
+			await userEvent.click(await screen.findByRole("button", { name: shareName("Nightly debt") }));
+			expect((await screen.findByRole("dialog", { name: "Share dialog" })).dataset.viewOnly).toBe("true");
+		});
+
+		it("opens the same dialog from the people circles on an already shared session", async () => {
+			cloudBoard([boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } })]);
+			participantsMock.mockReturnValue(new Map([["s1", [{ userId: "v", name: "Vaanya", present: true, state: "idle" }]]]));
+			renderBoard("p1");
+			const circles = await screen.findByRole("button", { name: /Vaanya/ });
+			await userEvent.click(circles);
+			expect((await screen.findByRole("dialog", { name: "Share dialog" })).dataset.session).toBe("s1");
+			expect(navigateMock).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["a local session", boardSession({ id: "s1", title: "Fix login", status: "working" }), {}, { features: ["share"], org: { id: "org-mine" } }],
+			["a session shared from another organization", boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-elsewhere", shared: true } }), {}, { features: ["share"], org: { id: "org-mine" } }],
+			["an organization without sharing", boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } }), {}, { features: [], org: { id: "org-mine" } }],
+			["a terminated session", boardSession({ id: "s1", title: "Fix login", status: "working", isTerminated: true, cloud: { orgId: "org-mine" } }), {}, { features: ["share"], org: { id: "org-mine" } }],
+		])("offers no Share on %s", async (_name, session, project, offering) => {
+			cloudBoard([session, boardSession({ id: "s2", title: "Other task", status: "working" })], project);
+			offeringMock.mockReturnValue({ defaultProvider: "coder", ...offering });
+			renderBoard("p1");
+			await screen.findByText("Other task");
+			expect(screen.queryByRole("button", { name: shareName("Fix login") })).toBeNull();
+			expect(document.querySelector("[data-board-share-session]")).toBeNull();
+		});
 	});
 
 	it("says a session's status could not be verified, without offering a retry", () => {
@@ -394,13 +489,31 @@ describe("SessionsBoard", () => {
 		expect(await screen.findByTestId("session-memory-stacked")).toBeInTheDocument();
 	});
 
-	it.each(["single_repo", "multi_repo", "cloud", "standalone", undefined] as const)("hides the cue runner for %s projects", (kind) => {
+	it.each([
+		["acme/demo#42", "https://github.com/acme/demo/issues/42"],
+		["https://github.com/acme/demo/issues/42", "https://github.com/acme/demo/issues/42"],
+		["https://gitlab.com/group/sub/demo/-/issues/42", "https://gitlab.com/group/sub/demo/-/issues/42"],
+	])("links manual issue %s on the board", async (issueId, url) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
 		workspaceQueryMock.mockReturnValue({
-			data: [{ ...workspaceWithSessions([]), kind }],
-			isError: false,
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
+		const issue = await screen.findByRole("link", { name: /^Issue:/ });
+		expect(issue).toHaveAttribute("href", url);
+		expect(issue).toHaveAttribute("target", "_blank");
+	});
+
+	it.each(["42", "#42", "https://example.com/acme/demo/issues/42"])("leaves %s unlinked on the board", async (issueId) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+		await screen.findByText("Issue task");
+		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
 	});
 
 	it("uses the last human message time rather than generic session updatedAt", () => {
@@ -501,7 +614,6 @@ describe("SessionsBoard", () => {
 		expect(
 			within(screen.getByRole("button", { name: "New task" })).getByText("Task").hasAttribute("data-compact-label"),
 		).toBe(true);
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -901,7 +1013,7 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal display status alongside idle even with a review column", () => {
+	it("places a local no-signal display status alongside idle even with a review column", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
@@ -921,6 +1033,56 @@ describe("SessionsBoard", () => {
 		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
 		expect(building).toBeDefined();
 		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+	});
+
+	it.each([
+		["building", "building"],
+		["validating", "validating"],
+		["needs_review", "needs_review"],
+		["ready", "ready"],
+		[undefined, "validating"],
+	] as const)("places a silent cloud session with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-no-signal-review",
+					title: "silent cloud reviewer",
+					status: "review_pending",
+					kanbanColumn,
+					displayStatus: "No signal",
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
+	});
+
+	it.each([
+		[undefined, "building"],
+		["needs_review", "needs_review"],
+	] as const)("places a cloud no_signal status with lane %s in %s", (kanbanColumn, expectedColumn) => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({
+					id: "cloud-legacy-no-signal",
+					title: "silent cloud worker",
+					status: "no_signal",
+					kanbanColumn,
+					cloud: { orgId: "org-mine" },
+				}),
+			])],
+			isError: false,
+		});
+
+		renderBoard("p1");
+		const card = screen.getByText("silent cloud worker").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", expectedColumn);
+		expect(card.closest('[data-testid="board-column"]')).toHaveAttribute("data-column", expectedColumn);
 	});
 
 	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {
@@ -1050,7 +1212,7 @@ describe("SessionsBoard", () => {
 		expect(p2Lane).toHaveTextContent("p2 active");
 	});
 
-	it("opens the archive as a searchable modal of session cards", async () => {
+	it("opens the archive as a searchable list of sessions", async () => {
 		const archivedSession = terminatedSession();
 		const mergedPr = archivedSession.prs[0];
 		if (!mergedPr) throw new Error("Archived-session fixture requires a pull request");
@@ -1071,7 +1233,7 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		// The board keeps only a quiet entry point; no cards render until it opens.
+		// The board keeps only a quiet entry point; no rows render until it opens.
 		const archiveButton = screen.getByRole("button", { name: "Archived sessions, 2" });
 		expect(archiveButton).toHaveAttribute("aria-haspopup", "dialog");
 		expect(within(archiveButton).getByText("2")).toBeInTheDocument();
@@ -1082,24 +1244,20 @@ describe("SessionsBoard", () => {
 		expect(search).toHaveFocus();
 		const row = within(archive).getByText("dead worker").closest<HTMLElement>("[role='gridcell']");
 		expect(row).not.toBeNull();
-		const card = within(row!).getByTestId("board-session-card");
-		expect(within(card).getByRole("img", { name: "claude-code" })).toBeInTheDocument();
-		expect(within(card).getByText("ao/dead-worker")).toBeInTheDocument();
-		// Everything here is archived, so the card does not say so.
-		expect(within(card).queryByText("Terminated")).not.toBeInTheDocument();
-		// The PR links already carry their state; the "n of m merged" line is dropped.
-		expect(within(card).queryByTestId("session-pr-progress")).not.toBeInTheDocument();
-		expect(within(card).getByRole("link", { name: "PR #42 merged" })).toHaveAttribute(
+		expect(within(archive).queryByTestId("board-session-card")).not.toBeInTheDocument();
+		expect(within(row!).getByRole("img", { name: "claude-code" })).toBeInTheDocument();
+		// One project's archive names the branch alone, not the project on every row.
+		expect(within(row!).getByText("ao/dead-worker")).toBeInTheDocument();
+		// Everything here is archived, so the row does not say so.
+		expect(within(row!).queryByText("Terminated")).not.toBeInTheDocument();
+		expect(within(row!).getByRole("link", { name: "PR #42 merged" })).toHaveAttribute(
 			"href",
 			"https://github.com/example/radic/pull/42",
 		);
-		expect(within(card).getByRole("button", { name: "Copy branch ao/dead-worker" })).toBeInTheDocument();
-		expect(within(card).getByRole("button", { name: "Restore dead worker" })).toBeInTheDocument();
-		expect(within(card).getByRole("button", { name: "Delete dead worker permanently" })).toBeInTheDocument();
-
-		// The card's own controls act alone; they never open the session.
-		await userEvent.click(within(card).getByRole("button", { name: "Copy branch ao/dead-worker" }));
-		expect(navigateMock).not.toHaveBeenCalled();
+		// Only the selected row carries buttons; the others show their time.
+		expect(within(row!).getByRole("button", { name: "Restore dead worker" })).toBeInTheDocument();
+		expect(within(row!).getByRole("button", { name: "Delete dead worker permanently" })).toBeInTheDocument();
+		expect(within(archive).queryByRole("button", { name: "Restore other worker" })).not.toBeInTheDocument();
 
 		await userEvent.type(search, "#41");
 		await waitFor(() => expect(within(archive).queryByText("other worker")).not.toBeInTheDocument());
@@ -1241,7 +1399,7 @@ describe("SessionsBoard", () => {
 		expect(notificationShowMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps restore actions visible and disables siblings while one session is restoring", async () => {
+	it("keeps the restoring row's spinner and disables Restore on the row selected next", async () => {
 		let finishRestore: ((value: { data: Record<string, never> }) => void) | undefined;
 		postMock.mockReturnValueOnce(
 			new Promise((resolve) => {
@@ -1256,14 +1414,18 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		await expandArchive();
+		const archive = await expandArchive();
 		await userEvent.click(screen.getByRole("button", { name: "Restore dead worker" }));
+		await userEvent.click(within(archive).getByRole("combobox"));
+		await userEvent.keyboard("{ArrowDown}");
 
 		const restoringButton = screen.getByRole("button", { name: "Restore dead worker" });
 		const otherButton = screen.getByRole("button", { name: "Restore other worker" });
-		expect(restoringButton.querySelector("svg")).toHaveClass("animate-spin");
+		expect(restoringButton.querySelector(".session-spinner")).toBeInTheDocument();
 		expect(otherButton).toBeDisabled();
-		expect(otherButton).not.toHaveClass("opacity-0");
+		// A disabled button takes no pointer events, so its click lands on the wrapper.
+		fireEvent.click(otherButton.parentElement!);
+		expect(navigateMock).not.toHaveBeenCalled();
 
 		await act(async () => {
 			finishRestore?.({ data: {} });
@@ -1286,7 +1448,7 @@ describe("SessionsBoard", () => {
 		expect(await screen.findByText("Session can no longer be restored")).toBeInTheDocument();
 	});
 
-	it("shows the archive's cards without fetching a PR summary for each", async () => {
+	it("shows the archive's rows without fetching a PR summary for each", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions(Array.from({ length: 5 }, (_, index) => terminatedSession({ id: `s-${index}`, title: `archived ${index}` })))],
 			isError: false,
@@ -1296,8 +1458,8 @@ describe("SessionsBoard", () => {
 		renderBoardWithClient(queryClient, "p1");
 
 		const archive = await expandArchive();
-		expect(within(archive).getAllByTestId("session-archive-card")).toHaveLength(5);
-		// Each card shows the PRs its session recorded; none starts its own
+		expect(within(archive).getAllByTestId("session-archive-row")).toHaveLength(5);
+		// Each row shows the PRs its session recorded; none starts its own
 		// request (or a poll) for a live summary.
 		const summaries = queryClient.getQueryCache().findAll({ queryKey: sessionScmSummaryQueryKey() });
 		expect(summaries.every((query) => query.state.fetchStatus === "idle" && query.state.dataUpdateCount === 0 && query.state.errorUpdateCount === 0)).toBe(true);
@@ -1363,7 +1525,7 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("moves the archive selection through the grid as laid out, with the search keeping focus", async () => {
+	it("moves the archive selection through the list, with the search keeping focus", async () => {
 		const sessions = Array.from({ length: 5 }, (_, index) =>
 			terminatedSession({ id: `s-${index}`, title: `archived ${index}`, branch: `ao/archived-${index}`, prs: [], updatedAt: `2026-01-0${9 - index}T00:00:00Z` }),
 		);
@@ -1373,50 +1535,28 @@ describe("SessionsBoard", () => {
 		const archive = await expandArchive();
 		const search = within(archive).getByRole("combobox");
 		const grid = within(archive).getByRole("grid", { name: "Archived sessions" });
-		// Three columns, as the responsive grid would lay out a medium window:
-		//   0 1 2
-		//   3 4
-		const realGetComputedStyle = window.getComputedStyle.bind(window);
-		const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
-			const style = realGetComputedStyle(element, pseudo);
-			if (element !== grid) return style;
-			return {
-				display: style.display,
-				pointerEvents: style.pointerEvents,
-				visibility: style.visibility,
-				getPropertyValue: (name: string) => (name === "grid-template-columns" ? "100px 100px 100px" : style.getPropertyValue(name)),
-			} as CSSStyleDeclaration;
-		});
 		const selected = () => within(grid).getAllByRole("gridcell").find((option) => option.getAttribute("aria-selected") === "true");
 		const expectSelected = (title: string) => {
 			const option = selected();
 			expect(option).toHaveAccessibleName(title);
 			expect(search).toHaveAttribute("aria-activedescendant", option?.id);
 			expect(search).toHaveFocus();
-			expect(within(grid).getAllByTestId("board-session-card").filter((card) => card.hasAttribute("data-selected"))).toHaveLength(1);
+			expect(within(grid).getAllByRole("gridcell").filter((row) => row.getAttribute("data-selected") === "true")).toHaveLength(1);
 		};
 
-		expectSelected("archived 0");
-		await userEvent.keyboard("{ArrowRight}");
-		expectSelected("archived 1");
-		await userEvent.keyboard("{ArrowDown}");
-		expectSelected("archived 4");
-		// The last row is the floor.
-		await userEvent.keyboard("{ArrowDown}");
-		expectSelected("archived 4");
-		await userEvent.keyboard("{ArrowUp}");
-		expectSelected("archived 1");
-		// Down from a column the short last row lacks lands on its last card.
-		await userEvent.keyboard("{ArrowRight}{ArrowDown}");
-		expectSelected("archived 4");
-		await userEvent.keyboard("{ArrowLeft}");
-		expectSelected("archived 3");
-		await userEvent.keyboard("{ArrowUp}");
 		expectSelected("archived 0");
 		// The first row is the ceiling.
 		await userEvent.keyboard("{ArrowUp}");
 		expectSelected("archived 0");
+		await userEvent.keyboard("{ArrowDown}");
+		expectSelected("archived 1");
+		// Left and Right move the search's caret, never the selection.
+		await userEvent.keyboard("{ArrowRight}{ArrowLeft}");
+		expectSelected("archived 1");
 		await userEvent.keyboard("{End}");
+		expectSelected("archived 4");
+		// The last row is the floor.
+		await userEvent.keyboard("{ArrowDown}");
 		expectSelected("archived 4");
 		await userEvent.keyboard("{Home}");
 		expectSelected("archived 0");
@@ -1425,9 +1565,7 @@ describe("SessionsBoard", () => {
 		await userEvent.keyboard("{End}");
 		await userEvent.type(search, "archived");
 		await waitFor(() => expectSelected("archived 0"));
-		styleSpy.mockRestore();
 
-		// Unmeasured, the grid is one column: Down steps to the next card.
 		await userEvent.keyboard("{ArrowDown}{Enter}");
 		expect(postMock).not.toHaveBeenCalled();
 		expect(navigateMock).toHaveBeenCalledWith({
@@ -1437,7 +1575,7 @@ describe("SessionsBoard", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Archived sessions" })).not.toBeInTheDocument());
 	});
 
-	it("selects the card under the pointer only when the pointer moves", async () => {
+	it("selects the row under the pointer only when the pointer moves", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				terminatedSession({ id: "s-0", title: "archived 0", prs: [], updatedAt: "2026-01-03T00:00:00Z" }),
@@ -1460,7 +1598,7 @@ describe("SessionsBoard", () => {
 		expect(third).toHaveAttribute("aria-selected", "true");
 		await userEvent.keyboard("{ArrowUp}");
 		expect(second).toHaveAttribute("aria-selected", "true");
-		// A card scrolling under a still pointer does not take the selection back.
+		// A row scrolling under a still pointer does not take the selection back.
 		pointerMove(within(third!).getByText("archived 2"), 10, 10);
 		expect(second).toHaveAttribute("aria-selected", "true");
 		pointerMove(within(first!).getByText("archived 0"), 12, 10);
@@ -1468,7 +1606,7 @@ describe("SessionsBoard", () => {
 		expect(third).toHaveAttribute("aria-selected", "false");
 	});
 
-	it("tabs through the selected archive card's controls and deletes it with Mod+Backspace", async () => {
+	it("tabs through the selected archive row's controls and deletes it with Mod+Backspace", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				terminatedSession({ updatedAt: "2026-01-02T00:00:00Z" }),
@@ -1484,13 +1622,11 @@ describe("SessionsBoard", () => {
 		await userEvent.keyboard("{ArrowDown}");
 		expect(within(archive).getByRole("gridcell", { name: "other worker" })).toHaveAttribute("aria-selected", "true");
 
-		// Tab walks only the selected card: restore, delete, copy branch, then the close button.
+		// Tab walks only the selected row: restore, delete, then the close button.
 		await userEvent.tab();
 		expect(screen.getByRole("button", { name: "Restore other worker" })).toHaveFocus();
 		await userEvent.tab();
 		expect(screen.getByRole("button", { name: "Delete other worker permanently" })).toHaveFocus();
-		await userEvent.tab();
-		expect(screen.getByRole("button", { name: "Copy branch ao/other" })).toHaveFocus();
 		await userEvent.tab();
 		expect(within(archive).getByRole("button", { name: "Close" })).toHaveFocus();
 		await userEvent.tab();
@@ -1498,9 +1634,9 @@ describe("SessionsBoard", () => {
 		await userEvent.tab({ shift: true });
 		expect(within(archive).getByRole("button", { name: "Close" })).toHaveFocus();
 		await userEvent.tab({ shift: true });
-		expect(screen.getByRole("button", { name: "Copy branch ao/other" })).toHaveFocus();
+		expect(screen.getByRole("button", { name: "Delete other worker permanently" })).toHaveFocus();
 
-		// An arrow from a card's control moves the selection and hands focus back to the search.
+		// An arrow from a row's control moves the selection and hands focus back to the search.
 		await userEvent.keyboard("{ArrowUp}");
 		expect(search).toHaveFocus();
 		expect(within(archive).getByRole("gridcell", { name: "dead worker" })).toHaveAttribute("aria-selected", "true");
@@ -1551,6 +1687,34 @@ describe("SessionsBoard", () => {
 		await userEvent.click(within(archive).getByRole("button", { name: "Delete dead worker permanently" }));
 
 		expect(await screen.findByRole("dialog", { name: "Delete this session permanently?" })).toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("renames an archived session from the list's one right-click menu, for the row it opened on", async () => {
+		const user = userEvent.setup();
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				terminatedSession({ updatedAt: "2026-01-02T00:00:00Z" }),
+				terminatedSession({ id: "s-other", title: "other worker", branch: "ao/other", prs: [] }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		const archive = await expandArchive();
+		fireEvent.contextMenu(within(archive).getByText("other worker"));
+		await user.click(await screen.findByRole("menuitem", { name: "Rename other worker" }));
+		const dialog = await screen.findByRole("dialog", { name: "Rename other worker" });
+		const input = within(dialog).getByRole("textbox", { name: "Rename other worker" });
+		await user.clear(input);
+		await user.type(input, "renamed worker");
+		await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
+			params: { path: { sessionId: "s-other" } },
+			body: { displayName: "renamed worker" },
+		}));
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
@@ -1838,7 +2002,7 @@ describe("SessionsBoard", () => {
 		]);
 	});
 
-	it("uses the shared minimal scrollbar styling for every Kanban lane", () => {
+	it("hides the scrollbar on every Kanban lane", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -1861,7 +2025,7 @@ describe("SessionsBoard", () => {
 			.flatMap((column) => Array.from(column.querySelectorAll<HTMLElement>(".overflow-y-auto")));
 		expect(laneScrollers).toHaveLength(4);
 		for (const scroller of laneScrollers) {
-			expect(scroller).toHaveClass("board-scrollbar", "overflow-y-auto");
+			expect(scroller).toHaveClass("scrollbar-none", "overflow-y-auto");
 		}
 	});
 
@@ -1918,7 +2082,7 @@ describe("SessionsBoard", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Archive merged worker" }));
 		await screen.findByRole("dialog");
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
 		// Radix aims close-time focus at a DialogTrigger; these confirms open
@@ -2216,6 +2380,140 @@ describe("SessionsBoard artifacts", () => {
 
 		await screen.findByText("Fix the bug");
 		expect(screen.queryByTestId("board-session-artifacts")).not.toBeInTheDocument();
+	});
+});
+
+describe("SessionsBoard search", () => {
+	function searchableBoard() {
+		workspaceQueryMock.mockReturnValue({
+			data: [
+				workspaceWithSessions([
+					boardSession({ id: "ao-12", title: "Fix login redirect", status: "working", branch: "ao/login-fix" }),
+					boardSession({
+						id: "ao-13",
+						title: "Theme picker",
+						status: "review_pending",
+						prs: [{ url: "https://github.com/example/radic/pull/812", number: 812, state: "open", ci: "passing", review: "pending" } as WorkspaceSession["prs"][number]],
+					}),
+					boardSession({ id: "ao-14", title: "Board search", status: "mergeable" }),
+					terminatedSession(),
+				]),
+			],
+			isError: false,
+			isSuccess: true,
+		});
+	}
+
+	const searchField = () => screen.getByRole("searchbox", { name: "Search through board" });
+
+	async function search(query: string) {
+		await userEvent.type(searchField(), query);
+	}
+
+	it("narrows the cards in place by title, session id, branch and PR number", async () => {
+		searchableBoard();
+		renderBoard("p1");
+		expect(screen.getAllByTestId("board-session-card")).toHaveLength(3);
+
+		await search("login");
+		await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(1));
+		const lane = screen.getByText("Fix login redirect").closest('[data-testid="board-column"]') as HTMLElement;
+		expect(lane).toHaveAttribute("data-column", toKanbanColumn(undefined, "working"));
+		// Lanes stay, with counts for what is shown; the archive stays reachable.
+		expect(screen.getAllByTestId("board-column")).toHaveLength(4);
+		expect(screen.getByRole("button", { name: /^Archived sessions, 1$/ })).toBeInTheDocument();
+
+		const field = searchField();
+		for (const [query, title] of [["ao-14", "Board search"], ["#812", "Theme picker"], ["ao/login-fix", "Fix login redirect"]] as const) {
+			await userEvent.clear(field);
+			await userEvent.type(field, query);
+			await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(1));
+			expect(screen.getByText(title)).toBeInTheDocument();
+		}
+	});
+
+	it("shows a no-match state whose Clear search restores the board", async () => {
+		searchableBoard();
+		renderBoard("p1");
+
+		await search("nothing-like-this");
+		expect(await screen.findByText("No sessions match “nothing-like-this”")).toBeInTheDocument();
+		expect(screen.queryAllByTestId("board-session-card")).toHaveLength(0);
+
+		await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+		await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(3));
+		expect(screen.queryByTestId("board-search-empty")).not.toBeInTheDocument();
+		await waitFor(() => expect(searchField()).toHaveFocus());
+	});
+
+	it("keeps the field on screen, unfocused, before any search", () => {
+		searchableBoard();
+		renderBoard("p1");
+
+		expect(searchField()).toHaveAttribute("placeholder", "Search through board");
+		expect(searchField()).not.toHaveFocus();
+	});
+
+	it("focuses the field on Cmd/Ctrl+F", async () => {
+		searchableBoard();
+		renderBoard("p1");
+		const mac = isMacPlatform();
+		// jsdom lays nothing out; the board only claims the chord for a field on screen.
+		Object.defineProperty(searchField(), "getClientRects", { configurable: true, value: () => [{ top: 0, bottom: 30 }] });
+
+		fireEvent.keyDown(window, { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac });
+		await waitFor(() => expect(searchField()).toHaveFocus());
+
+		// Another text field keeps the chord for its own editing.
+		const other = document.createElement("textarea");
+		document.body.append(other);
+		other.focus();
+		fireEvent.keyDown(other, { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac });
+		expect(other).toHaveFocus();
+		other.remove();
+	});
+
+	it("clears on Escape", async () => {
+		searchableBoard();
+		renderBoard("p1");
+
+		await search("theme");
+		await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(1));
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(3));
+		expect(searchField()).toHaveValue("");
+		expect(searchField()).toHaveFocus();
+		await userEvent.keyboard("{Escape}");
+		expect(searchField()).not.toHaveFocus();
+	});
+
+	it("starts each project's board unfiltered", async () => {
+		const [p1] = twoProjectsWithArchives();
+		workspaceQueryMock.mockReturnValue({
+			data: [
+				{ ...p1, sessions: [boardSession({ id: "ao-12", title: "Fix login redirect", status: "working" })] },
+				{ id: "p2", name: "other", path: "/tmp/other", kind: "single_repo", sessions: [boardSession({ id: "ao-20", title: "Other work", status: "working", workspaceId: "p2", workspaceName: "other" })] },
+			],
+			isError: false,
+			isSuccess: true,
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = renderBoardWithClient(queryClient, "p1");
+
+		await search("nothing-like-this");
+		await screen.findByTestId("board-search-empty");
+
+		view.rerender(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<SessionsBoard projectId="p2" />
+					<ArchiveModalHost />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await waitFor(() => expect(screen.getAllByTestId("board-session-card")).toHaveLength(1));
+		expect(screen.getByText("Other work")).toBeInTheDocument();
+		expect(searchField()).toHaveValue("");
 	});
 });
 

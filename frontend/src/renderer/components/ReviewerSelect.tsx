@@ -31,7 +31,7 @@ import {
 } from "./ui/option-menu";
 
 const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "muse", "aider"] as const;
-const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
+export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
@@ -146,7 +146,7 @@ export function ReviewerSelect({
 				disabled={disabled}
 			>
 				<span className="flex min-w-0 items-center gap-2">
-					{effectiveHarness ? <AgentAvatar provider={effectiveHarness} className="size-icon-lg shrink-0" /> : null}
+					{effectiveHarness ? <AgentAvatar provider={effectiveHarness} className="size-icon-md shrink-0" /> : null}
 					<span className={cn("min-w-0 truncate", contentAlign === "end" && "text-right")}>{triggerLabel}</span>
 					{needsSetup && <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span>}
 				</span>
@@ -308,7 +308,7 @@ function ReviewerHarnessOption({
 						>
 							<span className="flex min-w-0 items-center justify-between gap-3">
 								<span className="min-w-0 truncate">{option.label}</span>
-								{selected ? <Check aria-hidden="true" className="size-4" /> : null}
+								{selected ? <Check aria-hidden="true" className="size-icon-md" /> : null}
 							</span>
 						</OptionMenuItem>
 					);

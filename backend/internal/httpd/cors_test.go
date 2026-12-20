@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -228,6 +229,8 @@ func TestComputerUseOriginBoundaryBlocksPreviewAndAllowsRenderers(t *testing.T) 
 		wantStatus int
 		wantACAO   string
 	}{
+		{name: "preview cannot manage dictation models", method: http.MethodPost, path: "/api/v1/dictation", origin: preview, wantStatus: http.StatusForbidden},
+		{name: "preview cannot stream dictation audio", method: http.MethodGet, path: "/api/v1/dictation/stream", origin: preview, wantStatus: http.StatusForbidden},
 		{
 			name:       "preview cannot call a tool",
 			method:     http.MethodPost,
@@ -247,6 +250,20 @@ func TestComputerUseOriginBoundaryBlocksPreviewAndAllowsRenderers(t *testing.T) 
 			name:       "preview cannot read status",
 			method:     http.MethodGet,
 			path:       "/api/v1/computer-use/status",
+			origin:     preview,
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "preview cannot call a tool for another computer",
+			method:     http.MethodPost,
+			path:       "/api/v1/remote-computer-use/call",
+			origin:     preview,
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "preview cannot let another computer use this one",
+			method:     http.MethodPut,
+			path:       "/api/v1/computer-use/remote/devices/dev-1",
 			origin:     preview,
 			wantStatus: http.StatusForbidden,
 		},
@@ -345,7 +362,7 @@ func TestCORSPreflightHeaders(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Access-Control-Allow-Origin":          "app://renderer",
-		"Access-Control-Allow-Methods":         "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+		"Access-Control-Allow-Methods":         "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS",
 		"Access-Control-Allow-Headers":         "content-type",
 		"Access-Control-Max-Age":               "600",
 		"Access-Control-Allow-Private-Network": "true",
@@ -386,6 +403,33 @@ func TestUILoginRequiresConfiguredRendererOrigin(t *testing.T) {
 	}
 }
 
+func TestAgentAccountsAllowPairedMobileOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		path      string
+		origin    string
+		lanBearer bool
+		want      int
+	}{
+		{"/api/v1/agents/accounts", "http://localhost", true, http.StatusNoContent},
+		{"/api/v1/agents/accounts/sessions/s1", "http://localhost", true, http.StatusNoContent},
+		{"/api/v1/agents/accounts", "http://localhost", false, http.StatusForbidden},
+		{"/api/v1/agents/accounts", "http://ao-preview.hostile.localhost:5181", true, http.StatusForbidden},
+		{"/api/v1/agents/codex/accounts", "http://localhost", true, http.StatusForbidden},
+		{"/api/v1/agents/claude-code/auth/operations", "http://localhost", true, http.StatusForbidden},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		r.Header.Set("Origin", tc.origin)
+		if tc.lanBearer {
+			r = r.WithContext(context.WithValue(r.Context(), lanBearerContextKey{}, true))
+		}
+		w := httptest.NewRecorder()
+		rendererOriginMiddleware([]string{"app://renderer"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s origin=%q lanBearer=%v: status=%d want=%d", tc.path, tc.origin, tc.lanBearer, w.Code, tc.want)
+		}
+	}
+}
+
 func TestRenderDocumentNavigationBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		method, path, origin string
@@ -399,6 +443,13 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 		{"GET", "/api/v1/sessions/s1/workspace/file/blob", "", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "null", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "http://evil.localhost", 403},
+		{"POST", "/api/v1/sessions/s1/media", "", 403},
+		{"POST", "/api/v1/sessions/s1/media/m1.mp4", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4/artifact", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "null", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "http://evil.localhost", 403},
+		// Default httptest Host is example.com (DNS rebinding must be refused).
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "", 403},
 	} {
 		for _, site := range []string{"cross-site", "none"} {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
@@ -411,6 +462,64 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 			if w.Code != tc.want {
 				t.Errorf("%s %s origin=%q site=%s: got %d want %d", tc.method, tc.path, tc.origin, site, w.Code, tc.want)
 			}
+		}
+	}
+	// Direct GET/HEAD media loads on loopback hosts remain allowed, while
+	// non-loopback hosts are rejected even on same-origin DNS-rebinding fetches.
+	for _, tc := range []struct {
+		method, host, site string
+		want               int
+	}{
+		{"GET", "127.0.0.1:3001", "none", 204},
+		{"HEAD", "localhost:3001", "cross-site", 204},
+		{"GET", "[::1]:3001", "same-origin", 204},
+		{"GET", "attacker.example:3001", "same-origin", 403},
+		{"GET", "127.0.0.1.evil.example:3001", "same-origin", 403},
+	} {
+		r := httptest.NewRequest(tc.method, "http://"+tc.host+"/api/v1/sessions/s1/media/m1.mp4", nil)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		w := httptest.NewRecorder()
+		corsMiddleware([]string{"app://renderer"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s host=%q site=%s: got %d want %d", tc.method, tc.host, tc.site, w.Code, tc.want)
+		}
+	}
+}
+
+// Moving a session is the desktop app's: a preview, another local web page or
+// a paired phone (which pins Origin http://localhost) is refused; the app and
+// native callers without browser metadata are let through. The move's
+// read-only preview and targets stay open.
+func TestSessionMoveRoutesAreRendererOnly(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, origin string
+		lanBearer            bool
+		want                 int
+	}{
+		{http.MethodGet, "/api/v1/sessions/app-1/move/transcript", "app://renderer", false, http.StatusNoContent},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/export", "", false, http.StatusNoContent},
+		{http.MethodGet, "/api/v1/sessions/app-1/move/transcript", "http://ao-preview.hostile.localhost:5181", false, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/export", "http://localhost:3000", false, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/complete", "http://localhost", true, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/abandon", "http://localhost", true, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/app-1/move/abandon", "app://renderer", false, http.StatusNoContent},
+		{http.MethodPost, "/api/v1/sessions/move/import", "http://localhost", true, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/sessions/move/import", "app://renderer", false, http.StatusNoContent},
+		{http.MethodGet, "/api/v1/sessions/app-1/move/preview", "http://localhost", true, http.StatusNoContent},
+		{http.MethodGet, "/api/v1/sessions/move/targets", "http://localhost", true, http.StatusNoContent},
+		{http.MethodGet, "/api/v1/sessions/app-1/messages", "http://localhost", true, http.StatusNoContent},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		if tc.lanBearer {
+			r = r.WithContext(context.WithValue(r.Context(), lanBearerContextKey{}, true))
+		}
+		w := httptest.NewRecorder()
+		rendererOriginMiddleware([]string{"app://renderer"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s origin=%q lan=%v: status=%d want=%d", tc.method, tc.path, tc.origin, tc.lanBearer, w.Code, tc.want)
 		}
 	}
 }

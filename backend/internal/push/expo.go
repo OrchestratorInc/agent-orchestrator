@@ -8,10 +8,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Expo Push Service endpoints.
@@ -166,16 +166,16 @@ func (c *ExpoClient) sendBatch(ctx context.Context, batch []Message) ([]Ticket, 
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
-		return nil, retryableError{fmt.Errorf("expo push: status %d", res.StatusCode)}
+		return nil, retryableError{errors.Errorf("expo push: status %d", res.StatusCode)}
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("expo push: unexpected status %d", res.StatusCode)
+		return nil, errors.Errorf("expo push: unexpected status %d", res.StatusCode)
 	}
 	var envelope struct {
 		Data []Ticket `json:"data"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("expo push: decode response: %w", err)
+		return nil, errors.Errorf("expo push: decode response: %w", err)
 	}
 	return envelope.Data, nil
 }
@@ -204,10 +204,10 @@ func (c *ExpoClient) GetReceipts(ctx context.Context, ids []string) (map[string]
 		decodeErr := json.NewDecoder(res.Body).Decode(&envelope)
 		_ = res.Body.Close()
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
-			return out, fmt.Errorf("expo receipts: unexpected status %d", res.StatusCode)
+			return out, errors.Errorf("expo receipts: unexpected status %d", res.StatusCode)
 		}
 		if decodeErr != nil {
-			return out, fmt.Errorf("expo receipts: decode response: %w", decodeErr)
+			return out, errors.Errorf("expo receipts: decode response: %w", decodeErr)
 		}
 		for id, r := range envelope.Data {
 			out[id] = r

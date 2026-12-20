@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+	buildChatSearchCommands,
+	buildArtifactCommands,
 	buildCommands,
+	PALETTE_ARTIFACT_ROWS,
 	buildFileSessionCommands,
+	bestMatch,
+	buildProjectActions,
 	buildSessionActions,
+	findSubmenuEntries,
+	goToCommands,
+	menuEntryCommands,
 	buildWorkspaceFileCommands,
 	filterCommands,
 	matchScore,
@@ -12,7 +20,6 @@ import {
 	findSession,
 	visibleForQuery,
 	MAX_ATTENTION_SEARCH_RESULTS,
-	MAX_ITEMS_PER_GROUP,
 	MAX_SEARCH_RESULTS,
 	type CommandItem,
 } from "./command-palette";
@@ -77,11 +84,12 @@ function workspaces(): WorkspaceSummary[] {
 const byId = (items: CommandItem[]) => new Map(items.map((item) => [item.id, item]));
 
 describe("session import commands", () => {
-	it("offers folder import on home and finds it by agent or session history", () => {
+	it("offers folder import by search, found by agent or session history", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		const command = byId(items).get("global-import-sessions");
 		expect(command?.action).toEqual({ kind: "open-session-import" });
-		expect(filterCommands(items, "")).toContain(command);
+		// A project's Import chats leads the blank palette; one import row is enough there.
+		expect(filterCommands(items, "")).not.toContain(command);
 		for (const query of ["import", "resume claude code", "import codex sessions", "existing terminal chats"]) {
 			expect(filterCommands(items, query)).toContain(command);
 		}
@@ -90,7 +98,7 @@ describe("session import commands", () => {
 	it("offers import for the current local project", () => {
 		const items = buildCommands({ workspaces: workspaces(), currentProjectId: "proj-1" });
 		const command = byId(items).get("current-import-sessions");
-		expect(command).toMatchObject({ group: "current", emphasis: "app", action: { kind: "open-session-import", projectId: "proj-1" } });
+		expect(command).toMatchObject({ group: "current", action: { kind: "open-session-import", projectId: "proj-1" } });
 		expect(filterCommands(items, "import app")).toContain(command);
 	});
 
@@ -173,13 +181,12 @@ describe("buildCommands grouping", () => {
 		expect(map.get("current-new-task")?.group).toBe("current");
 		expect(map.get("current-open-orchestrator")?.group).toBe("current");
 		expect(map.get("current-project-settings")?.group).toBe("current");
-		expect(map.get("current-copy-branch")?.group).toBe("current");
+		expect(map.get("current-copy-branch")?.group).toBe("session");
 		expect(map.get("current-copy-branch")?.action).toEqual({ kind: "copy-branch", branch: "feature/w-pr" });
 	});
 
-	it("offers Open usage only in Developer Mode", () => {
-		expect(byId(buildCommands({ workspaces: workspaces() })).has("global-usage")).toBe(false);
-		expect(byId(buildCommands({ workspaces: workspaces(), developerMode: true })).has("global-usage")).toBe(true);
+	it("offers Open usage without Developer Mode", () => {
+		expect(byId(buildCommands({ workspaces: workspaces() })).has("global-usage")).toBe(true);
 	});
 
 	it("offers Archived sessions for the current project only when it has archived sessions", () => {
@@ -198,12 +205,12 @@ describe("buildCommands grouping", () => {
 		expect(archive?.action).toEqual({ kind: "open-archive", projectId: "proj-1" });
 	});
 
-	it("disables New task with a reason when the route project is absent from workspaces", () => {
+	it("runs New task off a project through ⌘N, which picks where it starts", () => {
 		const items = buildCommands({ workspaces: workspaces(), currentProjectId: "missing", currentSessionId: undefined });
 		const newTask = byId(items).get("current-new-task");
-		expect(newTask?.disabled).toBe(true);
-		expect(newTask?.disabledReason).toBe("No current project");
-		expect(newTask?.action).toBeUndefined();
+		expect(newTask?.disabled).toBe(false);
+		expect(newTask?.searchOnly).toBeUndefined();
+		expect(newTask?.action).toEqual({ kind: "run-shortcut", shortcut: "new-session" });
 		expect(byId(items).has("current-open-orchestrator")).toBe(false);
 		expect(byId(items).has("current-project-settings")).toBe(false);
 	});
@@ -245,21 +252,28 @@ describe("buildCommands global", () => {
 });
 
 describe("buildCommands attention", () => {
-	it("includes ready-to-merge AND attention-needing sessions, ordered merge-first", () => {
+	it("lists what the sidebar flags: needs-you first, then review turns, not ready-to-merge", () => {
 		const items = buildCommands({ workspaces: workspaces() });
-		const attention = items.filter((item) => item.group === "attention");
-		const ids = attention.map((item) => item.id);
-		expect(ids).toContain("attention:w-merge");
+		const ids = items.filter((item) => item.group === "attention").map((item) => item.id);
 		expect(ids).toContain("attention:w-action");
+		expect(ids).not.toContain("attention:w-merge");
 		expect(ids).not.toContain("attention:w-working");
-		expect(ids.indexOf("attention:w-merge")).toBeLessThan(ids.indexOf("attention:w-action"));
+		const flagged = ["attention:w-action", "attention:w-pr"].filter((id) => ids.includes(id));
+		expect(ids.slice(0, flagged.length)).toEqual(flagged);
+	});
+
+	it("puts the most recently active first within the same flag", () => {
+		const rows = workspaces();
+		rows[0].sessions.push(session({ id: "w-newer", status: "needs_input", lastInteractionAt: "2026-06-12T00:00:00Z" }));
+		const ids = buildCommands({ workspaces: rows }).filter((item) => item.group === "attention").map((item) => item.id);
+		expect(ids.indexOf("attention:w-newer")).toBeLessThan(ids.indexOf("attention:w-action"));
 	});
 
 	it("omits the current session from Needs attention (already in view)", () => {
-		const items = buildCommands({ workspaces: workspaces(), currentSessionId: "w-merge" });
+		const items = buildCommands({ workspaces: workspaces(), currentSessionId: "w-action" });
 		const ids = new Set(items.map((item) => item.id));
-		expect(ids.has("attention:w-merge")).toBe(false);
-		expect(ids.has("attention:w-action")).toBe(true);
+		expect(ids.has("attention:w-action")).toBe(false);
+		expect(ids.has("session:w-action")).toBe(false);
 	});
 
 	it("leaves archived sessions out of Needs attention", () => {
@@ -279,8 +293,6 @@ describe("buildCommands sessions", () => {
 	it("does not repeat attention or current sessions in the flat Sessions list", () => {
 		const items = buildCommands({ workspaces: workspaces(), currentSessionId: "w-working" });
 		const ids = new Set(items.map((item) => item.id));
-		expect(ids.has("attention:w-merge")).toBe(true);
-		expect(ids.has("session:w-merge")).toBe(false);
 		expect(ids.has("attention:w-action")).toBe(true);
 		expect(ids.has("session:w-action")).toBe(false);
 		expect(ids.has("session:w-working")).toBe(false);
@@ -335,7 +347,7 @@ const reviewRun = (prNumber: number): ReviewRun => ({
 	prUrl: `https://github.com/o/r/pull/${prNumber}`,
 	reviewId: `review-${prNumber}`,
 	sessionId: "w-pr",
-	status: "delivered",
+	status: "completed",
 	targetSha: "sha",
 	verdict: "approved",
 });
@@ -542,7 +554,9 @@ describe("result caps", () => {
 
 	it("caps the pre-typing suggestion view per group so huge installs never render every row", () => {
 		const grouped = displayGroups(buildCommands({ workspaces: manyProjects(50) }), "");
-		expect(grouped.find((g) => g.id === "projects")?.items.length).toBe(MAX_ITEMS_PER_GROUP);
+		// Projects wait for a search; the sidebar already lists them.
+		expect(grouped.some((g) => g.id === "projects")).toBe(false);
+		expect(filterCommands(buildCommands({ workspaces: manyProjects(50) }), "project-7").some((item) => item.id === "project:p7")).toBe(true);
 		expect(grouped.find((g) => g.id === "global")?.items.length).toBeGreaterThan(0);
 	});
 
@@ -566,7 +580,7 @@ describe("result caps", () => {
 		expect(total).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
 	});
 
-	it("keeps search hits under category headings, best-matching category first", () => {
+	it("keeps search hits under category headings, putting the best match's group on top", () => {
 		const workspaces: WorkspaceSummary[] = [
 			{
 				id: "alpha",
@@ -580,15 +594,14 @@ describe("result caps", () => {
 		const ids = groups.map((g) => g.id);
 		expect(ids).toContain("attention");
 		expect(ids).toContain("projects");
-		// Projects outranks its default position ahead of Needs attention because
-		// "alpha" is an exact project title but only a fuzzy hit on the session.
-		expect(ids.indexOf("projects")).toBeLessThan(ids.indexOf("attention"));
+		// The best match's group sits at the top so the selected row is first.
+		expect(ids[0]).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("project:alpha");
+		expect(bestMatch(groups.flatMap((g) => g.items), "alpha")?.id).toBe("project:alpha");
 		expect(groups.find((g) => g.id === "attention")?.items.some((item) => item.id === "attention:s-attn")).toBe(
 			true,
 		);
-		// Enter targets the first item in render order, so that must be the top match.
 		const rendered = groups.flatMap((g) => g.items);
-		expect(rendered[0]?.id).toBe("project:alpha");
 		expect(rendered.length).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
 	});
 
@@ -607,13 +620,24 @@ describe("result caps", () => {
 		expect(groups.find((g) => g.id === "attention")?.items.map((item) => item.id)).toContain("attention:s-attn");
 	});
 
-	it("falls back to the default category order when categories match equally well", () => {
-		// "app" is the project title (1000) and a keyword-only hit (500) on the
-		// attention, session and PR rows, so those three keep their declared order.
+	it("ranks groups by best match score and breaks ties by category order", () => {
+		// "app" is the exact project title (1100), a whole-word subtitle/keyword match
+		// on attention/sessions/PRs (600), and a prefix keyword hit on General (500).
 		const ids = displayGroups(buildCommands({ workspaces: workspaces() }), "app").map((g) => g.id);
 		expect(ids[0]).toBe("projects");
 		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("sessions"));
 		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("prs"));
+		expect(ids.indexOf("prs")).toBeLessThan(ids.indexOf("global"));
+	});
+
+	it("puts enabled matches ahead of disabled ones when ranking search groups", () => {
+		const items: CommandItem[] = [
+			{ id: "c-disabled", group: "current", title: "deploy", disabled: true },
+			{ id: "p-enabled", group: "projects", title: "deploy" },
+		];
+		const groups = displayGroups(items, "deploy");
+		expect(groups[0]?.id).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("p-enabled");
 	});
 
 	it("keeps a lower-scoring attention match visible past the ordinary-result cap", () => {
@@ -711,7 +735,8 @@ describe("groupCommands", () => {
 		const items = buildCommands({ workspaces: workspaces(), currentProjectId: "proj-1" });
 		const grouped = groupCommands(items);
 		const order = grouped.map((g) => g.id);
-		expect(order).toEqual(["current", "attention", "projects", "sessions", "prs", "global"]);
+		// Sessions above Projects, as in the sidebar.
+		expect(order).toEqual(["current", "attention", "sessions", "projects", "prs", "global"]);
 		expect(grouped.every((g) => g.items.length > 0)).toBe(true);
 	});
 });
@@ -720,11 +745,11 @@ describe("session rows jump to the session", () => {
 	it("navigates on Enter and keeps the actions panel as the Cmd+Enter alternative", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		const map = byId(items);
-		expect(map.get("attention:w-merge")?.action).toEqual({
+		expect(map.get("attention:w-action")?.action).toEqual({
 			kind: "navigate",
-			target: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "w-merge" } },
+			target: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "w-action" } },
 		});
-		expect(map.get("attention:w-merge")?.secondaryAction).toEqual({ kind: "open-session-actions", sessionId: "w-merge" });
+		expect(map.get("attention:w-action")?.secondaryAction).toEqual({ kind: "open-session-actions", sessionId: "w-action" });
 		expect(map.get("pr:w-pr:42")?.action?.kind).toBe("navigate");
 		expect(map.get("project:proj-1")?.action?.kind).toBe("navigate");
 	});
@@ -843,11 +868,16 @@ describe("Report a problem", () => {
 describe("whole keyword matches", () => {
 	const row = (id: string, keywords: string[]): CommandItem => ({ id, group: "global", title: "Unrelated", keywords, action: { kind: "toggle-theme" } });
 
-	it("rank above the same letters inside a longer word", () => {
+	it("never match the same letters inside a longer word", () => {
 		const whole = row("whole", ["bug"]);
 		const inside = row("inside", ["debug"]);
-		expect(matchScore("bug", whole)).toBeGreaterThan(matchScore("bug", inside));
-		expect(filterCommands([inside, whole], "bug").map((item) => item.id)).toEqual(["whole", "inside"]);
+		expect(matchScore("bug", inside)).toBe(0);
+		expect(filterCommands([inside, whole], "bug").map((item) => item.id)).toEqual(["whole"]);
+	});
+
+	it("match the start of a keyword word while typing", () => {
+		expect(matchScore("dar", row("theme", ["dark mode"]))).toBeGreaterThan(0);
+		expect(matchScore("ode", row("theme", ["dark mode"]))).toBe(0);
 	});
 
 	it("still rank below a title match", () => {
@@ -855,20 +885,36 @@ describe("whole keyword matches", () => {
 		expect(matchScore("bug", titled)).toBeGreaterThan(matchScore("bug", row("whole", ["bug"])));
 	});
 
-	it.each([
-		["keys", "shortcut:keyboard-shortcuts"],
-		["review", "shortcut:toggle-diff"],
-	])("send Enter on %s to the row that names it", (query, id) => {
+	it("send Enter on keys to Show keyboard shortcuts", () => {
 		const rows = [...buildShortcutCommands(appI18n.t), ...buildSettingsCommands(appI18n.t, { developerMode: false, diagnostics: false })];
-		expect(displayGroups(rows, query)[0]?.items[0]?.id).toBe(id);
+		expect(displayGroups(rows, "keys")[0]?.items[0]?.id).toBe("shortcut:keyboard-shortcuts");
+	});
+
+	it.each(["bug", "review", "keys"])("keep %s from pulling up a page of unrelated settings", (query) => {
+		const rows = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, mac: true });
+		expect(filterCommands(rows, query).length).toBeLessThanOrEqual(2);
+	});
+
+	it("keep code to the rows that name it", () => {
+		const rows = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, mac: true });
+		// Its title, Mobile's "qr code", the Harness page's "codex", Color theme's
+		// "VS Code" option, and last, loose letters of "Connected devices".
+		const ids = filterCommands(rows, "code").map((item) => item.id);
+		expect([...ids].sort()).toEqual(
+			["setting:color-theme", "setting:connection-password", "setting:harness", "setting:mobile", "setting:mobile-devices"],
+		);
+		expect(ids.at(-1)).toBe("setting:mobile-devices");
 	});
 
 	it("rank the code keyword above qr code, below a title that says code", () => {
-		const rows = [...buildShortcutCommands(appI18n.t), ...buildSettingsCommands(appI18n.t, { developerMode: false, diagnostics: false })];
+		const rows = [...buildShortcutCommands(appI18n.t, { session: "local" }), ...buildSettingsCommands(appI18n.t, { developerMode: false, diagnostics: false })];
 		const byId = (id: string) => rows.find((item) => item.id === id)!;
 		// "Pairing code or password" names it in its title, and a title beats a keyword.
-		expect(displayGroups(rows, "code")[0]?.items[0]?.id).toBe("setting:connection-password");
-		expect(matchScore("code", byId("shortcut:open-in-editor"))).toBeGreaterThan(matchScore("code", byId("setting:mobile-devices")));
+		expect(bestMatch(rows, "code")?.id).toBe("setting:connection-password");
+		expect(matchScore("code", byId("shortcut:open-in-editor"))).toBeGreaterThan(matchScore("code", byId("setting:mobile")));
+		// Mobile's page words stay on the page row: "Connected devices" is found
+		// only by its title's loose letters, below the page's "qr code".
+		expect(matchScore("code", byId("setting:mobile-devices"))).toBeLessThan(matchScore("code", byId("setting:mobile")));
 	});
 });
 
@@ -912,5 +958,269 @@ describe("loose keyword matches", () => {
 
 	it("do not match a longer query whose letters are only scattered across keywords", () => {
 		expect(matchScore("side", setting)).toBe(0);
+	});
+});
+
+describe("exact names", () => {
+	it("put a session named exactly what was typed above commands that start with it", () => {
+		const items = [
+			...buildCommands({ workspaces: [{ ...workspaces()[0]!, sessions: [session({ id: "s-theme", title: "theme" })] }] }),
+			...buildSettingsCommands(appI18n.t, { developerMode: false, diagnostics: false }),
+		];
+		// Enter runs the best match wherever its group sits.
+		expect(bestMatch(items, "theme")?.id).toBe("session:s-theme");
+	});
+});
+
+describe("the blank palette", () => {
+	const many = (count: number) => Array.from({ length: count }, (_, index) =>
+		session({ id: `s${index}`, status: "working", lastInteractionAt: `2026-06-${String(10 + index).padStart(2, "0")}T00:00:00Z` }));
+
+	it("leaves sessions to a search, most recently worked-in first", () => {
+		const items = buildCommands({ workspaces: [{ id: "proj-1", name: "app", path: "/repos/app", type: "main", sessions: many(10) }] });
+		expect(displayGroups(items, "").some((group) => group.id === "sessions")).toBe(false);
+		expect(goToCommands(items, "sessions").slice(0, 3).map((item) => item.id)).toEqual(["session:s9", "session:s8", "session:s7"]);
+		// Typing still searches every one of them.
+		expect(filterCommands(items, "s0").some((item) => item.id === "session:s0")).toBe(true);
+	});
+
+	it("shows a PR only once someone searches for it", () => {
+		const items = buildCommands({ workspaces: workspaces() });
+		expect(filterCommands(items, "").some((item) => item.id === "pr:w-pr:42")).toBe(false);
+		expect(filterCommands(items, "42").some((item) => item.id === "pr:w-pr:42")).toBe(true);
+	});
+
+	it("names projects as orchestrators in Orchestrator V2", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), orchestrators: true }));
+		expect(items.get("global-go-to-project")?.title).toBe("Go to orchestrator");
+		expect(items.get("global-go-to-project")?.action).toMatchObject({ view: { title: "Go to orchestrator" } });
+		expect(items.get("global-new-project")?.title).toBe("New orchestrator");
+		const v1 = byId(buildCommands({ workspaces: workspaces() }));
+		expect(v1.get("global-go-to-project")?.title).toBe("Go to project");
+		expect(v1.get("global-new-project")?.title).toBe("New project");
+	});
+
+	it("lists every project and session from Go to project and Go to session", () => {
+		const items = buildCommands({ workspaces: workspaces() });
+		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });
+		expect(goToCommands(items, "projects").map((item) => item.id)).toEqual(["project:proj-1"]);
+		const sessions = goToCommands(items, "sessions");
+		// Sessions that need attention are listed too, each once.
+		expect(sessions.some((item) => item.id === "attention:w-action")).toBe(true);
+		expect(sessions.some((item) => item.id === "session:w-working")).toBe(true);
+		expect(new Set(sessions.map((item) => item.id.split(":")[1])).size).toBe(sessions.length);
+	});
+
+	it("opens every project's archived sessions, once there are some", () => {
+		expect(byId(buildCommands({ workspaces: workspaces() })).has("global-archived-sessions")).toBe(false);
+		const withArchived = [{ ...workspaces()[0]!, sessions: [session({ id: "old", isTerminated: true })] }];
+		expect(byId(buildCommands({ workspaces: withArchived })).get("global-archived-sessions")?.action).toEqual({ kind: "open-archive" });
+	});
+
+	it("reaches the sidebar's Automations and Artifacts pages", () => {
+		const items = byId(buildCommands({ workspaces: workspaces() }));
+		expect(items.get("global-automations")?.action).toEqual({ kind: "navigate", target: { to: "/automations" } });
+		expect(items.get("global-artifacts")?.action).toEqual({ kind: "navigate", target: { to: "/artifacts" } });
+	});
+
+	it("marks Cloud sessions and projects", () => {
+		const cloud = { ...workspaces()[0]!, id: "cloud-1", name: "web", kind: CLOUD_PROJECT_KIND, sessions: [session({ id: "c1", workspaceId: "cloud-1" })] } as WorkspaceSummary;
+		const items = byId(buildCommands({ workspaces: [cloud] }));
+		expect(items.get("project:cloud-1")?.subtitle).toBe("Cloud");
+		expect(items.get("session:c1")?.subtitle).toBe("web · Cloud");
+	});
+});
+
+describe("project actions", () => {
+	const ctx = { isPinned: false, canPin: true, restarting: false, hasOrchestrator: true, setPinned: () => {}, copyPath: () => {}, remove: () => {} };
+
+	it("offers what the sidebar's project menu offers", () => {
+		const project = { ...workspaces()[0]!, sessions: [...workspaces()[0]!.sessions, session({ id: "old", isTerminated: true })] };
+		const items = buildProjectActions(project, ctx);
+		expect(items.map((item) => item.id)).toEqual([
+			"project-action:new-task",
+			"project-action:orchestrator",
+			"project-action:board",
+			"project-action:archive",
+			"project-action:copy-path",
+			"project-action:pin",
+			"project-action:settings",
+			"project-action:remove",
+		]);
+		expect(byId(items).get("project-action:archive")?.state).toBe("1");
+	});
+
+	it("names Cloud project removal as a delete, like the sidebar", () => {
+		const cloud = { ...workspaces()[0]!, kind: CLOUD_PROJECT_KIND } as WorkspaceSummary;
+		expect(byId(buildProjectActions(cloud, ctx)).get("project-action:remove")?.title).toBe("Delete project");
+		expect(byId(buildProjectActions(workspaces()[0]!, ctx)).get("project-action:remove")?.title).toBe("Remove project");
+	});
+
+	it("leaves out remove for a project shared from another organization", () => {
+		const shared = { ...workspaces()[0]!, kind: CLOUD_PROJECT_KIND, shared: { byName: "Acme" } } as WorkspaceSummary;
+		expect(buildProjectActions(shared, ctx).map((item) => item.id)).not.toContain("project-action:remove");
+	});
+
+	it("leaves out board, settings and remove for Scratchpad, and pin when it can't pin", () => {
+		const scratch: WorkspaceSummary = { id: STANDALONE_WORKSPACE_ID, name: "Scratchpad", path: "", type: "main", sessions: [] };
+		const ids = buildProjectActions(scratch, { ...ctx, canPin: false }).map((item) => item.id);
+		expect(ids).toEqual(["project-action:new-task"]);
+	});
+
+	it("opens a project's actions from its row", () => {
+		const project = byId(buildCommands({ workspaces: workspaces() })).get("project:proj-1");
+		expect(project?.secondaryAction).toEqual({ kind: "open-view", view: { mode: "project-actions", projectId: "proj-1" } });
+	});
+});
+
+describe("context menu rows", () => {
+	const run = () => {};
+	const entries = [
+		{ kind: "item" as const, id: "session-pin", label: "Pin", onSelect: run },
+		{ kind: "item" as const, id: "session-off", label: "Off", disabled: true },
+		{ kind: "separator" as const, id: "sep" },
+		{ kind: "submenu" as const, id: "session-open-in", label: "Open in", items: [{ kind: "item" as const, id: "open-finder", label: "Finder", onSelect: run }] },
+	];
+
+	it("turns items and submenus into rows and skips separators", () => {
+		const items = menuEntryCommands(entries, "s1");
+		expect(items.map((item) => item.id)).toEqual(["menu:session-pin", "menu:session-off", "menu:session-open-in"]);
+		expect(items[0]?.action).toEqual({ kind: "run", run });
+		expect(items[1]?.disabled).toBe(true);
+		expect(items[2]?.action).toEqual({ kind: "open-view", view: { mode: "menu-submenu", sessionId: "s1", entryId: "session-open-in", title: "Open in" } });
+		expect(findSubmenuEntries(entries, "session-open-in")?.map((entry) => entry.id)).toEqual(["open-finder"]);
+	});
+});
+
+describe("chat search rows", () => {
+	const hit = (messageId: string, sessionId: string, text: string) => ({ messageId, sessionId, projectId: "proj-1", title: `Chat ${sessionId}`, text });
+
+	it("shows one row per chat, its best match first, with how many matched", () => {
+		const rows = buildChatSearchCommands([
+			hit("m1", "s1", "first \x02up\x03"),
+			hit("m2", "s1", "second \x02up\x03"),
+			hit("m3", "s2", "other \x02up\x03"),
+			hit("m4", "s1", "third \x02up\x03"),
+		]);
+		expect(rows.map((row) => row.id)).toEqual(["message:m1", "message:m3"]);
+		expect(rows[0]?.state).toBe("3 matches");
+		expect(rows[1]?.state).toBeUndefined();
+	});
+
+	it("reads a multi-line match as one line", () => {
+		const [row] = buildChatSearchCommands([hit("m1", "s1", "line one\n\n  line \x02two\x03")]);
+		expect(row?.snippet?.text).toBe("line one line two");
+		expect(row?.snippet?.highlights).toEqual([{ start: 14, end: 17 }]);
+	});
+});
+
+describe("buildArtifactCommands", () => {
+	const item = (name: string, extra: Partial<import("./artifacts").ArtifactRow> = {}): import("./artifact-picker").PickerArtifact => ({
+		key: `k:${name}`,
+		row: { path: `out/${name}`, name, kind: "file", updatedAt: "2026-12-01T00:00:00Z", sessionId: "s1", sessionTitle: "Pricing", ...extra },
+		groupName: "app",
+		shared: Boolean(extra.shared),
+		updatedAt: 0,
+	});
+
+	it("lists at most a few search-only rows that open the artifact", () => {
+		const rows = buildArtifactCommands(Array.from({ length: 9 }, (_, index) => item(`a${index}.md`)));
+		expect(rows).toHaveLength(PALETTE_ARTIFACT_ROWS);
+		expect(rows[0]).toMatchObject({ group: "artifacts", title: "a0.md", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
+	});
+
+	it("names a shared link by its sharer line only", () => {
+		const [row] = buildArtifactCommands([{ ...item("q4.html", { shared: { linkId: "l1", access: "restricted" }, sessionTitle: "Design team" }), groupName: "Design team" }]);
+		expect(row?.subtitle).toBe("Design team");
+	});
+
+	it("never shows artifacts in the blank palette and groups them under Artifacts while searching", () => {
+		const rows = buildArtifactCommands([item("pricing.md")]);
+		expect(filterCommands(rows, "")).toEqual([]);
+		expect(displayGroups(rows, "pricing").map((group) => group.id)).toEqual(["artifacts"]);
+	});
+});
+
+describe("session search recency", () => {
+	it("ranks session tiers before recency and title position", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "old", title: "Keep the full archive extension when numbering duplicate browser downloads", lastInteractionAt: "2026-06-01T00:00:00Z" }),
+			session({ id: "recent", title: "Use singular and plural day labels for local archived session retention", lastUserMessageAt: "2026-12-16T00:00:00Z" }),
+			session({ id: "weak", title: "Hide the live artifact's comment chip while viewing an older version", lastInteractionAt: "2026-12-16T01:00:00Z" }),
+			session({ id: "missing", title: "Fix archive retention", updatedAt: "2026-12-16T02:00:00Z" }),
+			session({ id: "prefix", title: "Archive sessions", lastInteractionAt: "2026-01-01T00:00:00Z" }),
+			session({ id: "exact", title: "archive", lastInteractionAt: "2026-01-01T00:00:00Z" }),
+		];
+		const items = buildCommands({ workspaces: rows }).filter((item) => item.group === "sessions");
+		const expected = ["session:exact", "session:prefix", "session:recent", "session:old", "session:missing", "session:weak"];
+		for (const group of ["sessions", "attention"] as const) {
+			const grouped = items.map((item) => ({ ...item, group }));
+			expect(filterCommands(grouped, "archive").map((item) => item.id)).toEqual(expected);
+			expect(displayGroups(grouped, "archive")[0].items.map((item) => item.id)).toEqual(expected);
+		}
+		const wordMatches = items.filter((item) => ["session:old", "session:recent", "session:weak"].includes(item.id));
+		expect(bestMatch(wordMatches, "archive")?.id).toBe("session:recent");
+		const projects = wordMatches.map((item) => ({ ...item, group: "projects" as const }));
+		expect(filterCommands(projects, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+		expect(bestMatch(projects, "archive")?.id).toBe("session:old");
+		const equalDates = wordMatches.map((item) => ({ ...item, lastInteractionAt: "2026-12-16T00:00:00Z" }));
+		expect(filterCommands(equalDates, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+	});
+
+	it("ranks sessions consistently around non-session rows in every input order", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "Fix quasar bug", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "project", group: "projects", title: "Review quasar project" },
+			{ id: "recent", group: "sessions", title: "Investigate quasar bug", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const input = order.map((index) => items[index]);
+			expect(filterCommands(input, "quasar").map((item) => item.id)).toEqual(["recent", "project", "old"]);
+			expect(bestMatch(input, "quasar")?.id).toBe("recent");
+			const groups = displayGroups(input, "quasar");
+			expect(groups[0].id).toBe("sessions");
+			expect(groups[0].items.map((item) => item.id)).toEqual(["recent", "old"]);
+		}
+	});
+
+	it("uses recency before position for matches inside title words", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "unarchive old", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "recent", group: "sessions", title: "Please unarchive recent", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		expect(filterCommands(items, "archive").map((item) => item.id)).toEqual(["recent", "old"]);
+		expect(bestMatch(items, "archive")?.id).toBe("recent");
+	});
+
+	it("keeps equal-coverage daemon order across dated and undated rows", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "messages", title: "Old result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "undated", group: "messages", title: "Undated result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] } },
+			{ id: "recent", group: "messages", title: "Recent result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const ranked = order.map((index) => items[index]);
+			expect(displayGroups(ranked, "archive")[0].items).toEqual(ranked);
+			expect(filterCommands(ranked, "archive")).toEqual(ranked);
+			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
+		}
+	});
+
+	it("falls back to updatedAt/createdAt for cloud sessions and createdAt for unmessaged local sessions", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "cloud", title: "Cloud session", updatedAt: "2026-12-15T00:00:00Z", createdAt: "2026-12-10T00:00:00Z", cloud: { orgId: "org-1" } }),
+			session({ id: "local-created", title: "Fresh local session", updatedAt: "2026-12-16T00:00:00Z", createdAt: "2026-12-12T00:00:00Z" }),
+			session({ id: "local-updated-only", title: "Updated only local session", updatedAt: "2026-12-16T00:00:00Z" }),
+		];
+		const byId = new Map(
+			buildCommands({ workspaces: rows })
+				.filter((item) => item.group === "sessions")
+				.map((item) => [item.id, { at: item.lastInteractionAt, source: item.lastInteractionSource }]),
+		);
+		expect(byId.get("session:cloud")).toEqual({ at: "2026-12-15T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-created")).toEqual({ at: "2026-12-12T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-updated-only")).toEqual({ at: undefined, source: undefined });
 	});
 });

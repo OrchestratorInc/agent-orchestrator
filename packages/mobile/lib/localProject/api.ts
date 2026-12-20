@@ -58,7 +58,7 @@ export async function addFolderProject(cfg: ServerConfig, input: { path: string;
  */
 export async function initializeFolder(cfg: ServerConfig, path: string, options: { create?: boolean; createId?: string } = {}): Promise<void> {
 	const body = options.create ? { path, create: true, ...(options.createId ? { createId: options.createId } : {}) } : { path };
-	await apiRequest(cfg, "/api/v1/projects/initialize", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS);
+	await apiRequest(cfg, "/api/v1/projects/initialize", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS, { priority: "long" });
 }
 
 
@@ -103,14 +103,14 @@ export async function prepareImportGit(cfg: ServerConfig, input: {
 		stepwise: true,
 	};
 	// Creating a GitHub repository and pushing can outlast an ordinary request.
-	const res = await apiRequest(cfg, "/api/v1/imports/prepare-git", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS);
+	const res = await apiRequest(cfg, "/api/v1/imports/prepare-git", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json() as { events?: ImportEvent[]; validation: ImportValidation };
 	return { events: Array.isArray(data.events) ? data.events : [], validation: data.validation };
 }
 
 /** Clones without registering, as the desktop does, so the checkout is validated first. */
 export async function prepareClone(cfg: ServerConfig, input: { remoteUrl: string; destinationParent: string }): Promise<{ path: string; preparationId: string }> {
-	const res = await apiRequest(cfg, "/api/v1/projects/clone/prepare", { method: "POST", body: JSON.stringify(input) }, CLONE_TIMEOUT_MS);
+	const res = await apiRequest(cfg, "/api/v1/projects/clone/prepare", { method: "POST", body: JSON.stringify(input) }, CLONE_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json() as { path?: string; preparationId?: string };
 	if (!data.path || !data.preparationId) throw new Error("The machine didn't return the clone.");
 	return { path: data.path, preparationId: data.preparationId };

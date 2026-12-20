@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 const (
@@ -140,6 +141,12 @@ func (hh *handoffHarness) wire(svc *chatsvc.Service) {
 	svc.SetAccountHandoff(func(context.Context) bool { return hh.enabled.Load() }, hh.accounts, hh.mover)
 }
 
+func (hh *handoffHarness) limitOwnAccount(usedPercent float64) {
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		return handoffSource, domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{UsedPercent: usedPercent}}}, nil
+	}))
+}
+
 func (hh *handoffHarness) tick(t *testing.T) {
 	t.Helper()
 	if err := hh.svc.HandoffUsageLimitedTurns(context.Background()); err != nil {
@@ -158,10 +165,16 @@ func (hh *handoffHarness) boundAccount(t *testing.T) string {
 
 func usageLimitMessage(agentHarness domain.AgentHarness, knownReset bool, now time.Time) string {
 	if !knownReset {
+		if agentHarness == domain.HarnessAgy {
+			return "You have exhausted your quota on this model."
+		}
 		return "You've hit your usage limit. Please try again later."
 	}
 	if agentHarness == domain.HarnessCodex {
 		return fmt.Sprintf("Usage limit exceeded\n\nYou've hit your usage limit.\n\nResets at %s", now.Add(time.Minute).Format(time.RFC3339))
+	}
+	if agentHarness == domain.HarnessAgy {
+		return fmt.Sprintf("You've reached your weekly quota limit. Resets %s.", now.Add(time.Minute).Format(time.RFC3339))
 	}
 	return timedUsageLimit
 }
@@ -189,7 +202,7 @@ func handoffNotes(t *testing.T, h *harness, turnID string) (notes int, retry str
 	return notes, retry
 }
 
-var bothAccountHarnesses = []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex}
+var bothAccountHarnesses = []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy}
 
 func TestAccountHandoffMovesAndRetriesExactlyOnce(t *testing.T) {
 	for _, agentHarness := range bothAccountHarnesses {
@@ -288,29 +301,6 @@ func TestAccountHandoffRollbackKeepsAccount(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestAccountHandoffRespectsStayOnAccount(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
-	if err := hh.st.SetSessionAccountPinned(context.Background(), testSession, true); err != nil {
-		t.Fatal(err)
-	}
-	source := failUsageLimitedTurn(t, hh.harness, timedUsageLimit)
-	hh.tick(t)
-	if len(hh.mover.moves()) != 0 {
-		t.Fatal("a pinned session was moved")
-	}
-	stored, _ := hh.st.TurnByID(context.Background(), source.ID)
-	if !stored.UsageLimit.AutoResume {
-		t.Fatal("a pinned session did not fall back to auto-resume")
-	}
-}
-
-func TestStayOnAccountRejectsUnknownSession(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
-	if err := hh.st.SetSessionAccountPinned(context.Background(), "missing-session", true); !errors.Is(err, ports.ErrSessionNotFound) {
-		t.Fatalf("pin unknown session: %v", err)
 	}
 }
 
@@ -533,5 +523,485 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	}
 	if notes, _ := handoffNotes(t, h, source.ID); notes != 1 {
 		t.Fatalf("handoff notes after retry = %d", notes)
+	}
+}
+
+func failUsageLimitedTurnBehindQueue(t *testing.T, h *harness, queued string, content ...ports.ChatContent) domain.ConversationTurn {
+	t.Helper()
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman, Content: content,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: queued, ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failed, _ := turnByID(failedTurnSnapshot(t, h, turn.ID), turn.ID)
+	return failed
+}
+
+func TestAccountHandoffMoveKeepsTheHeldQueueOffTheLimitedAccount(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatalf("prepare handoff: %v", err)
+	}
+	if err := hh.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := hh.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want only the limited prompt", got)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+}
+
+func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i, text := range []string{"finish this task", "note 1", "note 2"} {
+		if _, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: fmt.Sprintf("c%d", i), Origin: domain.MessageOriginHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := hh.mover.StartAccountTransition(ctx, testSession, handoffTarget, domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatal(err)
+	}
+	prepared := make(chan error, 1)
+	go func() {
+		prepared <- hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain)
+	}()
+	// The two notes drain as one turn, led by "note 1".
+	for _, text := range []string{"finish this task", "note 1"} {
+		var running string
+		hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			running = ""
+			for _, turn := range s.Turns {
+				if turn.State == domain.TurnStateRunning {
+					running = turn.ProviderTurnID
+				}
+			}
+			return running != "" && turnStateByText(t, s)[text] == domain.TurnStateRunning
+		})
+		hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running,
+			TurnState: domain.TurnStateFailed, Err: errors.New("API Error: 529 overloaded")})
+	}
+	if err := <-prepared; err != nil {
+		t.Fatalf("prepare handoff: %v", err)
+	}
+}
+
+func TestAccountHandoffRetriesThePromptBeforeTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	hh.tick(t)
+
+	if got := hh.conv.sentTexts(); len(got) != 2 || got[1] != "finish this task" {
+		t.Fatalf("provider received %v, want the limited prompt again before the queue", got)
+	}
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "sent" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if held, err := hh.st.ConversationQueueHeld(ctx, source.ConversationID, hh.now()); err != nil || !held {
+		t.Fatalf("queue held = %v, %v while the retry runs", held, err)
+	}
+
+	retryID, found, err := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID)
+	if err != nil || !found {
+		t.Fatalf("retry link: %v %v", found, err)
+	}
+	retry, err := hh.st.TurnByID(ctx, retryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	hh.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(hh.conv.sentTexts()) == 3 })
+	if got := hh.conv.sentTexts(); got[2] != "queued note" {
+		t.Fatalf("provider received %v, want the queue after the retry", got)
+	}
+}
+
+type failingHoldReleaseStore struct {
+	*store.Store
+	failures atomic.Int32
+}
+
+func (s *failingHoldReleaseStore) ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error {
+	if s.failures.Add(-1) >= 0 {
+		return errors.New("database is locked")
+	}
+	return s.Store.ReleaseConversationQueueHeldBy(ctx, conversationID, turnID)
+}
+
+func TestAccountHandoffSkippedRetryReleasesTheHeldQueue(t *testing.T) {
+	failing := &failingHoldReleaseStore{}
+	failing.failures.Store(1)
+	hh := handoffHarnessFor(t, newHarnessWithConversationAndStoreForHarness(t, nil, func(st *store.Store) chatsvc.Store {
+		failing.Store = st
+		return failing
+	}, domain.HarnessClaudeCode), domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("handoff finished although its queue release failed")
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, handoffTarget, hh.now().Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.advance(16 * time.Second)
+	hh.tick(t)
+
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried a prompt the handoff had already skipped")
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffGivingUpTheRetryReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.EnqueueSessionInterfaceTransitionMessage(ctx, hh.mover.moves()[0].ID, "client-during-move", "sent during the move",
+		hh.now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("retried while a message sent during the move was still pending")
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+
+	hh.advance(11 * time.Minute)
+	hh.tick(t)
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffRetryAfterTheSessionLeftTheTargetReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.EnqueueSessionInterfaceTransitionMessage(ctx, hh.mover.moves()[0].ID, "client-during-move", "sent during the move",
+		hh.now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("retried while a message sent during the move was still pending")
+	}
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffWithdrawnRetryReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityImages] = true
+	hh.conv.setCapabilities(caps)
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note",
+		ports.ChatContent{Type: "image", Data: "aW1hZ2U=", MIMEType: "image/png"})
+	hh.tick(t)
+	hh.conv.setCapabilities(productionCaps())
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried an image prompt the new account cannot take")
+	}
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffCancelledMoveKeepsTheQueueHeld(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCancelled)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("prepare handoff after the move was cancelled = %v", err)
+	}
+	assertTurnStaysQueued(t, hh.harness, "queued note")
+	if got := hh.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want nothing more on the limited account", got)
+	}
+}
+
+func TestAccountHandoffLeavesEventTurnsOnTheirAccount(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing on PR 12", usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))
+	hh.tick(t)
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 0 {
+		t.Fatalf("moves = %+v, want none", moves)
+	}
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
+		t.Fatalf("source limit = %+v, %v, want no consent the user did not give", after.UsageLimit, err)
+	}
+	resumed, err := hh.svc.RetryTurn(context.Background(), testSession, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: resumed.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessClaudeCode, true, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, resumed.ID)
+	hh.tick(t)
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 0 {
+		t.Fatalf("moves after a refused continue = %+v, want none", moves)
+	}
+}
+
+func TestUsageLimitedResumeMovesToAnotherAccount(t *testing.T) {
+	ctx := context.Background()
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+
+	hh.limitOwnAccount(100)
+	hh.enabled.Store(false)
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || hh.accounts.calls != 0 {
+		t.Fatal("moved with the setting off")
+	}
+	hh.enabled.Store(true)
+	hh.accounts.target = ""
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || len(hh.mover.moves()) != 0 {
+		t.Fatal("moved without a candidate")
+	}
+	hh.accounts.target = handoffTarget
+	hh.limitOwnAccount(20)
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) || len(hh.mover.moves()) != 0 {
+		t.Fatal("moved an account that has room")
+	}
+	hh.limitOwnAccount(100)
+	hh.mover.err = errors.New("account is signed out")
+	if hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("reported a move that did not start")
+	}
+	hh.mover.err = nil
+	if !hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("did not move to the candidate")
+	}
+	hh.mover.finish(t, domain.SessionInterfaceTransitionFailed)
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		return handoffSource, domain.AgentAccountLimits{}, errors.New("could not fetch usage limits")
+	}))
+	if !hh.svc.MoveUsageLimitedSession(ctx, testSession) {
+		t.Fatal("an unreadable meter kept the chat on its account")
+	}
+	if moves := hh.mover.moves(); len(moves) != 2 || moves[0].TargetAccountID != handoffTarget || moves[0].Policy != domain.SessionInterfaceTransitionDrain {
+		t.Fatalf("moves = %+v", moves)
+	}
+}
+
+func TestWakeKnowsWhetherTheChatIsOpen(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("hibernate = %v, %v", hibernated, err)
+	}
+	open := make(chan bool, 2)
+	h.svc.SetWakeCallback(func(_ context.Context, id domain.SessionID) error {
+		open <- h.svc.HasChatView(id)
+		return ports.ErrChatUsageLimited
+	})
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "CI is failing on PR 12"); err != nil {
+		t.Fatal(err)
+	}
+	if <-open {
+		t.Fatal("an event's wake found the chat open")
+	}
+	if err := h.svc.WaitForWake(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SetChatView(ctx, testSession, "view", true); !errors.Is(err, ports.ErrChatUsageLimited) {
+		t.Fatalf("open = %v", err)
+	}
+	if !<-open {
+		t.Fatal("opening the chat did not count as open")
+	}
+}
+
+func TestAccountHandoffAgyFallbackResolvesResetFromAccountLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		model     string
+		windows   func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time)
+		wantReset func(now time.Time) *time.Time
+	}{
+		{
+			name: "single saturated group without model",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(2 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-weekly", UsedPercent: 0, Scope: "Claude and GPT"},
+				}, &gemini
+			},
+			wantReset: func(now time.Time) *time.Time {
+				r := now.Add(2 * time.Hour)
+				return &r
+			},
+		},
+		{
+			name:  "both groups saturated picks active model group",
+			model: "claude-opus-5-5-high",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(48 * time.Hour)
+				thirdParty := now.Add(3 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-5h", UsedPercent: 100, Scope: "Claude and GPT", ResetsAt: &thirdParty},
+				}, nil
+			},
+			wantReset: func(now time.Time) *time.Time {
+				r := now.Add(3 * time.Hour)
+				return &r
+			},
+		},
+		{
+			name:  "other group saturated does not leak its reset",
+			model: "claude-opus-5-5-high",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(48 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-weekly", UsedPercent: 5, Scope: "Claude and GPT"},
+				}, &gemini
+			},
+			wantReset: func(time.Time) *time.Time { return nil },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hh := newHandoffHarness(t, domain.HarnessAgy)
+			ctx := context.Background()
+			hh.accounts.target = ""
+			if tc.model != "" {
+				if _, err := hh.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: tc.model}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			windows, autoReset := tc.windows(hh.now())
+			hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(_ context.Context, id domain.SessionID, harness domain.AgentHarness, refresh bool) (string, domain.AgentAccountLimits, error) {
+				if id != testSession || harness != domain.HarnessAgy || !refresh {
+					t.Fatalf("unexpected SessionLimits call: %s %s refresh=%v", id, harness, refresh)
+				}
+				return handoffSource, domain.AgentAccountLimits{
+					FetchedAt:          hh.now(),
+					Windows:            windows,
+					AutoResumeResetsAt: autoReset,
+				}, nil
+			}))
+			source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+			hh.tick(t)
+
+			stored, err := hh.st.TurnByID(ctx, source.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.wantReset(hh.now())
+			if want == nil {
+				if stored.UsageLimit != nil && (stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt != nil) {
+					t.Fatalf("stored usageLimit = %+v, want unknown reset without auto-resume", stored.UsageLimit)
+				}
+				return
+			}
+			if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(*want) {
+				t.Fatalf("stored usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, want)
+			}
+		})
+	}
+}
+
+func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessAgy)
+	ctx := context.Background()
+	hh.accounts.target = ""
+	var failLookup atomic.Bool
+	failLookup.Store(true)
+	reset := hh.now().Add(2 * time.Hour)
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		if failLookup.Load() {
+			return "", domain.AgentAccountLimits{}, context.DeadlineExceeded
+		}
+		return handoffSource, domain.AgentAccountLimits{
+			FetchedAt: hh.now(),
+			Windows: []domain.AgentAccountLimitWindow{
+				{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &reset},
+			},
+			AutoResumeResetsAt: &reset,
+		}, nil
+	}))
+	source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first tick err = %v, want context.DeadlineExceeded", err)
+	}
+	stored, err := hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt != nil {
+		t.Fatalf("after transient failure usageLimit = %+v, want unarmed unknown reset", stored.UsageLimit)
+	}
+	failLookup.Store(false)
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	stored, err = hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(reset) {
+		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
 	}
 }

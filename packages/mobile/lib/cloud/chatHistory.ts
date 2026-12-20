@@ -20,6 +20,20 @@ export const CLOUD_CHAT_LATEST_PAGE = 150;
 export const CLOUD_CHAT_RECENT_MS = 30 * 60_000;
 /** Events in a page read on demand. */
 export const CLOUD_CHAT_OLDER_PAGE = 200;
+/**
+ * Older pages read, beyond the newest page and its recent half hour, while the
+ * held events still show none of the conversation (no message): a paused
+ * session's newest events can all be pull request updates. Past it, "Load
+ * earlier messages" reads the rest. The desktop reads back as far
+ * (cloud-chat-history.ts).
+ */
+export const CLOUD_CHAT_READ_BACK_PAGES = 5;
+/**
+ * How long the read back waits, in all, for older pages another read has in
+ * flight. A read that never settles (a hung request) ends the read back
+ * there, and "Load earlier messages" reads on, instead of waiting forever.
+ */
+export const CLOUD_CHAT_READ_BACK_WAIT_MS = 30_000;
 /** Events a read after the newest held one, or of the recent half hour, takes at most. */
 const CLOUD_CHAT_WIDE_PAGE = 500;
 

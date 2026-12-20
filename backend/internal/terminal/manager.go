@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -77,6 +78,8 @@ type Manager struct {
 
 	shellAgentsMu sync.Mutex
 	shellAgents   ShellAgentSource
+	panesMu       sync.Mutex
+	panes         PaneSource
 
 	// inputMu guards inputBlocked and lastInputAt. It is held only briefly, never
 	// across a pane write.
@@ -129,6 +132,27 @@ type Option func(*Manager)
 // called with the source's lock held, so it must not block.
 type ShellAgentSource interface {
 	SubscribeShellAgents(fn func(snapshot json.RawMessage)) (unsubscribe func())
+}
+
+// PaneSource connects a desktop window to the split-pane relay (see
+// internal/service/panes). send delivers an encoded command to the window and
+// must not block.
+type PaneSource interface {
+	ConnectPanes(send func(command json.RawMessage)) PaneConn
+}
+
+// PaneConn is one window's link to the split-pane relay.
+type PaneConn interface {
+	Report(sessionID string, layout json.RawMessage)
+	Resolve(result json.RawMessage)
+	Close()
+}
+
+// SetPanes late-binds the split-pane relay.
+func (m *Manager) SetPanes(src PaneSource) {
+	m.panesMu.Lock()
+	m.panes = src
+	m.panesMu.Unlock()
 }
 
 // SetShellAgents late-binds the shell agent source; the manager is built
@@ -574,6 +598,7 @@ type connState struct {
 	terms       map[string]*attachment // terminal id -> this conn's own attach PTY
 	unsubEvts   func()
 	unsubAgents func()
+	panes       PaneConn
 	closed      bool
 
 	// writers holds each terminal's newest writer. It is only touched by the
@@ -674,6 +699,8 @@ func (c *connState) handle(msg clientMsg) {
 		c.handleSubscribe(msg)
 	case chShellAgents:
 		c.handleShellAgents(msg)
+	case chPanes:
+		c.handlePanes(msg)
 	case chSystem:
 		if msg.Type == msgPing {
 			c.enqueue(serverMsg{Ch: chSystem, Type: msgPong})
@@ -684,7 +711,7 @@ func (c *connState) handle(msg clientMsg) {
 func (c *connState) handleTerminal(msg clientMsg) {
 	switch msg.Type {
 	case msgOpen:
-		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role)
+		c.openTerminal(msg.ID, msg.Rows, msg.Cols, msg.Role, msg.Attach)
 	case msgData:
 		raw, err := base64.StdEncoding.DecodeString(msg.Data)
 		if err != nil {
@@ -717,7 +744,7 @@ func (c *connState) handleTerminal(msg clientMsg) {
 // are the client's grid from the open frame; the manager arbitrates the shared
 // PTY size from it (see joinTerminal) and applies it to the Stream. role marks
 // the client primary/secondary for that arbitration (empty = primary).
-func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
+func (c *connState) openTerminal(id string, rows, cols uint16, role string, attach uint64) {
 	if id == "" {
 		c.enqueue(serverMsg{Ch: chTerminal, Type: msgError, Error: "missing terminal id"})
 		return
@@ -734,7 +761,7 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 	var a *attachment
 	a = newAttachment(id, ports.RuntimeHandle{ID: id}, c.mgr.src,
 		func() {
-			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened})
+			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgOpened, ReplayBoundary: a.reportsReplayBoundary(), Attach: attach})
 		},
 		func(data []byte) {
 			c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgData, raw: data})
@@ -756,6 +783,13 @@ func (c *connState) openTerminal(id string, rows, cols uint16, role string) {
 		c.mgr.log)
 	a.lockInput = func() func() { return c.mgr.lockInputFence(id) }
 	a.onInputReplay = func(raw []byte) { c.mgr.recordInputAt(id, raw) }
+	// A closed view's attachment can outlive its close; its boundary must not end a reopened view's replay.
+	a.onReplayEnd = func() {
+		if c.lookup(id) != a {
+			return
+		}
+		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgReplayEnd, Attach: attach})
+	}
 	if err := c.mgr.track(a); err != nil {
 		c.enqueue(serverMsg{Ch: chTerminal, ID: id, Type: msgError, Error: err.Error()})
 		return
@@ -845,6 +879,62 @@ func (c *connState) handleShellAgents(msg clientMsg) {
 	}
 	c.unsubAgents = unsub
 	c.mu.Unlock()
+}
+
+// handlePanes links the connection to the split-pane relay on "subscribe" and
+// passes on its layout reports and command results.
+func (c *connState) handlePanes(msg clientMsg) {
+	if msg.Type == msgSubscribe {
+		// Only the desktop app's own page drives panes. The terminal socket also
+		// accepts local programs that send no Origin, and those must not be able
+		// to receive pane requests or answer them.
+		if !paneClientAllowed(c.conn) {
+			return
+		}
+		c.mgr.panesMu.Lock()
+		src := c.mgr.panes
+		c.mgr.panesMu.Unlock()
+		if src == nil {
+			return
+		}
+		c.mu.Lock()
+		subscribed := c.panes != nil || c.closed
+		c.mu.Unlock()
+		if subscribed {
+			return
+		}
+		conn := src.ConnectPanes(func(command json.RawMessage) {
+			c.enqueue(serverMsg{Ch: chPanes, Type: msgCommand, Command: command})
+		})
+		c.mu.Lock()
+		if c.closed || c.panes != nil {
+			c.mu.Unlock()
+			conn.Close()
+			return
+		}
+		c.panes = conn
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Lock()
+	conn := c.panes
+	c.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	switch msg.Type {
+	case msgLayout:
+		conn.Report(msg.SessionID, msg.Layout)
+	case msgResult:
+		conn.Resolve(msg.Result)
+	}
+}
+
+// paneClientAllowed reports whether the connection may use the panes channel:
+// the transport vouches for it by implementing AllowsPanes.
+func paneClientAllowed(conn wsConn) bool {
+	p, ok := conn.(interface{ AllowsPanes() bool })
+	return ok && p.AllowsPanes()
 }
 
 // outQueue is the per-connection write queue. A buffered channel cannot serve
@@ -1023,6 +1113,8 @@ func (c *connState) cleanup() {
 	c.unsubEvts = nil
 	unsubAgents := c.unsubAgents
 	c.unsubAgents = nil
+	panes := c.panes
+	c.panes = nil
 	c.mu.Unlock()
 
 	// Drop this connection from every shared terminal so the grid follows the
@@ -1046,6 +1138,9 @@ func (c *connState) cleanup() {
 	}
 	if unsubAgents != nil {
 		unsubAgents()
+	}
+	if panes != nil {
+		panes.Close()
 	}
 	_ = c.conn.Close("server: connection closed")
 }

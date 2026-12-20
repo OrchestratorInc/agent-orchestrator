@@ -2,15 +2,40 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+// forkSnapshots also makes the turns of agents whose forks can start from an
+// older turn save a snapshot, not just turns of agents that can roll back: such
+// a fork starts from it. It is on while session forks are enabled.
+var forkSnapshots atomic.Bool
+
+// EnableForkSnapshots turns on a snapshot before every turn, for session forks.
+func EnableForkSnapshots(enabled bool) { forkSnapshots.Store(enabled) }
+
+// turnArtifactSnapshot keeps a session's artifacts as they are when turns
+// start, under those turns, next to the files snapshot, so a fork of an older
+// turn can copy them.
+var turnArtifactSnapshot atomic.Pointer[func(context.Context, domain.SessionID, []string)]
+
+// SetTurnArtifactSnapshot wires the artifact snapshot taken as each turn starts
+// while session forks are on. Nil turns it off.
+func SetTurnArtifactSnapshot(snapshot func(context.Context, domain.SessionID, []string)) {
+	if snapshot == nil {
+		turnArtifactSnapshot.Store(nil)
+		return
+	}
+	turnArtifactSnapshot.Store(&snapshot)
+}
 
 // fileSnapshotBudget bounds the snapshot taken before each turn. The turn waits
 // for it, so a repository too large to snapshot in time costs that turn its file
@@ -51,8 +76,14 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 		return RollbackPreview{}, err
 	}
 	if turn.ConversationID != conversation.ID {
-		return RollbackPreview{}, fmt.Errorf("%w: turn %s is not in this session's conversation",
+		return RollbackPreview{}, errors.Errorf("%w: turn %s is not in this session's conversation",
 			domain.ErrNoConversationTurn, turnID)
+	}
+	s.mu.Lock()
+	ctrl := s.controllers[id]
+	s.mu.Unlock()
+	if ctrl != nil {
+		ctrl.waitSnapshot(ctx)
 	}
 	restore, unavailable, err := planFileRestore(ctx, record.Metadata.WorkspacePath, id, turnID)
 	if err != nil {
@@ -66,12 +97,13 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 // confirmed. What it overwrites is saved under a ref first, so it outlives the
 // rollback, and a failed write is undone before this returns.
 func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (filesnapshot.Restore, error) {
+	c.waitSnapshot(ctx)
 	restore, unavailable, err := planFileRestore(ctx, c.workspacePath, c.sessionID, turnID)
 	if err != nil {
 		return filesnapshot.Restore{}, err
 	}
 	if unavailable != "" {
-		return filesnapshot.Restore{}, fmt.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
+		return filesnapshot.Restore{}, errors.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
 	}
 	if restore.PlanID != planID {
 		return filesnapshot.Restore{}, ErrFilesChanged
@@ -80,10 +112,10 @@ func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (f
 		return restore, nil
 	}
 	if err := restore.Save(ctx, filesnapshot.BeforeRollbackRef(c.sessionID, turnID)); err != nil {
-		return filesnapshot.Restore{}, fmt.Errorf("save files before restoring %s: %w", turnID, err)
+		return filesnapshot.Restore{}, errors.Errorf("save files before restoring %s: %w", turnID, err)
 	}
 	if err := restore.Apply(ctx); err != nil {
-		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, fmt.Errorf("restore files for %s: %w", turnID, err))
+		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, errors.Errorf("restore files for %s: %w", turnID, err))
 	}
 	return restore, nil
 }
@@ -111,26 +143,108 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 	case errors.Is(err, filesnapshot.ErrTooLarge):
 		return restore, "the worktree has too many or too large untracked files to restore safely", nil
 	case err != nil:
-		return restore, "", fmt.Errorf("plan file restore for %s: %w", turnID, err)
+		return restore, "", errors.Errorf("plan file restore for %s: %w", turnID, err)
 	}
 	return restore, "", nil
 }
 
+func (c *Controller) startSnapshotFiles(ctx context.Context, turnIDs []string) {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	needArtifacts := turnArtifactSnapshot.Load() != nil && forForks
+	needFiles := (rollsBack || forForks) && c.workspacePath != "" && c.reviewID == ""
+	if !needArtifacts && !needFiles {
+		return
+	}
+	c.waitSnapshot(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	done := make(chan struct{})
+	snapCtx, snapCancel := context.WithCancel(context.WithoutCancel(ctx))
+	c.mu.Lock()
+	c.snapshotDone = done
+	c.snapshotCancel = snapCancel
+	c.mu.Unlock()
+	go func() {
+		defer func() {
+			snapCancel()
+			c.mu.Lock()
+			if c.snapshotDone == done {
+				c.snapshotDone = nil
+				c.snapshotCancel = nil
+			}
+			c.mu.Unlock()
+			close(done)
+		}()
+		c.snapshotFiles(snapCtx, turnIDs)
+	}()
+}
+
+func (c *Controller) waitSnapshot(ctx context.Context) {
+	c.mu.Lock()
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Controller) cancelSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *Controller) cancelAndWaitSnapshot() {
+	c.mu.Lock()
+	cancel := c.snapshotCancel
+	done := c.snapshotDone
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
 // snapshotFiles records the worktree before turns reach the provider, so rolling
-// one back can also put its files back. Only a session whose agent can roll back
-// gets one, and a failure never holds the turn: it only means that turn's
-// rollback cannot restore files.
+// one back can also put its files back, and a fork of an older turn can start
+// from them. Only a session whose agent can roll back, or whose forks can start
+// from an older turn, gets one; other turns never wait for it. A failure never
+// holds the turn: it only means that turn's files can't be restored or forked.
 func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
-	if _, ok := c.conv.(ports.ChatRollbacker); !ok || c.workspacePath == "" || c.reviewID != "" {
+	rollsBack := ports.SupportsRollback(c.conv)
+	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
+	// The session's artifacts are kept alongside the files, not after them, so
+	// the turn waits for the slower of the two rather than both.
+	var artifacts sync.WaitGroup
+	if snapshot := turnArtifactSnapshot.Load(); snapshot != nil && forForks {
+		artifacts.Add(1)
+		go func(ctx context.Context, id domain.SessionID, turnIDs []string) {
+			defer artifacts.Done()
+			(*snapshot)(ctx, id, turnIDs)
+		}(ctx, c.sessionID, turnIDs)
+	}
+	defer artifacts.Wait()
+	if (!rollsBack && !forForks) || c.workspacePath == "" || c.reviewID != "" {
 		return
 	}
 	refs := make([]string, len(turnIDs))
 	for i, turnID := range turnIDs {
 		refs[i] = filesnapshot.Ref(c.sessionID, turnID)
 	}
-	ctx, cancel := context.WithTimeout(ctx, fileSnapshotBudget)
+	captureCtx, cancel := context.WithTimeout(ctx, fileSnapshotBudget)
 	defer cancel()
-	if err := filesnapshot.Capture(ctx, c.workspacePath, refs...); err != nil {
+	if err := filesnapshot.Capture(captureCtx, c.workspacePath, refs...); err != nil {
 		level := slog.LevelWarn
 		switch {
 		case errors.Is(err, filesnapshot.ErrNotRepository):
@@ -152,7 +266,7 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 	if err := restore.Undo(context.WithoutCancel(ctx)); err != nil {
 		c.log.Error("chat rollback: files were restored but could not be put back after a failure",
 			"session", c.sessionID, "error", err, "cause", cause)
-		return errors.Join(cause, fmt.Errorf("put restored files back: %w", err))
+		return errors.Join(cause, errors.Errorf("put restored files back: %w", err))
 	}
 	return cause
 }
