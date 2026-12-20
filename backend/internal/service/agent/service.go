@@ -932,9 +932,10 @@ func (s *Service) coalesceModelLoad(
 			return true
 		}
 		discovering := func() { call.discovered = true }
+		refreshJoined := func() bool { return channelClosed(call.refresh) }
 		for {
 			loadCtx, cancel := context.WithTimeout(baseCtx, modelCatalogLoadBudget(agentID))
-			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering)
+			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering, refreshJoined)
 			cancel()
 			s.modelCallMu.Lock()
 			// Serve a joined refresh this pass skipped here, independent of its waiter.
@@ -982,7 +983,7 @@ func channelClosed(ch <-chan struct{}) bool {
 
 // allowQuiet reports whether a failure may be stored without its text; nil allows it.
 // discovering, if set, is called just before Discover runs.
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool, discovering func()) (ports.AgentModelCatalog, error) {
+func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool, discovering func(), refreshJoined func() bool) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -1093,7 +1094,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// A CLI self-update alone leaves the credential-scoped models valid.
 		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
 		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
-		failuretelemetry.Models(item.Harness, warningCode, discoverErr, cacheMatchesInputs && len(cached.Catalog.Models) > 0, mode == modelLoadRefresh)
+		failuretelemetry.Models(item.Harness, warningCode, discoverErr, cacheMatchesInputs && len(cached.Catalog.Models) > 0, mode == modelLoadRefresh || (refreshJoined != nil && refreshJoined()))
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
 			// previous failure (its warning code) from cached.
