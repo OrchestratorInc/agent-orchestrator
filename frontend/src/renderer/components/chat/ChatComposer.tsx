@@ -3947,7 +3947,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{settings}
 					</div>
 
-					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center gap-1">
+					<div role="group" aria-label="Send message controls" className={cn("flex h-7 shrink-0 items-center", dictating ? "gap-1" : "gap-2")}>
 						{showSteerButton && !sendsDirectly && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
 							<Button
 								type="button"
@@ -3963,7 +3963,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<span className={cn("inline-flex", !dictating && !downloadingModel && !loadingModel && "-ml-1")}>
+									<span className="inline-flex">
 										<Button
 											type="button"
 											variant={dictating ? "primary" : "quiet"}
