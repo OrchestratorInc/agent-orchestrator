@@ -12,9 +12,11 @@ let renderer: ReactTestRenderer;
 const turn = { id: "turn-1", state: "running" as const, requestedAt: "2026-12-17T12:00:00Z", startedAt: "2026-12-17T12:01:00.500Z" };
 const earlier = { id: "earlier", tool: "click", at: "2026-12-17T11:00:00Z", ok: true, screenshots: [] };
 const step = { id: "step", tool: "click", at: "2026-12-17T12:01:10Z", ok: true, screenshots: [] };
+let refresh = () => {};
 function Probe({ visible = true, running = true, server = config, current = turn }: { visible?: boolean; running?: boolean; server?: typeof config; current?: typeof turn | Omit<typeof turn, "startedAt"> }) {
-	const { hasSteps, active } = useComputerUseActivity(server, "worker", visible, running ? current : undefined);
-	return `${hasSteps ? "menu" : "-"} ${active ? "pill" : "-"}`;
+	const activity = useComputerUseActivity(server, "worker", visible, running ? current : undefined);
+	refresh = activity.refresh;
+	return `${activity.hasSteps ? "menu" : "-"} ${activity.active ? "pill" : "-"}`;
 }
 const shown = () => renderer.toJSON();
 
@@ -52,6 +54,19 @@ it("polls a session with steps until the running turn makes one, and never carri
 	read.mockResolvedValue([]);
 	await act(async () => renderer.update(<Probe server={{ ...config, hostId: "two" }} />));
 	expect(shown()).toBe("- -");
+});
+
+it("reads on refresh while the menu sheet holds the chat's focus", async () => {
+	await act(async () => { renderer = create(<Probe />); });
+	expect(shown()).toBe("- -");
+	// The sheet opens: the chat is no longer visible, so nothing polls.
+	read.mockResolvedValue([step]);
+	await act(async () => {
+		refresh();
+		renderer.update(<Probe visible={false} />);
+	});
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(shown()).toBe("menu pill");
 });
 
 it("skips hidden chats", async () => {

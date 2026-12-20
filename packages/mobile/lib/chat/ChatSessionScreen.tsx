@@ -866,6 +866,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const runningTurn = terminated ? undefined : conversation.snapshot?.turns.find((turn) => turn.state === "running");
 	const computerUse = useComputerUseActivity("projectName" in session ? undefined : config, session.id, chatFocused && foreground, runningTurn);
+	const refreshComputerUse = computerUse.refresh;
 	const openComputerUse = useCallback(() => router.push({ pathname: "/computer-use/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const previewReady = useSessionPreview(config, session.id);
 	// Only a local worker can hold a simulator or emulator.
@@ -1084,8 +1085,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// composer. A folded PR card comes back from the strip it leaves there too.
 	const openActions = useCallback(() => {
 		const groups = latestMenuGroups.current;
-		if (groups) void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
-	}, [presentSheet, runMenuAction, subscribeMenuGroups, title]);
+		if (!groups) return;
+		// The sheet is a route of its own and takes the chat's focus, which
+		// stops the timeline reads: read once now, so a session's first steps
+		// reach the open sheet through its group subscription.
+		refreshComputerUse();
+		void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
+	}, [presentSheet, refreshComputerUse, runMenuAction, subscribeMenuGroups, title]);
 	// Android's "⋯" floats on a pill of its own, as the back button and title
 	// do, where the toolbar's would sit on the bar bare.
 	useLayoutEffect(() => {

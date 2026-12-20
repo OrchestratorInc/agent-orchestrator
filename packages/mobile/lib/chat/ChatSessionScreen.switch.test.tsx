@@ -59,7 +59,7 @@ const fixtures = vi.hoisted(() => {
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
-		computerUseActivity: vi.fn(() => ({ hasSteps: false, active: false })),
+		computerUseActivity: vi.fn(() => ({ hasSteps: false, active: false, refresh: () => {} })),
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -211,7 +211,7 @@ beforeEach(() => {
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
-	fixtures.computerUseActivity.mockReturnValue({ hasSteps: false, active: false });
+	fixtures.computerUseActivity.mockReturnValue({ hasSteps: false, active: false, refresh: () => {} });
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.boardRows = [];
 	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
@@ -246,7 +246,7 @@ const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.tit
 const composer = () => find("ChatComposer")[0];
 
 it("opens Computer use for this host and session from the activity chip", async () => {
-	fixtures.computerUseActivity.mockReturnValue({ hasSteps: true, active: true });
+	fixtures.computerUseActivity.mockReturnValue({ hasSteps: true, active: true, refresh: () => {} });
 	await mount();
 	act(() => composer().props.onOpenComputerUse());
 	expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/computer-use/[id]", params: { id: "worker-1", hostId: "host-1" } });

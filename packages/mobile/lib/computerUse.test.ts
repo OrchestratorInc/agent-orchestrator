@@ -29,6 +29,16 @@ describe("Computer use", () => {
 		expect(steps.find((step) => step.screenshot)?.screenshot).toBe("two.png");
 	});
 
+	it("names an app opened by bundle id and keeps a shortcut's modifiers", () => {
+		const labels = computerUseSteps([
+			{ ...entry, id: "a", tool: "launch_app", arguments: { bundle_id: "com.apple.calculator" } },
+			{ ...entry, id: "b", tool: "launch_app", arguments: { name: "/Applications/TextEdit.app" } },
+			{ ...entry, id: "c", tool: "press_key", arguments: { key: "q", modifiers: ["cmd"] } },
+			{ ...entry, id: "d", tool: "press_key", arguments: { key: "return" } },
+		]).map((step) => step.label);
+		expect(labels).toEqual(["Press Return", "Press ⌘Q", "Open TextEdit", "Open Calculator"]);
+	});
+
 	it("never displays typed text, including in an error with no message", () => {
 		expect(computerUseSteps([{ ...entry, tool: "type_text", arguments: { text: "private" }, ok: false }])[0]).toMatchObject({ label: "Type text", error: "Action failed" });
 	});

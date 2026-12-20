@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getComputerUseTimeline } from "./api";
 import type { ConversationTurn } from "./chat/types";
 import { machineIdentity, type ServerConfig } from "./config";
@@ -15,6 +15,9 @@ export type ComputerUseActivity = {
 	hasSteps: boolean;
 	/** The running turn has made one: the composer shows its shortcut. */
 	active: boolean;
+	/** Reads once now, whether or not the chat is visible: for a menu opening
+	 * as its own route, which takes the chat's focus while it is open. */
+	refresh: () => void;
 };
 
 /**
@@ -22,7 +25,8 @@ export type ComputerUseActivity = {
  * when the chat opens and again when a turn starts or ends. It polls only while
  * a turn runs in a session that already has steps, and stops once that turn
  * makes one. A session's first step therefore lists Computer use in the menu
- * when its turn ends. Steps from earlier turns stay reachable through the menu.
+ * when its turn ends, or when the menu opens (`refresh`). Steps from earlier
+ * turns stay reachable through the menu.
  */
 export function useComputerUseActivity(config: ServerConfig | null | undefined, id: string, visible: boolean, runningTurn: ConversationTurn | undefined): ComputerUseActivity {
 	const scope = config && id ? `${machineIdentity(config)}\n${id}` : "";
@@ -71,7 +75,22 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 		return () => clearTimeout(owned.lockout);
 	}, [config, scope]);
 
-	return { hasSteps: newest !== null, active };
+	// The newest values for `refresh`, which stays the same function so the
+	// menu that calls it is not rebuilt on every read.
+	const latest = useRef({ config, id, scope });
+	latest.current = { config, id, scope };
+	const refreshing = useRef<AbortController>(undefined);
+	const refresh = useCallback(() => {
+		const { config, id, scope } = latest.current;
+		if (!config || !scope) return;
+		refreshing.current?.abort();
+		const controller = new AbortController();
+		refreshing.current = controller;
+		void readTimeline(config, id, gate.current, controller.signal, setRead, setRetry);
+	}, []);
+	useEffect(() => () => refreshing.current?.abort(), []);
+
+	return { hasSteps: newest !== null, active, refresh };
 }
 
 type Gate = {
