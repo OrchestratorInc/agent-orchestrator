@@ -1148,6 +1148,16 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ErrChatReplyUndelivered means the answer was committed locally but the
+// provider transport refused the write. The saved answer must still be kept in
+// history, and the caller is told the delivery failed.
+var ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
+
+// ErrChatReplyUnconfirmed means the answer was committed locally and the caller
+// stopped waiting before the transport reported the write outcome. Delivery may
+// still have succeeded; the saved answer must be kept either way.
+var ErrChatReplyUnconfirmed = errors.New("chat reply delivery was not confirmed")
+
 // ChatEventKind discriminates ChatEvent. These are provider-neutral: a driver
 // translates its native notifications into this set and drops what has no
 // meaning here rather than inventing semantics.
