@@ -45,11 +45,10 @@ ao spawn [flags]
 
 It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
 `{session: {id, status, displayName, url?, provisionState?}, ...}`, where
-fields marked `?` are left out when empty. If a session starting in the
-background fails, the command exits with an error that gives the reason and how
-to retry. A workspace that could not be set up rolls the session back. If the
-error names a session id (for example a failed wait for the start), check that
-session with `ao session get` before spawning again: it may still be starting. Pass the session id to `ao session wait`.
+fields marked `?` are left out when empty. If the session fails to start, the
+command exits with an error. When the error names a session id, that session
+was kept: check it with `ao session get` and follow the error's retry advice
+instead of spawning again. Spawn again only when no session id is given. Pass the session id to `ao session wait`.
 
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 
