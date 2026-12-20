@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -141,5 +142,99 @@ func TestInterruptTurnForAQueuedMessageLeavesTheRunningTurnAlone(t *testing.T) {
 	states := turnStateByText(t, snapshot)
 	if states["long job"] != domain.TurnStateRunning || states["next"] != domain.TurnStateQueued {
 		t.Fatalf("turn states = %v, want the running turn running and the message still queued", states)
+	}
+}
+
+func TestInterruptPreservingQueueKeepsQueuedHumanFollowUpForStuckReport(t *testing.T) {
+	conv := newInterruptRecorder()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	startRecordedTurn(t, h, conv, "active work", "provider-turn-1")
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "human follow-up", ClientMessageID: "client-human-followup", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue human follow-up: turn=%+v err=%v", queued, err)
+	}
+
+	if err := h.svc.InterruptPreservingQueue(ctx, testSession); err != nil {
+		t.Fatalf("InterruptPreservingQueue: %v", err)
+	}
+	stuck, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:            "worker stuck report",
+		ClientMessageID: "report-batch:stuck-1",
+		Origin:          domain.MessageOriginAutomation,
+	})
+	if err != nil || stuck.State != domain.TurnStateQueued {
+		t.Fatalf("queue stuck report: turn=%+v err=%v", stuck, err)
+	}
+
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1",
+		TurnState:      domain.TurnStateInterrupted,
+	})
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		states := turnStateByText(t, s)
+		return states["active work"] == domain.TurnStateInterrupted &&
+			states["human follow-up"] == domain.TurnStateRunning
+	})
+	states := turnStateByText(t, snapshot)
+	if states["human follow-up"] == domain.TurnStateInterrupted {
+		t.Fatalf("human follow-up was marked interrupted: %v", states)
+	}
+
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-2",
+		TurnState:      domain.TurnStateCompleted,
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["human follow-up"] == domain.TurnStateCompleted
+	})
+
+	dispatched := conv.sentTexts()
+	if len(dispatched) != 2 {
+		t.Fatalf("dispatched turns = %d (%v), want 2", len(dispatched), dispatched)
+	}
+	if got := strings.Count(strings.Join(dispatched, "\n"), "human follow-up"); got != 1 {
+		t.Fatalf("human follow-up dispatched %d times in %v, want 1", got, dispatched)
+	}
+	if got := strings.Count(strings.Join(dispatched, "\n"), "worker stuck report"); got != 1 {
+		t.Fatalf("worker stuck report dispatched %d times in %v, want 1", got, dispatched)
+	}
+}
+
+func TestExplicitStopStillCancelsQueuedHumanFollowUp(t *testing.T) {
+	conv := newInterruptRecorder()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	active := startRecordedTurn(t, h, conv, "active work", "provider-turn-1")
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued human", ClientMessageID: "client-queued-human", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue human follow-up: turn=%+v err=%v", queued, err)
+	}
+
+	if err := h.svc.InterruptTurn(ctx, testSession, active.ID); err != nil {
+		t.Fatalf("explicit Stop: %v", err)
+	}
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1",
+		TurnState:      domain.TurnStateInterrupted,
+	})
+
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		states := turnStateByText(t, s)
+		return states["active work"] == domain.TurnStateInterrupted &&
+			states["queued human"] == domain.TurnStateInterrupted
+	})
+	if got := conv.sendCallCount(); got != 1 {
+		t.Fatalf("dispatched turns = %d, want 1", got)
 	}
 }
