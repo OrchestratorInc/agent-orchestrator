@@ -40,7 +40,7 @@ ao project get <project-id>
 
 Use Project Settings in the desktop app for interactive changes. The CLI's `set-config` flags change only the fields they name, while `--config-json` replaces the entire project config. Before using it, read [the CLI update warning](/configuration/projects#update-from-the-cli). The CLI ignores unknown JSON keys.
 
-Project configuration has typed fields for the base branch, session prefix, environment variables, symlinks, setup and cleanup commands, worker and orchestrator agents, agent options, project rules, reviewers, automatic review, automatic CI and review-comment fixing, PR-merge termination, trusted repository URLs, issue intake, container cleanup, commit attribution, the session browser profile, and Orchestrator V2 orchestrator behavior. The daemon API rejects unknown fields. The CLI's `--config-json` decoder ignores unknown keys, so a typo can clear existing settings when the full config is replaced.
+Project configuration has typed fields for the base branch, session prefix, environment variables, symlinks, setup and cleanup commands, worker and orchestrator agents, agent options, project rules, reviewers, automatic review, automatic CI and review-comment fixing, PR-merge termination, trusted repository URLs, issue intake, container cleanup, commit attribution, the session browser profile, and Orchestrator V2 orchestrator behavior. The daemon API rejects unknown top-level fields, but accepts unknown keys inside `agentConfig`. The CLI's `--config-json` decoder ignores unknown keys, so a typo can clear existing settings when the full config is replaced.
 
 See [Projects](/configuration/projects) for the current field reference, and [CLI commands](/cli/commands) for every `ao project` flag.
 
@@ -59,7 +59,7 @@ The primary daemon listener is always loopback-only and unauthenticated. Its bin
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AO_PORT` | `3001` | REST, events, terminal mux, health, and control port |
-| `AO_DATA_DIR` | `~/.ao/data` | Durable daemon data |
+| `AO_DATA_DIR` | `~/.ao/data` | Durable daemon data. When set, it is also the root for the AO state that otherwise lives in `~/.ao`, so its state stays out of the default home. `running.json` still goes to `~/.ao/running.json` unless `AO_RUN_FILE` is also set |
 | `AO_RUN_FILE` | `~/.ao/running.json` | Daemon discovery file |
 | `AO_REQUEST_TIMEOUT` | `60s` | REST request timeout |
 | `AO_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown deadline. It also scales how long a starting daemon waits for a previous daemon to release the data directory: 8 × this, plus the harness installer's drain time (`AO_INSTALLER_SHUTDOWN_TIMEOUT`, never less than this value), plus 18 s. That is 382 s with the defaults |
@@ -68,7 +68,17 @@ The primary daemon listener is always loopback-only and unauthenticated. Its bin
 | `AO_TERMINATE_ON_PR_MERGE` | `on` | Daemon-wide default for whether worker sessions end once their pull request merges. A project's `terminateOnPrMerge` and each session's own toggle take precedence |
 | `AO_GITLAB_ALLOWED_HOSTS`, `AO_GITLAB_HOST_TOKENS` | unset | Self-managed GitLab hosts and per-host tokens. See [Source control](/plugins/scm) |
 | `AO_HARNESS_UPDATE_CHECKS` | `on` | `off` stops the daemon from checking installed agent CLIs for updates over the network |
+| `AO_HARNESS_UPDATE_INTERVAL` | `6h` | How often installed agent CLIs are checked for updates. At least `1h` |
+| `AO_UPDATE_WHILE_RUNNING` | `on` | `off` makes an agent update wait until that agent's sessions end |
+| `AO_UPDATE_WHEN_IDLE` | `on` | `off` refuses an update that would first stop idle sessions, instead of stopping, updating, and resuming them |
+| `AO_VERSION_REFRESH`, `AO_TUI_VERSION_REFRESH` | `on` | `off` keeps idle Chat or Terminal UI sessions on the agent release they started with |
+| `AO_VERSION_REFRESH_IDLE` | `10m` | How long a session must be quiet before it moves to a newly installed agent release |
+| `AO_MANAGED_HARNESS_INSTALLS` | `on` | `off` updates npm, Bun, uv, and pipx agent installs in place instead of side by side under the data directory |
+| `AO_INSTALLER_SHUTDOWN_TIMEOUT` | derived | How long shutdown waits for agent installs to drain. Never less than `AO_SHUTDOWN_TIMEOUT` |
+| `AO_LOG_LEVEL` | `debug` | Daemon log level: `trace`, `debug`, `info`, `warn`, or `error` |
 | `AO_ALLOW_NEWER_SCHEMA` | `off` | Developer escape hatch. By default the daemon and `ao import` refuse a database that a newer Orchestrator already migrated; `on` opens it anyway, and the daemon logs a warning on every start. Leave it off against real data |
+
+Telemetry variables (`AO_TELEMETRY_*`) are described in [telemetry](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/telemetry.md).
 
 Do not set `HOST=0.0.0.0` or proxy the primary daemon to a network. For phone access, use the separate authenticated listener created by **Connect mobile**. See [Remote access](/configuration/remote-access).
 
@@ -81,7 +91,7 @@ Every session commits to one interface at a time:
 
 Choose the default for new sessions in **Settings → General**; it starts as Chat. A choice made for a specific task takes precedence. An explicit Chat request for a harness without Chat fails; an inherited Chat default falls back to Terminal UI. Orchestrator also uses Terminal UI if it cannot read the saved default.
 
-Project `agentConfig.mode` selects a provider execution mode. It does not select Chat or Terminal UI. Choose the interface in the new-session flow or with `ao spawn --mode chat|tui`. Sessions of harnesses that support handoff can switch interfaces without changing the Orchestrator session or worktree; see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui).
+Project `agentConfig.mode` is Amp's operating mode (`low`, `medium`, `high`, or `ultra`); other values are rejected. It does not select Chat or Terminal UI. Choose the interface in the new-session flow or with `ao spawn --mode chat|tui`. Sessions of harnesses that support handoff can switch interfaces without changing the Orchestrator session or worktree; see [Chat versus Terminal UI](/plugins/agents#chat-versus-terminal-ui).
 
 Manage recurring tasks in **Automations**, installed provider readiness in **Settings → Agents**, and persistent profiles/imports in **Settings → Browser**. These features have their own settings/resources rather than legacy YAML keys.
 
