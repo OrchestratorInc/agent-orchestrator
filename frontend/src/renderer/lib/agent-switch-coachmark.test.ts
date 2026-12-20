@@ -104,6 +104,14 @@ describe("agent switch coachmark dismissal", () => {
 		expect(coachmarkMayShow(store(), "a")).toBe(false);
 	});
 
+	it("Show me and the time limit end it for good; Show me counts as its action", () => {
+		dismissCoachmark("show_me");
+		expect(telemetry.dismissed).toHaveBeenCalledWith(expect.anything(), "chat", "show_me");
+		expect(telemetry.clicked).toHaveBeenCalledWith(expect.anything(), "chat", "show_me");
+		relaunch();
+		expect(coachmarkMayShow(store(), "a")).toBe(false);
+	});
+
 	it("a switch after opening the selector is still its conversion", () => {
 		dismissCoachmark("open_selector");
 		markAgentSwitched("s1");

@@ -104,6 +104,46 @@ describe("AgentSwitchCoachmark", () => {
 		expect(coachmark()).toBeNull();
 	});
 
+	it("goes away for good after 5 seconds on screen, not counting time hovered", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			render(<Composer />);
+			await waitFor(() => expect(coachmark()).not.toBeNull());
+			fireEvent.pointerEnter(coachmark()!);
+			act(() => vi.advanceTimersByTime(8_000));
+			expect(coachmark()).not.toBeNull();
+			fireEvent.pointerLeave(coachmark()!);
+			act(() => vi.advanceTimersByTime(4_000));
+			expect(coachmark()).not.toBeNull();
+			act(() => vi.advanceTimersByTime(1_500));
+			await waitFor(() => expect(coachmark()).toBeNull());
+			expect(useAgentSwitchCoachmarkStore.getState().done).toBe("dismissed");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("Show me ends the tip and plays the demo over the selector until Escape", async () => {
+		render(<Composer />);
+		await waitFor(() => expect(coachmark()).not.toBeNull());
+		fireEvent.click(screen.getByText("Show me"));
+		await waitFor(() => expect(coachmark()).toBeNull());
+		expect(useAgentSwitchCoachmarkStore.getState().done).toBe("dismissed");
+		const demo = screen.getByTestId("agent-switch-demo");
+		expect(demo.querySelector("video")).not.toBeNull();
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByTestId("agent-switch-demo")).toBeNull());
+	});
+
+	it("the demo ends when its clip ends", async () => {
+		render(<Composer />);
+		await waitFor(() => expect(coachmark()).not.toBeNull());
+		fireEvent.click(screen.getByText("Show me"));
+		const video = screen.getByTestId("agent-switch-demo").querySelector("video")!;
+		fireEvent(video, new Event("ended"));
+		await waitFor(() => expect(screen.queryByTestId("agent-switch-demo")).toBeNull());
+	});
+
 	it("never shows to an install that has switched", async () => {
 		window.localStorage.setItem("ao.agentSwitch.used.v1", "1");
 		resetAgentSwitchCoachmarkForTest();

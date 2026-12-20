@@ -19,12 +19,12 @@ export function isNudgeEvent(event: string): boolean {
 
 export const NUDGE_KINDS = ["near_limit", "upgrade", "try_cloud", "reengage", "agent_switch"] as const;
 export const NUDGE_SURFACES = ["chat", "usage", "settings", "new_chat", "home"] as const;
-export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits", "open_selector", "switch_agent"] as const;
+export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits", "open_selector", "switch_agent", "show_me"] as const;
 const NUDGE_LEVELS = ["warn", "urgent", "full"] as const;
 const NUDGE_SCOPES = ["window", "week"] as const;
 const NUDGE_PLANS = ["free", "starter", "pro", "scale", "other"] as const;
-// close, open_selector and switched: how the agent switch coachmark ended (each for good).
-const NUDGE_DISMISSALS = ["snooze", "never", "close", "open_selector", "switched"] as const;
+// close, open_selector, switched, timeout and show_me: how the agent switch coachmark ended (each for good).
+const NUDGE_DISMISSALS = ["snooze", "never", "close", "open_selector", "switched", "timeout", "show_me"] as const;
 
 export type NudgeSurface = (typeof NUDGE_SURFACES)[number];
 export type NudgeAction = (typeof NUDGE_ACTIONS)[number];

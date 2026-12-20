@@ -30,7 +30,10 @@ export const IDLE_AFTER_MS = 5 * 60_000;
 
 const NUDGE: AgentSwitchNudge = { kind: "agent_switch", key: "agent_switch" };
 
-export type CoachmarkDismissal = "close" | "open_selector" | "switched";
+/** How long the tip stays up (while not hovered or focused) before it goes away for good. */
+export const COACHMARK_SHOW_MS = 5_000;
+
+export type CoachmarkDismissal = "close" | "open_selector" | "switched" | "timeout" | "show_me";
 
 function storage(): Pick<Storage, "getItem" | "setItem"> | undefined {
 	try {
@@ -118,14 +121,14 @@ export function markCoachmarkShown(owner: string, sessionId: string): void {
 	reportNudgeShown(NUDGE, "chat");
 }
 
-/** Ends it for good. Opening the selector is also reported as the coachmark's action. */
+/** Ends it for good. Opening the selector or Show me is also reported as the coachmark's action. */
 export function dismissCoachmark(reason: CoachmarkDismissal): void {
 	const state = useAgentSwitchCoachmarkStore.getState();
 	if (state.done === "dismissed") return;
 	write(COACHMARK_KEY, "dismissed");
 	useAgentSwitchCoachmarkStore.setState({ done: "dismissed" });
 	reportNudgeDismissed(NUDGE, "chat", reason);
-	if (reason === "open_selector") reportNudgeClicked(NUDGE, "chat", "open_selector");
+	if (reason === "open_selector" || reason === "show_me") reportNudgeClicked(NUDGE, "chat", reason);
 }
 
 /**

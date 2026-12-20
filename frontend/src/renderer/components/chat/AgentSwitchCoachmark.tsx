@@ -1,13 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	COACHMARK_SHOW_MS,
 	coachmarkMayShow,
 	dismissCoachmark,
 	markCoachmarkShown,
 	useAgentSwitchCoachmarkStore,
 } from "../../lib/agent-switch-coachmark";
+import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popover";
+import { AgentSwitchDemo } from "./AgentSwitchDemo";
 
 /** The composer's agent/model selector (AgentModelPicker's trigger). */
 const PICKER_SELECTOR = '[data-telemetry-id="composer.model_picker"]';
@@ -35,7 +38,9 @@ export function coachmarkPageAllows(trigger: HTMLElement, doc: Document = docume
  * The one-time coachmark on a chat composer's agent selector (lib/agent-switch-coachmark).
  * Rendered beside the composer's settings, it finds the selector in the same
  * row and points at it. It waits while the agent works or anything else is open;
- * closing it, opening the selector or switching agents ends it for good.
+ * closing it, opening the selector, switching agents, Show me, or COACHMARK_SHOW_MS
+ * on screen (paused while hovered or focused) ends it for good. Show me plays
+ * AgentSwitchDemo over the real selector.
  */
 export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; busy: boolean }) {
 	const { t } = useTranslation();
@@ -88,6 +93,24 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 		observer.observe(trigger, { attributes: true, attributeFilter: ["data-state", "aria-expanded"] });
 		return () => observer.disconnect();
 	}, [claimed, trigger]);
+	// It goes away after COACHMARK_SHOW_MS on screen; time hovered or focused, or hidden, does not count.
+	const [held, setHeld] = useState(false);
+	const remaining = useRef(COACHMARK_SHOW_MS);
+	useEffect(() => {
+		if (!open || held) return;
+		const started = Date.now();
+		const timer = window.setTimeout(() => dismissCoachmark("timeout"), remaining.current);
+		return () => {
+			window.clearTimeout(timer);
+			remaining.current = Math.max(0, remaining.current - (Date.now() - started));
+		};
+	}, [open, held]);
+	const [demo, setDemo] = useState<{ x: number; y: number }>();
+	const showMe = (button: HTMLElement) => {
+		const box = button.getBoundingClientRect();
+		dismissCoachmark("show_me");
+		setDemo({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
+	};
 	const anchor = useMemo(() => ({ current: trigger }), [trigger]);
 	const label = t("agentSwitchCoachmark.dismiss");
 	return (
@@ -110,16 +133,24 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						onCloseAutoFocus={(event) => event.preventDefault()}
 						onInteractOutside={(event) => event.preventDefault()}
 						onEscapeKeyDown={(event) => event.preventDefault()}
+						onPointerEnter={() => setHeld(true)}
+						onPointerLeave={() => setHeld(false)}
+						onFocus={() => setHeld(true)}
+						onBlur={() => setHeld(false)}
 					>
 						<div className="min-w-0 flex-1">
 							<p className="text-control font-medium text-foreground">{t("agentSwitchCoachmark.title")}</p>
 							<p className="mt-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.body")}</p>
+							<Button type="button" size="xs" variant="secondary" className="mt-2" onClick={(event) => showMe(event.currentTarget)}>
+								{t("agentSwitchCoachmark.showMe")}
+							</Button>
 						</div>
 						<CloseButton size="icon-xs" aria-label={label} title={label} className="-my-1 -mr-1" onClick={() => dismissCoachmark("close")} />
 						<PopoverArrow />
 					</PopoverContent>
 				</Popover>
 			) : null}
+			{demo && trigger ? <AgentSwitchDemo trigger={trigger} from={demo} onDone={() => setDemo(undefined)} /> : null}
 		</>
 	);
 }
