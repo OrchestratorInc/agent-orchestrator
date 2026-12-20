@@ -226,7 +226,12 @@ export function NewOrchestratorOnboarding() {
 			// Placement and Back are locked once it is made, so a retry always finds it here.
 			let projectId = made?.id;
 			if (!projectId) {
-				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
+				projectId = await (cloud ? createCloud : createLocal).mutateAsync({
+					name: shownName.trim(),
+					color: look,
+					objective: objectiveText,
+					...(objective ? { objectiveTemplate: objective.id, objectiveEdited: objectiveText !== templateText.trim() } : {}),
+				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
 			}
@@ -247,7 +252,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, startChat, t, templateText]);
 
 	if (step === "repos") {
 		return (

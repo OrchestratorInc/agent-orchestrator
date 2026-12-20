@@ -10508,13 +10508,15 @@ export interface components {
             instruction: string;
             /** @description With unless: how many nudges before the item moves to the digest. Default 1. */
             maxAttempts?: number;
+            /** @description Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker. */
+            pr?: string;
             /** @description The notification, question or digest item a user follow-up is about. */
             relatedRef?: string;
             /**
-             * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for.
+             * @description Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for.
              * @enum {string}
              */
-            state?: "checkpoint" | "blocked" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned";
+            state?: "checkpoint" | "blocked" | "needs_input" | "stuck" | "done" | "any" | "silent" | "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed";
             /**
              * Format: int64
              * @description Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours.
@@ -10901,7 +10903,7 @@ export interface components {
             /** Format: date-time */
             dueAt?: null | string;
             /** @enum {string} */
-            event?: "user_replied" | "question_answered" | "user_returned";
+            event?: "user_replied" | "question_answered" | "user_returned" | "addressed" | "review_requested" | "new_commits" | "ci_finished" | "closed";
             /** @enum {string} */
             fireMode: "on_event" | "at_time" | "unless_event_by";
             firedReportId?: string;
@@ -10910,12 +10912,15 @@ export interface components {
             /** @enum {string} */
             kind: "timer" | "event_watch" | "worker_reminder";
             maxAttempts: number;
+            /** @description What happened on the PR when its watch fired. */
+            outcome?: string;
+            /** @description What a user follow-up is about, or the watched PR as owner/repo#12. */
             relatedRef?: string;
             state?: string;
             /** @enum {string} */
             status: "open" | "fired" | "canceled" | "timed_out" | "satisfied";
             /** @enum {string} */
-            targetKind: "worker" | "user";
+            targetKind: "worker" | "user" | "pr";
             targetSessionId?: string;
         };
         GetPRStackResponse: {
@@ -11617,6 +11622,9 @@ export interface components {
             color?: string;
             name?: string;
             objective?: string;
+            objectiveRules?: string;
+            objectiveTemplate?: string;
+            prWatch?: boolean;
             setUp?: boolean;
             v2Marked?: boolean;
         };
@@ -11626,7 +11634,9 @@ export interface components {
             name: string;
             nameSet: boolean;
             objective?: string;
+            objectiveRules?: string;
             orchestratorId?: string;
+            prWatch?: boolean;
             setUp: boolean;
         };
         OrchestratorNotificationSettings: {
@@ -11652,6 +11662,7 @@ export interface components {
             id: string;
             instruction: string;
             name: string;
+            objectiveManaged?: boolean;
             onlyIfChanged?: null | boolean;
             paused?: boolean;
             /** Format: date-time */
@@ -13235,8 +13246,11 @@ export interface components {
         };
         SetOrchestratorIdentityInput: {
             color?: null | string;
+            morningBrief?: null | boolean;
             name?: null | string;
             objective?: null | string;
+            objectiveRules?: null | string;
+            prWatch?: null | boolean;
             setUp?: null | boolean;
         };
         SetProjectConfigInput: {

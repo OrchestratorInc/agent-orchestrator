@@ -354,3 +354,58 @@ func TestWatchFireRetriedAfterAFailureFollowingTheUnpauseWake(t *testing.T) {
 		t.Fatalf("submissions = %+v, want no second wake", f.delivery.sent)
 	}
 }
+
+func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
+	for _, paused := range []bool{false, true} {
+		f := newFlow(t)
+		svc := f.followUps()
+		in := CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "https://github.com/acme/web/pull/42", State: "addressed", Instruction: "review it again"}
+		if _, err := svc.Create(f.ctx, in); err == nil {
+			t.Fatal("a PR watch was set while nothing looks at PRs")
+		}
+		svc.SetPRWatching(true)
+		if _, err := svc.Create(f.ctx, in); err == nil || !strings.Contains(err.Error(), "--pr-watch on") {
+			t.Fatalf("a PR watch was set without the tool: %v", err)
+		}
+		f.editConfig(func(c *domain.ProjectConfig) {
+			c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+		})
+		watch, err := svc.Create(f.ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Create(f.ctx, in); err == nil {
+			t.Fatal("the same PR watch was set twice")
+		}
+		h := f.healthLoop(domain.OrchestratorModeV2)
+		f.settle(h)
+		f.setPaused(paused)
+		f.tick(h)
+		if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "The user's review was requested again.", f.now); err != nil || !ok {
+			t.Fatalf("match = %v, %v", ok, err)
+		}
+		f.now = f.now.Add(time.Minute)
+		f.settle(h)
+		if paused {
+			if len(f.delivery.sent) != 0 {
+				t.Fatalf("paused orchestrator was woken: %+v", f.delivery.sent)
+			}
+			f.setPaused(false)
+		}
+		for range 3 {
+			f.now = f.now.Add(time.Minute)
+			f.settle(h)
+		}
+		if len(f.delivery.sent) != 1 {
+			t.Fatalf("paused %v: submissions = %+v, want one", paused, f.delivery.sent)
+		}
+		for _, want := range []string{watch.ID, "[acme/web#42](https://github.com/acme/web/pull/42)", "The user's review was requested again.", "review it again"} {
+			if !strings.Contains(f.delivery.sent[0].message, want) {
+				t.Errorf("paused %v: wake is missing %q:\n%s", paused, want, f.delivery.sent[0].message)
+			}
+		}
+		if got := f.followUp(watch.ID); got.Status != domain.FollowUpFired {
+			t.Errorf("paused %v: status = %s, want fired", paused, got.Status)
+		}
+	}
+}

@@ -1225,9 +1225,7 @@ func (s *Service) spawnOrchestratorLocked(
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
 	}
-	if greet {
-		s.greetOrchestrator(ctx, projectID, project, sess.ID)
-	}
+	s.greetOrchestrator(ctx, project, sess, greet)
 	return sess, nil
 }
 
@@ -1364,6 +1362,7 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreOutcome{}, err
 	}
 	s.recordRestored(ctx, id, res.Session, domain.ActivityStatusCompleted, nil)
+	s.greetReturningOrchestrator(ctx, session)
 	return RestoreOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 
@@ -1414,6 +1413,7 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 	if err != nil {
 		return ResumeAgentOutcome{}, err
 	}
+	s.greetReturningOrchestrator(ctx, session)
 	return ResumeAgentOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 

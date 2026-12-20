@@ -218,8 +218,11 @@ export function useStartNewOrchestratorChat(hostId?: string) {
 	};
 }
 
-/** A new orchestrator's name, look token and, when one was picked or written, its objective. */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string };
+/**
+ * A new orchestrator's name, look token and, when one was picked or written, its objective.
+ * Edited templates use the same setup as custom objectives.
+ */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; objectiveEdited?: boolean };
 
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
@@ -229,9 +232,10 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, objectiveEdited }: NewOrchestratorInput) => {
+			const template = objectiveTemplate && !objectiveEdited ? { objectiveTemplate } : {};
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective } : {}) } } },
+				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
 			});
 			if (error) throw error;
 			return data.project.id;

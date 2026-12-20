@@ -1,0 +1,355 @@
+// Package prwatch looks at the pull requests orchestrators watch and makes a watch due when what it waits for happened.
+// It always gives way to the SCM observer, which serves workers: it looks only right after a worker poll has finished, one
+// small request at a time, with its own limits, and a refusal it gets holds back only itself.
+package prwatch
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+const (
+	// Interval is how often one watched PR is looked at.
+	Interval = 5 * time.Minute
+	// threadRecheck is how often review threads are read when the PR itself did not change: resolving one does not change it.
+	threadRecheck = time.Hour
+	// Backoff is how long watching stops after GitHub refused, or when little of the hourly allowance is left.
+	Backoff = 15 * time.Minute
+	// retryAfterError is how long watching stops after any other failed request.
+	retryAfterError = 5 * time.Minute
+	// passTimeout ends a pass well before the next worker poll starts.
+	passTimeout = 15 * time.Second
+	// maxMisses is how often in a row a PR may be unreadable before the orchestrator is told.
+	maxMisses = 6
+	// budgetShare is the part of the account's hourly allowance watching may use, as 1/n.
+	budgetShare = 10
+)
+
+// Provider reads watched pull requests.
+type Provider interface {
+	FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error)
+	FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRThreads, ports.WatchAllowance, error)
+}
+
+// Store keeps PR watches.
+type Store interface {
+	ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
+	SetPRWatchSeen(ctx context.Context, id, seen string) error
+	MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error)
+	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+}
+
+// Deps are what a Watcher works with.
+type Deps struct {
+	Provider Provider
+	Store    Store
+	// Enabled is false while nothing may be watched, such as in Orchestrator V1.
+	Enabled func(context.Context) bool
+	// WorkersLimited reports that GitHub is refusing the worker poller now.
+	WorkersLimited func() bool
+	// Matched is called after watches became due.
+	Matched func()
+	Now     func() time.Time
+	Logger  *slog.Logger
+}
+
+// Watcher looks at watched PRs. Only its own goroutine touches its state.
+type Watcher struct {
+	d           Deps
+	wake        chan struct{}
+	lookedAt    map[string]time.Time
+	pausedUntil time.Time
+	// spent is what watching used of the allowance in the hour that started at spentSince.
+	spent      int
+	spentSince time.Time
+}
+
+// seen is what one watch last saw of its PR.
+type seen struct {
+	Head          string `json:"head,omitempty"`
+	ReviewRequest string `json:"reviewRequest,omitempty"`
+	// ThreadsFor is the PR's updatedAt when its threads were last read, at ThreadsAt.
+	ThreadsFor string    `json:"threadsFor,omitempty"`
+	ThreadsAt  time.Time `json:"threadsAt,omitzero"`
+	Misses     int       `json:"misses,omitempty"`
+	// Looked is set once the PR was read, so the rest is something to compare with.
+	Looked bool `json:"looked,omitempty"`
+}
+
+type target struct {
+	ref     domain.PRWatchRef
+	watches []watch
+}
+
+type watch struct {
+	domain.OrchestratorFollowUp
+	seen seen
+}
+
+// New constructs a Watcher.
+func New(d Deps) *Watcher {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	return &Watcher{d: d, wake: make(chan struct{}, 1), lookedAt: map[string]time.Time{}}
+}
+
+// AfterWorkerPoll lets the watcher look now. It never blocks the poller that calls it.
+func (w *Watcher) AfterWorkerPoll() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Start runs a pass after each worker poll until ctx ends, and returns its completion signal.
+func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.wake:
+			}
+			if err := w.Pass(ctx); err != nil && ctx.Err() == nil {
+				w.d.Logger.Warn("pr watch: pass failed", "err", err)
+			}
+		}
+	}()
+	return done
+}
+
+// Pass looks at the PRs whose turn it is, at most one batch of them.
+func (w *Watcher) Pass(ctx context.Context) error {
+	now := w.d.Now().UTC()
+	if now.Before(w.pausedUntil) || (w.d.Enabled != nil && !w.d.Enabled(ctx)) || (w.d.WorkersLimited != nil && w.d.WorkersLimited()) {
+		return nil
+	}
+	open, err := w.d.Store.ListOpenPRWatches(ctx)
+	if err != nil {
+		return err
+	}
+	batch := w.nextBatch(open, now)
+	if len(batch) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
+	refs := make([]domain.PRWatchRef, len(batch))
+	for i, t := range batch {
+		refs[i] = t.ref
+	}
+	prs, allowance, err := w.d.Provider.FetchWatchedPRs(ctx, refs)
+	if err != nil {
+		w.pause(err, now)
+		return err
+	}
+	w.count(allowance, now)
+	for _, ref := range refs {
+		w.lookedAt[ref.Key()] = now
+	}
+
+	threads, err := w.threads(ctx, batch, prs, allowance, now)
+	errs := []error{err}
+	matched := false
+	for _, t := range batch {
+		read, ok := threads[t.ref.Key()]
+		for _, f := range t.watches {
+			fired, err := w.judge(ctx, f, prs[t.ref.Key()], read, ok, now)
+			matched = matched || fired
+			errs = append(errs, err)
+		}
+	}
+	if matched && w.d.Matched != nil {
+		w.d.Matched()
+	}
+	w.d.Logger.Debug("pr watch: looked", "prs", len(refs), "thread_reads", len(threads), "spent_this_hour", w.spent, "remaining", allowance.Remaining)
+	return errors.Join(errs...)
+}
+
+// nextBatch is the PRs not looked at for Interval, longest ago first. A PR several orchestrators watch is read once.
+func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) []*target {
+	byKey := map[string]*target{}
+	var due []*target
+	for _, f := range open {
+		ref, ok := domain.ParsePRWatchRef(f.RelatedRef)
+		if !ok {
+			continue
+		}
+		t := byKey[ref.Key()]
+		if t == nil {
+			t = &target{ref: ref}
+			byKey[ref.Key()] = t
+			if at, looked := w.lookedAt[ref.Key()]; !looked || now.Sub(at) >= Interval {
+				due = append(due, t)
+			}
+		}
+		item := watch{OrchestratorFollowUp: f}
+		if f.PRSeen != "" && json.Unmarshal([]byte(f.PRSeen), &item.seen) != nil {
+			item.seen = seen{}
+		}
+		t.watches = append(t.watches, item)
+	}
+	for key := range w.lookedAt {
+		if byKey[key] == nil {
+			delete(w.lookedAt, key)
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool { return w.lookedAt[due[i].ref.Key()].Before(w.lookedAt[due[j].ref.Key()]) })
+	return due[:min(len(due), ports.MaxWatchedPRBatch)]
+}
+
+// threads reads the review threads the addressed watches of batch need now, or none when the allowance is better kept for
+// workers; a PR left out is tried again on its next look.
+func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, allowance ports.WatchAllowance, now time.Time) (ports.WatchedPRThreads, error) {
+	var refs []domain.PRWatchRef
+	for _, t := range batch {
+		pr := prs[t.ref.Key()]
+		if pr.Read != ports.WatchedPRFound || pr.Merged || pr.Closed {
+			continue
+		}
+		for _, f := range t.watches {
+			if f.MatchEvent == domain.PRWatchAddressed && (f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck) {
+				refs = append(refs, t.ref)
+				break
+			}
+		}
+	}
+	if allowance.Limit > 0 && allowance.Remaining < allowance.Limit/2 {
+		w.pausedUntil = now.Add(Backoff)
+		w.d.Logger.Info("pr watch: slowed down to leave GitHub's allowance to workers", "remaining", allowance.Remaining, "limit", allowance.Limit)
+		return nil, nil
+	}
+	if len(refs) == 0 || (allowance.Limit > 0 && w.spent+len(refs) > allowance.Limit/budgetShare) {
+		return nil, nil
+	}
+	threads, after, err := w.d.Provider.FetchWatchedThreads(ctx, refs)
+	if err != nil {
+		w.pause(err, now)
+		return nil, err
+	}
+	w.count(after, now)
+	return threads, nil
+}
+
+func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
+	if now.Sub(w.spentSince) >= time.Hour {
+		w.spent, w.spentSince = 0, now
+	}
+	w.spent += allowance.Cost
+}
+
+// pause stops watching, and only watching, after a failed request.
+func (w *Watcher) pause(err error, now time.Time) {
+	var limited interface {
+		GetRetryAfter() time.Duration
+		GetResetAt() time.Time
+	}
+	if !errors.As(err, &limited) {
+		w.pausedUntil = now.Add(retryAfterError)
+		return
+	}
+	w.pausedUntil = now.Add(max(Backoff, limited.GetRetryAfter()))
+	if reset := limited.GetResetAt(); reset.After(w.pausedUntil) {
+		w.pausedUntil = reset
+	}
+}
+
+// judge compares one watch with its PR: it makes the watch due, ends it, or stores what it saw.
+func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool, now time.Time) (bool, error) {
+	before := f.seen
+	if pr.Read != ports.WatchedPRFound {
+		f.seen.Misses++
+		if (pr.Read == ports.WatchedPRNotFound && !before.Looked) || f.seen.Misses >= maxMisses {
+			return w.d.Store.MatchPRWatch(ctx, f.ID, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
+		}
+		return false, w.save(ctx, f, before)
+	}
+	f.seen.Misses = 0
+	if pr.Merged || pr.Closed {
+		if f.MatchEvent != domain.PRWatchClosed {
+			_, err := w.d.Store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpSatisfied, now)
+			return false, err
+		}
+		outcome := "It was closed without merging."
+		if pr.Merged {
+			outcome = "It was merged."
+		}
+		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+	}
+	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
+		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+	}
+	if !before.Looked {
+		f.seen.Head = pr.HeadSHA
+	}
+	// A request that was withdrawn and made again counts as new, so its absence is stored too.
+	f.seen.Looked, f.seen.ReviewRequest = true, pr.ReviewRequestID
+	if threadsRead {
+		f.seen.ThreadsFor, f.seen.ThreadsAt = pr.UpdatedAt, now
+	}
+	return false, w.save(ctx, f, before)
+}
+
+// happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.
+func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool) string {
+	switch event {
+	case domain.PRWatchReviewRequested:
+		if pr.ReviewRequestID != "" {
+			return "The user's review is requested."
+		}
+	case domain.PRWatchNewCommits:
+		if before.Looked && pr.HeadSHA != "" && pr.HeadSHA != before.Head {
+			return fmt.Sprintf("New commits were pushed; the latest is %s.", pr.HeadSHA[:min(len(pr.HeadSHA), 10)])
+		}
+	case domain.PRWatchCIFinished:
+		switch pr.CI {
+		case ports.WatchedCIPassed:
+			return "CI finished and passed."
+		case ports.WatchedCIFailed:
+			return "CI finished and failed."
+		}
+	case domain.PRWatchAddressed:
+		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
+			return "The user's review was requested again."
+		}
+		if threadsRead && !threads.Partial && threads.Mine > 0 && threads.Open() == 0 {
+			var how []string
+			for _, part := range []struct {
+				count int
+				text  string
+			}{{threads.Resolved, "resolved"}, {threads.Replied, "replied to"}, {threads.Outdated, "outdated"}} {
+				if part.count > 0 {
+					how = append(how, fmt.Sprintf("%d %s", part.count, part.text))
+				}
+			}
+			return fmt.Sprintf("Every review comment of the user is answered (%s).", strings.Join(how, ", "))
+		}
+	}
+	return ""
+}
+
+func (w *Watcher) save(ctx context.Context, f watch, before seen) error {
+	if f.seen == before {
+		return nil
+	}
+	text, err := json.Marshal(f.seen)
+	if err != nil {
+		return errors.Errorf("encode PR watch %s: %w", f.ID, err)
+	}
+	return w.d.Store.SetPRWatchSeen(ctx, f.ID, string(text))
+}

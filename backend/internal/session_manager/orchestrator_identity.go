@@ -127,7 +127,11 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		return err
 	}
 	cfg.V2 = true
-	cfg.Identity = string(identity)
+	shown, err := m.orchestratorIdentity(ctx, withoutObjective(project))
+	if err != nil {
+		return err
+	}
+	cfg.Identity = string(shown)
 	cfg.IdentityFile = m.writeIdentityFile(project.ID, identity)
 	// V2 also points at OBJECTIVE.md for the current objective, for now.
 	setObjective(cfg, project, m.writeObjectiveFile(project))
@@ -138,6 +142,17 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, identity))
 	}
 	return nil
+}
+
+// withoutObjective leaves the objective and its rules out of the identity shown in the prompt, which states them in their own section.
+func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
+	if project.Config.Identity == nil {
+		return project
+	}
+	identity := *project.Config.Identity
+	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.PRWatch = "", "", "", false
+	project.Config.Identity = &identity
+	return project
 }
 
 func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
@@ -403,5 +418,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
+		cfg.ObjectiveRules, cfg.PRWatch = identity.ObjectiveRules, identity.PRWatch
 	}
 }

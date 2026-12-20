@@ -628,3 +628,84 @@ func TestRenamingTheOrchestratorRewritesItsFiles(t *testing.T) {
 		t.Fatalf("writes after a color change = %v, want none", files.writes)
 	}
 }
+
+func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	add := func(name string, identity domain.OrchestratorIdentity) (domain.ProjectConfig, error) {
+		t.Helper()
+		p, err := f.mgr.Add(ctx, project.AddInput{Name: ptr(name), Repos: []project.AddRepoInput{}, Config: &domain.ProjectConfig{Identity: &identity}})
+		if err != nil {
+			return domain.ProjectConfig{}, err
+		}
+		row, _, err := f.store.GetProject(ctx, string(p.ID))
+		return row.Config, err
+	}
+
+	ready, err := add("Reviews", domain.OrchestratorIdentity{SetUp: true, Objective: "Keep my queue clear.", ObjectiveTemplate: "pr-reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := domain.OrchestratorObjectiveTemplateRules("pr-reviewer")
+	if rules == "" || ready.Identity.ObjectiveRules != rules || !ready.Identity.PRWatch {
+		t.Fatalf("ready objective identity = %+v", ready.Identity)
+	}
+	if len(ready.Routines) != 1 || ready.Routines[0].Name != domain.MorningBriefRoutineName || ready.Routines[0].RunAs != domain.RoutineRunAsOrchestrator {
+		t.Fatalf("routines = %+v, want the morning brief", ready.Routines)
+	}
+	own, err := add("Own", domain.OrchestratorIdentity{SetUp: true, Objective: "Keep the docs current."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.Identity.ObjectiveRules != "" || own.Identity.PRWatch || len(own.Routines) != 1 || own.Routines[0].Schedule != "0 9 * * 1" {
+		t.Fatalf("own objective config = %+v", own)
+	}
+	for id := range map[string]bool{"cost-cutter": true, "security-engineer": true, "latency-optimizer": true, "metric-optimizer": true} {
+		if cfg, err := add(id, domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: id}); err != nil || cfg.Identity.PRWatch || strings.Contains(cfg.Identity.ObjectiveRules, "PR watch") {
+			t.Fatalf("%s identity = %+v, %v; its objective needs no PR watch", id, cfg.Identity, err)
+		}
+	}
+	if _, err := add("Unknown", domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: "nope"}); err == nil {
+		t.Fatal("an unknown template was accepted")
+	}
+}
+
+func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(in project.SetIdentityInput) domain.OrchestratorIdentity {
+		t.Helper()
+		if _, err := f.mgr.SetIdentity(ctx, "web", in); err != nil {
+			t.Fatal(err)
+		}
+		row, _, err := f.store.GetProject(ctx, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *row.Config.Identity
+	}
+	if got := set(project.SetIdentityInput{Objective: ptr("A"), ObjectiveRules: ptr("- a"), PRWatch: new(true), MorningBrief: new(true)}); got.ObjectiveRules != "- a" {
+		t.Fatalf("saved together = %+v", got)
+	}
+	set(project.SetIdentityInput{Objective: ptr("A"), MorningBrief: new(true)})
+	row, _, err := f.store.GetProject(ctx, "web")
+	if err != nil || len(row.Config.Routines) != 1 || !row.Config.Routines[0].ObjectiveManaged {
+		t.Fatalf("brief = %+v, %v", row.Config.Routines, err)
+	}
+	if got := set(project.SetIdentityInput{Objective: ptr("B")}); got.PRWatch || got.ObjectiveRules != "" {
+		t.Fatalf("after an objective edit = %+v", got)
+	}
+	row, _, err = f.store.GetProject(ctx, "web")
+	if err != nil || len(row.Config.Routines) != 0 {
+		t.Fatalf("old brief = %+v, %v", row.Config.Routines, err)
+	}
+	if got := set(project.SetIdentityInput{ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
+		t.Fatalf("after the rules were rewritten = %+v", got)
+	}
+	if got := set(project.SetIdentityInput{Objective: ptr("")}); got.ObjectiveRules != "" {
+		t.Fatalf("after the objective was cleared = %+v", got)
+	}
+}

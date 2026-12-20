@@ -179,26 +179,30 @@ type retentionConfig struct {
 
 // routineConfig mirrors domain.OrchestratorRoutine.
 type routineConfig struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Schedule       string     `json:"schedule"`
-	Instruction    string     `json:"instruction"`
-	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
-	RunAs          string     `json:"runAs,omitempty"`
-	CatchUp        string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
-	DeliversDigest bool       `json:"deliversDigest,omitempty"`
-	CreatedAt      *time.Time `json:"createdAt,omitempty"`
-	Paused         bool       `json:"paused,omitempty"`
-	ResumedAt      *time.Time `json:"resumedAt,omitempty"`
+	ObjectiveManaged bool       `json:"objectiveManaged,omitempty"`
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Schedule         string     `json:"schedule"`
+	Instruction      string     `json:"instruction"`
+	OnlyIfChanged    *bool      `json:"onlyIfChanged,omitempty"`
+	RunAs            string     `json:"runAs,omitempty"`
+	CatchUp          string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
+	DeliversDigest   bool       `json:"deliversDigest,omitempty"`
+	CreatedAt        *time.Time `json:"createdAt,omitempty"`
+	Paused           bool       `json:"paused,omitempty"`
+	ResumedAt        *time.Time `json:"resumedAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.
 type orchestratorIdentity struct {
-	Name      string `json:"name,omitempty"`
-	Color     string `json:"color,omitempty"`
-	Objective string `json:"objective,omitempty"`
-	SetUp     bool   `json:"setUp,omitempty"`
-	V2Marked  bool   `json:"v2Marked,omitempty"`
+	Name              string `json:"name,omitempty"`
+	Color             string `json:"color,omitempty"`
+	Objective         string `json:"objective,omitempty"`
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	ObjectiveRules    string `json:"objectiveRules,omitempty"`
+	PRWatch           bool   `json:"prWatch,omitempty"`
+	SetUp             bool   `json:"setUp,omitempty"`
+	V2Marked          bool   `json:"v2Marked,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for

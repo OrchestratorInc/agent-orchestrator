@@ -150,7 +150,7 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		ClosedAt: timeFromNull(r.ClosedAt), FiredReportID: r.FiredReportID,
 		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
 		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
-		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts),
+		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), PRSeen: r.PRSeen, Outcome: r.Outcome,
 	}
 }
 
@@ -201,4 +201,34 @@ func (s *Store) CloseOrchestratorFollowUpAttempt(ctx context.Context, id string,
 		return false, errors.Errorf("close follow-up %s: %w", id, err)
 	}
 	return closed, nil
+}
+
+// ListOpenPRWatches returns every open PR watch that has not matched yet, in projects that are not archived.
+func (s *Store) ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOpenOrchestratorPRWatches(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list PR watches: %w", err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// SetPRWatchSeen stores what a PR watch last saw.
+func (s *Store) SetPRWatchSeen(ctx context.Context, id, seen string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorPRWatchSeen(ctx, gen.SetOrchestratorPRWatchSeenParams{PRSeen: seen, ID: id}); err != nil {
+		return errors.Errorf("save PR watch %s: %w", id, err)
+	}
+	return nil
+}
+
+// MatchPRWatch makes an open PR watch due with what happened; the health loop then delivers it like any due follow-up.
+func (s *Store) MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, ID: id})
+	if err != nil {
+		return false, errors.Errorf("match PR watch %s: %w", id, err)
+	}
+	return n > 0, nil
 }

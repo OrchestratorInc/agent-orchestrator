@@ -260,6 +260,19 @@ func (m *Service) createOwnedProject(ctx context.Context, in AddInput, id domain
 		identity = *row.Config.Identity
 	}
 	identity.V2Marked = true
+	if identity.ObjectiveTemplate != "" {
+		rules, ok := domain.OrchestratorObjectiveTemplateRules(identity.ObjectiveTemplate)
+		if !ok {
+			return Project{}, apierr.Invalid("UNKNOWN_OBJECTIVE_TEMPLATE", fmt.Sprintf("There is no ready objective called %q", identity.ObjectiveTemplate), nil)
+		}
+		if identity.ObjectiveRules == "" && strings.TrimSpace(identity.Objective) != "" {
+			identity.ObjectiveRules = rules
+			identity.PRWatch = domain.OrchestratorObjectiveTemplateNeedsPRWatch(identity.ObjectiveTemplate)
+		}
+	}
+	if identity.SetUp {
+		row.Config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
+	}
 	row.Config.Identity = &identity
 	repos := make([]domain.WorkspaceRepoRecord, 0, len(in.Repos))
 	for _, input := range in.Repos {

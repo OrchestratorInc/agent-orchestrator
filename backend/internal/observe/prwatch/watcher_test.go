@@ -1,0 +1,239 @@
+package prwatch
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type fakeStore struct{ watches []domain.OrchestratorFollowUp }
+
+func (s *fakeStore) find(id string) *domain.OrchestratorFollowUp {
+	for i := range s.watches {
+		if s.watches[i].ID == id {
+			return &s.watches[i]
+		}
+	}
+	return nil
+}
+
+func (s *fakeStore) ListOpenPRWatches(context.Context) ([]domain.OrchestratorFollowUp, error) {
+	var out []domain.OrchestratorFollowUp
+	for _, f := range s.watches {
+		if f.Status == domain.FollowUpOpen && f.DueAt.IsZero() {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+func (s *fakeStore) SetPRWatchSeen(_ context.Context, id, seen string) error {
+	s.find(id).PRSeen = seen
+	return nil
+}
+
+func (s *fakeStore) MatchPRWatch(_ context.Context, id, outcome string, at time.Time) (bool, error) {
+	f := s.find(id)
+	f.DueAt, f.Outcome = at, outcome
+	return true, nil
+}
+
+func (s *fakeStore) CloseOrchestratorFollowUp(_ context.Context, id string, status domain.FollowUpStatus, _ time.Time) (bool, error) {
+	s.find(id).Status = status
+	return true, nil
+}
+
+type fakeProvider struct {
+	prs         ports.WatchedPRs
+	threads     ports.WatchedPRThreads
+	allowance   ports.WatchAllowance
+	err         error
+	batches     [][]domain.PRWatchRef
+	threadReads int
+}
+
+func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error) {
+	p.batches = append(p.batches, refs)
+	return p.prs, p.allowance, p.err
+}
+
+func (p *fakeProvider) FetchWatchedThreads(context.Context, []domain.PRWatchRef) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+	p.threadReads++
+	return p.threads, p.allowance, nil
+}
+
+type limitError struct{ error }
+
+func (limitError) GetRetryAfter() time.Duration { return time.Minute }
+func (limitError) GetResetAt() time.Time        { return time.Time{} }
+
+type fixture struct {
+	t        *testing.T
+	store    *fakeStore
+	provider *fakeProvider
+	watcher  *Watcher
+	now      time.Time
+	limited  bool
+	matched  int
+}
+
+func newFixture(t *testing.T) *fixture {
+	f := &fixture{t: t, store: &fakeStore{}, now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC),
+		provider: &fakeProvider{prs: ports.WatchedPRs{}, threads: ports.WatchedPRThreads{}, allowance: ports.WatchAllowance{Cost: 1, Limit: 5000, Remaining: 4900}}}
+	f.watcher = New(Deps{Provider: f.provider, Store: f.store, Now: func() time.Time { return f.now },
+		WorkersLimited: func() bool { return f.limited }, Matched: func() { f.matched++ }})
+	return f
+}
+
+func (f *fixture) watch(id, pr string, event domain.FollowUpEvent) {
+	f.store.watches = append(f.store.watches, domain.OrchestratorFollowUp{ID: id, RelatedRef: pr, MatchEvent: event, Status: domain.FollowUpOpen})
+}
+
+func (f *fixture) pass(after time.Duration) {
+	f.t.Helper()
+	f.now = f.now.Add(after)
+	_ = f.watcher.Pass(context.Background())
+}
+
+func TestWatchesFireWhenTheirEventHappens(t *testing.T) {
+	base := ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "aaaaaaaaaaaa", UpdatedAt: "1", CI: ports.WatchedCIPending}
+	change := func(edit func(*ports.WatchedPR)) ports.WatchedPR { pr := base; edit(&pr); return pr }
+	for _, tc := range []struct {
+		name          string
+		event         domain.FollowUpEvent
+		first, second ports.WatchedPR
+		before, after ports.WatchedThreads
+		want          string
+	}{
+		{name: "new commits", event: domain.PRWatchNewCommits, first: base, second: change(func(p *ports.WatchedPR) { p.HeadSHA = "bbbbbbbbbbbb" }), want: "New commits were pushed; the latest is bbbbbbbbbb."},
+		{name: "same commits", event: domain.PRWatchNewCommits, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" })},
+		{name: "ci failed", event: domain.PRWatchCIFinished, first: base, second: change(func(p *ports.WatchedPR) { p.CI = ports.WatchedCIFailed }), want: "CI finished and failed."},
+		{name: "review requested", event: domain.PRWatchReviewRequested, first: base, second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), want: "The user's review is requested."},
+		{name: "merged", event: domain.PRWatchClosed, first: base, second: change(func(p *ports.WatchedPR) { p.Merged = true }), want: "It was merged."},
+		{name: "review requested again", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r2" }), want: "The user's review was requested again."},
+		{name: "request open since the start", event: domain.PRWatchAddressed, first: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" })},
+		{name: "all answered", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" }), before: ports.WatchedThreads{Mine: 3, Resolved: 1}, after: ports.WatchedThreads{Mine: 3, Resolved: 1, Replied: 2}, want: "Every review comment of the user is answered (1 resolved, 2 replied to)."},
+		{name: "one left", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" }), before: ports.WatchedThreads{Mine: 2}, after: ports.WatchedThreads{Mine: 2, Outdated: 1}},
+		{name: "no comments of the user", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" })},
+		{name: "not every thread read", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" }), after: ports.WatchedThreads{Mine: 2, Resolved: 2, Partial: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.watch("w", "Acme/web#1", tc.event)
+			f.provider.prs["acme/web#1"], f.provider.threads["acme/web#1"] = tc.first, tc.before
+			f.pass(0)
+			if got := f.store.find("w"); !got.DueAt.IsZero() {
+				t.Fatalf("fired on the first look: %q", got.Outcome)
+			}
+			f.provider.prs["acme/web#1"], f.provider.threads["acme/web#1"] = tc.second, tc.after
+			f.pass(Interval)
+			if got := f.store.find("w"); got.Outcome != tc.want || got.DueAt.IsZero() != (tc.want == "") || (f.matched > 0) != (tc.want != "") {
+				t.Fatalf("outcome = %q, due %v, matched %d; want %q", got.Outcome, got.DueAt, f.matched, tc.want)
+			}
+		})
+	}
+}
+
+func TestAClosedPREndsItsOtherWatches(t *testing.T) {
+	f := newFixture(t)
+	f.watch("a", "acme/web#1", domain.PRWatchAddressed)
+	f.watch("b", "acme/web#1", domain.PRWatchClosed)
+	f.provider.prs["acme/web#1"] = ports.WatchedPR{Read: ports.WatchedPRFound, Closed: true}
+	f.pass(0)
+	if a, b := f.store.find("a"), f.store.find("b"); a.Status != domain.FollowUpSatisfied || !a.DueAt.IsZero() || b.Outcome != "It was closed without merging." {
+		t.Fatalf("addressed = %+v, closed = %+v", a, b)
+	}
+}
+
+func TestAMissingPRIsReported(t *testing.T) {
+	f := newFixture(t)
+	f.watch("typo", "acme/web#1", domain.PRWatchClosed)
+	f.watch("blocked", "acme/web#2", domain.PRWatchClosed)
+	f.provider.prs["acme/web#1"] = ports.WatchedPR{Read: ports.WatchedPRNotFound}
+	f.provider.prs["acme/web#2"] = ports.WatchedPR{Read: ports.WatchedPRUnreadable}
+	f.pass(0)
+	if f.store.find("typo").Outcome == "" || f.store.find("blocked").Outcome != "" {
+		t.Fatalf("after one look: %+v", f.store.watches)
+	}
+	for range maxMisses - 1 {
+		f.pass(Interval)
+	}
+	if f.store.find("blocked").Outcome == "" {
+		t.Fatal("a PR that stays unreadable was never reported")
+	}
+}
+
+func TestWatchingGivesWayToWorkers(t *testing.T) {
+	setup := func(t *testing.T) *fixture {
+		f := newFixture(t)
+		for i := 1; i <= 30; i++ {
+			pr := fmt.Sprintf("acme/web#%d", i)
+			f.watch(fmt.Sprintf("w%d", i), pr, domain.PRWatchAddressed)
+			f.watch(fmt.Sprintf("x%d", i), strings.ToUpper(pr), domain.PRWatchNewCommits)
+			f.provider.prs[pr] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+			f.provider.threads[pr] = ports.WatchedThreads{Mine: 1}
+		}
+		return f
+	}
+	t.Run("one batch per worker poll, each PR once per interval", func(t *testing.T) {
+		f := setup(t)
+		for range 5 {
+			f.pass(30 * time.Second)
+		}
+		if len(f.provider.batches) != 2 || len(f.provider.batches[0]) != 25 || len(f.provider.batches[1]) != 5 {
+			t.Fatalf("batches = %v", f.provider.batches)
+		}
+		if f.provider.threadReads != 2 {
+			t.Fatalf("thread reads = %d", f.provider.threadReads)
+		}
+		f.pass(Interval)
+		if len(f.provider.batches) != 3 || f.provider.threadReads != 2 {
+			t.Fatalf("an unchanged PR had its threads read again: %d batches, %d thread reads", len(f.provider.batches), f.provider.threadReads)
+		}
+	})
+	t.Run("nothing while workers are refused", func(t *testing.T) {
+		f := setup(t)
+		f.limited = true
+		f.pass(0)
+		if len(f.provider.batches) != 0 {
+			t.Fatal("asked GitHub while the worker poller was rate limited")
+		}
+	})
+	t.Run("a refusal pauses watching", func(t *testing.T) {
+		f := setup(t)
+		f.provider.err = limitError{errors.New("secondary rate limit")}
+		f.pass(0)
+		f.pass(Backoff - time.Minute)
+		if len(f.provider.batches) != 1 {
+			t.Fatalf("asked %d times within the backoff", len(f.provider.batches))
+		}
+		f.provider.err = nil
+		f.pass(2 * time.Minute)
+		if len(f.provider.batches) != 2 {
+			t.Fatal("watching did not resume")
+		}
+	})
+	t.Run("slows down on a low allowance", func(t *testing.T) {
+		f := setup(t)
+		f.provider.allowance.Remaining = 2000
+		f.pass(0)
+		f.pass(Backoff - time.Minute)
+		if len(f.provider.batches) != 1 || f.provider.threadReads != 0 {
+			t.Fatalf("%d requests and %d thread reads on a low allowance", len(f.provider.batches), f.provider.threadReads)
+		}
+	})
+	t.Run("keeps to its share", func(t *testing.T) {
+		f := setup(t)
+		f.provider.allowance.Cost = 490
+		f.pass(0)
+		if f.provider.threadReads != 0 {
+			t.Fatal("read threads past its share of the allowance")
+		}
+	})
+}

@@ -18,7 +18,12 @@ type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
-	SetUp     *bool   `json:"setUp,omitempty"`
+	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
+	ObjectiveRules *string `json:"objectiveRules,omitempty"`
+	// MorningBrief changes only the objective-managed daily brief.
+	MorningBrief *bool `json:"morningBrief,omitempty"`
+	PRWatch      *bool `json:"prWatch,omitempty"`
+	SetUp        *bool `json:"setUp,omitempty"`
 }
 
 // IdentityView is a project's orchestrator as V2 shows it. Name is never
@@ -31,7 +36,10 @@ type IdentityView struct {
 	Name           string `json:"name"`
 	Color          string `json:"color"`
 	Objective      string `json:"objective,omitempty"`
-	SetUp          bool   `json:"setUp"`
+	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// PRWatch is true when the orchestrator has the PR watch tool.
+	PRWatch bool `json:"prWatch,omitempty"`
+	SetUp   bool `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
@@ -62,7 +70,22 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 		identity.Color = strings.TrimSpace(*in.Color)
 	}
 	if in.Objective != nil {
-		identity.Objective = strings.TrimSpace(*in.Objective)
+		identity.SetObjective(strings.TrimSpace(*in.Objective))
+	}
+	if in.ObjectiveRules != nil {
+		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
+		if identity.ObjectiveRules != "" && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "Objective rules need an objective first", nil)
+		}
+	}
+	if in.PRWatch != nil {
+		if *in.PRWatch && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "PR watch needs an objective first", nil)
+		}
+		identity.PRWatch = *in.PRWatch
+	}
+	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
+		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 	}
 	if in.SetUp != nil {
 		identity.SetUp = *in.SetUp
@@ -79,13 +102,13 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 			return Project{}, err
 		}
 	}
-	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity); err != nil {
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity, in.MorningBrief); err != nil {
 		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
-	// The name and objective are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
-	if in.Name != nil || in.Objective != nil {
+	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
+	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
@@ -202,7 +225,7 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	for _, row := range ordered {
 		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
-			view.Objective, view.SetUp = stored.Objective, stored.SetUp
+			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
 			if stored.Color != "" {
 				view.Color = stored.Color
 			}

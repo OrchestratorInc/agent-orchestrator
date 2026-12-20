@@ -30565,6 +30565,11 @@ components:
           maximum: 10
           minimum: 1
           type: integer
+        pr:
+          description: Watch this GitHub pull request, as owner/repo#12 or its link,
+            instead of a worker.
+          maxLength: 300
+          type: string
         relatedRef:
           description: The notification, question or digest item a user follow-up
             is about.
@@ -30573,7 +30578,8 @@ components:
         state:
           description: Report state to watch for (silent fires when the worker stops
             mid-task without reporting); on a timer with workerId, the state that
-            closes it early; with user, the user event to watch for.
+            closes it early; with user, the user event to watch for; with pr, the
+            PR event to watch for.
           enum:
           - checkpoint
           - blocked
@@ -30585,6 +30591,11 @@ components:
           - user_replied
           - question_answered
           - user_returned
+          - addressed
+          - review_requested
+          - new_commits
+          - ci_finished
+          - closed
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -31602,6 +31613,11 @@ components:
           - user_replied
           - question_answered
           - user_returned
+          - addressed
+          - review_requested
+          - new_commits
+          - ci_finished
+          - closed
           type: string
         fireMode:
           enum:
@@ -31623,7 +31639,11 @@ components:
           type: string
         maxAttempts:
           type: integer
+        outcome:
+          description: What happened on the PR when its watch fired.
+          type: string
         relatedRef:
+          description: What a user follow-up is about, or the watched PR as owner/repo#12.
           type: string
         state:
           type: string
@@ -31639,6 +31659,7 @@ components:
           enum:
           - worker
           - user
+          - pr
           type: string
         targetSessionId:
           type: string
@@ -33509,6 +33530,12 @@ components:
           type: string
         objective:
           type: string
+        objectiveRules:
+          type: string
+        objectiveTemplate:
+          type: string
+        prWatch:
+          type: boolean
         setUp:
           type: boolean
         v2Marked:
@@ -33526,8 +33553,12 @@ components:
           type: boolean
         objective:
           type: string
+        objectiveRules:
+          type: string
         orchestratorId:
           type: string
+        prWatch:
+          type: boolean
         setUp:
           type: boolean
       required:
@@ -33580,6 +33611,8 @@ components:
           type: string
         name:
           type: string
+        objectiveManaged:
+          type: boolean
         onlyIfChanged:
           type:
           - "null"
@@ -37609,6 +37642,10 @@ components:
           type:
           - "null"
           - string
+        morningBrief:
+          type:
+          - "null"
+          - boolean
         name:
           type:
           - "null"
@@ -37617,6 +37654,14 @@ components:
           type:
           - "null"
           - string
+        objectiveRules:
+          type:
+          - "null"
+          - string
+        prWatch:
+          type:
+          - "null"
+          - boolean
         setUp:
           type:
           - "null"

@@ -64,3 +64,19 @@ WHERE id = sqlc.arg(id) AND status = 'open';
 UPDATE orchestrator_follow_ups
 SET attempts = attempts + 1
 WHERE id = sqlc.arg(id);
+
+-- name: ListOpenOrchestratorPRWatches :many
+SELECT f.* FROM orchestrator_follow_ups AS f
+JOIN projects AS p ON p.id = f.project_id
+WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
+ORDER BY f.created_at, f.id;
+
+-- name: SetOrchestratorPRWatchSeen :exec
+UPDATE orchestrator_follow_ups
+SET pr_seen = sqlc.arg(pr_seen)
+WHERE id = sqlc.arg(id) AND status = 'open';
+
+-- name: MatchOrchestratorPRWatch :execrows
+UPDATE orchestrator_follow_ups
+SET due_at = sqlc.arg(due_at), outcome = sqlc.arg(outcome)
+WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr' AND due_at IS NULL;
