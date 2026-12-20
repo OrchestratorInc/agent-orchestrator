@@ -21,6 +21,7 @@ func TestAgentSwitchErrorCodeNamesTheCauseOfAnUnavailableRefusal(t *testing.T) {
 		{errors.Join(errors.New("target crashed"), sourceRestoreError{ports.ErrChatAuthRequired}), "error"},
 		{errors.Join(sourceRestoreError{errors.New("resume failed")}, ports.ErrChatAuthRequired), "auth_required"},
 		{errors.Join(ports.ErrChatDriverUnavailable, ports.ErrAgentBinaryNotFound), "not_installed"},
+		{errors.Join(sourceRestoreError{ports.ErrChatAuthRequired}, fmt.Errorf("start: %w", ports.ErrChatAuthRequired)), "auth_required"},
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Cause: ports.ErrChatDriverUnavailable}, "recovery_required"},
 	} {
 		if got := agentSwitchErrorCode(tc.err); got != tc.want {

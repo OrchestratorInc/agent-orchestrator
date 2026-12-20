@@ -76,13 +76,26 @@ type sourceRestoreError struct{ error }
 
 func (e sourceRestoreError) Unwrap() error { return e.error }
 
-// A target failure is one that the source's own restore or resume failure does not explain.
+// targetFailureIs is errors.Is that skips the source's restore or resume failure.
 func targetFailureIs(err, sentinel error) bool {
-	if !errors.Is(err, sentinel) {
+	switch e := err.(type) { //nolint:errorlint // walks the tree itself to skip sourceRestoreError
+	case nil, sourceRestoreError:
+		return false
+	case interface{ Unwrap() []error }:
+		for _, inner := range e.Unwrap() {
+			if targetFailureIs(inner, sentinel) {
+				return true
+			}
+		}
 		return false
 	}
-	var source sourceRestoreError
-	return !errors.As(err, &source) || !errors.Is(source.error, sentinel)
+	if err == sentinel { //nolint:errorlint // compares this node only; the walk unwraps
+		return true
+	}
+	if match, ok := err.(interface{ Is(error) bool }); ok && match.Is(sentinel) { //nolint:errorlint // this node's own Is
+		return true
+	}
+	return targetFailureIs(errors.Unwrap(err), sentinel)
 }
 
 type providerSwitchActivityDetail struct {
