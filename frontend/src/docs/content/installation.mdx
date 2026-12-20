@@ -99,7 +99,7 @@ ao setup --json
 ao task start "<brief>" --wait
 ```
 
-`ao setup` starts or reuses the daemon, checks the coding agent and GitHub access, and registers the repository that contains the current directory (or `--path <repo>`). It never installs an agent or signs anything in. When a person must act first, such as signing in to GitHub, it exits `10` and lists the exact commands in `next_actions`. `ao task start --wait` sends the brief to the project's orchestrator and returns once the task has really started. Follow it with `ao task status <task-id>`, or wait for the result with `ao task wait <task-id> --until done`. See [Use Orchestrator from your coding agent](/agent-setup).
+`ao setup` starts or reuses the daemon, checks the coding agent and GitHub access, and registers the repository that contains the current directory (or `--path <repo>`). It never installs an agent or signs anything in. When a person must act first, such as signing in to GitHub, it exits `10` and lists the exact commands in `next_actions`. `ao task start --wait` sends the brief to the project's orchestrator and returns once the task has really started. Follow it with `ao task status <task-id>`, or, for a Chat orchestrator, wait for the result with `ao task wait <task-id> --until done`. See [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Prerequisites
 
