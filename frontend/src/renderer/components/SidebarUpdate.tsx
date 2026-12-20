@@ -188,16 +188,19 @@ export function SidebarUpdateRow({
 	onRequestInstall: () => void;
 	status: UpdateStatus;
 	tabIndex: number;
-	/** Another update control on the strip's line, at its end; alone there while AO is up to date. */
-	trailing?: React.ReactNode;
+	/**
+	 * Another update control on the strip's line, at its end. `shared` is false
+	 * while AO is up to date: the control then has the line to itself and fills it.
+	 */
+	trailing?: (shared: boolean) => React.ReactNode;
 }) {
 	const action = useSidebarUpdateAction(status);
-	if (action === null) return trailing ?? null;
+	if (action === null) return trailing?.(false) ?? null;
 	if (!trailing) return <SidebarUpdateStrip action={action} onRequestInstall={onRequestInstall} tabIndex={tabIndex} />;
 	return (
 		<div className="flex w-full items-stretch rounded-lg bg-[var(--color-bg-secondary)]">
 			<SidebarUpdateStrip action={action} embedded onRequestInstall={onRequestInstall} tabIndex={tabIndex} />
-			{trailing}
+			{trailing(true)}
 		</div>
 	);
 }

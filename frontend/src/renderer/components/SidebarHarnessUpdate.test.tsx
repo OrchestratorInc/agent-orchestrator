@@ -67,10 +67,12 @@ describe("sidebar harness update strip", () => {
 		return (await screen.findAllByText((_, element) => element?.getAttribute("role") === "tooltip"))[0];
 	}
 
-	function mount(view: "row" | "rail" = "row", enabled = true) {
+	function mount(view: "row" | "rail" | "shared" = "row", enabled = true) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-		const Strip = view === "row" ? SidebarHarnessUpdateBadge : SidebarHarnessUpdateRail;
-		render(<QueryClientProvider client={client}><TooltipProvider><Strip enabled={enabled} tabIndex={0} /></TooltipProvider></QueryClientProvider>);
+		const strip = view === "rail"
+			? <SidebarHarnessUpdateRail enabled={enabled} tabIndex={0} />
+			: <SidebarHarnessUpdateBadge enabled={enabled} shared={view === "shared"} tabIndex={0} />;
+		render(<QueryClientProvider client={client}><TooltipProvider>{strip}</TooltipProvider></QueryClientProvider>);
 		return client;
 	}
 
@@ -87,9 +89,18 @@ describe("sidebar harness update strip", () => {
 		mount();
 		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
 		expect(screen.getByText("Updating Claude Code", { selector: "[aria-live]" })).toBeInTheDocument();
+		// Alone on the line, it is a full strip that says what is updating.
+		expect(strip).toHaveTextContent("Updating Claude Code45%");
 		expect(await tooltipFor(strip)).toHaveTextContent("Updating Claude Code · 45%");
 		await userEvent.click(strip);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });
+	});
+
+	it("is only the badge on AO's shared strip", async () => {
+		jobs = [job("claude-code", "installing", { progress: { phase: "downloading", percent: 45 } })];
+		mount("shared");
+		const strip = await screen.findByTestId("sidebar-harness-update-active");
+		expect(strip).not.toHaveTextContent("Updating Claude Code");
 	});
 
 	it("counts every updating agent but opens the one doing work", async () => {

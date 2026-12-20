@@ -178,14 +178,18 @@ function useStrip(enabled: boolean) {
 	return strip ? { strip, onOpen: () => open(strip) } : null;
 }
 
-/** The expanded footer's agent-update badge, on AO's update strip line, at its end. */
-export function SidebarHarnessUpdateBadge({ enabled, tabIndex }: { enabled: boolean; tabIndex: number }) {
+/**
+ * The expanded footer's agent-update control. Sharing AO's update strip, it is a
+ * badge at the strip's end; alone (AO up to date) it is a full-width strip of its
+ * own, saying what is updating with the badge at its end, like AO's row.
+ */
+export function SidebarHarnessUpdateBadge({ enabled, shared = false, tabIndex }: { enabled: boolean; shared?: boolean; tabIndex: number }) {
 	const current = useStrip(enabled);
 	if (!current) return null;
-	return <SidebarHarnessUpdateBadgeView onOpen={current.onOpen} strip={current.strip} tabIndex={tabIndex} />;
+	return <SidebarHarnessUpdateBadgeView onOpen={current.onOpen} shared={shared} strip={current.strip} tabIndex={tabIndex} />;
 }
 
-function SidebarHarnessUpdateBadgeView({ strip, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; tabIndex: number; onOpen: () => void }) {
+function SidebarHarnessUpdateBadgeView({ strip, shared, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; shared: boolean; tabIndex: number; onOpen: () => void }) {
 	const { title, note, label } = useStripText(strip);
 	return (
 		<>
@@ -194,13 +198,26 @@ function SidebarHarnessUpdateBadgeView({ strip, tabIndex, onOpen }: { strip: Non
 				<TooltipTrigger asChild>
 					<Pressable
 						aria-label={label}
-						className="ml-auto flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-secondary)] px-1.5 hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]"
+						className={cn(
+							"flex min-h-9 items-center rounded-lg bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-tertiary)] focus-visible:bg-[var(--color-bg-tertiary)]",
+							shared
+								? "ml-auto min-w-9 shrink-0 justify-center px-1.5"
+								: "w-full min-w-0 gap-x-2 py-1 pr-1 pl-3 text-left",
+						)}
 						data-testid={`sidebar-harness-update-${strip.kind}`}
 						onClick={onOpen}
 						tabIndex={tabIndex}
 						type="button"
 					>
-						<StripMark stacked strip={strip} />
+						{shared ? null : (
+							<span aria-hidden="true" className="min-w-0 flex-1 truncate text-control font-medium tracking-tight text-foreground">
+								{title}
+								{note ? <span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{note}</span> : null}
+							</span>
+						)}
+						<span className={cn(!shared && "grid min-w-control-md shrink-0 place-items-center px-1.5")}>
+							<StripMark stacked strip={strip} />
+						</span>
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent side="top"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>
