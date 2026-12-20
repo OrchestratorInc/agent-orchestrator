@@ -198,6 +198,31 @@ func TestRestoreRefusesMissingRecordedChat(t *testing.T) {
 	}
 }
 
+func TestRestoreRefusesDotSegmentRecordedChat(t *testing.T) {
+	dir := isolateConfig(t)
+	workspace := t.TempDir()
+	chats := chatsDir(dir, workspace)
+	state := []byte(`{"sessionState":{"fileContext":{"projectRoot":` + jsonString(workspace) + `}}}`)
+	// A matching run-state.json where "." and ".." would resolve must not make
+	// either one a resumable chat id.
+	for _, at := range []string{chats, filepath.Dir(chats)} {
+		if err := os.MkdirAll(at, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(at, "run-state.json"), state, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{".", ".."} {
+		cmd, ok, err := pluginWithBinary(t).GetRestoreCommand(context.Background(), ports.RestoreConfig{
+			Session: ports.SessionRef{WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}},
+		})
+		if err == nil || ok || cmd != nil {
+			t.Fatalf("recorded chat %q: cmd=%q ok=%v err=%v; want the recorded-chat error", id, cmd, ok, err)
+		}
+	}
+}
+
 func TestRestorePrefersRecordedChatID(t *testing.T) {
 	dir := isolateConfig(t)
 	workspace := t.TempDir()

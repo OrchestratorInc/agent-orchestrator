@@ -183,7 +183,7 @@ func soleChatID(dir, workspace string) (string, error) {
 }
 
 func chatExists(dir, workspace, chatID string) bool {
-	if dir == "" || chatID == "" || chatID != filepath.Base(chatID) {
+	if dir == "" || chatID == "" || chatID == "." || chatID == ".." || chatID != filepath.Base(chatID) {
 		return false
 	}
 	return chatBelongsTo(filepath.Join(chatsDir(dir, workspace), chatID), workspace)
