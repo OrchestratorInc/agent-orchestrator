@@ -769,6 +769,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const [signinsVersion, setSigninsVersion] = useState(0);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [cloudBrowserPending, setCloudBrowserPending] = useState(false);
+	useEffect(() => setCloudBrowserPending(false), [session?.id]);
 	const showCloudBrowser = useCallback(async () => {
 		if (!openCloudBrowser) return;
 		setCloudBrowserPending(true);
