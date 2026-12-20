@@ -104,18 +104,16 @@ func isSideAOMCPURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	rest, ok := strings.CutPrefix(parsed.Path, "/mcp/s/")
-	if !ok {
-		return false
+	return strings.HasPrefix(parsed.Path, "/mcp/side/")
+}
+
+func aoHTTPMCPURL(configs []ports.ChatMCPServerConfig) string {
+	for _, cfg := range configs {
+		if strings.TrimSpace(cfg.Name) == "ao" && strings.EqualFold(strings.TrimSpace(cfg.Type), "http") {
+			return strings.TrimSpace(cfg.URL)
+		}
 	}
-	sessionID, _, ok := strings.Cut(rest, "/")
-	if !ok {
-		return false
-	}
-	if unescaped, err := url.PathUnescape(sessionID); err == nil {
-		sessionID = unescaped
-	}
-	return strings.HasPrefix(sessionID, "btw-")
+	return ""
 }
 
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {

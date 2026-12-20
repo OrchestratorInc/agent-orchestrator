@@ -85,6 +85,8 @@ type process struct {
 	// second time.
 	reconnected   bool
 	nextRequestID int64
+	aoMCPURL      string
+	activeTurn    bool
 	// stop releases the process. It must be safe to call more than once.
 	stop func() error
 	// terminate destroys a persistent host for explicit session shutdown.
@@ -525,6 +527,28 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err != nil {
 		return nil, err
 	}
+	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
+	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && desiredAOMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
+	if staleAOMCP && !conv.proc.activeTurn {
+		if err := conv.Terminate(); err != nil {
+			return nil, errors.Errorf("%w: stop Codex host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
+		}
+		if cfg.ReconnectOnly {
+			return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+		}
+		conv, reconnected, err = d.connectSession(
+			ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+			false, !cfg.ReadOnly && cfg.SkillSessionID == "",
+		)
+		if err != nil {
+			return nil, err
+		}
+		if reconnected {
+			_ = conv.Close()
+			return nil, errors.Errorf("%w: Codex host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
+		}
+		staleAOMCP = false
+	}
 	if reconnected {
 		// The host preserved the already-initialized app-server connection and its
 		// loaded thread. Host replay bridges output and unresolved server requests
@@ -533,6 +557,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.noFileEdits = cfg.NoFileEdits
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
+		conv.retireAfterTurn = staleAOMCP
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
 		conv.tierUnknown, conv.planUnknown = true, true
@@ -658,18 +683,16 @@ func isSideAOMCPURL(rawURL string) bool {
 	if err != nil {
 		return false
 	}
-	rest, ok := strings.CutPrefix(parsed.Path, "/mcp/s/")
-	if !ok {
-		return false
+	return strings.HasPrefix(parsed.Path, "/mcp/side/")
+}
+
+func aoHTTPMCPURL(servers []ports.ChatMCPServerConfig) string {
+	for _, server := range servers {
+		if strings.TrimSpace(server.Name) == "ao" && strings.EqualFold(strings.TrimSpace(server.Type), "http") {
+			return strings.TrimSpace(server.URL)
+		}
 	}
-	sessionID, _, ok := strings.Cut(rest, "/")
-	if !ok {
-		return false
-	}
-	if unescaped, err := url.PathUnescape(sessionID); err == nil {
-		sessionID = unescaped
-	}
-	return strings.HasPrefix(sessionID, "btw-")
+	return ""
 }
 
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
@@ -848,6 +871,8 @@ func (d *Driver) connectSession(
 		stdout:        transport.Stdout,
 		reconnected:   transport.Reconnected,
 		nextRequestID: transport.NextRequestID,
+		aoMCPURL:      transport.AOMCPURL,
+		activeTurn:    transport.ActiveTurn,
 		stop:          transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()

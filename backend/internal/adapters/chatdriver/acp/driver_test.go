@@ -6480,14 +6480,238 @@ func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.
 	if hasHeader(withCap[1].Http.Headers, "X-AO-Browser-Capability", "cap-1") || aoHeaders["X-AO-Browser-Capability"] != "" {
 		t.Fatalf("browser capability leaked to another server or caller map: %+v %v", withCap[1].Http.Headers, aoHeaders)
 	}
+	btwMainAO := ports.ChatMCPServerConfig{
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/btw-1/ao",
+		Headers: map[string]string{"Authorization": "Bearer hmac-btw"},
+	}
+	btwMainServers, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{btwMainAO}, acpsdk.McpCapabilities{Http: true}, "cap-1")
+	if err != nil || !hasHeader(btwMainServers[0].Http.Headers, "X-AO-Browser-Capability", "cap-1") {
+		t.Fatalf("ordinary btw-1 session lost browser capability header: %+v, %v", btwMainServers, err)
+	}
 	sideAO := ports.ChatMCPServerConfig{
-		Name: "ao", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/btw-run-side-1/ao",
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:3011/mcp/side/btw-run-side-1/ao",
 		Headers: map[string]string{"Authorization": "Bearer hmac-side"},
 	}
 	sideServers, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{sideAO}, acpsdk.McpCapabilities{Http: true}, "cap-1")
 	if err != nil || hasHeader(sideServers[0].Http.Headers, "X-AO-Browser-Capability", "cap-1") {
 		t.Fatalf("side chat got browser capability header: %+v, %v", sideServers, err)
 	}
+}
+
+func TestACPResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
+	caps := acpsdk.AgentCapabilities{
+		McpCapabilities: acpsdk.McpCapabilities{Http: true},
+		SessionCapabilities: acpsdk.SessionCapabilities{
+			Resume: &acpsdk.SessionResumeCapabilities{},
+			Close:  &acpsdk.SessionCloseCapabilities{},
+		},
+	}
+	initialize, err := json.Marshal(acpsdk.InitializeResponse{
+		ProtocolVersion:   acpsdk.ProtocolVersionNumber,
+		AgentCapabilities: caps,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPipeAgent := func(t *testing.T) (*fakeAgent, *io.PipeWriter, *io.PipeReader) {
+		t.Helper()
+		agent := &fakeAgent{capabilities: &caps}
+		c2aR, c2aW := io.Pipe()
+		a2cR, a2cW := io.Pipe()
+		agent.conn = acpsdk.NewAgentSideConnection(agent, a2cW, c2aR)
+		agent.wire = a2cW
+		t.Cleanup(func() {
+			_ = c2aW.Close()
+			_ = c2aR.Close()
+			_ = a2cW.Close()
+			_ = a2cR.Close()
+		})
+		return agent, c2aW, a2cR
+	}
+
+	const (
+		oldURL = "http://127.0.0.1:41001/mcp/s/ao-session/ao"
+		newURL = "http://127.0.0.1:42002/mcp/s/ao-session/ao"
+	)
+	newMCP := []ports.ChatMCPServerConfig{{
+		Name: "ao", Type: "http", URL: newURL,
+		Headers: map[string]string{"Authorization": "Bearer hmac-new"},
+	}}
+
+	t.Run("idle_reconnect_only_stops_stale_host", func(t *testing.T) {
+		staleAgent, c2aW, a2cR := newPipeAgent(t)
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{
+				ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+			},
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				t.Fatal("ReconnectOnly must not launch a replacement provider")
+				return Launch{}, nil
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin: c2aW, Stdout: a2cR, Reconnected: true,
+				ACPState: &persistenthost.ACPState{
+					InitializeResult: initialize,
+					SessionResult:    session,
+					SessionID:        "provider-session",
+					AOMCPURL:         oldURL,
+				},
+			}, nil
+		}
+		_, err := driver.Reconnect(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+			MCPServers: newMCP,
+		})
+		if !errors.Is(err, ports.ErrChatHostNotRunning) || !errors.Is(err, ports.ErrChatLaunchChanged) {
+			t.Fatalf("Reconnect error = %v, want ErrChatHostNotRunning + ErrChatLaunchChanged", err)
+		}
+		staleAgent.mu.Lock()
+		closed := staleAgent.closeCalls
+		staleAgent.mu.Unlock()
+		if closed != 0 {
+			t.Fatalf("stale host hibernation sent %d session/close calls, want 0", closed)
+		}
+	})
+
+	t.Run("idle_resume_rebuilds_with_new_url", func(t *testing.T) {
+		staleAgent, staleW, staleR := newPipeAgent(t)
+		freshAgent, freshW, freshR := newPipeAgent(t)
+		connects := 0
+		prepareCalls := 0
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{
+				ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+			},
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				return Launch{Command: "fake"}, nil
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			connects++
+			if connects == 1 {
+				return &persistenthost.Transport{
+					Stdin: staleW, Stdout: staleR, Reconnected: true,
+					ACPState: &persistenthost.ACPState{
+						InitializeResult: initialize,
+						SessionResult:    session,
+						SessionID:        "provider-session",
+						AOMCPURL:         oldURL,
+					},
+				}, nil
+			}
+			if cfg.Prepare != nil {
+				if _, err := cfg.Prepare(ctx); err != nil {
+					return nil, err
+				}
+			}
+			return &persistenthost.Transport{Stdin: freshW, Stdout: freshR}, nil
+		}
+		opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+			MCPServers: newMCP,
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				prepareCalls++
+				return map[string]string{"AO_BROWSER_CAPABILITY": "cap-fresh"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer func() { _ = opened.Close() }()
+		if opened.(ports.ChatLiveReconnector).ReconnectedLive() {
+			t.Fatal("rebuilt ACP conversation reported ReconnectedLive=true")
+		}
+		if connects != 2 || prepareCalls != 1 {
+			t.Fatalf("connects=%d prepareCalls=%d, want 2 and 1", connects, prepareCalls)
+		}
+		staleAgent.mu.Lock()
+		staleClose := staleAgent.closeCalls
+		staleAgent.mu.Unlock()
+		if staleClose != 0 {
+			t.Fatalf("stale host hibernation sent %d session/close calls, want 0", staleClose)
+		}
+		freshAgent.mu.Lock()
+		resumed := freshAgent.resumeParams
+		resumes := freshAgent.resumeCalls
+		freshAgent.mu.Unlock()
+		if resumes != 1 || len(resumed.McpServers) != 1 || resumed.McpServers[0].Http == nil || resumed.McpServers[0].Http.Url != newURL {
+			t.Fatalf("fresh resume params: calls=%d servers=%+v, want url %q", resumes, resumed.McpServers, newURL)
+		}
+	})
+
+	t.Run("active_prompt_finishes_then_retires", func(t *testing.T) {
+		_, c2aW, a2cR := newPipeAgent(t)
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{
+				ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+			},
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				t.Fatal("active turn must not be interrupted to launch a replacement")
+				return Launch{}, nil
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin: c2aW, Stdout: a2cR, Reconnected: true,
+				ACPState: &persistenthost.ACPState{
+					InitializeResult: initialize,
+					SessionResult:    session,
+					SessionID:        "provider-session",
+					AOMCPURL:         oldURL,
+					ActivePrompt:     true,
+				},
+			}, nil
+		}
+		opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+			MCPServers: newMCP,
+		})
+		if err != nil {
+			t.Fatalf("Resume busy: %v", err)
+		}
+		defer func() { _ = opened.Close() }()
+		if !opened.(ports.ChatLiveReconnector).ReconnectedLive() {
+			t.Fatal("busy ACP host was not adopted live")
+		}
+		conv := opened.(*conversation)
+		terminated := make(chan struct{})
+		prevTerminate := conv.proc.terminate
+		conv.proc.terminate = func() error {
+			select {
+			case <-terminated:
+			default:
+				close(terminated)
+			}
+			return prevTerminate()
+		}
+		if err := conv.ActivateLiveReconnect(context.Background(), "turn-live"); err != nil {
+			t.Fatalf("ActivateLiveReconnect: %v", err)
+		}
+		conv.mu.Lock()
+		conv.activeTurn = ""
+		conv.terminalEventID = "acp-host:1"
+		conv.mu.Unlock()
+		if err := conv.AcknowledgeProviderEvent(context.Background(), "acp-host:1"); err != nil {
+			t.Fatalf("AcknowledgeProviderEvent: %v", err)
+		}
+		select {
+		case <-terminated:
+		case <-time.After(3 * time.Second):
+			t.Fatal("stale busy ACP host did not retire after turn acknowledgement")
+		}
+	})
 }
 
 func TestReattachedLiveHostPreservesBrowserCapabilityOnRollbackReopen(t *testing.T) {

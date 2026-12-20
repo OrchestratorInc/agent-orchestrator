@@ -63,6 +63,14 @@ func TestProviderHelper(t *testing.T) {
 			_ = json.Unmarshal(scanner.Bytes(), &msg)
 			_, _ = fmt.Fprintf(os.Stdout, `{"method":"thread/closed","params":{"threadId":%q}}`+"\n", msg.Params.ThreadID)
 			continue
+		case "emit-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
 		}
 		if frame.Method == "emit-later" {
 			time.Sleep(50 * time.Millisecond)
@@ -388,6 +396,92 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("host did not exit after explicit shutdown")
+	}
+}
+
+func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	workdir := t.TempDir()
+	cfg := Config{
+		SessionID: "codex-ao-mcp",
+		DataDir:   dataDir,
+		Workdir:   workdir,
+		Env:       append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv:      []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- Run(context.Background(), cfg) }()
+
+	d := awaitDescriptor(t, dataDir, cfg.SessionID)
+	reattach := func() *Transport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr, err := attach(context.Background(), d, true)
+			if err == nil {
+				return tr
+			}
+			if !errors.Is(err, ErrAttached) {
+				t.Fatalf("reattach: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("host never released previous controller")
+		return nil
+	}
+
+	first, err := attach(context.Background(), d, false)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	const wantURL = "http://127.0.0.1:41001/mcp/s/codex-ao-mcp/ao"
+	if _, err := fmt.Fprintf(first.Stdin, `{"id":1,"method":"thread/start","params":{"config":{"mcp_servers":{"ao":{"url":%q}}}}}`+"\n", wantURL); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(first.Stdout)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":2,"method":"emit-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = first.Stdin.Close()
+
+	second := reattach()
+	if second.AOMCPURL != wantURL || !second.ActiveTurn {
+		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v, want %q and true", second.AOMCPURL, second.ActiveTurn, wantURL)
+	}
+	if _, err := fmt.Fprintln(second.Stdin, `{"id":3,"method":"emit-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second.Stdout)
+	for range 2 {
+		if _, err := secondReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = second.Stdin.Close()
+
+	third := reattach()
+	if third.AOMCPURL != wantURL || third.ActiveTurn {
+		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v, want %q and false", third.AOMCPURL, third.ActiveTurn, wantURL)
+	}
+	_ = third.Stdin.Close()
+	if err := Shutdown(context.Background(), dataDir, cfg.SessionID); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	select {
+	case err := <-hostDone:
+		if err != nil {
+			t.Fatalf("host exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host did not exit after shutdown")
 	}
 }
 

@@ -84,15 +84,15 @@ func TestACPRelayRetainsBrowserCapabilityForReconnect(t *testing.T) {
 		`]}}` + "\n"
 	provider := relayClientFrame(t, relay, []byte(open), 1)
 	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live"}}`+"\n"), 1, true)
-	if got := relay.snapshot().BrowserCapability; got != "cap-live" {
-		t.Fatalf("BrowserCapability = %q, want cap-live", got)
+	if state := relay.snapshot(); state.BrowserCapability != "cap-live" || state.AOMCPURL != "http://127.0.0.1:1/mcp/s/s1/ao" {
+		t.Fatalf("snapshot = cap:%q url:%q, want cap-live and http://127.0.0.1:1/mcp/s/s1/ao", state.BrowserCapability, state.AOMCPURL)
 	}
 
 	childLoad := `{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"child","cwd":"/tmp","mcpServers":[{"name":"ao","type":"http","url":"http://127.0.0.1:1/mcp/s/child/ao","headers":[{"name":"X-AO-Browser-Capability","value":"child-cap"}]}],"_meta":{"` + ACPChildSessionMetaKey + `":true}}}` + "\n"
 	load := relayClientFrame(t, relay, []byte(childLoad), 1)
 	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, load)+`,"result":{"sessionId":"child"}}`+"\n"), 1, true)
-	if got := relay.snapshot().BrowserCapability; got != "cap-live" {
-		t.Fatalf("child load overwrote BrowserCapability = %q, want cap-live", got)
+	if state := relay.snapshot(); state.BrowserCapability != "cap-live" || state.AOMCPURL != "http://127.0.0.1:1/mcp/s/s1/ao" {
+		t.Fatalf("child load overwrote state = cap:%q url:%q", state.BrowserCapability, state.AOMCPURL)
 	}
 }
 

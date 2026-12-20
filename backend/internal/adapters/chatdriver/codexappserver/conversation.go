@@ -129,6 +129,8 @@ type conversation struct {
 	activeTurn        string
 	lastCompletedTurn string
 	reloadAfterTurn   bool
+	retireAfterTurn   bool
+	retired           bool
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -425,14 +427,29 @@ func (c *conversation) pump() {
 			if threadStatus != nil {
 				c.emit(*threadStatus)
 			}
+			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
+				c.mu.Lock()
+				retire := c.retireAfterTurn && c.activeTurn == ""
+				if retire {
+					c.retireAfterTurn = false
+					c.retired = true
+				}
+				c.mu.Unlock()
+				if retire {
+					go func() { _ = c.Hibernate() }()
+				}
+			}
 		}
 		c.emitRouted(subagents, subagents.release())
 	}
 	c.emitRouted(subagents, subagents.flush())
 	// The connection ended. Say so explicitly rather than letting the stream go
 	// quiet: a silent channel close is indistinguishable from an idle agent.
+	c.mu.Lock()
+	retired := c.retired
+	c.mu.Unlock()
 	state := ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped}
-	if err := c.conn.err(); err != nil {
+	if err := c.conn.err(); err != nil && !retired {
 		state.Err = err
 	}
 	c.emit(state)
@@ -573,6 +590,18 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+
+	c.mu.Lock()
+	retire := c.retireAfterTurn && c.activeTurn == ""
+	if retire {
+		c.retireAfterTurn = false
+		c.retired = true
+	}
+	c.mu.Unlock()
+	if retire {
+		_ = c.Hibernate()
+		return ports.ChatTurnRef{}, errors.Errorf("%w: AO MCP endpoint changed", ports.ErrChatProviderSessionLost)
+	}
 
 	params := map[string]any{
 		"threadId": c.threadID,

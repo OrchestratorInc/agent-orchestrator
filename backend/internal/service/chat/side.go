@@ -2353,7 +2353,35 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
 	driver, err := s.drivers.Driver(side.Harness)
-	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
+	hostID := side.ProviderHostID
+	if hostID == "" {
+		hostID = frozen.Env["AO_SESSION_ID"]
+	}
+	servers := s.refreshSideAOMCPServers(hostID, frozen.MCPServers)
+	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: servers}, driver, err
+}
+
+func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCPServerConfig) []ports.ChatMCPServerConfig {
+	if len(servers) == 0 {
+		return servers
+	}
+	refreshed := make([]ports.ChatMCPServerConfig, 0, len(servers))
+	for _, server := range servers {
+		cloned := cloneMCPServerConfig(server)
+		if strings.EqualFold(strings.TrimSpace(cloned.Type), "http") && cloned.Name == "ao" {
+			if sideAO, ok := s.aoMCPServer(hostID); ok {
+				sideAO.Relay = cloned.Relay
+				refreshed = append(refreshed, sideAO)
+				continue
+			}
+			if cloned.Relay != nil {
+				refreshed = append(refreshed, *cloned.Relay)
+				continue
+			}
+		}
+		refreshed = append(refreshed, cloned)
+	}
+	return refreshed
 }
 
 // SetAOMCP configures the loopback Streamable HTTP MCP server minting hook for side chats.

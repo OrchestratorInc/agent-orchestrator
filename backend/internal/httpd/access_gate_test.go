@@ -614,8 +614,14 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 		OnToolCalled: func(string, bool) {},
 		SessionLookup: func(_ context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
 			switch sessionID {
-			case "ao-1":
-				return mcpserver.SessionConfig{SessionID: "ao-1"}, true
+			case "ao-1", "btw-1":
+				return mcpserver.SessionConfig{SessionID: sessionID}, true
+			default:
+				return mcpserver.SessionConfig{}, false
+			}
+		},
+		SideLookup: func(_ context.Context, hostID string) (mcpserver.SessionConfig, bool) {
+			switch hostID {
 			case "btw-run1-side-1":
 				return mcpserver.SessionConfig{SessionID: "btw-run1-side-1", SideConversationID: "side-1"}, true
 			default:
@@ -635,16 +641,20 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 	if !ok {
 		t.Fatal("ForSession(ao-1) returned ok=false")
 	}
-	sideEndpoint, sideHeaders, ok := aoMCP.ForSession("btw-run1-side-1")
+	btwSessionEndpoint, btwSessionHeaders, ok := aoMCP.ForSession("btw-1")
 	if !ok {
-		t.Fatal("ForSession(btw-run1-side-1) returned ok=false")
+		t.Fatal("ForSession(btw-1) returned ok=false")
+	}
+	sideEndpoint, sideHeaders, ok := aoMCP.ForSide("btw-run1-side-1")
+	if !ok {
+		t.Fatal("ForSide(btw-run1-side-1) returned ok=false")
 	}
 	otherToken, err := aoMCP.Token("ao-2")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	post := func(targetURL, authHeader, body string) *http.Response {
+	post := func(targetURL, authHeader, browserCap, body string) *http.Response {
 		req, reqErr := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
 		if reqErr != nil {
 			t.Fatal(reqErr)
@@ -653,6 +663,9 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		if authHeader != "" {
 			req.Header.Set("Authorization", authHeader)
+		}
+		if browserCap != "" {
+			req.Header.Set(mcpserver.HeaderBrowserCapability, browserCap)
 		}
 		resp, doErr := srv.Client().Do(req)
 		if doErr != nil {
@@ -674,8 +687,9 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 		"side token on main endpoint": {endpoint, sideHeaders["Authorization"], http.StatusUnauthorized},
 		"unknown agent token":         {endpoint, "Bearer aoa_unknown", http.StatusUnauthorized},
 		"valid agent token":           {endpoint, "Bearer " + manageSecret, http.StatusForbidden},
+		"valid agent token on side":   {sideEndpoint, "Bearer " + manageSecret, http.StatusForbidden},
 	} {
-		resp := post(tc.target, tc.auth, listBody)
+		resp := post(tc.target, tc.auth, "", listBody)
 		_ = resp.Body.Close()
 		if resp.StatusCode != tc.status {
 			t.Fatalf("%s: status = %d, want %d", name, resp.StatusCode, tc.status)
@@ -683,17 +697,22 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct {
-		target string
-		auth   string
+		target      string
+		auth        string
+		wantBrowser bool
 	}{
-		"valid main HMAC token": {endpoint, headers["Authorization"]},
-		"valid side HMAC token": {sideEndpoint, sideHeaders["Authorization"]},
+		"valid main HMAC token":  {endpoint, headers["Authorization"], true},
+		"ordinary btw-1 session": {btwSessionEndpoint, btwSessionHeaders["Authorization"], true},
+		"valid side HMAC token":  {sideEndpoint, sideHeaders["Authorization"], false},
 	} {
-		resp := post(tc.target, tc.auth, listBody)
+		resp := post(tc.target, tc.auth, "browser-cap", listBody)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "html_render") {
 			t.Fatalf("%s: status = %d, body = %s", name, resp.StatusCode, body)
+		}
+		if hasBrowser := strings.Contains(string(body), `"name":"browser"`); hasBrowser != tc.wantBrowser {
+			t.Fatalf("%s: hasBrowser = %v, want %v (body=%s)", name, hasBrowser, tc.wantBrowser, body)
 		}
 	}
 }

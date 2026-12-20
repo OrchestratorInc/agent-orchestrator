@@ -27,6 +27,7 @@ const (
 
 	httpKeyFileName    = "ao-mcp.key"
 	httpMACDomain      = "ao-mcp-v1\x00"
+	httpSideMACDomain  = "ao-mcp-side-v1\x00"
 	defaultCUAToolsTTL = 30 * time.Second
 )
 
@@ -39,6 +40,7 @@ type HTTPServiceOptions struct {
 	Version         string
 	CUAToolsTTL     time.Duration
 	SessionLookup   func(ctx context.Context, sessionID string) (SessionConfig, bool)
+	SideLookup      func(ctx context.Context, hostID string) (SessionConfig, bool)
 	NewDaemon       func(baseURL string, cfg SessionConfig) Daemon
 	OnToolCalled    func(name string, failed bool)
 }
@@ -50,6 +52,7 @@ type HTTPService struct {
 	agentBrowserURL string
 	version         string
 	lookup          func(ctx context.Context, sessionID string) (SessionConfig, bool)
+	sideLookup      func(ctx context.Context, hostID string) (SessionConfig, bool)
 	newDaemonFn     func(baseURL string, cfg SessionConfig) Daemon
 	onToolCalled    func(name string, failed bool)
 
@@ -97,6 +100,7 @@ func NewHTTPService(opts HTTPServiceOptions) *HTTPService {
 		agentBrowserURL: strings.TrimSpace(opts.AgentBrowserURL),
 		version:         version,
 		lookup:          opts.SessionLookup,
+		sideLookup:      opts.SideLookup,
 		newDaemonFn:     opts.NewDaemon,
 		onToolCalled:    opts.OnToolCalled,
 		httpClient:      &http.Client{Timeout: 2 * time.Minute, Transport: pooled},
@@ -121,24 +125,42 @@ func (s *HTTPService) SetBaseURL(baseURL string) {
 
 // Token returns the per-session hex HMAC-SHA256 bearer token.
 func (s *HTTPService) Token(sessionID string) (string, error) {
-	id := strings.TrimSpace(sessionID)
-	if id == "" {
+	return s.scopedToken(httpMACDomain, sessionID)
+}
+
+// SideToken returns the per-side-host hex HMAC-SHA256 bearer token.
+func (s *HTTPService) SideToken(hostID string) (string, error) {
+	return s.scopedToken(httpSideMACDomain, hostID)
+}
+
+func (s *HTTPService) scopedToken(macDomain, id string) (string, error) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
 		return "", errors.New("session id is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sessionTokenLocked(id)
+	return s.hmacTokenLocked(macDomain, trimmed)
 }
 
 // VerifyToken reports whether bearer is the valid HMAC token for sessionID.
 func (s *HTTPService) VerifyToken(sessionID, bearer string) bool {
-	id := strings.TrimSpace(sessionID)
+	return s.verifyScopedToken(httpMACDomain, sessionID, bearer)
+}
+
+// VerifySideToken reports whether bearer is the valid HMAC token for a side host.
+func (s *HTTPService) VerifySideToken(hostID, bearer string) bool {
+	return s.verifyScopedToken(httpSideMACDomain, hostID, bearer)
+}
+
+func (s *HTTPService) verifyScopedToken(macDomain, id, bearer string) bool {
+	trimmed := strings.TrimSpace(id)
 	token := strings.TrimSpace(bearer)
-	if id == "" || token == "" || strings.HasPrefix(token, access.TokenPrefix) {
+	if trimmed == "" || token == "" || strings.HasPrefix(token, access.TokenPrefix) {
 		return false
 	}
 	s.mu.Lock()
-	want, err := s.sessionTokenLocked(id)
+	want, err := s.hmacTokenLocked(macDomain, trimmed)
 	s.mu.Unlock()
 	if err != nil {
 		return false
@@ -148,8 +170,17 @@ func (s *HTTPService) VerifyToken(sessionID, bearer string) bool {
 
 // ForSession returns the loopback HTTP MCP endpoint URL and auth headers for sessionID.
 func (s *HTTPService) ForSession(sessionID string) (endpointURL string, headers map[string]string, ok bool) {
-	id := strings.TrimSpace(sessionID)
-	if id == "" {
+	return s.endpointFor(httpMACDomain, "/mcp/s/", sessionID)
+}
+
+// ForSide returns the loopback HTTP MCP endpoint URL and auth headers for a side host.
+func (s *HTTPService) ForSide(hostID string) (endpointURL string, headers map[string]string, ok bool) {
+	return s.endpointFor(httpSideMACDomain, "/mcp/side/", hostID)
+}
+
+func (s *HTTPService) endpointFor(macDomain, pathPrefix, id string) (endpointURL string, headers map[string]string, ok bool) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
 		return "", nil, false
 	}
 	s.mu.Lock()
@@ -157,11 +188,11 @@ func (s *HTTPService) ForSession(sessionID string) (endpointURL string, headers 
 	if s.baseURL == "" {
 		return "", nil, false
 	}
-	token, err := s.sessionTokenLocked(id)
+	token, err := s.hmacTokenLocked(macDomain, trimmed)
 	if err != nil {
 		return "", nil, false
 	}
-	endpointURL = s.baseURL + "/mcp/s/" + url.PathEscape(id) + "/ao"
+	endpointURL = s.baseURL + pathPrefix + url.PathEscape(trimmed) + "/ao"
 	headers = map[string]string{"Authorization": "Bearer " + token}
 	return endpointURL, headers, true
 }
@@ -173,7 +204,23 @@ func (s *HTTPService) ServeSession(w http.ResponseWriter, r *http.Request, sessi
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	cfg, ok := s.resolveSessionConfig(r, id)
+	cfg, ok := s.resolveSessionConfig(r, id, false)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	ctx := context.WithValue(r.Context(), httpSessionConfigKey{}, cfg)
+	s.handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// ServeSide authenticates and serves one Streamable HTTP MCP request for a side chat host.
+func (s *HTTPService) ServeSide(w http.ResponseWriter, r *http.Request, hostID string) {
+	id := strings.TrimSpace(hostID)
+	if !s.VerifySideToken(id, bearerToken(r)) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cfg, ok := s.resolveSessionConfig(r, id, true)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -187,16 +234,25 @@ func (s *HTTPService) Wait() {
 	s.reports.Wait()
 }
 
-func (s *HTTPService) resolveSessionConfig(r *http.Request, sessionID string) (SessionConfig, bool) {
+func (s *HTTPService) resolveSessionConfig(r *http.Request, id string, side bool) (SessionConfig, bool) {
 	var cfg SessionConfig
-	if s.lookup != nil {
-		lookedUp, ok := s.lookup(r.Context(), sessionID)
+	if side {
+		if s.sideLookup == nil {
+			return SessionConfig{}, false
+		}
+		lookedUp, ok := s.sideLookup(r.Context(), id)
+		if !ok {
+			return SessionConfig{}, false
+		}
+		cfg = lookedUp
+	} else if s.lookup != nil {
+		lookedUp, ok := s.lookup(r.Context(), id)
 		if !ok {
 			return SessionConfig{}, false
 		}
 		cfg = lookedUp
 	}
-	cfg.SessionID = sessionID
+	cfg.SessionID = id
 	cfg.Token = ""
 	cfg.ShellTerminal = false
 	if cfg.DataDir == "" {
@@ -208,7 +264,7 @@ func (s *HTTPService) resolveSessionConfig(r *http.Request, sessionID string) (S
 	if cfg.AgentBrowserURL == "" {
 		cfg.AgentBrowserURL = s.agentBrowserURL
 	}
-	if cfg.SideConversationID != "" || strings.HasPrefix(sessionID, "btw-") {
+	if side || cfg.SideConversationID != "" {
 		cfg.BrowserCapability = ""
 	} else if capability := strings.TrimSpace(r.Header.Get(HeaderBrowserCapability)); capability != "" {
 		cfg.BrowserCapability = capability
@@ -279,7 +335,7 @@ func (s *HTTPService) daemonFor(cfg SessionConfig) Daemon {
 	return NewLoopbackDaemonClient(baseURL, s.httpClient, s.streamClient, cfg)
 }
 
-func (s *HTTPService) sessionTokenLocked(sessionID string) (string, error) {
+func (s *HTTPService) hmacTokenLocked(macDomain, id string) (string, error) {
 	if s.tokenKey == nil {
 		key, err := loadOrCreateHTTPKey(s.dataDir)
 		if err != nil {
@@ -288,8 +344,8 @@ func (s *HTTPService) sessionTokenLocked(sessionID string) (string, error) {
 		s.tokenKey = key
 	}
 	mac := hmac.New(sha256.New, s.tokenKey)
-	_, _ = mac.Write([]byte(httpMACDomain))
-	_, _ = mac.Write([]byte(sessionID))
+	_, _ = mac.Write([]byte(macDomain))
+	_, _ = mac.Write([]byte(id))
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 

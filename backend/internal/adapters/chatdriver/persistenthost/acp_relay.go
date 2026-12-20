@@ -867,8 +867,11 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 			}
 		}
 		r.state.SessionResult = append(json.RawMessage(nil), result...)
-		if capability := acpBrowserCapability(request.params); capability != "" {
-			r.state.BrowserCapability = capability
+		if aoURL, capability, hasServers := acpAOMCPState(request.params); hasServers {
+			r.state.AOMCPURL = aoURL
+			if capability != "" {
+				r.state.BrowserCapability = capability
+			}
 		}
 		if response.SessionID != "" {
 			r.state.SessionID = response.SessionID
@@ -884,31 +887,35 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 	}
 }
 
-func acpBrowserCapability(params json.RawMessage) string {
+func acpAOMCPState(params json.RawMessage) (aoURL, browserCapability string, hasServers bool) {
 	var payload struct {
 		MCPServers []struct {
 			Name    string `json:"name"`
 			Type    string `json:"type"`
+			URL     string `json:"url"`
 			Headers []struct {
 				Name  string `json:"name"`
 				Value string `json:"value"`
 			} `json:"headers"`
 		} `json:"mcpServers"`
 	}
-	if json.Unmarshal(params, &payload) != nil {
-		return ""
+	if json.Unmarshal(params, &payload) != nil || payload.MCPServers == nil {
+		return "", "", false
 	}
 	for _, srv := range payload.MCPServers {
 		if srv.Name != "ao" || !strings.EqualFold(srv.Type, "http") {
 			continue
 		}
+		aoURL = strings.TrimSpace(srv.URL)
 		for _, h := range srv.Headers {
 			if strings.EqualFold(h.Name, "X-AO-Browser-Capability") {
-				return h.Value
+				browserCapability = h.Value
+				break
 			}
 		}
+		return aoURL, browserCapability, true
 	}
-	return ""
+	return "", "", true
 }
 
 // newestPendingPrompt returns the provider id of the newest session/prompt

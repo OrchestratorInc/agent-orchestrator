@@ -6,6 +6,7 @@ package persistenthost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -167,6 +168,7 @@ type ACPState struct {
 	SessionResult        json.RawMessage `json:"sessionResult,omitempty"`
 	SessionID            string          `json:"sessionId,omitempty"`
 	BrowserCapability    string          `json:"browserCapability,omitempty"`
+	AOMCPURL             string          `json:"aoMcpUrl,omitempty"`
 	ActivePrompt         bool            `json:"activePrompt,omitempty"`
 	ActiveCompaction     bool            `json:"activeCompaction,omitempty"`
 	PendingResultEventID string          `json:"pendingResultEventId,omitempty"`
@@ -194,6 +196,8 @@ type Transport struct {
 	Stdout        io.Reader
 	Reconnected   bool
 	NextRequestID int64
+	AOMCPURL      string
+	ActiveTurn    bool
 	ACPState      *ACPState
 }
 
@@ -212,6 +216,8 @@ type helloResponse struct {
 	OK            bool      `json:"ok"`
 	Error         string    `json:"error,omitempty"`
 	NextRequestID int64     `json:"nextRequestId,omitempty"`
+	AOMCPURL      string    `json:"aoMcpUrl,omitempty"`
+	ActiveTurn    bool      `json:"activeTurn,omitempty"`
 	ACPState      *ACPState `json:"acpState,omitempty"`
 }
 
@@ -580,7 +586,8 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 	return &Transport{
 		SharedClaude: response.SharedClaude, SharedCodex: response.SharedCodex,
 		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
-		NextRequestID: response.NextRequestID, ACPState: response.ACPState,
+		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL, ActiveTurn: response.ActiveTurn,
+		ACPState: response.ACPState,
 	}, nil
 }
 
@@ -925,6 +932,8 @@ type host struct {
 	pendingRequests  map[string]*pendingRequest
 	pendingOrder     []string
 	maxRequestID     int64
+	aoMCPURL         string
+	activeTurns      map[string]struct{}
 	shutdown         chan struct{}
 	shutdownOnce     sync.Once
 	quickStop        atomic.Bool // set before shutdown closes; see ShutdownQuick
@@ -1002,6 +1011,7 @@ func (h *host) handle(conn net.Conn) {
 	}
 	response := helloResponse{
 		OK: true, NextRequestID: h.maxRequestID,
+		AOMCPURL: h.aoMCPURL, ActiveTurn: len(h.activeTurns) > 0,
 		SharedCodex: shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
 	}
 	if h.acp != nil {
@@ -1076,6 +1086,7 @@ func (h *host) observeClientFrame(frame []byte) {
 	var value struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
 	}
 	if json.Unmarshal(frame, &value) != nil || len(value.ID) == 0 {
 		return
@@ -1086,6 +1097,11 @@ func (h *host) observeClientFrame(frame []byte) {
 		var id int64
 		if json.Unmarshal(value.ID, &id) == nil && id > h.maxRequestID {
 			h.maxRequestID = id
+		}
+		if value.Method == "thread/start" || value.Method == "thread/resume" || value.Method == "thread/fork" {
+			if aoURL, configured := codexAOMCPURL(value.Params); configured {
+				h.aoMCPURL = aoURL
+			}
 		}
 		return
 	}
@@ -1098,6 +1114,55 @@ func (h *host) observeClientFrame(frame []byte) {
 				break
 			}
 		}
+	}
+}
+
+func codexAOMCPURL(params json.RawMessage) (string, bool) {
+	if len(params) == 0 {
+		return "", false
+	}
+	var payload struct {
+		Config struct {
+			MCPServers map[string]struct {
+				URL string `json:"url"`
+			} `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(params, &payload) != nil || payload.Config.MCPServers == nil {
+		return "", false
+	}
+	ao, ok := payload.Config.MCPServers["ao"]
+	if !ok {
+		return "", true
+	}
+	return strings.TrimSpace(ao.URL), true
+}
+
+func (h *host) observeProviderFrameLocked(frame []byte) {
+	if !bytes.Contains(frame, []byte(`"turn/`)) && !bytes.Contains(frame, []byte(`"thread/closed"`)) {
+		return
+	}
+	var value struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(frame, &value) != nil || value.Method == "" {
+		return
+	}
+	var params struct {
+		ThreadID string `json:"threadId"`
+	}
+	if json.Unmarshal(value.Params, &params) != nil || params.ThreadID == "" {
+		return
+	}
+	switch value.Method {
+	case "turn/started":
+		if h.activeTurns == nil {
+			h.activeTurns = make(map[string]struct{})
+		}
+		h.activeTurns[params.ThreadID] = struct{}{}
+	case "turn/completed", "thread/closed":
+		delete(h.activeTurns, params.ThreadID)
 	}
 }
 
@@ -1249,6 +1314,8 @@ func (h *host) receive(frame []byte) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		h.observeProviderFrameLocked(frame)
 	}
 	if len(frame) > 0 {
 		h.deliverProviderFrameLocked(frame, retained)

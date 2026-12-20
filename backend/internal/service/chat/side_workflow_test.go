@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -782,12 +783,12 @@ func TestSideChatMintsOwnHTTPMCPTokenAndIsolatesRelay(t *testing.T) {
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
 		{Name: "linear", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/connectors/linear", Headers: map[string]string{"Authorization": "Bearer conn"}, Relay: connectorRelay},
 	}, domain.HarnessClaudeCode)
-	h.svc.SetAOMCP(func(sessionID string) (ports.ChatMCPServerConfig, bool) {
+	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
-			URL:     "http://127.0.0.1:1/mcp/s/" + sessionID + "/ao",
-			Headers: map[string]string{"Authorization": "Bearer hmac-" + sessionID},
+			URL:     "http://127.0.0.1:1/mcp/side/" + hostID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-" + hostID},
 		}, true
 	})
 
@@ -807,7 +808,7 @@ func TestSideChatMintsOwnHTTPMCPTokenAndIsolatesRelay(t *testing.T) {
 	}
 	sideSessionID := cfg.Env["AO_SESSION_ID"]
 	sideAO := cfg.MCPServers[0]
-	if sideAO.Type != "http" || sideAO.URL != "http://127.0.0.1:1/mcp/s/"+sideSessionID+"/ao" ||
+	if sideAO.Type != "http" || sideAO.URL != "http://127.0.0.1:1/mcp/side/"+sideSessionID+"/ao" ||
 		sideAO.Headers["Authorization"] != "Bearer hmac-"+sideSessionID {
 		t.Fatalf("side ao HTTP server = %+v", sideAO)
 	}
@@ -850,6 +851,125 @@ func TestSideChatFallsBackToStdioRelayWhenHTTPMCPUnavailable(t *testing.T) {
 		cfg.MCPServers[0].Env["AO_SESSION_ID"] != cfg.Env["AO_SESSION_ID"] ||
 		cfg.MCPServers[0].Env["AO_SIDE_CONVERSATION_ID"] != side.ID {
 		t.Fatalf("side fallback MCPServers = %+v", cfg.MCPServers)
+	}
+}
+
+func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
+	ctx := context.Background()
+	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
+	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
+	}, domain.HarnessClaudeCode)
+	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:41001/mcp/side/" + hostID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-old-" + hostID},
+		}, true
+	})
+
+	ref := h.source(t)
+	side := h.side(t, "port-change-side", true)
+	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "Explain", ClientMessageID: "port-q", Excerpts: []ports.ChatExcerptReference{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool {
+		return s.Side.State == "ready" && len(s.Turns) == 1 && s.Turns[0].ProviderTurnID != ""
+	})
+	h.provider(0).emit(
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: snap.Turns[0].ProviderTurnID, ProviderItemID: "side-reply", Text: "Answer"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: snap.Turns[0].ProviderTurnID, TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == "completed"
+	})
+
+	records, err := h.svc.ExportSideChatLaunch(ctx, "workflow")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("ExportSideChatLaunch = %+v, %v", records, err)
+	}
+	if !strings.Contains(string(records[0].LaunchConfig), "127.0.0.1:41001") {
+		t.Fatalf("exported launch config missing old port: %s", records[0].LaunchConfig)
+	}
+
+	wire, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wire, &records); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		resumedMu  sync.Mutex
+		resumedCfg ports.ChatResumeConfig
+	)
+	resumedConv := newFakeConversation()
+	resumedConv.providerConversationID = records[0].ProviderForkID
+	replacementMain := newFakeConversation()
+	replacementDriver := &connectedSideForkDriver{}
+	replacementDriver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+		return replacementMain, nil
+	}
+	replacementDriver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		if cfg.SessionID == testSession {
+			return replacementMain, nil
+		}
+		resumedMu.Lock()
+		resumedCfg = cfg
+		resumedMu.Unlock()
+		return resumedConv, nil
+	}
+	var replIDs atomic.Int64
+	replacement := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
+		Drivers: fakeRegistry{driver: replacementDriver}, AppRunID: "workflow", DataDir: t.TempDir(),
+		NewID: func() string { return fmt.Sprintf("repl-%d", replIDs.Add(1)) },
+	})
+	t.Cleanup(func() { replacement.StopAll(context.Background()) })
+	replacement.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:42002/mcp/side/" + hostID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-new-" + hostID},
+		}, true
+	})
+	if _, err := replacement.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
+		ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.InitializeSideChats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.RecoverSideChatLaunch(ctx, "workflow", records); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
+		if err == nil && snap.Side.State == "ready" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recovered side did not reach ready: %+v %v", snap, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resumedMu.Lock()
+	gotServers := resumedCfg.MCPServers
+	resumedMu.Unlock()
+	wantURL := "http://127.0.0.1:42002/mcp/side/" + records[0].ProviderHostID + "/ao"
+	if len(gotServers) != 1 || gotServers[0].Type != "http" || gotServers[0].URL != wantURL ||
+		gotServers[0].Headers["Authorization"] != "Bearer hmac-new-"+records[0].ProviderHostID {
+		t.Fatalf("recovered side MCPServers = %+v, want URL %q", gotServers, wantURL)
+	}
+	if gotServers[0].Relay == nil || gotServers[0].Relay.Env["AO_SIDE_CONVERSATION_ID"] != side.ID {
+		t.Fatalf("recovered side Relay = %+v", gotServers[0].Relay)
 	}
 }
 

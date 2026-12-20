@@ -213,6 +213,7 @@ func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
 // AOMCPHandler serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
 type AOMCPHandler interface {
 	ServeSession(w http.ResponseWriter, r *http.Request, sessionID string)
+	ServeSide(w http.ResponseWriter, r *http.Request, hostID string)
 }
 
 // API owns one controller per resource and is the single Register call the
@@ -432,6 +433,19 @@ func (a *API) Register(root chi.Router) {
 			}
 		}
 		a.deps.AOMCP.ServeSession(w, r, sessionID)
+	})
+	root.HandleFunc("/mcp/side/{hostId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		hostID := chi.URLParam(r, "hostId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(hostID); err == nil {
+				hostID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSide(w, r, hostID)
 	})
 	timeout := a.cfg.RequestTimeout
 	if timeout <= 0 {

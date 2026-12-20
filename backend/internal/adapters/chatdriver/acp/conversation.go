@@ -214,6 +214,7 @@ type conversation struct {
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
 	sessionLost       bool
+	retireAfterTurn   bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
 	splitModelVariant func(string) (string, SessionOption, bool)
@@ -745,6 +746,7 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		c.emit(event)
 	}
 	c.proc.gate.Open()
+	c.retireIfIdleAfterStaleAOMCP()
 	return nil
 }
 
@@ -760,9 +762,19 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.mu.Lock()
 	busy := c.closed || c.prepared != nil || c.activeTurn != ""
+	retire := !busy && c.retireAfterTurn
+	if retire {
+		c.retireAfterTurn = false
+	}
 	c.mu.Unlock()
 	if busy {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
+	}
+	if retire {
+		if err := c.stopLostProvider(); err != nil {
+			return ports.ChatTurnRef{}, errors.Errorf("%w; stopping stale provider failed: %w", ports.ErrChatProviderSessionLost, err)
+		}
+		return ports.ChatTurnRef{}, errors.Errorf("%w: AO MCP endpoint changed", ports.ErrChatProviderSessionLost)
 	}
 	if err := c.unsettledRollback(); err != nil {
 		return ports.ChatTurnRef{}, err
@@ -2482,9 +2494,25 @@ func (c *conversation) AcknowledgeProviderEvent(ctx context.Context, providerEve
 	if lost || providerEventID == "" || providerEventID != terminal || c.proc.terminate == nil {
 		return nil
 	}
-	return c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
+	if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 		"eventId": providerEventID,
-	})
+	}); err != nil {
+		return err
+	}
+	c.retireIfIdleAfterStaleAOMCP()
+	return nil
+}
+
+func (c *conversation) retireIfIdleAfterStaleAOMCP() {
+	c.mu.Lock()
+	retire := c.retireAfterTurn && c.activeTurn == "" && !c.closed
+	if retire {
+		c.retireAfterTurn = false
+	}
+	c.mu.Unlock()
+	if retire {
+		go func() { _ = c.Hibernate() }()
+	}
 }
 
 func (c *conversation) watchConnection() {

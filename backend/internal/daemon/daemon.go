@@ -1219,66 +1219,20 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
-	aoMCP := mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
-		BaseURL:         fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port),
-		DataDir:         cfg.DataDir,
-		RunFile:         cfg.RunFilePath,
-		AgentBrowserURL: cfg.AgentBrowserURL,
-		Version:         buildVersion,
-		SessionLookup: func(lookupCtx context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
-			lookupID := domain.SessionID(sessionID)
-			sideConversationID := ""
-			if strings.HasPrefix(sessionID, "btw-") {
-				side, ok := chatSvc.SideByHostID(sessionID)
-				if !ok {
-					return mcpserver.SessionConfig{}, false
-				}
-				lookupID = side.SessionID
-				sideConversationID = side.ID
-			}
-			_, ok, err := store.GetSession(lookupCtx, lookupID)
-			if err != nil || !ok {
-				return mcpserver.SessionConfig{}, false
-			}
-			sc := mcpserver.SessionConfig{
-				SessionID:          sessionID,
-				SideConversationID: sideConversationID,
-				Canvas:             settingsSvc.CanvasEnabled(lookupCtx),
-				DataDir:            cfg.DataDir,
-				RunFile:            cfg.RunFilePath,
-				AgentBrowserURL:    cfg.AgentBrowserURL,
-			}
-			if target, _, bound := computerUse.SessionBinding(lookupCtx, string(lookupID)); bound {
-				sc.ComputerUse = true
-				if target == "" {
-					target = "local"
-				}
-				sc.ComputerUseTarget = target
-			} else if hostID, _ := computerUse.CurrentTarget(lookupCtx); settingsSvc.ComputerUseEnabled(lookupCtx) || hostID != "" {
-				sc.ComputerUse = true
-				if hostID != "" {
-					sc.ComputerUseTarget = hostID
-				} else {
-					sc.ComputerUseTarget = "local"
-				}
-			}
-			return sc, true
-		},
+	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
+		getSession:         store.GetSession,
+		sideByHostID:       chatSvc.SideByHostID,
+		canvasEnabled:      settingsSvc.CanvasEnabled,
+		computerUseEnabled: settingsSvc.ComputerUseEnabled,
+		sessionBinding:     computerUse.SessionBinding,
+		currentTarget:      computerUse.CurrentTarget,
 	})
-	aoMCPServer := func(sessionID string) (ports.ChatMCPServerConfig, bool) {
-		endpoint, headers, ok := aoMCP.ForSession(sessionID)
-		if !ok {
-			return ports.ChatMCPServerConfig{}, false
-		}
-		return ports.ChatMCPServerConfig{
-			Name:    "ao",
-			Type:    "http",
-			URL:     endpoint,
-			Headers: headers,
-		}, true
-	}
-	sessMgr.SetAOMCP(aoMCPServer)
-	chatSvc.SetAOMCP(aoMCPServer)
+	sessMgr.SetAOMCP(func(sessionID string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSession(sessionID))
+	})
+	chatSvc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSide(hostID))
+	})
 	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
 		var env map[string]string
 		if agentAccountSvc != nil {
@@ -2684,6 +2638,90 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+type aoMCPDeps struct {
+	getSession         func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID       func(hostID string) (domain.SideConversation, bool)
+	canvasEnabled      func(ctx context.Context) bool
+	computerUseEnabled func(ctx context.Context) bool
+	sessionBinding     func(ctx context.Context, sessionID string) (hostID, label string, ok bool)
+	currentTarget      func(ctx context.Context) (hostID, label string)
+}
+
+func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
+	buildConfig := func(lookupCtx context.Context, callerID string, lookupID domain.SessionID, sideConversationID string) (mcpserver.SessionConfig, bool) {
+		if deps.getSession == nil {
+			return mcpserver.SessionConfig{}, false
+		}
+		_, ok, err := deps.getSession(lookupCtx, lookupID)
+		if err != nil || !ok {
+			return mcpserver.SessionConfig{}, false
+		}
+		sc := mcpserver.SessionConfig{
+			SessionID:          callerID,
+			SideConversationID: sideConversationID,
+			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
+			DataDir:            cfg.DataDir,
+			RunFile:            cfg.RunFilePath,
+			AgentBrowserURL:    cfg.AgentBrowserURL,
+		}
+		if deps.sessionBinding != nil {
+			if target, _, bound := deps.sessionBinding(lookupCtx, string(lookupID)); bound {
+				sc.ComputerUse = true
+				if target == "" {
+					target = "local"
+				}
+				sc.ComputerUseTarget = target
+				return sc, true
+			}
+		}
+		hostID := ""
+		if deps.currentTarget != nil {
+			hostID, _ = deps.currentTarget(lookupCtx)
+		}
+		if (deps.computerUseEnabled != nil && deps.computerUseEnabled(lookupCtx)) || hostID != "" {
+			sc.ComputerUse = true
+			if hostID != "" {
+				sc.ComputerUseTarget = hostID
+			} else {
+				sc.ComputerUseTarget = "local"
+			}
+		}
+		return sc, true
+	}
+	return mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
+		BaseURL:         fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port),
+		DataDir:         cfg.DataDir,
+		RunFile:         cfg.RunFilePath,
+		AgentBrowserURL: cfg.AgentBrowserURL,
+		Version:         buildVersion,
+		SessionLookup: func(lookupCtx context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
+			return buildConfig(lookupCtx, sessionID, domain.SessionID(sessionID), "")
+		},
+		SideLookup: func(lookupCtx context.Context, hostID string) (mcpserver.SessionConfig, bool) {
+			if deps.sideByHostID == nil {
+				return mcpserver.SessionConfig{}, false
+			}
+			side, ok := deps.sideByHostID(hostID)
+			if !ok {
+				return mcpserver.SessionConfig{}, false
+			}
+			return buildConfig(lookupCtx, hostID, side.SessionID, side.ID)
+		},
+	})
+}
+
+func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (ports.ChatMCPServerConfig, bool) {
+	if !ok {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return ports.ChatMCPServerConfig{
+		Name:    "ao",
+		Type:    "http",
+		URL:     endpoint,
+		Headers: headers,
+	}, true
 }
 
 // The composer draft route reaches the Chat service through this wrapper.

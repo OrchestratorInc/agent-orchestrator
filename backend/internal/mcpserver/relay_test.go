@@ -361,12 +361,25 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 		}
 		httpSvc.ServeSession(w, r, sessionID)
 	})
+	mux.HandleFunc("/mcp/side/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/mcp/side/")
+		hostID, ok := strings.CutSuffix(rest, "/ao")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		httpSvc.ServeSide(w, r, hostID)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
 	sessions := map[string]SessionConfig{
-		"ao-1":             {SessionID: "ao-1", Canvas: true},
+		"ao-1":  {SessionID: "ao-1", Canvas: true},
+		"btw-1": {SessionID: "btw-1", Canvas: true},
+	}
+	sides := map[string]SessionConfig{
 		"btw-run1-side-42": {SessionID: "btw-run1-side-42", SideConversationID: "side-42", Canvas: true},
+		"btw-1":            {SessionID: "btw-1", SideConversationID: "side-colliding", Canvas: true},
 	}
 	dataDir := t.TempDir()
 	httpSvc = NewHTTPService(HTTPServiceOptions{
@@ -375,6 +388,10 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 		Version: "test",
 		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
 			cfg, ok := sessions[sessionID]
+			return cfg, ok
+		},
+		SideLookup: func(_ context.Context, hostID string) (SessionConfig, bool) {
+			cfg, ok := sides[hostID]
 			return cfg, ok
 		},
 	})
@@ -391,15 +408,30 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 		t.Fatalf("session token must not start with aoa_: %q", headers["Authorization"])
 	}
 
-	sideEndpoint, sideAuthHeaders, ok := httpSvc.ForSession("btw-run1-side-42")
+	btwSessionEndpoint, btwSessionHeaders, ok := httpSvc.ForSession("btw-1")
 	if !ok {
-		t.Fatal("ForSession(btw-run1-side-42) returned ok=false")
+		t.Fatal("ForSession(btw-1) returned ok=false")
 	}
-	if !strings.HasSuffix(sideEndpoint, "/mcp/s/btw-run1-side-42/ao") {
+	if !strings.HasSuffix(btwSessionEndpoint, "/mcp/s/btw-1/ao") {
+		t.Fatalf("btwSessionEndpoint = %q", btwSessionEndpoint)
+	}
+
+	sideEndpoint, sideAuthHeaders, ok := httpSvc.ForSide("btw-run1-side-42")
+	if !ok {
+		t.Fatal("ForSide(btw-run1-side-42) returned ok=false")
+	}
+	if !strings.HasSuffix(sideEndpoint, "/mcp/side/btw-run1-side-42/ao") {
 		t.Fatalf("sideEndpoint = %q", sideEndpoint)
 	}
 	if sideAuthHeaders["Authorization"] == headers["Authorization"] {
 		t.Fatal("side session must receive a distinct HMAC token from its parent session")
+	}
+	collidingSideEndpoint, collidingSideHeaders, ok := httpSvc.ForSide("btw-1")
+	if !ok {
+		t.Fatal("ForSide(btw-1) returned ok=false")
+	}
+	if collidingSideHeaders["Authorization"] == btwSessionHeaders["Authorization"] {
+		t.Fatal("side token must be domain-separated from main session token for the same ID")
 	}
 
 	otherToken, err := httpSvc.Token("ao-2")
@@ -432,13 +464,15 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 		target string
 		auth   string
 	}{
-		"missing token":               {endpoint, ""},
-		"invalid token":               {endpoint, "Bearer deadbeef"},
-		"other session token":         {endpoint, "Bearer " + otherToken},
-		"agent token prefix":          {endpoint, "Bearer aoa_secret_token"},
-		"main token on side endpoint": {sideEndpoint, headers["Authorization"]},
-		"side token on main endpoint": {endpoint, sideAuthHeaders["Authorization"]},
-		"valid token unknown session": {unknownEndpoint, unknownHeaders["Authorization"]},
+		"missing token":                       {endpoint, ""},
+		"invalid token":                       {endpoint, "Bearer deadbeef"},
+		"other session token":                 {endpoint, "Bearer " + otherToken},
+		"agent token prefix":                  {endpoint, "Bearer aoa_secret_token"},
+		"main token on side endpoint":         {sideEndpoint, headers["Authorization"]},
+		"side token on main endpoint":         {endpoint, sideAuthHeaders["Authorization"]},
+		"same-id main token on side endpoint": {collidingSideEndpoint, btwSessionHeaders["Authorization"]},
+		"same-id side token on main endpoint": {btwSessionEndpoint, collidingSideHeaders["Authorization"]},
+		"valid token unknown session":         {unknownEndpoint, unknownHeaders["Authorization"]},
 	} {
 		if status := post(tc.target, tc.auth); status != http.StatusUnauthorized {
 			t.Fatalf("%s: status = %d, want 401", name, status)
@@ -482,6 +516,31 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 	}
 	_ = session.Close()
 
+	// An ordinary session whose ID starts with "btw-" must authenticate on /mcp/s/ and keep browser tools.
+	btwMainHeaders := map[string]string{
+		"Authorization":         btwSessionHeaders["Authorization"],
+		HeaderBrowserCapability: "browser-cap-btw-1",
+	}
+	btwSession, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   btwSessionEndpoint,
+		HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: btwMainHeaders}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect btw-1 main session: %v", err)
+	}
+	btwTools, err := btwSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("btw-1 ListTools: %v", err)
+	}
+	if !slices.ContainsFunc(btwTools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "browser" }) {
+		t.Fatal("ordinary btw-1 session must retain browser tool")
+	}
+	res, err = btwSession.CallTool(ctx, &mcp.CallToolParams{Name: "project_list"})
+	if err != nil || res.IsError {
+		t.Fatalf("btw-1 CallTool: err=%v res=%+v", err, res)
+	}
+	_ = btwSession.Close()
+
 	sideHeaders := map[string]string{
 		"Authorization":         sideAuthHeaders["Authorization"],
 		HeaderBrowserCapability: "should-be-dropped",
@@ -523,21 +582,27 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 	if !restarted.VerifyToken("ao-1", strings.TrimPrefix(headers["Authorization"], "Bearer ")) {
 		t.Fatal("restarted service rejected persisted main token")
 	}
-	if !restarted.VerifyToken("btw-run1-side-42", strings.TrimPrefix(sideAuthHeaders["Authorization"], "Bearer ")) {
+	if !restarted.VerifySideToken("btw-run1-side-42", strings.TrimPrefix(sideAuthHeaders["Authorization"], "Bearer ")) {
 		t.Fatal("restarted service rejected persisted side token")
+	}
+	if restarted.VerifyToken("btw-run1-side-42", strings.TrimPrefix(sideAuthHeaders["Authorization"], "Bearer ")) {
+		t.Fatal("side token must not verify as main session token")
 	}
 
 	httpSvc.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	if len(calls) != 2 {
-		t.Fatalf("calls = %+v, want 2", calls)
+	if len(calls) != 3 {
+		t.Fatalf("calls = %+v, want 3", calls)
 	}
 	if calls[0].caller != "ao-1" || calls[0].side != "" {
 		t.Fatalf("main call spoofed: %+v", calls[0])
 	}
-	if calls[1].caller != "btw-run1-side-42" || calls[1].side != "side-42" {
-		t.Fatalf("side call = %+v", calls[1])
+	if calls[1].caller != "btw-1" || calls[1].side != "" {
+		t.Fatalf("btw-1 main call = %+v", calls[1])
+	}
+	if calls[2].caller != "btw-run1-side-42" || calls[2].side != "side-42" {
+		t.Fatalf("side call = %+v", calls[2])
 	}
 }
 
@@ -667,10 +732,10 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"projects":[{"id":%q}]}`, c)
 	})
-	mux.HandleFunc("/mcp/s/", func(w http.ResponseWriter, r *http.Request) {
-		rest := strings.TrimPrefix(r.URL.Path, "/mcp/s/")
-		sessionID, _ := strings.CutSuffix(rest, "/ao")
-		httpSvc.ServeSession(w, r, sessionID)
+	mux.HandleFunc("/mcp/side/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/mcp/side/")
+		hostID, _ := strings.CutSuffix(rest, "/ao")
+		httpSvc.ServeSide(w, r, hostID)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -689,8 +754,8 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 		BaseURL:      srv.URL,
 		Version:      "test",
 		OnToolCalled: func(string, bool) {},
-		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
-			cfg, ok := configs[sessionID]
+		SideLookup: func(_ context.Context, hostID string) (SessionConfig, bool) {
+			cfg, ok := configs[hostID]
 			return cfg, ok
 		},
 	})
@@ -700,9 +765,9 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 	for i := range workers {
 		sessionID := fmt.Sprintf("btw-run-%d", i)
 		wantCanvas := i%2 == 0
-		endpoint, headers, ok := httpSvc.ForSession(sessionID)
+		endpoint, headers, ok := httpSvc.ForSide(sessionID)
 		if !ok {
-			t.Fatalf("ForSession(%s) failed", sessionID)
+			t.Fatalf("ForSide(%s) failed", sessionID)
 		}
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
