@@ -96,20 +96,20 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			dispatch(document.querySelector('[role="menu"]'), new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 			timers.push(window.setTimeout(() => closeMenu(tries - 1), 40));
 		};
+		let pointerInMenu = false;
 		// Ends after its fade on a timer, not the animation's own callback, which may never fire.
 		let ending = 0;
-		const finish = () => {
+		const finish = (closeOpenedMenu = true) => {
 			if (ending) return;
 			stopped = true;
-			// Close the menu this demo opened, without picking anything. One Escape closes only the
-			// topmost layer (a submenu the person opened), so it repeats while the selector is open,
-			// all within the fade, before the demo unmounts.
-			if (menuOpened) closeMenu(4);
+			// Close the menu this demo opened, unless the person moved into or clicked it to take over.
+			// One Escape closes only the topmost layer (a submenu), so it repeats within the fade.
+			if (menuOpened && closeOpenedMenu) closeMenu(4);
 			root.current?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 0 : 200, fill: "forwards" });
 			ending = window.setTimeout(() => done.current(), still ? 0 : 200);
 		};
 
-		end.current = finish;
+		end.current = () => finish(true);
 		const run = async () => {
 			place(cursor.current, from, 0);
 			place(bubble.current, bubbleAt(from), 0);
@@ -142,17 +142,25 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			if (stopped) return;
 			click(target);
 			await wait(HOLD_MS);
-			finish();
+			finish(!pointerInMenu);
 		};
 		void run();
 
-		timers.push(window.setTimeout(finish, FALLBACK_MS));
-		const onKey = (event: KeyboardEvent) => { if (!own && event.key === "Escape") finish(); };
+		timers.push(window.setTimeout(() => finish(!pointerInMenu), FALLBACK_MS));
+		const onKey = (event: KeyboardEvent) => { if (!own && event.key === "Escape") finish(true); };
+		const onPointerMove = (event: PointerEvent) => {
+			if (own || !menuOpened) return;
+			const target = event.target;
+			pointerInMenu = target instanceof Element && Boolean(target.closest('[role="menu"]'));
+		};
 		const onPointer = (event: PointerEvent) => {
-			// Its own close button is inside; a real click anywhere else ends it.
-			if (!own && !root.current?.contains(event.target as Node)) finish();
+			if (own || root.current?.contains(event.target as Node)) return;
+			// Clicking inside the opened menu hands it over instead of closing it under the click.
+			const inMenu = event.target instanceof Element && Boolean(event.target.closest('[role="menu"]'));
+			finish(!inMenu);
 		};
 		window.addEventListener("keydown", onKey, true);
+		window.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
 		window.addEventListener("pointerdown", onPointer, true);
 		return () => {
 			// Unmounted mid-demo (the chat closed): still leave the menu it opened closed.
@@ -161,6 +169,7 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			for (const timer of timers) window.clearTimeout(timer);
 			window.clearTimeout(ending);
 			window.removeEventListener("keydown", onKey, true);
+			window.removeEventListener("pointermove", onPointerMove, { capture: true });
 			window.removeEventListener("pointerdown", onPointer, true);
 		};
 		// Runs once per demo: from and trigger are fixed when it starts.

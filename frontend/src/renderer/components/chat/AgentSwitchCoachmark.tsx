@@ -147,7 +147,7 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						data-agent-switch-coachmark=""
 						data-testid="agent-switch-coachmark"
 						aria-label={t("agentSwitchCoachmark.title")}
-						className="flex w-64 items-start gap-2 p-3 data-[state=open]:animate-none"
+						className="flex w-64 flex-col p-3 data-[state=open]:animate-none"
 						// It teaches, it never takes the composer's focus or its keys.
 						onOpenAutoFocus={(event) => event.preventDefault()}
 						onCloseAutoFocus={(event) => event.preventDefault()}
@@ -159,17 +159,17 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						// Focus moving between its own controls is still focus inside it.
 						onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}
 					>
-						<div className="min-w-0 flex-1">
+						<div className="flex items-center justify-between gap-2">
 							<p className="text-control font-medium text-foreground">{t("agentSwitchCoachmark.title")}</p>
-							<p className="mt-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.body")}</p>
-							<div className="mt-2 flex justify-end">
-								{/* Set close inside the tip's corner, so it takes the nested control radius. */}
-								<Button type="button" size="xs" variant="secondary" className="rounded-(--radius-control-nested)" onClick={(event) => showMe(event.currentTarget)}>
-									{t("agentSwitchCoachmark.showMe")}
-								</Button>
-							</div>
+							<CloseButton size="icon-xs" aria-label={label} title={label} className="-my-1 -mr-1" onClick={() => dismissCoachmark("close")} />
 						</div>
-						<CloseButton size="icon-xs" aria-label={label} title={label} className="-my-1 -mr-1" onClick={() => dismissCoachmark("close")} />
+						<p className="mt-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.body")}</p>
+						<div className="mt-3 flex justify-end">
+							{/* Set close inside the tip's corner, so it takes the nested control radius. */}
+							<Button type="button" size="xs" variant="primary" className="rounded-(--radius-control-nested)" onClick={(event) => showMe(event.currentTarget)}>
+								{t("agentSwitchCoachmark.showMe")}
+							</Button>
+						</div>
 						<PopoverArrow />
 					</PopoverContent>
 				</Popover>
