@@ -56,6 +56,9 @@ func CLIActorType(actorType, commandPath string) string {
 	if _, ok := legacyActorlessUserCLICommands[normalized]; ok {
 		return "user"
 	}
+	if normalized == "ao task" || strings.HasPrefix(normalized, "ao task ") {
+		return "agent"
+	}
 	switch normalized {
 	case "ao hooks", "ao team hook", "ao report", "ao artifact", "ao artifact add":
 		return "agent"

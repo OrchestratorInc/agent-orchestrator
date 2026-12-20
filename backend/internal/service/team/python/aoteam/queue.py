@@ -1,0 +1,617 @@
+"""Local project queue. Only the home daemon writes these tables in team.sqlite3."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+
+from .authority import PRINCIPAL, authorize, is_principal
+from .config import ContractError, text
+from .store import now
+
+
+# Independent of legacy missions, which require a worker at creation.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS queue_tasks (
+ seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+ title TEXT NOT NULL, creator TEXT NOT NULL, created_at TEXT NOT NULL,
+ summary INTEGER NOT NULL CHECK(summary IN (0,1)), parent TEXT REFERENCES queue_tasks(id),
+ priority TEXT NOT NULL CHECK(priority IN ('P0','P1','P2','P3')),
+ hosts TEXT NOT NULL, reviewer TEXT, owner TEXT REFERENCES agents(id),
+ state TEXT NOT NULL CHECK(state IN ('open','running','review','done','cancelled')),
+ revision INTEGER NOT NULL DEFAULT 1, generation INTEGER NOT NULL DEFAULT 0,
+ execution_host TEXT, result TEXT, evidence TEXT, feedback TEXT,
+ CHECK(state NOT IN ('running','review') OR owner IS NOT NULL),
+ CHECK(summary=0 OR (state='open' AND owner IS NULL))
+);
+CREATE INDEX IF NOT EXISTS queue_parent ON queue_tasks(parent,seq);
+CREATE INDEX IF NOT EXISTS queue_ready ON queue_tasks(state,priority,seq);
+CREATE UNIQUE INDEX IF NOT EXISTS queue_running ON queue_tasks(owner) WHERE state='running';
+CREATE TABLE IF NOT EXISTS queue_deps (
+ task TEXT NOT NULL REFERENCES queue_tasks(id),
+ prerequisite TEXT NOT NULL REFERENCES queue_tasks(id),
+ PRIMARY KEY(task,prerequisite), CHECK(task<>prerequisite)
+);
+CREATE INDEX IF NOT EXISTS queue_reverse ON queue_deps(prerequisite,task);
+CREATE TABLE IF NOT EXISTS queue_messages (
+ seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, task TEXT NOT NULL REFERENCES queue_tasks(id),
+ root TEXT NOT NULL REFERENCES queue_messages(id), parent TEXT REFERENCES queue_messages(id),
+ sender TEXT NOT NULL REFERENCES agents(id), recipient TEXT NOT NULL REFERENCES agents(id),
+ body TEXT NOT NULL, created_at TEXT NOT NULL, delivered_at TEXT, acknowledged_at TEXT
+);
+CREATE INDEX IF NOT EXISTS queue_thread ON queue_messages(task,root,seq);
+CREATE INDEX IF NOT EXISTS queue_inbox ON queue_messages(recipient,acknowledged_at,seq);
+CREATE TABLE IF NOT EXISTS queue_runs (
+ task TEXT NOT NULL REFERENCES queue_tasks(id), generation INTEGER NOT NULL,
+ owner TEXT NOT NULL, host TEXT NOT NULL, session TEXT NOT NULL,
+ started_at TEXT NOT NULL, ended_at TEXT, outcome TEXT,
+ PRIMARY KEY(task,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS queue_active_run ON queue_runs(task) WHERE ended_at IS NULL;
+CREATE TABLE IF NOT EXISTS queue_receipts (
+ actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL,
+ PRIMARY KEY(actor,request_id)
+);
+"""
+
+READS = {"list", "show", "tree", "ready", "why", "deps", "thread"}
+WRITES = {"create", "batch", "edit", "move", "dep_add", "dep_remove", "claim", "next",
+          "release", "submit", "review", "cancel", "post", "reply", "inbox", "ack"}
+PRIORITIES = ("P0", "P1", "P2", "P3")
+FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
+
+
+def initialize(db):
+    db.executescript(SCHEMA)
+    db.execute("BEGIN IMMEDIATE")
+    version = db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()
+    if version and version[0] not in ("1", "2"):
+        raise ContractError("Unsupported queue schema")
+    if not version or version[0] != "2":
+        columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
+        for field in FIELDS:
+            if field not in columns:
+                db.execute(f"ALTER TABLE queue_tasks ADD COLUMN {field} TEXT")
+        # Preserve existing claims. An unattached agent requires explicit release.
+        db.execute("""INSERT OR IGNORE INTO queue_runs
+            (task,generation,owner,host,session,started_at)
+            SELECT t.id,t.generation,t.owner,t.execution_host,n.session_id,?
+            FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
+            WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','2')")
+    db.commit()
+
+
+def metadata(values):
+    return {field: text(value, field, FIELDS[field]) for field, value in values.items()
+            if value is not None}
+
+
+class QueueError(ContractError):
+    def __init__(self, code, message, **details):
+        self.code = code
+        self.details = details
+        super().__init__(message)
+
+
+def host_list(hosts):
+    if hosts == ["any"]:
+        return hosts
+    if not isinstance(hosts, list) or not hosts or len(hosts) > 128:
+        raise ContractError("Specify any or a nonempty list of host names")
+    if any(not isinstance(h, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,252}", h)
+           or h.lower() == "any" for h in hosts):
+        raise ContractError("Invalid host name or mixed 'any' and specific hosts")
+    return sorted({h.lower() for h in hosts})
+
+
+def priority_value(value):
+    if value not in PRIORITIES:
+        raise ContractError("Priority must be P0, P1, P2 or P3")
+    return value
+
+
+def links(db, task, reverse=False, transitive=False):
+    source, target = ("prerequisite", "task") if reverse else ("task", "prerequisite")
+    walk = f"SELECT {target} FROM queue_deps WHERE {source}=?"
+    if transitive:
+        walk = f"""WITH RECURSIVE walk(id) AS (
+          {walk} UNION SELECT d.{target} FROM queue_deps d JOIN walk w ON d.{source}=w.id
+        ) SELECT id FROM walk"""
+    return [r[0] for r in db.execute(walk + " ORDER BY 1", (task,))]
+
+
+def decode(row):
+    item = dict(row)
+    item["hosts"] = json.loads(item["hosts"])
+    item["summary"] = bool(item["summary"])
+    return item
+
+
+def get_task(db, task):
+    row = db.execute("SELECT * FROM queue_tasks WHERE id=?", (task,)).fetchone()
+    if not row:
+        raise QueueError("TASK_NOT_FOUND", f"Unknown queue task {task}")
+    return decode(row)
+
+
+def check_revision(item, revision):
+    if type(revision) is not int or revision < 1:
+        raise ContractError("A positive revision is required")
+    if item["revision"] != revision:
+        raise QueueError("TASK_STALE", "Task changed. Read the current revision",
+                         task=item["id"], revision=item["revision"])
+
+
+def check_parent(db, parent, task=None):
+    if parent is None:
+        return
+    if not get_task(db, parent)["summary"]:
+        raise ContractError("Only a summary task can contain subtasks")
+    row = db.execute("""WITH RECURSIVE ancestors(id) AS (
+        SELECT ? UNION SELECT q.parent FROM queue_tasks q JOIN ancestors a ON q.id=a.id
+        WHERE q.parent IS NOT NULL)
+        SELECT 1 FROM ancestors WHERE id=?""", (parent, task)).fetchone()
+    if row:
+        raise QueueError("TASK_CYCLE", "A task cannot be its own ancestor")
+
+
+def add_edge(db, task, prerequisite):
+    other = get_task(db, prerequisite)
+    if other["summary"]:
+        raise ContractError("Dependencies must reference executable tasks")
+    if task == prerequisite or task in links(db, prerequisite, transitive=True):
+        previous = {prerequisite: None}
+        pending = [prerequisite]
+        for node in pending:
+            if node == task:
+                break
+            for child in links(db, node):
+                if child not in previous:
+                    previous[child] = node
+                    pending.append(child)
+        path = [task]
+        while previous[path[-1]] is not None:
+            path.append(previous[path[-1]])
+        path = [task, *reversed(path)]
+        raise QueueError("TASK_CYCLE", "Dependency cycle: " + " -> ".join(path), path=path)
+    db.execute("INSERT INTO queue_deps VALUES (?,?)", (task, prerequisite))
+
+
+class TaskQueue:
+    def __init__(self, store, actor, host, session, hosts=None, *, planner=False):
+        self.store = store
+        self.actor = actor
+        self.host = text(host, "execution host", 253).lower()
+        self.session = session
+        self.hosts = hosts
+        self.planner = planner
+
+    def placement(self, hosts):
+        ids = host_list(hosts)
+        if self.hosts is not None and ids != ["any"] and not set(ids).issubset(self.hosts):
+            raise ContractError("Unknown or revoked host ID")
+        return ids
+
+    def permit(self, db, action, item=None):
+        try:
+            return authorize(self.store, db, self.actor, "queue." + action, item=item)
+        except ContractError as error:
+            raise QueueError("TASK_FORBIDDEN", str(error)) from error
+
+    def execute(self, arguments):
+        args = dict(arguments)
+        action = args.pop("action", None)
+        request_id = args.pop("request_id", None)
+        if action not in READS | WRITES:
+            raise ContractError("Unknown queue action")
+        write = action in WRITES
+        if request_id is not None:
+            text(request_id, "request ID", 128)
+            if not write:
+                raise ContractError("Request IDs apply only to mutations")
+
+        # executescript commits any pending transaction. Run initialization
+        # before taking the claim lock, never between selection and update.
+        with self.store.connect() as db:
+            initialize(db)
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            enabled = db.execute("SELECT value FROM settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled[0] != "true":
+                raise ContractError("Enable the project team first")
+            if db.execute("SELECT 1 FROM settings WHERE key='pilot_project'").fetchone():
+                if not self.hosts or self.host not in self.hosts:
+                    raise QueueError("TASK_FORBIDDEN", "Unregistered host")
+                if self.planner:
+                    if self.actor != PRINCIPAL or self.session or action not in {
+                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove"}:
+                        raise QueueError("TASK_FORBIDDEN", "Desktop enrollment permits planning only")
+                elif not db.execute(
+                        """SELECT 1 FROM pilot_hosts WHERE id=?1 AND agent=?2 AND session=?3
+                           UNION ALL SELECT 1 FROM pilot_sessions WHERE host=?1 AND agent=?2 AND session=?3""",
+                        (self.host, self.actor, self.session)).fetchone():
+                    raise QueueError("TASK_FORBIDDEN", "Unregistered worker identity")
+            self.permit(db, "read")
+            if not is_principal(self.actor):
+                if not db.execute("SELECT 1 FROM native_agents WHERE agent=? AND session_id=?",
+                                  (self.actor, self.session)).fetchone():
+                    raise QueueError("TASK_FORBIDDEN", "Agent session is no longer attached")
+                agent = self.store.get(db, "agents", self.actor)
+                if agent["cancelled"] or not agent["enabled"]:
+                    raise QueueError("TASK_FORBIDDEN", "Agent is paused or cancelled")
+            if request_id:
+                digest = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+                receipt = db.execute("SELECT digest,response FROM queue_receipts WHERE actor=? AND request_id=?",
+                                     (self.actor, request_id)).fetchone()
+                if receipt:
+                    if digest != receipt[0]:
+                        raise QueueError("TASK_REQUEST_CONFLICT", "Request ID already used for a different action")
+                    return json.loads(receipt[1]) | {"replayed": True}
+
+            # Only names in the explicit action sets are callable.
+            result = getattr(self, action)(db, **args)
+            response = {"version": 1, "actor": self.actor, "host": self.host, **result}
+            if request_id:
+                response["request_id"] = request_id
+                db.execute("INSERT INTO queue_receipts VALUES (?,?,?,?)",
+                           (self.actor, request_id, digest, json.dumps(response)))
+            return response
+
+    def record(self, db, decision, action, task, **extra):
+        item = get_task(db, task)
+        self.store.record(db, decision, "queue." + action, {
+            "id": task, "revision": item["revision"], "generation": item["generation"],
+            "owner": item["owner"], "state": item["state"], **extra})
+        return {"task": item}
+
+    def create(self, db, title, priority="P2", summary=False, parent=None, hosts=None, after=None, review=None,
+               brief=None, acceptance=None, source=None):
+        decision = self.permit(db, "create")
+        if type(summary) is not bool or (summary and (after or review or hosts)):
+            raise ContractError("Summary tasks group work and cannot have hosts, prerequisites or a reviewer")
+        if after is not None and (not isinstance(after, list) or not all(isinstance(x, str) for x in after)
+                                  or len(set(after)) != len(after)):
+            raise ContractError("Expected distinct prerequisite IDs")
+        check_parent(db, parent)
+        if review is not None and review != PRINCIPAL:
+            self.store.get(db, "agents", review)
+        seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_tasks").fetchone()[0]
+        task = f"T-{seq}"
+        placement = self.placement(["any"] if hosts is None else hosts)
+        fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
+        db.execute("""INSERT INTO queue_tasks
+            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source)
+            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?)""",
+                   (seq, task, text(title, "task title", 500), self.actor, now(), summary, parent,
+                    priority_value(priority), json.dumps(placement), review,
+                    fields.get("brief"), fields.get("acceptance"), fields.get("source")))
+        for dep in after or ():
+            add_edge(db, task, dep)
+        return self.record(db, decision, "created", task, parent=parent, after=after or [])
+
+    def batch(self, db, tasks):
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 100:
+            raise ContractError("Expected 1..100 tasks")
+        start = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_tasks").fetchone()[0]
+        ids = {}
+        for index, item in enumerate(tasks):
+            if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+                raise ContractError("Each task requires a key")
+            key = item["key"]
+            if key in ids or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", key):
+                raise ContractError("Invalid or duplicate task key")
+            ids[key] = f"T-{start+index}"
+
+        def resolve(ref):
+            if not isinstance(ref, str):
+                raise ContractError("Expected a task ID or @key")
+            if ref.startswith("@") and ref[1:] in ids:
+                return ids[ref[1:]]
+            if not re.fullmatch(r"T-[1-9][0-9]*", ref) or int(ref[2:]) >= start:
+                raise ContractError("Unknown task reference")
+            return ref
+
+        edges = {}
+        for row in tasks:
+            item = dict(row)
+            task = ids[item.pop("key")]
+            if "parent" in item:
+                item["parent"] = resolve(item["parent"])
+            after = item.pop("after", [])
+            if not isinstance(after, list) or (after and item.get("summary")):
+                raise ContractError("Only executable tasks can have prerequisites")
+            edges[task] = [resolve(ref) for ref in after]
+            if len(set(edges[task])) != len(after):
+                raise ContractError("Duplicate prerequisite")
+            self.create(db, **item)
+        for task, deps in edges.items():
+            for dep in deps:
+                add_edge(db, task, dep)
+        self.store.record(db, self.permit(db, "create"), "queue.planned", {"ids": ids, "after": edges})
+        return {"ids": ids}
+
+    def plan(self, db, task, revision):
+        item = get_task(db, task)
+        decision = self.permit(db, "plan", item)
+        check_revision(item, revision)
+        if item["state"] != "open":
+            raise QueueError("TASK_STATE", "Only open tasks can be changed")
+        return item, decision
+
+    def edit(self, db, task, revision, title=None, priority=None, hosts=None,
+             brief=None, acceptance=None, source=None):
+        item, decision = self.plan(db, task, revision)
+        fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
+        if title is None and priority is None and hosts is None and not fields:
+            raise ContractError("Specify at least one change")
+        if hosts is not None and item["summary"]:
+            raise ContractError("Summary tasks do not have placement")
+        db.execute("""UPDATE queue_tasks SET title=?,priority=?,hosts=?,brief=?,acceptance=?,source=?,
+                   revision=revision+1 WHERE id=?""",
+                   (item["title"] if title is None else text(title, "task title", 500),
+                    item["priority"] if priority is None else priority_value(priority),
+                    json.dumps(item["hosts"] if hosts is None else self.placement(hosts)),
+                    *(fields.get(field, item[field]) for field in FIELDS), task))
+        return self.record(db, decision, "edited", task)
+
+    def move(self, db, task, revision, parent):
+        _, decision = self.plan(db, task, revision)
+        check_parent(db, parent, task)
+        db.execute("UPDATE queue_tasks SET parent=?,revision=revision+1 WHERE id=?", (parent, task))
+        return self.record(db, decision, "moved", task, parent=parent)
+
+    def dep_add(self, db, task, prerequisite, revision):
+        item, decision = self.plan(db, task, revision)
+        if item["summary"] or prerequisite in links(db, task):
+            raise ContractError("A dependency requires executable tasks and a new edge")
+        add_edge(db, task, prerequisite)
+        db.execute("UPDATE queue_tasks SET revision=revision+1 WHERE id=?", (task,))
+        return self.record(db, decision, "dependency_added", task, prerequisite=prerequisite)
+
+    def dep_remove(self, db, task, prerequisite, revision):
+        _, decision = self.plan(db, task, revision)
+        if not db.execute("DELETE FROM queue_deps WHERE task=? AND prerequisite=?", (task, prerequisite)).rowcount:
+            raise ContractError("Dependency does not exist")
+        db.execute("UPDATE queue_tasks SET revision=revision+1 WHERE id=?", (task,))
+        return self.record(db, decision, "dependency_removed", task, prerequisite=prerequisite)
+
+    def deps(self, db, task, reverse=False, transitive=False):
+        get_task(db, task)
+        return {"task_id": task, "reverse": reverse, "transitive": transitive,
+                "dependencies": links(db, task, reverse, transitive)}
+
+    def show(self, db, task):
+        return {"task": get_task(db, task), "dependencies": links(db, task),
+                "dependents": links(db, task, reverse=True)}
+
+    def tree(self, db, task=None, limit=100, offset=0, depth=12):
+        if (type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0
+                or type(depth) is not int or not 1 <= depth <= 20):
+            raise ContractError("Tree requires limit 1..100, nonnegative offset and depth 1..20")
+        # Page immediate children. Full descendant progress is independent of
+        # pagination. Limit nested expansion to 500 nodes across the response.
+        remaining = 500
+
+        def expand(item, levels, start=0):
+            nonlocal remaining
+            if item is not None and not item["summary"]:
+                return
+            parent = item["id"] if item is not None else None
+            result = item if item is not None else {}
+            total, done = db.execute("""WITH RECURSIVE nodes(id,summary,state) AS (
+                SELECT id,summary,state FROM queue_tasks WHERE parent IS ?
+                UNION ALL SELECT t.id,t.summary,t.state FROM queue_tasks t JOIN nodes n ON t.parent=n.id)
+                SELECT count(*),count(*) FILTER (WHERE state='done') FROM nodes WHERE summary=0""",
+                                     (parent,)).fetchone()
+            result["progress"] = {"done": done, "total": total}
+            size = min(limit, remaining) if levels else 0
+            rows = db.execute("""SELECT * FROM queue_tasks WHERE parent IS ? ORDER BY seq
+                               LIMIT ? OFFSET ?""", (parent, size+1, start)).fetchall()
+            children = [decode(row) for row in rows[:size]]
+            remaining -= len(children)
+            result["children"] = children
+            if len(rows) > size:
+                result["next_offset"] = start + size
+            for child in children:
+                expand(child, levels-1)
+            return result
+
+        if task is not None:
+            root = get_task(db, task)
+            expand(root, depth, offset)
+            return {"tasks": [root]}
+        root = expand(None, depth, offset)
+        root["tasks"] = root.pop("children")
+        return root
+
+    def list(self, db, state=None, owner="any", reviewer=None):
+        if state is not None and state not in ("open", "running", "review", "done", "cancelled"):
+            raise ContractError("Unknown task state")
+        rows = db.execute("SELECT * FROM queue_tasks ORDER BY priority,seq")
+        who = self.actor if owner == "me" else None if owner == "unassigned" else owner
+        reviewer = self.actor if reviewer == "me" else reviewer
+        return {"tasks": [decode(r) for r in rows if (state is None or r["state"] == state)
+                          and (owner == "any" or r["owner"] == who)
+                          and (reviewer is None or r["reviewer"] == reviewer)]}
+
+    def candidates(self, db, task=None):
+        # Reads and claims use exactly the same snapshot and eligibility rules.
+        busy = db.execute("SELECT id FROM queue_tasks WHERE owner=? AND state='running'",
+                          (self.actor,)).fetchone()
+        blocked = {}
+        for edge in db.execute("""SELECT d.task,d.prerequisite FROM queue_deps d
+               LEFT JOIN queue_tasks p ON p.id=d.prerequisite
+               WHERE p.state IS NOT 'done' ORDER BY d.prerequisite"""):
+            blocked.setdefault(edge[0], []).append(edge[1])
+        items = [get_task(db, task)] if task is not None else (
+            decode(row) for row in db.execute(
+                "SELECT * FROM queue_tasks WHERE state='open' AND summary=0 ORDER BY priority,seq"))
+        for item in items:
+            reasons = []
+            if item["summary"]:
+                reasons.append("summary")
+            if item["state"] != "open":
+                reasons.append(item["state"])
+            if item["owner"] not in (None, self.actor):
+                reasons.append("owned")
+            if item["reviewer"] == self.actor:
+                reasons.append("reviewer")
+            if item["hosts"] != ["any"] and self.host not in item["hosts"]:
+                reasons.append("host")
+            if is_principal(self.actor):
+                reasons.append("agent_required")
+            if busy:
+                reasons.append("busy")
+            blockers = blocked.get(item["id"], [])
+            if blockers:
+                reasons.append("dependencies")
+            yield {"task": item, "eligible": not reasons, "reasons": reasons,
+                   "blockers": blockers, "active_task": busy[0] if busy else None}
+
+    def why(self, db, task):
+        return next(self.candidates(db, task))
+
+    def ready(self, db, owner="any"):
+        if owner not in ("any", "me", "unassigned"):
+            raise ContractError("Ready owner must be me, unassigned or any")
+        return {"tasks": [row["task"] for row in self.candidates(db) if row["eligible"]
+                          and (owner == "any" or (row["task"]["owner"] is None) == (owner == "unassigned"))]}
+
+    def next(self, db):
+        self.permit(db, "claim")
+        for row in self.candidates(db):
+            if row["eligible"]:
+                return self.take(db, row)
+        return {"task": None}
+
+    def claim(self, db, task):
+        return self.take(db, self.why(db, task))
+
+    def take(self, db, row):
+        decision = self.permit(db, "claim")
+        item = row["task"]
+        task = item["id"]
+        if not row["eligible"]:
+            reasons = row["reasons"]
+            if "owned" in reasons or "running" in reasons:
+                code = "TASK_TAKEN"
+            elif "busy" in reasons:
+                code = "TASK_BUSY"
+            else:
+                code = "TASK_BLOCKED"
+            raise QueueError(code, f"Cannot claim {task}: " + ", ".join(reasons),
+                             reasons=reasons, blockers=row["blockers"], revision=item["revision"])
+        updated = db.execute("""UPDATE queue_tasks SET state='running',owner=?,execution_host=?,
+            generation=generation+1,revision=revision+1
+            WHERE id=? AND revision=? AND state='open' AND (owner IS NULL OR owner=?)""",
+                             (self.actor, self.host, task, item["revision"], self.actor))
+        if updated.rowcount != 1:
+            raise QueueError("TASK_STALE", "Claim lost. Refresh the queue")
+        db.execute("""INSERT INTO queue_runs(task,generation,owner,host,session,started_at)
+                   VALUES (?,?,?,?,?,?)""", (task, item["generation"]+1, self.actor, self.host, self.session, now()))
+        return self.record(db, decision, "claimed", task, host=self.host)
+
+    def transition(self, db, task, revision, action, states):
+        item = get_task(db, task)
+        decision = self.permit(db, action, item)
+        check_revision(item, revision)
+        if item["summary"] or item["state"] not in states:
+            raise QueueError("TASK_STATE", f"Cannot {action} this task in its current state")
+        if item["state"] == "running":
+            run = db.execute("SELECT * FROM queue_runs WHERE task=? AND generation=? AND ended_at IS NULL",
+                             (task, item["generation"])).fetchone()
+            if not is_principal(self.actor) and (not run or run["session"] != self.session
+                                                 or run["host"] != self.host or run["owner"] != self.actor):
+                raise QueueError("TASK_FORBIDDEN", "The execution no longer owns this claim")
+            db.execute("UPDATE queue_runs SET ended_at=?,outcome=? WHERE task=? AND generation=?",
+                       (now(), action, task, item["generation"]))
+        return item, decision
+
+    def release(self, db, task, revision, reason):
+        item, decision = self.transition(db, task, revision, "release", ("running", "open"))
+        if item["owner"] is None:
+            raise ContractError("Task has no owner")
+        db.execute("""UPDATE queue_tasks SET state='open',owner=NULL,execution_host=NULL,
+                   revision=revision+1,generation=generation+1 WHERE id=?""", (task,))
+        return self.record(db, decision, "released", task, reason=text(reason, "reason"))
+
+    def submit(self, db, task, revision, result, evidence):
+        item, decision = self.transition(db, task, revision, "submit", ("running",))
+        if item["execution_host"] != self.host:
+            raise QueueError("TASK_FORBIDDEN", "Submit from the owning execution host")
+        state = "review" if item["reviewer"] else "done"
+        db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,revision=revision+1 WHERE id=?",
+                   (state, text(result, "result"), text(evidence, "evidence"), task))
+        return self.record(db, decision, "submitted", task)
+
+    def review(self, db, task, revision, approve, body):
+        item, decision = self.transition(db, task, revision, "review", ("review",))
+        if type(approve) is not bool or self.actor == item["owner"]:
+            raise ContractError("Review requires a decision by a separate reviewer")
+        state = "done" if approve else "open"
+        db.execute("UPDATE queue_tasks SET state=?,feedback=?,revision=revision+1 WHERE id=?",
+                   (state, text(body, "feedback"), task))
+        return self.record(db, decision, "reviewed", task, feedback=body)
+
+    def cancel(self, db, task, revision, reason):
+        _, decision = self.transition(db, task, revision, "cancel", ("open",))
+        db.execute("UPDATE queue_tasks SET state='cancelled',owner=NULL,revision=revision+1 WHERE id=?", (task,))
+        return self.record(db, decision, "cancelled", task, reason=text(reason, "reason"))
+
+    @staticmethod
+    def message(db, message):
+        row = db.execute("SELECT * FROM queue_messages WHERE id=?", (message,)).fetchone()
+        if not row:
+            raise ContractError("Unknown task message")
+        return dict(row)
+
+    def send(self, db, task, recipient, body, parent=None):
+        decision = self.permit(db, "message")
+        target = self.store.get(db, "agents", recipient)
+        if target["cancelled"] or recipient == self.actor:
+            raise ContractError("Choose another non-cancelled agent")
+        mid = "M-" + uuid.uuid4().hex
+        db.execute("""INSERT INTO queue_messages(id,task,root,parent,sender,recipient,body,created_at)
+                      VALUES (?,?,?,?,?,?,?,?)""",
+                   (mid, task, parent["root"] if parent else mid, parent["id"] if parent else None,
+                    self.actor, recipient, text(body, "message body"), now()))
+        self.store.record(db, decision, "queue.posted", {"id": mid, "task": task, "recipient": recipient})
+        return {"message": self.message(db, mid)}
+
+    def post(self, db, task, to, body):
+        get_task(db, task)
+        return self.send(db, task, to, body)
+
+    def reply(self, db, message, body):
+        parent = self.message(db, message)
+        recipient = parent["recipient"] if self.actor == parent["sender"] else parent["sender"]
+        return self.send(db, parent["task"], recipient, body, parent)
+
+    def thread(self, db, task, root=None):
+        get_task(db, task)
+        if root is not None:
+            first = self.message(db, root)
+            if first["task"] != task or first["parent"]:
+                raise ContractError("Expected a root message on this task")
+        rows = db.execute("""SELECT * FROM queue_messages WHERE task=?
+                             AND (? IS NULL OR root=?) ORDER BY seq""", (task, root, root))
+        return {"messages": [dict(row) for row in rows]}
+
+    def inbox(self, db, unread=False):
+        self.permit(db, "inbox")
+        db.execute("UPDATE queue_messages SET delivered_at=? WHERE recipient=? AND delivered_at IS NULL",
+                   (now(), self.actor))
+        rows = db.execute("""SELECT * FROM queue_messages WHERE recipient=?
+                             AND (NOT ? OR acknowledged_at IS NULL) ORDER BY seq""", (self.actor, unread))
+        return {"messages": [dict(row) for row in rows]}
+
+    def ack(self, db, message):
+        item = self.message(db, message)
+        decision = authorize(self.store, db, self.actor, "mail.ack", message=item)
+        if not item["delivered_at"]:
+            raise ContractError("Retrieve the message through your task inbox first")
+        if not item["acknowledged_at"]:
+            db.execute("UPDATE queue_messages SET acknowledged_at=? WHERE id=?", (now(), message))
+            self.store.record(db, decision, "queue.acknowledged", {"id": message})
+        return {"message": self.message(db, message)}

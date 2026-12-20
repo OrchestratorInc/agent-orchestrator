@@ -2,12 +2,16 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/teamcredential"
 	"github.com/spf13/cobra"
 )
 
@@ -24,6 +28,9 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 	}
 	var payload, file string
 	act := &cobra.Command{Use: "act OPERATION", Short: "Apply a team action using a JSON argument object", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if args[0] == "queue" {
+			return usageError{fmt.Errorf("use ao task for project queue operations")}
+		}
 		if file != "" {
 			var data []byte
 			var err error
@@ -83,7 +90,7 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 		var response struct {
 			Result json.RawMessage `json:"result"`
 		}
-		if err := c.postJSON(cmd.Context(), "sessions/"+url.PathEscape(session)+"/team-hook", body, &response); err != nil {
+		if err := c.teamPost(cmd, "sessions/"+url.PathEscape(session)+"/team-hook", session, body, &response); err != nil {
 			return err
 		}
 		result := response.Result
@@ -167,10 +174,29 @@ func (c *commandContext) teamResult(cmd *cobra.Command, projectID, operation str
 		SessionID string          `json:"sessionId,omitempty"`
 		Arguments json.RawMessage `json:"arguments"`
 	}{operation, strings.TrimSpace(os.Getenv("AO_SESSION_ID")), arguments}
-	if err := c.postJSON(cmd.Context(), "projects/"+url.PathEscape(project.ID)+"/team", request, &response); err != nil {
+	if err := c.teamPost(cmd, "projects/"+url.PathEscape(project.ID)+"/team", request.SessionID, request, &response); err != nil {
 		return nil, err
 	}
 	return response.Result, nil
+}
+
+func (c *commandContext) teamPost(cmd *cobra.Command, path, session string, body, out any) error {
+	token := os.Getenv(teamcredential.AgentEnv)
+	if session == "" {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		token, err = teamcredential.ReadPrincipal(cfg.DataDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	headers := map[string]string{}
+	if token != "" {
+		headers[teamcredential.Header] = token
+	}
+	return c.doJSONPathWithHeaders(cmd.Context(), http.MethodPost, "/api/v1/"+path, body, out, headers)
 }
 
 func (c *commandContext) printTeamResult(result json.RawMessage) error {

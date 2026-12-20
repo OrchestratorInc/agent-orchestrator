@@ -584,8 +584,9 @@ class TeamTests(unittest.TestCase):
             self.assertIn(f"| `{action}` | {summary} | {', '.join(describe(g) for g in entry.grants)} |", doc)
 
     def test_reserved_legacy_agent_names_never_act_as_principal(self):
+        from contextlib import closing
         import sqlite3
-        with sqlite3.connect(self.root / "state" / "team.sqlite3") as db:
+        with closing(sqlite3.connect(self.root / "state" / "team.sqlite3")) as db, db:
             db.execute("UPDATE native_agents SET session_id='session-sneaky' WHERE agent='worker'")
             db.execute("PRAGMA foreign_keys=OFF")
             db.execute("UPDATE agents SET id='principal' WHERE id='worker'")
@@ -664,6 +665,22 @@ class TeamTests(unittest.TestCase):
         (worktree / ".datashard.json").write_text(json.dumps({"schema": 2, "project_id": "wrong"}))
         with self.assertRaises(ContractError):
             self.action("memory-policy", actor="worker", workspace=worktree)
+
+    def test_managed_launch_provisions_worktree_binding_before_memory_calls(self):
+        worktree = self.root / "new-worker-worktree"
+        worktree.mkdir()
+        request = self.request | {
+            "operation": "instructions",
+            "arguments": {"agent": "worker"},
+            "workspace_path": str(worktree),
+        }
+        result = Team(request).execute()
+        self.assertTrue(result["text"])
+        copied = json.loads((worktree / ".datashard.json").read_text())
+        self.assertEqual(copied, json.loads((self.project / ".datashard.json").read_text()))
+        (worktree / ".llmwiki.json").write_text(json.dumps({"schema": 2, "project_id": "wrong"}))
+        with self.assertRaises(ContractError):
+            Team(request).execute()
 
     def write_memory(self):
         return self.action("memory-write", {"record": {"title": "Useful finding", "summary": "A durable observation", "body": "Verified local behavior", "kind": "finding", "scope": "project/team", "status": "draft"}}, "worker")
@@ -966,7 +983,7 @@ class TeamTests(unittest.TestCase):
 
 class DatashardMigrationTests(unittest.TestCase):
     def test_binding_and_memory_root_prefer_datashard_names(self):
-        from aoteam.config import binding_path, configured_memory_root
+        from aoteam.config import ContractError, binding_path, configured_memory_root
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
             self.assertEqual(binding_path(project), project / ".datashard.json")
@@ -974,6 +991,10 @@ class DatashardMigrationTests(unittest.TestCase):
             self.assertEqual(binding_path(project), project / ".llmwiki.json")
             (project / ".datashard.json").write_text("{}")
             self.assertEqual(binding_path(project), project / ".datashard.json")
+            (project / ".llmwiki.json").write_text('{"project_id":"legacy"}')
+            (project / ".datashard.json").write_text('{"project_id":"current"}')
+            with self.assertRaisesRegex(ContractError, "Conflicting Datashard project IDs"):
+                binding_path(project)
         with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": "new", "LLMWIKI_MEMORY_ROOT": "old"}):
             self.assertEqual(configured_memory_root(), "new")
         with patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": "", "LLMWIKI_MEMORY_ROOT": "old"}):

@@ -1,0 +1,70 @@
+import type { PilotTask, PilotTree, PlanChange } from "../shared/pilot-tree";
+
+export function taskId(id: string) {
+	if (typeof id !== "string" || !/^T-[1-9]\d{0,15}$/.test(id)) throw new Error("Invalid task ID");
+	return id;
+}
+
+// The renderer submits structured form values, never a command or a path.
+export function planArgs(change: PlanChange): string[] {
+	if (typeof change.requestId !== "string" || !/^[0-9a-f-]{36}$/.test(change.requestId)) throw new Error("Invalid request ID");
+	const flags = ["--request-id=" + change.requestId];
+	if (change.kind !== "create") {
+		taskId(change.id);
+		if (!Number.isSafeInteger(change.revision) || change.revision < 1) throw new Error("Invalid revision");
+		flags.push("--rev=" + change.revision);
+	}
+	switch (change.kind) {
+		case "move":
+			return ["move", change.id, ...flags, "--parent=" + (change.parent === null ? "root" : taskId(change.parent))];
+		case "add":
+		case "remove":
+			return ["deps", change.kind, change.id, taskId(change.prerequisite), ...flags];
+		case "edit":
+		case "create":
+			break;
+		default: throw new Error("Invalid task operation");
+	}
+	const { title, brief, priority, hosts } = change;
+	if (typeof title !== "string" || !title.trim() || title.length > 500 || typeof brief !== "string" ||
+		brief.length > 12000 || (title + brief).includes("\0")) throw new Error("Invalid task text");
+	if (!["P0", "P1", "P2", "P3"].includes(priority)) throw new Error("Invalid priority");
+	flags.push("--priority=" + priority);
+	if (brief.trim()) flags.push("--brief=" + brief.trim());
+	if (!Array.isArray(hosts) || hosts.length > 2 || hosts.some(h => !["any", "pc", "the-closet"].includes(h)) ||
+		new Set(hosts).size !== hosts.length || (hosts.includes("any") && hosts.length > 1)) throw new Error("Invalid machines");
+	if (hosts.length) flags.push("--hosts=" + hosts.join(","));
+	if (change.kind === "edit") return ["edit", change.id, ...flags, "--title=" + title.trim()];
+	if (change.parent !== null) flags.push("--parent=" + taskId(change.parent));
+	if (!hosts.length) flags.push("--summary");
+	if (!Array.isArray(change.after) || change.after.length > 500 || (!hosts.length && change.after.length)) throw new Error("Invalid prerequisites");
+	if (change.after.length) flags.push("--after=" + change.after.map(taskId).join(","));
+	return ["create", ...flags, "--", title.trim()];
+}
+
+// List is an unpaginated snapshot, unlike the depth- and page-limited tree
+// command. Build both the tree and the prerequisite picker from that snapshot.
+export function buildTree({ tasks, actor }: { tasks: PilotTask[]; actor: string }): PilotTree {
+	const root: PilotTree = { actor, tasks: [], progress: { done: 0, total: 0 } };
+	const nodes = new Map<string, PilotTask>();
+	for (const task of tasks) {
+		nodes.set(task.id, task.summary ? { ...task, children: [], progress: { done: 0, total: 0 } } : task);
+	}
+	for (const node of [...nodes.values()].sort((a, b) => a.seq - b.seq)) {
+		const children = node.parent ? nodes.get(node.parent)?.children : root.tasks;
+		if (!children) throw new Error("Invalid parent");
+		children.push(node);
+		if (node.summary) continue;
+		let parent = node.parent;
+		let progress = root.progress;
+		for (;;) {
+			progress.total++;
+			if (node.state === "done") progress.done++;
+			if (!parent) break;
+			const group = nodes.get(parent)!;
+			progress = group.progress!;
+			parent = group.parent;
+		}
+	}
+	return root;
+}

@@ -56,6 +56,7 @@ type Request struct {
 }
 
 type Service struct {
+	linked   *linkedQueue
 	dataDir  string
 	projects Projects
 	sessions NativeSessions
@@ -147,16 +148,16 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 	if resolved.Project == nil || resolved.Project.FolderMissing {
 		return nil, apierr.Invalid("TEAM_PROJECT_UNAVAILABLE", "Project folder and configuration must be available", nil)
 	}
-	runtime, err := s.prepareRuntime()
-	if err != nil {
-		return nil, err
-	}
-	python, err := pythonCommand()
-	if err != nil {
-		return nil, err
-	}
 	input := map[string]any{"project_id": project, "project_path": resolved.Project.Path,
 		"state_path": state, "session_id": session, "operation": operation, "arguments": arguments}
+	if operation == "queue" {
+		// Placement comes from the execution daemon, never from a CLI flag.
+		host, err := os.Hostname()
+		if err != nil {
+			return nil, err
+		}
+		input["execution_host"] = host
+	}
 	if session != "" {
 		record, err := s.sessions.GetRecord(ctx, domain.SessionID(session))
 		if err != nil {
@@ -166,6 +167,18 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 			return nil, apierr.Invalid("TEAM_PROJECT_MISMATCH", "Agent session belongs to a different project", nil)
 		}
 		input["workspace_path"] = record.Metadata.WorkspacePath
+	}
+	return s.invokeRuntime(ctx, input)
+}
+
+func (s *Service) invokeRuntime(ctx context.Context, input map[string]any) (json.RawMessage, error) {
+	runtime, err := s.prepareRuntime()
+	if err != nil {
+		return nil, err
+	}
+	python, err := pythonCommand()
+	if err != nil {
+		return nil, err
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -180,13 +193,23 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 	command.Stderr = &diagnostic
 	runErr := command.Run()
 	var response struct {
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
+		Result  json.RawMessage `json:"result"`
+		Error   string          `json:"error"`
+		Code    string          `json:"code"`
+		Details map[string]any  `json:"details"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
 		return nil, fmt.Errorf("team Python runtime failed: %v %s", runErr, strings.TrimSpace(diagnostic.String()))
 	}
 	if response.Error != "" {
+		switch response.Code {
+		case "TASK_NOT_FOUND":
+			return nil, apierr.NotFound(response.Code, response.Error)
+		case "TASK_FORBIDDEN":
+			return nil, apierr.Forbidden(response.Code, response.Error)
+		case "TASK_TAKEN", "TASK_STALE", "TASK_BLOCKED", "TASK_CYCLE", "TASK_BUSY", "TASK_REQUEST_CONFLICT", "TASK_STATE":
+			return nil, apierr.Conflict(response.Code, response.Error, response.Details)
+		}
 		return nil, apierr.Invalid("TEAM_OPERATION_FAILED", response.Error, nil)
 	}
 	if runErr != nil {
@@ -196,6 +219,7 @@ func (s *Service) call(ctx context.Context, project domain.ProjectID, session, o
 }
 
 var publicOperations = map[string]bool{
+	"queue":  true,
 	"enable": true, "status": true, "export": true, "role-add": true, "agent-add": true,
 	"agent-control": true, "mission-create": true, "task-assign": true, "submit": true,
 	"review": true, "send": true, "ack": true, "inbox": true, "block": true, "unblock": true,
@@ -207,9 +231,13 @@ var publicOperations = map[string]bool{
 	"mission-staff":     true,
 	"principal-set":     true,
 	"context-broadcast": true,
+	"thread-create":     true, "thread-close": true, "thread-reopen": true, "thread-promote": true,
 }
 
 func (s *Service) Execute(ctx context.Context, project domain.ProjectID, request Request) (json.RawMessage, error) {
+	if request.Operation == "queue" && s.linked != nil && project == s.linked.project {
+		return s.forwardQueue(ctx, request)
+	}
 	if specOperations[request.Operation] {
 		return s.specOperation(ctx, project, request.Operation, request.Arguments)
 	}
@@ -284,6 +312,9 @@ func (s *Service) resolve(ctx context.Context, project domain.ProjectID, session
 
 // Instructions is invoked by AO's normal system-prompt builder, including restore.
 func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, session domain.SessionID) (string, error) {
+	if s.linked != nil && project == s.linked.project && session != "" {
+		return linkedInstructions, nil
+	}
 	if !s.enabled(project) {
 		return "", nil
 	}
@@ -291,7 +322,7 @@ func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, se
 	if err != nil || agent == "" {
 		return "", err
 	}
-	result, err := s.call(ctx, project, "", "instructions", map[string]any{"agent": agent})
+	result, err := s.call(ctx, project, string(session), "instructions", map[string]any{"agent": agent})
 	if err != nil {
 		return "", err
 	}

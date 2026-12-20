@@ -34,6 +34,8 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { Sidebar } from "../components/Sidebar";
+import { PilotWorkspace } from "../components/PilotWorkspace";
+import { PILOT_PROJECT } from "../../shared/pilot-tree";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { SidebarProvider } from "../components/ui/sidebar";
@@ -343,7 +345,7 @@ function ShellLayout() {
 	useWorkspacePolling();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
-	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
+	const { hosts: remoteHosts, pilotHostId, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -451,8 +453,9 @@ function ShellLayout() {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status: accountStatus, session: cloudAccount } = useCloudSession();
 	useEffect(() => {
-		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId) void navigate({ to: "/", replace: true });
-	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId]);
+		if (remoteHostsSettled && routeParams.hostId && routeParams.hostId !== pilotHostId &&
+			(!remoteHostsEnabled || accountStatus === "unauthenticated")) void navigate({ to: "/", replace: true });
+	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId, remoteHostsSettled, pilotHostId]);
 	useCloudAccountSwitchReset({
 		userId: cloudAccount?.user.id ?? null,
 		ready: accountStatus !== "loading",
@@ -612,6 +615,8 @@ function ShellLayout() {
 	// rounded center panel. Settings owns its complete frame and remains
 	// self-framed.
 	const selfFramedCenterPanel = isSettingsRoute;
+	const sharedPilot = pilotHostId && !isSettingsRoute && (isHomeRoute ||
+		(isNewChatRoute ? newChatProject : routeParams.projectId) === PILOT_PROJECT) ? pilotHostId : undefined;
 	// macOS, home and settings reserve only the traffic-light band above the sidebar;
 	// other routes reserve a full toolbar row.
 	const trafficLightBand = isHomeRoute || selfFramedCenterPanel || macTrafficLightBand;
@@ -1650,7 +1655,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						{/* macOS + Linux reserve a titlebar band for the fixed TitlebarNav
 			      cluster above a full-height sidebar; Windows hangs the sidebar
 			      below its custom titlebar. */}
-					<Sidebar
+					{!sharedPilot && <Sidebar
 						underTopbar={isMac || isWindows || isLinux}
 						topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 						onCloneProject={cloneProject}
@@ -1670,8 +1675,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						onRetryRemoteHosts={retryRemoteHosts}
 						remoteWorkspaces={remoteWorkspaces}
 						remoteFailedHostIds={remoteFailedHostIds}
-					/>
-					<main className={cn("flex min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
+					/>}
+					<PilotWorkspace remoteId={sharedPilot} local={workspaces} remote={remoteWorkspaces}
+						connected={remoteHosts.some(h => h.hostId === sharedPilot && h.status === "connected") && !remoteFailedHostIds.includes(sharedPilot ?? "")}
+						activeId={routeParams.sessionId} activeHost={newChatHost ?? routeParams.hostId}
+						composing={isNewChatRoute} sidebarOpen={isSidebarOpen} onRetry={retryRemoteHosts}>
+					<main className={cn("flex h-full min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
 						<div className="relative min-h-0 flex-1 overflow-x-hidden" ref={centerPaneRef}>
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
@@ -1693,6 +1702,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							}} />
 						</div>
 						</main>
+					</PilotWorkspace>
 					</div>
 					<DaemonFailureBanner status={daemonStatus} />
 					{/* On macOS, keep a window-drag strip over

@@ -60,7 +60,7 @@ describe("remotesFilePath", () => {
 	it("keeps an isolated AO_DATA_DIR out of the real home credentials", () => {
 		vi.stubEnv("AO_DATA_DIR", "/tmp/ao-remote-proof");
 		try {
-			expect(remotesFilePath()).toBe("/tmp/ao-remote-proof/remotes.json");
+			expect(remotesFilePath()).toBe(join("/tmp/ao-remote-proof", "remotes.json"));
 		} finally {
 			vi.unstubAllEnvs();
 		}
@@ -76,6 +76,24 @@ describe("computerName", () => {
 });
 
 describe("registerRemotesIpc", () => {
+	it("only attaches the explicitly enrolled pilot device and checks identity before probing", async () => {
+		const file = await tempFile();
+		const ipc = fakeIpc();
+		const url = "http://192.0.2.1:1";
+		const pilot = { hostId: "h_pilot", label: "pilot", url };
+		const probe = vi.fn(async (): Promise<RemoteHealth> => "online");
+		registerRemotes(ipc.ipcMain, {
+			file, pilotHostId: pilot.hostId, requireAccount: async () => { throw new Error("signed out"); },
+			registry: new RemoteRegistry(async () => { throw new Error("unexpected proxy"); }),
+			identity: async () => "h_wrong", probe,
+		});
+		expect(await ipc.invoke("remotes:pilot")).toBeNull();
+		await writeFile(file, JSON.stringify({ remotes: [{ ...pilot, password: "aod_device" }] }));
+		expect(await ipc.invoke("remotes:pilot")).toEqual(pilot);
+		await expect(ipc.invoke("remotes:connect", url, "h_other")).rejects.toThrow("signed out");
+		await expect(ipc.invoke("remotes:connect", url, pilot.hostId)).rejects.toThrow("identity changed");
+		expect(probe).not.toHaveBeenCalled();
+	});
 	it.each(["offline", "unauthorized", "signed-out", "account-gate", "unexpected"])("classifies %s IPC rejection without changing it", async (state) => {
 		resetMainErrorCaptureForTests();
 		try {

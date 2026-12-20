@@ -17,6 +17,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
 import { uniqueId } from "../lib/team-ids";
 import { HarnessChip, HarnessMark } from "./teams/HarnessMark";
+import { clientForSessionHost, labelForHost } from "../lib/host-clients";
+import { sessionUiKey } from "../lib/hosts";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { useShellMaybe } from "../lib/shell-context";
+import { teamQueryOptions } from "../lib/team-api";
+import { useConnectedHosts } from "../hooks/useHostConnection";
+import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
+import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
+import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 type Role = { id: string; tier: string; instructions: string };
 export type Agent = {
@@ -143,8 +152,8 @@ function MessageBody({ body }: { body: string }) {
 	return <p className="mt-2 whitespace-pre-wrap break-words text-sm">{body}</p>;
 }
 
-async function teamAction(projectId: string, operation: string, arguments_: Record<string, unknown> = {}, sessionId?: string) {
-	const { data, error } = await apiClient.POST("/api/v1/projects/{projectId}/team", {
+async function teamAction(projectId: string, hostId: string | undefined, operation: string, arguments_: Record<string, unknown>, sessionId?: string) {
+	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/team", {
 		params: { path: { projectId } },
 		body: { operation, arguments: arguments_, ...(sessionId ? { sessionId } : {}) },
 	});
@@ -179,7 +188,9 @@ function Evidence({ item }: { item: Mission | Task }) {
 
 export function TeamView() {
 	const queryClient = useQueryClient();
-	const [projectId, setProjectId] = useState("");
+	const [selection, setSelection] = useState({ id: "", hostId: undefined as string | undefined });
+	const { id: projectId, hostId } = selection;
+	const projectKey = sessionUiKey(projectId, hostId);
 	const [staffingMission, setStaffingMission] = useState<Mission | null>(null);
 	const [taskMission, setTaskMission] = useState("");
 	const [tab, setTab] = useState<"threads" | "missions" | "planning" | "agents" | "org">("threads");
@@ -192,6 +203,16 @@ export function TeamView() {
 	const [provider, setProvider] = useState("codex");
 	const [addingProject, setAddingProject] = useState(false);
 	const [projectPath, setProjectPath] = useState("");
+	const shell = useShellMaybe();
+	const connectedHosts = useConnectedHosts();
+	const remoteWorkspaces = useRemoteWorkspaces({ cachedHostIds: shell?.remoteHosts?.map((host) => host.hostId) });
+	const offline = Boolean(hostId && (!connectedHosts.includes(hostId) || remoteWorkspaces.failedHostIds.includes(hostId)));
+	const hostLabel = (id: string) => labelForHost(id) ?? shell?.remoteHosts?.find((host) => host.hostId === id)?.label ?? id;
+	const readiness = useAgentReadinessQuery(Boolean(hostId && !offline), hostId);
+	useEnsureAgentReadiness({ enabled: Boolean(hostId && !offline), hostId, agentIds: [...HARNESSES] });
+	const providers = hostId
+		? HARNESSES.filter((candidate) => readiness.data?.agents.some((agent) => agent.id === candidate && agent.installation.state === "installed"))
+		: HARNESSES;
 	const projects = useQuery({
 		queryKey: ["team-projects"],
 		queryFn: async () => {
@@ -200,28 +221,23 @@ export function TeamView() {
 			return data?.projects ?? [];
 		},
 	});
+	const projectChoices = [
+		...(projects.data ?? []).map((project) => ({ ...project, hostId: undefined as string | undefined })),
+		...remoteWorkspaces.data.filter((project) => project.kind !== CLOUD_PROJECT_KIND && project.id !== STANDALONE_WORKSPACE_ID),
+	];
 	// The sidebar's Needs you rows open this page on a project and tab.
-	const search = useSearch({ strict: false }) as { project?: string; tab?: typeof tab; compose?: boolean };
+	const search = useSearch({ strict: false }) as { project?: string; host?: string; tab?: typeof tab; compose?: boolean };
 	useEffect(() => {
-		if (search.project) setProjectId(search.project);
+		if (search.project) setSelection({ id: search.project, hostId: search.host });
 		if (search.tab) setTab(search.tab);
-	}, [search.project, search.tab]);
+	}, [search.project, search.host, search.tab]);
+	const firstProject = projectChoices[0];
 	useEffect(() => {
-		if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
-	}, [projectId, projects.data]);
-	const team = useQuery({
-		queryKey: ["project-team", projectId],
-		enabled: Boolean(projectId),
-		refetchInterval: 3000,
-		queryFn: async () => {
-			const { data, error } = await apiClient.GET("/api/v1/projects/{projectId}/team", {
-				params: { path: { projectId } },
-			});
-			if (error) throw new Error(apiErrorMessage(error));
-			return data?.result as TeamState;
-		},
-	});
-	const state = team.data;
+		if (!projectId && !search.project && firstProject) setSelection({ id: firstProject.id, hostId: firstProject.hostId });
+	}, [projectId, search.project, firstProject]);
+	const teamOptions = teamQueryOptions(selection);
+	const team = useQuery({ ...teamOptions, enabled: Boolean(projectId && !offline) });
+	const state = offline ? undefined : team.data;
 	async function addProject(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		setBusy(true);
@@ -232,7 +248,7 @@ export function TeamView() {
 			});
 			if (error) throw new Error(apiErrorMessage(error));
 			if (!data?.project) throw new Error("Project registration did not return a project");
-			setProjectId(data.project.id);
+			setSelection({ id: data.project.id, hostId: undefined });
 			setEditor("enable");
 			setAddingProject(false);
 			setProjectPath("");
@@ -248,9 +264,9 @@ export function TeamView() {
 		setBusy(true);
 		setActionError("");
 		try {
-			await teamAction(projectId, operation, arguments_, sessionId);
+			await teamAction(projectId, hostId, operation, arguments_, sessionId);
 			await queryClient.invalidateQueries({
-				queryKey: ["project-team", projectId],
+				queryKey: teamOptions.queryKey,
 			});
 			setEditor(null);
 			return true;
@@ -268,7 +284,7 @@ export function TeamView() {
 			{
 				name: "provider",
 				label: "Provider",
-				options: HARNESSES.map((value) => ({ value, label: providerLabel(value) })),
+				options: providers.map((value) => ({ value, label: providerLabel(value) })),
 			},
 			{ name: "model", label: "Model (optional, blank uses the provider default)", optional: true },
 			{
@@ -361,7 +377,7 @@ export function TeamView() {
 		setActionError("");
 		setTitle("");
 		setRole("worker");
-		setProvider("codex");
+		setProvider(providers.includes("codex") ? "codex" : providers[0] ?? "");
 		setEditor(operation);
 	}
 	function submit(event: FormEvent<HTMLFormElement>) {
@@ -378,6 +394,10 @@ export function TeamView() {
 		}
 		if (editor === "mission-create") arguments_.workers = new FormData(event.currentTarget).getAll("workers");
 		if (editor === "agent-add") {
+			if (!providers.some((value) => value === arguments_.provider)) {
+				setActionError("Choose an installed harness on the project host.");
+				return;
+			}
 			if (!arguments_.parent) arguments_.parent = null;
 			if (typeof arguments_.model !== "string" || !arguments_.model.trim()) delete arguments_.model;
 		}
@@ -390,7 +410,7 @@ export function TeamView() {
 		(team.error instanceof Error ? team.error.message : "") ||
 		(projects.error instanceof Error ? projects.error.message : "");
 	const hasPlanner = Boolean(state?.agents.some((agent) => agent.tier === "planner"));
-	const noProjects = !projects.isPending && !projects.data?.length;
+	const noProjects = !projects.isPending && !projectChoices.length && !hostId;
 	const anyDialog = Boolean(editor || staffingMission || (addingProject && !noProjects));
 	const addProjectForm = (
 		<form onSubmit={addProject} className="space-y-4">
@@ -431,16 +451,22 @@ export function TeamView() {
 						<select
 							aria-label="Team project"
 							className="ml-2 h-8 rounded-md border bg-background px-2"
-							value={projectId}
+							value={projectKey}
 							onChange={(event) => {
-								setProjectId(event.target.value);
+								const project = projectChoices.find((item) => sessionUiKey(item.id, item.hostId) === event.target.value);
+								if (!project) return;
+								setSelection({ id: project.id, hostId: project.hostId });
 								setStaffingMission(null);
 								setEditor(null);
+								setActionError("");
 							}}
 						>
-							{projects.data?.map((project) => (
-								<option key={project.id} value={project.id}>
-									{project.name}
+							{hostId && !projectChoices.some((project) => sessionUiKey(project.id, project.hostId) === projectKey) && (
+								<option value={projectKey}>{projectId} · {hostLabel(hostId)}</option>
+							)}
+							{projectChoices.map((project) => (
+								<option key={sessionUiKey(project.id, project.hostId)} value={sessionUiKey(project.id, project.hostId)}>
+									{project.name}{project.hostId ? ` · ${hostLabel(project.hostId)}` : ""}
 								</option>
 							))}
 						</select>
@@ -456,9 +482,10 @@ export function TeamView() {
 							>
 								New thread
 							</Button>
-							<Button variant="secondary" onClick={() => edit("agent-add")}>Spawn agent</Button>
+							<Button variant="secondary" disabled={!providers.length} onClick={() => edit("agent-add")}>Spawn agent</Button>
 							<Button
 								variant="secondary"
+								disabled={!hasPlanner && !providers.length}
 								onClick={() => {
 									setTab("planning");
 									if (!hasPlanner) {
@@ -501,6 +528,16 @@ export function TeamView() {
 						</DropdownMenuContent>
 					</DropdownMenu>
 				</div>
+				{offline && hostId && (
+					<p role="status" className="mb-4 text-sm text-muted-foreground">
+						{hostLabel(hostId)} is offline. Reconnect to work with this team.
+					</p>
+				)}
+				{hostId && !offline && !providers.length && state && (
+					<p role="status" className="mb-4 text-sm text-muted-foreground">
+						{readiness.isPending ? "Checking installed harnesses…" : readiness.isError ? "Could not check harnesses on the project host." : "Install a supported harness on the project host to start an agent."}
+					</p>
+				)}
 				{error && !anyDialog && (
 					<p role="alert" className="mb-4 text-sm text-destructive">
 						{error}
@@ -524,8 +561,10 @@ export function TeamView() {
 				{projectId && state && !state.enabled && !editor && (
 					<>
 						<TeamThreads
-							key={projectId}
+							key={projectKey}
 							projectId={projectId}
+							hostId={hostId}
+							providers={providers}
 							state={state}
 							busy={busy}
 							error={actionError}
@@ -545,7 +584,7 @@ export function TeamView() {
 				)}
 				<TeamDialog open={editor !== null} title={editor ? titles[editor] : ""} error={actionError} onClose={() => setEditor(null)}>
 					{editor && (
-						<form key={editor + projectId} onSubmit={submit} className="space-y-4">
+						<form key={editor + projectKey} onSubmit={submit} className="space-y-4">
 							{named && (
 								<NameField label={named.label} value={title} id={generatedId} onChange={setTitle} />
 							)}
@@ -699,8 +738,10 @@ export function TeamView() {
 						</div>
 						{tab === "threads" && (
 							<TeamThreads
-								key={projectId}
+								key={projectKey}
 								projectId={projectId}
+								hostId={hostId}
+								providers={providers}
 								state={state}
 								busy={busy}
 								error={actionError}
@@ -711,10 +752,10 @@ export function TeamView() {
 							/>
 						)}
 						{tab === "org" && (
-							<TeamOrgChart key={projectId} projectId={projectId} state={state} busy={busy} error={actionError} onAction={execute} />
+							<TeamOrgChart key={projectKey} projectId={projectId} hostId={hostId} state={state} busy={busy} error={actionError} onAction={execute} />
 						)}
 						{tab === "planning" && (
-							<TeamPlanning key={projectId} projectId={projectId} state={state} busy={busy} error={actionError} onAction={execute} />
+							<TeamPlanning key={projectKey} projectId={projectId} hostId={hostId} state={state} busy={busy} error={actionError} onAction={execute} />
 						)}
 						{tab === "agents" && (
 							<>
@@ -753,11 +794,7 @@ export function TeamView() {
 												{agent.session_id && (
 													<Button asChild variant="secondary" size="sm">
 														<Link
-															to="/projects/$projectId/sessions/$sessionId"
-															params={{
-																projectId,
-																sessionId: agent.session_id,
-															}}
+														{...sessionNavigateTarget(projectId, agent.session_id, hostId)}
 														>
 															Open session
 														</Link>

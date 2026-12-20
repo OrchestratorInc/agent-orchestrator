@@ -1,28 +1,22 @@
 import { useQueries } from "@tanstack/react-query";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
 import type { TeamState } from "../components/TeamView";
+import { sessionUiKey } from "../lib/hosts";
+import { teamQueryOptions, type TeamProject } from "../lib/team-api";
 
 /**
- * Enabled team states for sidebar hierarchy, keyed by project id. Projects
+ * Enabled team states for sidebar hierarchy, keyed by host and project. Projects
  * without a team (or with a failed/pending query) are absent: the sidebar
- * falls back to its existing ordering there. Shares the ["project-team", id]
- * query cache with the board and teams views, so this adds no extra fetch.
+ * falls back to its existing ordering there. Shares the team query cache
+ * with the board and teams views.
  */
-export function useSidebarTeams(projectIds: string[]): Map<string, TeamState> {
+export function useSidebarTeams(projects: TeamProject[]): Map<string, TeamState> {
 	const queries = useQueries({
-		queries: projectIds.map((projectId) => ({
-			queryKey: ["project-team", projectId],
-			refetchInterval: 3000,
-			queryFn: async () => {
-				const { data, error } = await apiClient.GET("/api/v1/projects/{projectId}/team", { params: { path: { projectId } } });
-				if (error) throw new Error(apiErrorMessage(error));
-				return data?.result as TeamState;
-			},
-		})),
+		queries: projects.map(teamQueryOptions),
 	});
 	return new Map(
-		queries.flatMap((query, index) =>
-			query.data?.enabled ? [[projectIds[index], query.data] as const] : [],
-		),
+		queries.flatMap((query, index) => {
+			const { id, hostId } = projects[index];
+			return query.data?.enabled ? [[sessionUiKey(id, hostId), query.data] as const] : [];
+		}),
 	);
 }

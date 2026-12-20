@@ -56,7 +56,7 @@ installer="$stage/setup-self-hosted.sh"
 if [[ -z "$source_ref" ]]; then
 	curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh -o "$installer"
 else
-	sudo apt-get install -y build-essential pkg-config xz-utils
+	sudo apt-get install -y bison build-essential pkg-config xz-utils
 	tools="$HOME/.local/ao-build-tools"
 	mkdir -p "$tools"
 	# Replace a cached Go older than the one backend/go.mod requires; keep a newer one.
@@ -81,7 +81,7 @@ else
 	(
 		cd "$stage/source/frontend"
 		export GOMAXPROCS=2 NODE_OPTIONS=--max-old-space-size=1536
-		npm ci
+		npm exec --yes --package=npm@11.19.1 -- npm ci
 		npm run build:daemon
 		npm run build:tmux
 		npm run build:acp-runtime

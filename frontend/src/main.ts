@@ -87,6 +87,9 @@ import {
 	type UiSettings,
 } from "./main/ui-settings";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type TaskDetails } from "./shared/pilot-tree";
+import { buildTree, planArgs, taskId } from "./main/pilot-plan";
+import { readLocalUsage } from "./main/subscription-usage";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -353,11 +356,13 @@ if (disableGpu === "1" || disableGpu === "true" || disableGpu === "yes" || disab
 // so a second worktree's `npm run dev` loses requestSingleInstanceLock() and
 // exits immediately. That is a real constraint for a tool built around parallel
 // worktree sessions: two sessions could not both run the app. Packaged builds
-// are deliberately NOT overridable — their profile is part of the install.
+// keep the install profile except for a separately provisioned task pilot.
+const pilotHostId = process.env.AO_QUEUE_WORKER_CONFIG && process.env.AO_DATA_DIR
+	? process.env.AO_PILOT_HOST_ID?.trim() : undefined;
 app.setPath(
 	"userData",
 	app.isPackaged
-		? path.join(os.homedir(), ".ao", "electron")
+		? (pilotHostId ? path.resolve(process.env.AO_DATA_DIR!, "pilot-electron") : path.join(os.homedir(), ".ao", "electron"))
 		: (process.env.AO_DEV_ELECTRON_DIR ?? path.join(os.homedir(), ".ao", "dev", "electron")),
 );
 
@@ -3182,6 +3187,44 @@ registerCliShadowIpc({
 	reveal: (filePath) => shell.showItemInFolder(filePath),
 });
 
+let treeRead: Promise<PilotTree> | undefined;
+ipcMain.handle("usage:local", event => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	return readLocalUsage();
+});
+async function pilotCommand<T>(args: string[]): Promise<T> {
+	const worker = process.env.AO_QUEUE_WORKER_CONFIG;
+	if (!pilotHostId || !worker || !path.isAbsolute(worker)) throw new Error("Pilot not configured");
+	const cwd = path.dirname(worker);
+	// The daemon and native sessions keep using the original worker config.
+	const planner = path.join(cwd, "planner", "worker.json");
+	const config = existsSync(planner) ? planner : worker;
+	if (JSON.parse(await readFile(config, "utf8")).project !== PILOT_PROJECT) throw new Error("Unexpected pilot project");
+	const { stdout } = await execFileAsync(path.join(cwd, "bin", "ao-pilot.exe"),
+		["run", config, path.join(cwd, "bin", "ao.exe"), "task", "--json", ...args],
+		{ cwd, windowsHide: true, timeout: 45000, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" });
+	return JSON.parse(stdout);
+}
+ipcMain.handle("pilot:tree", () => {
+	treeRead ??= pilotCommand<Parameters<typeof buildTree>[0]>(["list"]).then(buildTree).finally(() => { treeRead = undefined; });
+	return treeRead;
+});
+ipcMain.handle("pilot:details", (_, id: string) => pilotCommand<TaskDetails>(["show", taskId(id)]));
+ipcMain.handle("pilot:plan", async (event, change: PlanChange): Promise<PlanResult> => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	const args = planArgs(change);
+	try {
+		const result = await pilotCommand<PlanResult>(args);
+		await treeRead?.catch(() => undefined);
+		return result;
+	} catch (err) {
+		try {
+			const { error } = JSON.parse((err as {stdout: string}).stdout);
+			if (error?.code && error.message) return { code: error.code, error: error.message };
+		} catch { /* No structured response. Do not expose process arguments. */ }
+		return { code: "UNKNOWN", error: "Save not confirmed. Check your connection and retry the same change." };
+	}
+});
 ipcMain.handle("daemon:getStatus", () => refreshDaemonStatus());
 ipcMain.handle("daemon:start", () => {
 	daemonAutoRestartStandDown = false;
@@ -3714,6 +3757,7 @@ void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((er
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
 registerRemotesIpc(ipcMain, {
+	pilotHostId,
 	file: remotesFilePath(),
 	registry: remoteRegistry,
 	requireAccount: async () => {

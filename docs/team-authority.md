@@ -42,6 +42,16 @@ for example revision checks or "a chief may only create workers under itself".
 
 | Action | Meaning | Allowed |
 | --- | --- | --- |
+| `queue.read` | Inspect the project task queue | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.create` | Create tasks in the project queue | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.plan` | Edit open queue tasks and dependencies | the Principal, the task creator |
+| `queue.claim` | Claim eligible work from the project queue | any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.submit` | Submit results for claimed work | the current task owner |
+| `queue.release` | Release a queue task | the Principal, the current task owner |
+| `queue.review` | Decide a requested queue review | the Principal, the requested reviewer |
+| `queue.cancel` | Cancel open queue tasks | the Principal |
+| `queue.message` | Post and reply in task discussions | any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.inbox` | Retrieve your own task messages | any planner, any orchestrator, any chief, any worker, any thread |
 | `team.enable` | Enable the project team | the Principal |
 | `principal.update` | Change the Principal's display name | the Principal |
 | `role.create` | Define a custom role | the Principal, any orchestrator |

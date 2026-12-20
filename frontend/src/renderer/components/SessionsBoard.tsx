@@ -94,7 +94,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
 		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
-	const teamAssignments = useBoardTeamAssignments(hostId || usesPreviewWorkspaceData ? [] : workspaces.filter((project) => project.kind !== CLOUD_PROJECT_KIND && project.id !== STANDALONE_WORKSPACE_ID).map((project) => project.id));
+	const teamAssignments = useBoardTeamAssignments(hostOffline || usesPreviewWorkspaceData
+		? []
+		: workspaces.filter((project) => project.kind !== CLOUD_PROJECT_KIND && project.id !== STANDALONE_WORKSPACE_ID));
 	// A Freestyle cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
 	// project's provider decides, as the control plane's does.

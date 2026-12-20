@@ -983,6 +983,12 @@ const api = {
 	// back is password-free (see main/remotes-ipc.ts); a password only travels
 	// renderer -> main on add or credential edit. Account host tokens stay in main.
 	remotes: {
+		pilot: () => ipcRenderer.invoke("remotes:pilot") as Promise<RemoteHostView | null>,
+		localUsage: () => ipcRenderer.invoke("usage:local") as Promise<import("./main/subscription-usage").LocalUsage>,
+		taskTree: () => ipcRenderer.invoke("pilot:tree") as Promise<import("./shared/pilot-tree").PilotTree>,
+		taskDetails: (id: string) => ipcRenderer.invoke("pilot:details", id) as Promise<import("./shared/pilot-tree").TaskDetails>,
+		changePlan: (change: import("./shared/pilot-tree").PlanChange) =>
+			ipcRenderer.invoke("pilot:plan", change) as Promise<import("./shared/pilot-tree").PlanResult>,
 		list: () => ipcRenderer.invoke("remotes:list") as Promise<RemoteHostView[]>,
 		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,

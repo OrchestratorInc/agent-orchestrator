@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { PilotMachinePicker } from "./PilotWorkspace";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
@@ -479,7 +480,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				skills={skills}
 				composerTray={
 					<>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						<PilotMachinePicker host={hostId} disabled={Boolean(frozen || report)} fallback={
+							<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						} />
 						{hostId ? null : <MobileConnected />}
 					</>
 				}

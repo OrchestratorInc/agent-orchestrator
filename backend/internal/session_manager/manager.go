@@ -427,12 +427,13 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	teamInstructionsMu sync.RWMutex
-	teamInstructions   func(context.Context, domain.ProjectID, domain.SessionID) (string, error)
-	runtime            runtimeController
-	agents             ports.AgentResolver
-	workspace          ports.Workspace
-	store              Store
+	teamInstructionsMu    sync.RWMutex
+	teamInstructions      func(context.Context, domain.ProjectID, domain.SessionID) (string, error)
+	teamSessionCredential func(string) string
+	runtime               runtimeController
+	agents                ports.AgentResolver
+	workspace             ports.Workspace
+	store                 Store
 	// forkSeeds copies a fork source's files into the fork's worktree.
 	forkSeeds forkSeedApplier
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
@@ -1636,6 +1637,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn %s: %w", id, ports.ErrAgentAuthRequired)
 		}
+	}
+	if err := prepareDatashardTerminal(ctx, ws.Path, cfg.Harness, env); err != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
 	}
 	if err := m.prepareWorkspace(ctx, agent, id, ws.Path, systemPrompt, systemPromptFile, adapterConfig, env); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
@@ -3999,6 +4004,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		} else if status == ports.AgentAuthStatusUnauthorized {
 			return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
+	}
+	if err := prepareDatashardTerminal(ctx, launchPath, rec.Harness, env); err != nil {
+		return RestoreResult{}, relaunchFailed("Datashard MCP", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", fmt.Errorf("%s %s: %w", operation, rec.ID, err))

@@ -5,15 +5,18 @@ import { Button } from "./ui/button";
 import { MissionStaffingFields } from "./MissionStaffingFields";
 import { NameField, TeamDialog } from "./TeamDialog";
 import { uniqueId } from "../lib/team-ids";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
 
 export function TeamPlanning({
 	projectId,
+	hostId,
 	state,
 	busy,
 	error,
 	onAction,
 }: {
 	projectId: string;
+	hostId?: string;
 	state: TeamState;
 	busy: boolean;
 	error?: string;
@@ -47,8 +50,7 @@ export function TeamPlanning({
 							{planner.session_id ? (
 								<Button asChild variant="secondary">
 									<Link
-										to="/projects/$projectId/sessions/$sessionId"
-										params={{ projectId, sessionId: planner.session_id }}
+										{...sessionNavigateTarget(projectId, planner.session_id, hostId)}
 									>
 										Open planner conversation
 									</Link>

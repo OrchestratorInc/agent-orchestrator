@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { SidebarUsageSummary } from "./usage/SidebarUsageSummary";
 import { useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
@@ -159,6 +160,7 @@ import { sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { applyOrder, applyTeamThreads, buildTeamSessionMeta, densityForTier, pinnedFirst, teamOrchestratorSessionId, type TeamRowDensity, type TeamRowMeta } from "../lib/sidebar-order";
 import { useSidebarTeams } from "../hooks/useSidebarTeams";
+import { useConnectedHosts } from "../hooks/useHostConnection";
 import { teamAttention, type TeamAttentionTab } from "../lib/team-attention";
 import type { TeamState } from "./TeamView";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -551,8 +553,8 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goTeams = useCallback(() => void navigate({ to: "/teams" }), [navigate]);
 	const goTeamItem = useCallback(
-		(projectId: string, tab: TeamAttentionTab, compose?: boolean) =>
-			void navigate({ to: "/teams", search: { project: projectId, tab, ...(compose ? { compose: true } : {}) } }),
+		(projectId: string, tab: TeamAttentionTab, compose?: boolean, hostId?: string) =>
+			void navigate({ to: "/teams", search: { project: projectId, host: hostId, tab, ...(compose ? { compose: true } : {}) } }),
 		[navigate],
 	);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
@@ -937,11 +939,14 @@ export const Sidebar = memo(function Sidebar({
 	}, [orderedWorkspaces]);
 	// Team states drive the reporting-line hierarchy. Projects without one keep
 	// the existing ordering, densities, and rows.
-	const sidebarTeamIds = useMemo(
-		() => projectWorkspaces.filter((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID).map((workspace) => workspace.id),
-		[projectWorkspaces],
+	const connectedTeamHosts = useConnectedHosts();
+	const sidebarTeamProjects = useMemo(
+		() => [...projectWorkspaces, ...remoteWorkspaces].filter((workspace) =>
+			workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID &&
+			(!workspace.hostId || connectedTeamHosts.includes(workspace.hostId))),
+		[projectWorkspaces, remoteWorkspaces, connectedTeamHosts],
 	);
-	const sidebarTeams = useSidebarTeams(sidebarTeamIds);
+	const sidebarTeams = useSidebarTeams(sidebarTeamProjects);
 	const teamTierBySession = useMemo(() => {
 		const tiers = new Map<string, string>();
 		for (const [projectId, team] of sidebarTeams) {
@@ -1236,7 +1241,7 @@ export const Sidebar = memo(function Sidebar({
 									<PinnedSessionRow
 										key={sessionUiKey(session.id, session.hostId)}
 										session={session}
-										density={densityForTier(session.hostId ? undefined : teamTierBySession.get(`${session.workspaceId}:${session.id}`))}
+										density={densityForTier(teamTierBySession.get(`${sessionUiKey(session.workspaceId, session.hostId)}:${session.id}`))}
 										active={session.hostId
 											? selection.activeRemoteHostId === session.hostId && selection.activeRemoteSessionId === session.id
 											: selection.activeSessionId === session.id}
@@ -1344,6 +1349,7 @@ export const Sidebar = memo(function Sidebar({
 													key={projectKey}
 													workspace={workspace}
 													hostLabel={host.label}
+														team={sidebarTeams.get(projectKey)}
 													expanded={!collapsedRemoteProjects.has(projectKey)}
 													selection={scopedSelection}
 													isDragged={false}
@@ -1400,6 +1406,7 @@ export const Sidebar = memo(function Sidebar({
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-200 ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
+				{!isCollapsed && !settingsPage && <SidebarUsageSummary hosts={remoteHosts} />}
 				{/* Always-present daemon status mirror for the smoke suite: no visible
 				    daemon-state copy is guaranteed to be mounted elsewhere. */}
 				{daemonStatus && (
@@ -2277,8 +2284,8 @@ const ProjectItem = memo(function ProjectItem({
 											{team && (
 												<TeamAttentionList
 													items={attention}
-													onOpen={(tab) => selection.goTeamItem(workspace.id, tab)}
-													onNewThread={() => selection.goTeamItem(workspace.id, "threads", true)}
+												onOpen={(tab) => selection.goTeamItem(workspace.id, tab, false, workspace.hostId)}
+												onNewThread={() => selection.goTeamItem(workspace.id, "threads", true, workspace.hostId)}
 												/>
 											)}
 											<SessionReorderList

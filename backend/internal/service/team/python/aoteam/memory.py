@@ -146,29 +146,29 @@ def commit_edits(team, wiki, root, actor, message, push=False):
         return result
 
 
+def bind_workspace(project, workspace):
+    workspace = Path(workspace).resolve()
+    source_binding = binding_path(project)
+    expected = json.loads(source_binding.read_text(encoding="utf-8"))
+    targets = [workspace / name for name in BINDING_FILES if (workspace / name).exists()]
+    if not targets:
+        try:
+            with (workspace / source_binding.name).open("x", encoding="utf-8") as stream:
+                json.dump(expected, stream, indent=2)
+                stream.write("\n")
+            return workspace
+        except FileExistsError:
+            targets = [workspace / source_binding.name]
+    for target in targets:
+        actual = json.loads(target.read_text(encoding="utf-8"))
+        if actual.get("project_id") != expected.get("project_id") or actual.get("schema") != expected.get("schema"):
+            raise ContractError("Worker memory binding differs from the project namespace")
+    return workspace
+
+
 def execute(team, actor, operation, arguments):
     workspace = team.request.get("workspace_path")
-    wiki = team.wiki()
-    if workspace:
-        workspace = Path(workspace).resolve()
-        source_binding = binding_path(team.project)
-        target_binding = binding_path(workspace)
-        if not any((workspace / name).exists() for name in BINDING_FILES):
-            target_binding = workspace / source_binding.name
-        expected = json.loads(source_binding.read_text(encoding="utf-8"))
-        if target_binding.exists():
-            actual = json.loads(target_binding.read_text(encoding="utf-8"))
-            if actual.get("project_id") != expected.get("project_id") or actual.get("schema") != expected.get("schema"):
-                raise ContractError("Worker memory binding differs from the project namespace")
-        else:
-            # Exclusive create preserves a binding created concurrently by another tool.
-            try:
-                with target_binding.open("x", encoding="utf-8") as stream:
-                    json.dump(expected, stream, indent=2)
-                    stream.write("\n")
-            except FileExistsError:
-                return execute(team, actor, operation, arguments)
-        wiki = team.wiki(workspace)
+    wiki = team.wiki(bind_workspace(team.project, workspace)) if workspace else team.wiki()
     root = wiki.memory_root or wiki.project
     if operation == "memory-policy":
         return {"policy": wiki.path("POLICY.md").read_text(encoding="utf-8"), "project_id": wiki.project_id, "store": str(wiki.root)}
