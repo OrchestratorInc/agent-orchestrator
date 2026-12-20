@@ -890,6 +890,14 @@ describe("whole keyword matches", () => {
 		expect(displayGroups(rows, "keys")[0]?.items[0]?.id).toBe("shortcut:keyboard-shortcuts");
 	});
 
+	it("offers Dictation only when its page is visible, and finds it by speech keywords", () => {
+		const hidden = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, dictation: false });
+		expect(hidden.some((item) => item.id === "setting:dictation")).toBe(false);
+		const shown = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, dictation: true });
+		expect(filterCommands(shown, "tinyasr")[0]?.id).toBe("setting:dictation");
+		expect(filterCommands(shown, "microphone")[0]?.id).toBe("setting:dictation");
+	});
+
 	it.each(["bug", "review", "keys"])("keep %s from pulling up a page of unrelated settings", (query) => {
 		const rows = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, mac: true });
 		expect(filterCommands(rows, query).length).toBeLessThanOrEqual(2);

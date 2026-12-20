@@ -165,8 +165,14 @@ final class TinyASRDictation {
 	private let decodeQueue = DispatchQueue(label: "ao.tinyasr.decode")
 	private var models: OpaquePointer?
 	private var session: OpaquePointer?
-	private var committed: [String] = []
-	private var partial = ""
+	private struct WordPiece {
+		let text: String
+		let join: Bool
+	}
+
+	private var committed: [WordPiece] = []
+	private var openWords: [WordPiece] = []
+	private var tailWords: [WordPiece] = []
 	private var lastEmitted = ""
 	private var stopping = false
 	private var listening = false
@@ -227,7 +233,7 @@ final class TinyASRDictation {
 			guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
 			converter.convert(to: out, error: &convertError) { _, status in
 				if fed {
-					status.pointee = .endOfStream
+					status.pointee = .noDataNow
 					return nil
 				}
 				fed = true
@@ -266,16 +272,12 @@ final class TinyASRDictation {
 		emit(["type": "finishing"])
 		engine.stop()
 		engine.inputNode.removeTap(onBus: 0)
-		decodeQueue.async { [weak self] in
-			guard let self else {
-				finish(["type": "end", "text": ""], code: 0)
-			}
+		decodeQueue.async { [self] in
 			if let session, let json = tinyasr_session_finish(session) {
-				self.apply(eventsJSON: String(cString: json), emitPreview: false)
+				apply(eventsJSON: String(cString: json), emitPreview: false)
 			}
-			var text = Self.joined(self.committed)
-			if text.isEmpty { text = self.partial }
-			if text.isEmpty { text = self.lastEmitted }
+			var text = Self.joined(committed + openWords + tailWords)
+			if text.isEmpty { text = lastEmitted }
 			finish(["type": "end", "text": text], code: 0)
 		}
 	}
@@ -288,13 +290,18 @@ final class TinyASRDictation {
 		for event in raw {
 			switch event["type"] as? String {
 			case "commit":
-				committed.append(contentsOf: Self.wordTexts(event["words"]))
+				committed.append(contentsOf: Self.wordPieces(event["words"]))
+				openWords = []
+				tailWords = []
 				changed = true
 			case "replace":
-				committed = Self.wordTexts(event["words"])
+				committed = Self.wordPieces(event["words"])
+				openWords = []
+				tailWords = []
 				changed = true
 			case "partial":
-				partial = Self.joined(committed + Self.wordTexts(event["open"]) + Self.wordTexts(event["tail"]))
+				openWords = Self.wordPieces(event["open"])
+				tailWords = Self.wordPieces(event["tail"])
 				changed = true
 			default:
 				break
@@ -308,20 +315,21 @@ final class TinyASRDictation {
 		}
 	}
 
-	private static func wordTexts(_ value: Any?) -> [String] {
+	private static func wordPieces(_ value: Any?) -> [WordPiece] {
 		guard let pieces = value as? [[String: Any]] else { return [] }
-		return pieces.compactMap { $0["text"] as? String }
+		return pieces.compactMap { piece in
+			guard let text = piece["text"] as? String else { return nil }
+			return WordPiece(text: text, join: piece["join"] as? Bool ?? false)
+		}
 	}
 
-	private static func joined(_ words: [String]) -> String {
+	private static func joined(_ words: [WordPiece]) -> String {
 		var text = ""
 		for word in words {
-			if word == "\n" || word == "\n\n" {
-				text += word
-			} else if text.isEmpty || text.hasSuffix("\n") {
-				text += word
+			if word.text == "\n" || word.text == "\n\n" || word.join || text.isEmpty || text.hasSuffix("\n") {
+				text += word.text
 			} else {
-				text += " " + word
+				text += " " + word.text
 			}
 		}
 		return text.trimmingCharacters(in: .whitespacesAndNewlines)
