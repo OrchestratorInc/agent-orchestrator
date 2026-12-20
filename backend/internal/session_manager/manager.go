@@ -8637,7 +8637,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 // A provider whose accounts serve only its own harness (Antigravity) adds
 // nothing to another harness's launch.
 // Account login variables win over project env so the process uses the login
-// shown by the session. The SQLite directory can be set by the project. A nonempty
+// shown by the session. Saved Codex launches also pin their SQLite store. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
 func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) error {
@@ -8656,7 +8656,7 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.Agent
 		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id, harness)
 	}
 	for key, value := range accountEnv {
-		if key == "CODEX_SQLITE_HOME" && projectSQLiteHome {
+		if key == "CODEX_SQLITE_HOME" && projectSQLiteHome && harness != domain.HarnessCodex {
 			continue
 		}
 		setProtectedEnv(env, key, value, caseInsensitive)

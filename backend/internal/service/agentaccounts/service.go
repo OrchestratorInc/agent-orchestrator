@@ -1558,6 +1558,9 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	// An API key account has no sign-in; removing its folder removes its key.
 	if !account.APIKey() {
 		if err := s.providers[account.Provider].Logout(ctx, account.Home); err != nil {
+			if errors.Is(err, ports.ErrCodexSQLiteHome) {
+				return err
+			}
 			s.log.Warn("sign out removed account", "account", accountID, "error", err)
 		}
 	}
@@ -1931,14 +1934,14 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 			continue
 		}
 		if err := s.prepare(provider, account.Home); err != nil {
-			errs = append(errs, err)
 			if errors.Is(err, ports.ErrCodexSQLiteHome) {
 				if harness == domain.HarnessCodex {
 					return nil, err
 				}
-				// Other harnesses can run without the unsafe Codex environment.
+				s.log.Warn("omitting unsafe Codex account from session environment", "session", id, "error", err)
 				continue
 			}
+			errs = append(errs, err)
 		}
 		accountEnv, err := s.accountLaunchEnv(provider, account)
 		if err != nil {

@@ -644,7 +644,7 @@ func TestAccountPreflightEnvLeavesOtherLaunchesOnTheBoundAccount(t *testing.T) {
 	}
 }
 
-func TestAccountPreflightKeepsConfiguredCodexSQLiteHome(t *testing.T) {
+func TestAccountPreflightUsesSavedCodexSQLiteHome(t *testing.T) {
 	manager, store, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
 	record, _, err := store.GetSession(context.Background(), "session-1")
 	if err != nil {
@@ -654,6 +654,13 @@ func TestAccountPreflightKeepsConfiguredCodexSQLiteHome(t *testing.T) {
 	accounts.homeKey = "CODEX_SQLITE_HOME"
 	projectSQLiteHome := t.TempDir()
 	env, err := manager.runtimeEnvOnAccount(record, map[string]string{"CODEX_SQLITE_HOME": projectSQLiteHome}, "acct-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := env["CODEX_SQLITE_HOME"]; got != accounts.homes["acct-b"] {
+		t.Fatalf("CODEX_SQLITE_HOME = %q, want saved account directory", got)
+	}
+	env, err = manager.runtimeEnvOnAccount(record, map[string]string{"CODEX_SQLITE_HOME": projectSQLiteHome}, "device-codex")
 	if err != nil {
 		t.Fatal(err)
 	}

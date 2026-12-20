@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -117,8 +118,46 @@ func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
 	}
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, ""} {
 		env, err := svc.SessionLaunchEnv(t.Context(), "s", harness)
-		if !errors.Is(err, ports.ErrCodexSQLiteHome) || env == nil || env["CODEX_SQLITE_HOME"] != "" {
-			t.Fatalf("harness %q should omit the unsafe store and warn, got %v, %v", harness, env, err)
+		if err != nil || env == nil || env["CODEX_SQLITE_HOME"] != "" {
+			t.Fatalf("harness %q should omit the unsafe store, got %v, %v", harness, env, err)
 		}
+	}
+}
+
+func TestUnsafeCodexStoreAllowsClaudeMoveAndKeepsLoginForLogoutRetry(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "codex", "saved")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ao-sqlite"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "saved", Provider: domain.AgentAccountProviderCodex, Home: home},
+			{ID: "target", Provider: domain.AgentAccountProviderClaude, Home: target},
+		},
+		bindings: map[domain.SessionID]string{"s": "saved"},
+	}
+	factory := codexappserver.NewAccountFactoryWithResolver(func(context.Context) (string, error) {
+		t.Fatal("attempted to start Codex with an unsafe store")
+		return "", nil
+	}, "", nil)
+	providers := []ports.AgentAccountProviderCLI{&fakeClaude{}, &agentaccount.Codex{Accounts: factory, DeviceHome: t.TempDir()}}
+	svc := New(store, providers, root, nil, nil)
+	env, err := svc.SessionLaunchEnvWith(t.Context(), "s", domain.HarnessClaudeCode, "target")
+	if err != nil || env["CLAUDE_CONFIG_DIR"] != target || env["CODEX_HOME"] != "" {
+		t.Errorf("Claude move lost its target or included unsafe Codex env: %v, %v", env, err)
+	}
+	if err := svc.Remove(t.Context(), "saved"); !errors.Is(err, ports.ErrCodexSQLiteHome) {
+		t.Errorf("removal after blocked logout returned %v", err)
+	}
+	if _, err := svc.find(t.Context(), "saved"); err != nil {
+		t.Errorf("removed login after blocked logout: %v", err)
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Errorf("removed account folder after blocked logout: %v", err)
 	}
 }
