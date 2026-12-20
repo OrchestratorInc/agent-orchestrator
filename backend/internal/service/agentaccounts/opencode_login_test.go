@@ -81,15 +81,17 @@ func (fakeSignedOutOpencode) Identity(context.Context, string) (domain.AgentAcco
 // session with ErrAgentAccountDefaultUnusable; the device binding stands.
 func TestOpencodeBindsWithoutAGoLogin(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessOpenCodeV2} {
-		ctx := context.Background()
-		store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
-		svc := New(store, []ports.AgentAccountProviderCLI{fakeSignedOutOpencode{}}, t.TempDir(), fakeTerminals{}, nil)
-		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderOpencode), Provider: domain.AgentAccountProviderOpencode})
-		if err := svc.BindSession(ctx, "session-1", harness, ""); err != nil {
-			t.Fatalf("%s: BindSession = %v, want the device login bound", harness, err)
-		}
-		if got := store.bindings["session-1"]; got != "device-opencode" {
-			t.Fatalf("%s: bound = %q, want device-opencode", harness, got)
+		for _, accountID := range []string{"", domain.DeviceAgentAccountID(domain.AgentAccountProviderOpencode)} {
+			ctx := context.Background()
+			store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+			svc := New(store, []ports.AgentAccountProviderCLI{fakeSignedOutOpencode{}}, t.TempDir(), fakeTerminals{}, nil)
+			svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderOpencode), Provider: domain.AgentAccountProviderOpencode})
+			if err := svc.BindSession(ctx, "session-1", harness, accountID); err != nil {
+				t.Fatalf("%s account %q: BindSession = %v, want the device login bound", harness, accountID, err)
+			}
+			if got := store.bindings["session-1"]; got != "device-opencode" {
+				t.Fatalf("%s account %q: bound = %q, want device-opencode", harness, accountID, got)
+			}
 		}
 	}
 }

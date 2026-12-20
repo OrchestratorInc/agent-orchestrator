@@ -1747,6 +1747,12 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	if account.Provider != p {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
 	}
+	if p == domain.AgentAccountProviderOpencode && account.Device() {
+		if err := s.prepare(s.providers[p], account.Home); err != nil {
+			return domain.AgentAccount{}, err
+		}
+		return account, nil
+	}
 	s.mu.Lock()
 	r := s.readings[account.ID]
 	s.mu.Unlock()

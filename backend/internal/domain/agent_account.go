@@ -51,6 +51,17 @@ func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
 	return "", false
 }
 
+// AgentAccountProviderHarnesses lists every harness a provider's accounts run.
+func AgentAccountProviderHarnesses(p AgentAccountProvider) []AgentHarness {
+	if p == AgentAccountProviderOpencode {
+		return []AgentHarness{HarnessOpenCode, HarnessOpenCodeV2}
+	}
+	if harness, ok := AgentHarnessFor(p); ok {
+		return []AgentHarness{harness}
+	}
+	return nil
+}
+
 // DeviceAgentAccountID is the id of a provider's "This computer" account: the
 // login the computer's own CLI uses, launched with its config folder untouched.
 func DeviceAgentAccountID(p AgentAccountProvider) string { return "device-" + string(p) }
