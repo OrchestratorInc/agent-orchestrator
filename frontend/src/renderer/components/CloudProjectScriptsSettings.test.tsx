@@ -470,6 +470,29 @@ it("does not show a member the setup snapshot state an admin left in the cache",
 	expect(screen.queryByText(/The last build failed/)).toBeNull();
 });
 
+it("does not write back snapshot settings it did not change when the project was refetched", async () => {
+	const { coder: _coder, ...withoutCoder } = stored;
+	mocks.features = ["setup-snapshots"];
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { enabled: true, backgroundRepositories: true, refreshIntervalMinutes: 30 } }) });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
+	expect(screen.getByRole("switch", { name: "Prepare other repositories in the background" })).toBeChecked();
+	// Another admin turned both off since the form opened.
+	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { enabled: true, backgroundRepositories: false, refreshIntervalMinutes: 60 } }) });
+	await act(() => client.invalidateQueries());
+	await userEvent.click(screen.getByRole("button", { name: "Add service" }));
+	await userEvent.type(screen.getByRole("textbox", { name: "Name 1" }), "db");
+	await userEvent.type(screen.getByRole("textbox", { name: "Command 1" }), "pg_ctl start");
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	const sent = mocks.patch.mock.calls[0][2].config.setupSnapshot;
+	expect(sent.services).toEqual([{ name: "db", command: "pg_ctl start" }]);
+	expect(sent).not.toHaveProperty("backgroundRepositories");
+	expect(sent).not.toHaveProperty("refreshIntervalMinutes");
+});
+
 it("offers background preparation only to a multi-repository project, and sends it only once changed", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];

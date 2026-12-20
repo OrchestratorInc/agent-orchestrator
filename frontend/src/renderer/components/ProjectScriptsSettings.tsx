@@ -122,13 +122,13 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	// Setup snapshots are offered where the control plane has them, for projects
 	// whose sessions run on Freestyle or boat (or are not pinned to a provider).
 	const setupSnapshots = offering.features.includes(SETUP_SNAPSHOTS_FEATURE) && (provider === "" || provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER);
-	const save = async (steps: ScriptSteps) => {
+	const save = async (steps: ScriptSteps, baseline: ScriptSteps) => {
 		// Settings merge objects but replace arrays, so only the lists are sent;
 		// an empty list clears it. Every other config key stays as stored.
 		const response = await client.updateProjectSettings(project.orgId, project.id, {
 			config: {
 				postCreate: serializeScriptSteps(steps.postCreate), preRemove: serializeScriptSteps(steps.preRemove ?? []),
-				...(steps.setupSnapshot && { setupSnapshot: serializeSetupSnapshot(steps.setupSnapshot, project.config?.setupSnapshot) }),
+				...(steps.setupSnapshot && { setupSnapshot: serializeSetupSnapshot(steps.setupSnapshot, baseline.setupSnapshot) }),
 			},
 		});
 		queryClient.setQueryData(queryKey, response.project);
@@ -180,7 +180,13 @@ function setupSnapshotDraft(stored: CloudSetupSnapshot, repositoryUrl: string): 
 	};
 }
 
-function serializeSetupSnapshot(draft: SetupSnapshotDraft, stored: CloudSetupSnapshot): NonNullable<CloudSetupSnapshot> {
+/**
+ * The snapshot settings to send. The optional keys are compared with baseline,
+ * what the form opened with (or last saved), not a newer fetch of the project:
+ * a key this form did not change is left out, so it never writes back a value
+ * the control plane has since changed.
+ */
+function serializeSetupSnapshot(draft: SetupSnapshotDraft, baseline: Omit<SetupSnapshotDraft, "refresh"> | undefined): NonNullable<CloudSetupSnapshot> {
 	const named = (rows: NamedCommandDraft[]) => rows.filter((row) => row.name.trim() && row.command.trim()).map((row) => ({ name: row.name.trim(), command: row.command }));
 	return {
 		enabled: draft.enabled,
@@ -189,12 +195,12 @@ function serializeSetupSnapshot(draft: SetupSnapshotDraft, stored: CloudSetupSna
 		commands: named(draft.commands),
 		// The settings merge this object key by key: an unchanged interval is left
 		// as stored, and the default is sent as its value.
-		...(draft.refreshIntervalMinutes !== storedInterval(stored) && {
+		...(draft.refreshIntervalMinutes !== (baseline?.refreshIntervalMinutes ?? "") && {
 			refreshIntervalMinutes: draft.refreshIntervalMinutes === "" ? 60 : Number(draft.refreshIntervalMinutes),
 		}),
 		// Sent only when changed, so a control plane that predates it never
 		// receives a key it would refuse.
-		...(draft.backgroundRepositories !== (stored?.backgroundRepositories === true) && { backgroundRepositories: draft.backgroundRepositories }),
+		...(draft.backgroundRepositories !== (baseline?.backgroundRepositories === true) && { backgroundRepositories: draft.backgroundRepositories }),
 	};
 }
 
@@ -349,7 +355,8 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	snapshotStatus?: CloudCpProjectSetupSnapshotStatus;
 	/** Set for a Cloud project: the hints describe its session workspace, and cleanupRuns says whether Cleanup runs on its provider. */
 	cloud?: { cleanupRuns: boolean; readOnly?: boolean };
-	save: (scripts: ScriptSteps) => Promise<void>;
+	/** Saves scripts; baseline is what the form opened with or last saved. */
+	save: (scripts: ScriptSteps, baseline: ScriptSteps) => Promise<void>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	onSaved: () => void;
 }) {
@@ -408,7 +415,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	const dirty = JSON.stringify(commands) !== saved;
 	const mutation = useMutation({
 		mutationFn: async (scripts: ScriptSteps) => {
-			await save(scripts);
+			await save(scripts, JSON.parse(saved) as ScriptSteps);
 			return scripts;
 		},
 		onSuccess: (scripts) => {
