@@ -13,6 +13,10 @@ const (
 	NotificationKindPRClosed        = "pr_closed"
 	NotificationKindReviewCompleted = "review_completed"
 	NotificationKindReviewChanges   = "review_changes"
+	// NotificationKindOrchestratorMessage is a V2 orchestrator's messages. They
+	// have their own switches, which the daemon keeps and applies before a
+	// notification exists, so no kind the apps offer mutes them.
+	NotificationKindOrchestratorMessage = "orchestrator_message"
 	// NotificationKindTurnFinished mutes a session finishing a reply to the user.
 	NotificationKindTurnFinished = "turn_finished"
 	NotificationKindOther        = "other"
@@ -33,6 +37,8 @@ func (t NotificationType) Kind() string {
 		return NotificationKindReviewCompleted
 	case NotificationReviewChangesRequested:
 		return NotificationKindReviewChanges
+	case NotificationOrchestratorMessage:
+		return NotificationKindOrchestratorMessage
 	case NotificationTurnFinished:
 		return NotificationKindTurnFinished
 	default:

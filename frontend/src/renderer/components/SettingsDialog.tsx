@@ -1,14 +1,14 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
@@ -157,8 +157,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	});
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
-	// settings read the mode; a Cloud project's never ask the daemon for it.
-	const orchestratorMode = useOrchestratorMode(isProjectSettings && (knownLocal || Boolean(remoteHostId)));
+	// settings read the mode; a Cloud project's never ask the daemon for it, and
+	// take their title from the mode the app already loaded.
+	const { settings: modeSettings } = useSettings(undefined, isProjectSettings && (knownLocal || Boolean(remoteHostId)));
+	const orchestratorMode = modeSettings?.orchestratorMode;
+	// Orchestrator V2 shows a local or self-hosted project as its orchestrator.
+	const asOrchestrator = isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2";
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -201,6 +205,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	} else if (canShowInstructions) {
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
+	// Orchestrator V2 moves pull request settings off General onto their own page.
+	if (asOrchestrator) projectSections.push({ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest });
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	// Sharing the whole project, as a session's Share does: only the project's
@@ -387,8 +393,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		modal: settingsModal,
 		/** The project these settings are for is a Cloud one. */
 		isCloudProject: isCloudProjectSettings,
-		// Orchestrator V2 shows a local or self-hosted project as its orchestrator.
-		asOrchestrator: isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2",
+		/** Orchestrator V2 names every project's settings, Cloud ones too, as an orchestrator's. */
+		orchestratorTitle: isProjectSettings && orchestratorMode === "v2",
 		navigation,
 		navItems,
 		search,
@@ -425,21 +431,21 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "instructions" && canShowInstructions) {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectScriptsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectEnvironmentSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project") {
-				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" ? activeProjectSection : "general";
-				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2"} />;
+				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
+				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
@@ -796,7 +802,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 				<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
 				<div className="flex h-full min-h-0">
 					<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header)">
-						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{layer.asOrchestrator ? t("shell.orchestratorSettings") : t("shell.projectSettings")}</p>
+						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{layer.orchestratorTitle ? t("shell.orchestratorSettings") : t("shell.projectSettings")}</p>
 						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
 							{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 								<Pressable
@@ -821,7 +827,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 					<div className="flex min-w-0 flex-1 flex-col">
 						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
-							<DialogDescription className="sr-only">{layer.asOrchestrator ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
+							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 						</DialogHeader>
 						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>

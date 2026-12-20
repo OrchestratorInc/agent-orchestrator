@@ -16,8 +16,8 @@ func TestNotificationKind(t *testing.T) {
 		NotificationReviewCompleted:        "review_completed",
 		NotificationReviewChangesRequested: "review_changes",
 		NotificationTurnFinished:           "turn_finished",
-		// No kind of its own in the apps, so "Everything else" mutes it.
-		NotificationOrchestratorMessage: "other",
+		// Muted by its own switches, not by a kind the apps offer.
+		NotificationOrchestratorMessage: "orchestrator_message",
 		"added_later":                   "other",
 	}
 	for typ, want := range cases {
@@ -29,7 +29,8 @@ func TestNotificationKind(t *testing.T) {
 
 // The kind ids are shared with the apps (packages/shared/notifications/kinds.ts),
 // which is where a person mutes them, so each daemon type must fall under the
-// kind the apps put it in.
+// kind the apps put it in. A type with its own switches must fall under no kind
+// the apps offer, so muting one of those never silences it.
 func TestNotificationKindMatchesTheApps(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "shared", "notifications", "kinds.ts"))
 	if err != nil {
@@ -48,7 +49,14 @@ func TestNotificationKindMatchesTheApps(t *testing.T) {
 	if !kinds[NotificationKindOther] {
 		t.Fatalf("no kinds read from kinds.ts: %v", kinds)
 	}
+	ownSwitches := map[NotificationType]bool{NotificationOrchestratorMessage: true}
 	for _, typ := range notificationTypes {
+		if ownSwitches[typ] {
+			if _, listed := appKind[string(typ)]; listed || kinds[typ.Kind()] {
+				t.Errorf("%q has its own switches, but the apps' kind %q mutes it", typ, typ.Kind())
+			}
+			continue
+		}
 		want, ok := appKind[string(typ)]
 		if !ok {
 			want = NotificationKindOther

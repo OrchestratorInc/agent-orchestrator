@@ -1405,6 +1405,8 @@ const TimelineItem = memo(function TimelineItem({
 				</>
 			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
+		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}

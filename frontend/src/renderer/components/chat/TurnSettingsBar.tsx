@@ -158,6 +158,7 @@ export function TurnSettingsBar({
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
 	approvalModeLimits,
 	reroute,
@@ -187,6 +188,8 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
 	/**
 	 * Modes shown disabled, with the reason, because the selected model cannot
@@ -395,7 +398,7 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
 	const planOn = planning || Boolean(settings.planMode);
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
@@ -657,7 +660,7 @@ export function TurnSettingsBar({
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
@@ -1579,7 +1582,7 @@ function Picker({
 					aria-label={title}
 					title={title}
 					disabled={disabled}
-					className={cn(TRIGGER_CLASS, LeadIcon ? "px-2" : undefined, alert ? "text-destructive" : undefined)}
+					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}

@@ -12,6 +12,7 @@ import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
+import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 import { type BotView, useBotOps } from "./bot-ops";
 
 function Section({ id, title, action, hideTitle, children }: { id?: string; title: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
@@ -29,7 +30,7 @@ function Section({ id, title, action, hideTitle, children }: { id?: string; titl
 }
 
 /** The rounded box each section's content sits in. */
-const CARD = "overflow-hidden rounded-xl border border-border bg-card";
+const CARD = "overflow-hidden rounded-xl bg-card";
 
 function ErrorText({ error }: { error?: string }) {
 	return error ? <p role="alert" className="text-sm text-error">{error}</p> : null;
@@ -58,8 +59,8 @@ function NameField({ bot }: { bot: BotView }) {
 				value={name}
 				maxLength={64}
 				disabled={ops.updating}
-				// An inline edit: plain text at rest, the field's focus ring while editing.
-				data-field="inline"
+				// Plain text, with no fill even while it is being edited.
+				data-field="none"
 				onChange={(event) => setName(event.target.value)}
 				onBlur={save}
 				onKeyDown={(event) => {
@@ -70,17 +71,20 @@ function NameField({ bot }: { bot: BotView }) {
 						event.currentTarget.blur();
 					}
 				}}
-				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1"
+				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1 focus-visible:ring-(--field-edge-focus)"
 			/>
 			<ErrorText error={ops.updateError ? apiErrorMessage(ops.updateError, t("bots.saveFailed")) : undefined} />
 		</div>
 	);
 }
 
-/** A bot's repos as a card: each with its branch and remove, then Add repo. `hideTitle` drops the heading where the page already names it (bot settings). */
+/** A bot's repos as a card: each with its remove, then Add repo. `hideTitle` drops the heading where the page already names it (bot settings). */
 /** `grouped` draws the list as a settings group (the bot settings dialog) instead of the panel's card. */
-export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hideTitle?: boolean; grouped?: boolean }) {
+export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotView; hideTitle?: boolean; grouped?: boolean; /** Shows the first few repos, then Show more. */ capped?: boolean }) {
 	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const cut = capped && !expanded && bot.repos.length > BOT_PANEL_LIST_LIMIT;
+	const shown = cut ? bot.repos.slice(0, BOT_PANEL_LIST_LIMIT) : bot.repos;
 	const ops = useBotOps();
 	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
 	const adding = useBotRepoAdd(bot, ops.saveRepos);
@@ -96,18 +100,18 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 	return (
 		<Section id="bot-panel-repos" title={t("bots.repos.title")} hideTitle={hideTitle}>
 			<ul className={grouped ? "settings-grouped-rows flex flex-col" : cn(CARD, "divide-y divide-border")}>
-				{bot.repos.map((repo) => (
+				{shown.map((repo) => (
 					<li key={repo.id} className={cn("group flex min-w-0 items-center px-3", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
-						{repo.defaultBranch ? <span className="shrink-0 text-xs text-muted-foreground">{repo.defaultBranch}</span> : null}
 						<Button
+							type="button"
 							variant="destructive-ghost"
 							size="icon-xs"
 							className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
 							aria-label={t("bots.repos.remove", { name: repo.name })}
-							title={t("bots.repos.remove", { name: repo.name })}
-							disabled={ops.savingRepos}
+							title={repo.fixed ? t("bots.repos.fixed", { name: repo.name }) : t("bots.repos.remove", { name: repo.name })}
+							disabled={ops.savingRepos || repo.fixed}
 							onClick={() => {
 								setRemoveError(undefined);
 								void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(setRemoveError);
@@ -117,12 +121,12 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hid
 						</Button>
 					</li>
 				))}
+				{capped && bot.repos.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 				<li>
 					{ops.repoKind === "github" ? (
 						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
 					) : (
 						<BotRepoAdder
-							orchestrator={bot.orchestrator}
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
@@ -158,11 +162,12 @@ function RoutinesSection() {
 	const { t } = useTranslation();
 	const ops = useBotOps().routines;
 	const routines = ops?.data;
+	const [expanded, setExpanded] = useState(false);
 	if (!routines?.length) return null;
 	return (
 		<Section id="bot-panel-routines" title={t("projectBots.routines.title")}>
 			<ul className={cn(CARD, "flex flex-col divide-y divide-border")} aria-label={t("projectBots.routines.title")}>
-				{routines.map((routine) => {
+				{(expanded ? routines : routines.slice(0, BOT_PANEL_LIST_LIMIT)).map((routine) => {
 					const lastKey = routine.lastResult ? LAST_RUN_KEYS[routine.lastResult] : undefined;
 					const last = lastKey ? t(lastKey, { time: routine.lastRunAt ? routineTimeText(routine.lastRunAt) : "" }) : undefined;
 					// The row says what runs and when. Only a run that went wrong joins it;
@@ -198,6 +203,7 @@ function RoutinesSection() {
 						</li>
 					);
 				})}
+				{routines.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 			</ul>
 		</Section>
 	);
@@ -215,14 +221,13 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 	const ops = useBotOps();
 	const sessions = ops.sessions;
 	return (
-		<div className={cn("flex flex-col gap-6 p-4 pb-6", className)}>
+		<div className={cn("flex flex-col gap-6 p-4 pb-6", className)} data-bot-panel="">
 			<div className="flex flex-col items-center gap-1 text-center">
 				<BotLookPopover
 					name={bot.name}
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					shadow
 					disabled={ops.updating}
 					onChange={(color) => ops.update({ color })}
 				/>
@@ -235,7 +240,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					<BotSessionList />
 				</Section>
 			) : null}
-			<BotReposSection bot={bot} />
+			<BotReposSection bot={bot} capped />
 		</div>
 	);
 }

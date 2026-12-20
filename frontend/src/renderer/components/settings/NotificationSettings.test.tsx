@@ -8,10 +8,16 @@ import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, mentionsMock } = vi.hoisted(() => ({ settingsMock: vi.fn(), mentionsMock: vi.fn() }));
+const { settingsMock, mentionsMock, patchMock } = vi.hoisted(() => ({ settingsMock: vi.fn(), mentionsMock: vi.fn(), patchMock: vi.fn() }));
 
 const idle = { update: vi.fn(), saving: false, error: undefined };
+vi.mock("../../lib/api-client", async (original) => {
+	const actual = await original<typeof import("../../lib/api-client")>();
+	return { ...actual, apiClient: { ...actual.apiClient, PATCH: patchMock } };
+});
+
 vi.mock("../../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: settingsMock(), isLoading: false, error: null }),
 	useUpdateSessionInterface: () => idle,
 	useUpdateVersionRefresh: () => idle,
@@ -63,6 +69,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
 const setUiSettings = vi.spyOn(aoBridge.uiSettings, "set");
 
 beforeEach(() => {
+	patchMock.mockReset().mockResolvedValue({ data: {} });
 	settingsMock.mockReset().mockReturnValue(settings());
 	setUiSettings.mockReset().mockImplementation(async (patch) => ({ ...(await aoBridge.uiSettings.get()), ...patch }));
 	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true, saving: false, saveError: false });
@@ -127,6 +134,33 @@ describe("Settings › Notifications on this computer", () => {
 
 		const row = screen.getByRole("switch", { name: "Pull request merged" }).closest<HTMLElement>("[data-notification-kind]")!;
 		expect(within(row).getByText("A pull request was merged.")).toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 offers when orchestrators notify, kept by the daemon", async () => {
+		settingsMock.mockReturnValue(settings({ orchestratorMode: "v2", orchestratorNotifications: { needsYou: true, routines: false } }));
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+
+		expect(screen.getByRole("switch", { name: "When it needs you" })).toBeChecked();
+		const routines = screen.getByRole("switch", { name: "Routines" });
+		expect(routines).not.toBeChecked();
+		await userEvent.click(routines);
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/settings/orchestrator-notifications", { body: { routines: true } });
+		expect(setUiSettings).not.toHaveBeenCalled();
+
+		patchMock.mockResolvedValue({ error: { message: "no" } });
+		await userEvent.click(screen.getByRole("switch", { name: "When it needs you" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save notification settings.");
+	});
+
+	it.each([
+		["in V1", { orchestratorMode: "v1" as const, orchestratorNotifications: { needsYou: true, routines: false } }],
+		["on a daemon without the setting", { orchestratorMode: "v2" as const }],
+	])("offers no orchestrator switches %s", async (_, overrides) => {
+		settingsMock.mockReturnValue(settings(overrides));
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+		expect(screen.queryByRole("switch", { name: "When it needs you" })).not.toBeInTheDocument();
 	});
 
 	it("offers the switch for session replies only with the Notifications revamp", async () => {
