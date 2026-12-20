@@ -1039,8 +1039,10 @@ AO Cloud and send none of these.
 The daemon sends one event when something stops a user from using an agent,
 so a spike can be counted by unique installs and alerted on. Every value comes
 from a fixed list: no error message, prompt, path, account or model ID is sent.
-The same failure (same event and values) is sent at most once per 5 minutes per
-install, and the normal per-event caps below still apply. Expected states are
+The same failure (same event and values) is sent at most once per 5 minutes
+while the daemon runs (a restart starts the window again), and the normal
+per-event caps below still apply. Alerts count unique users, so a repeat does
+not change them. Expected states are
 not failures: a signed-out agent, a usage limit (`ao.sessions.usage_limited`
 covers it), a cancelled request or a cancelled sign-in sends nothing.
 

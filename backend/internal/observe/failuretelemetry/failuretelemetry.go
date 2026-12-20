@@ -2,7 +2,9 @@
 // on: ao.chat.turn_failed, ao.acp.failed, ao.agents.login_failed,
 // ao.agents.check_failed and ao.models.failed. Every value comes from a closed
 // vocabulary, error text never leaves the daemon, and the same failure is sent
-// at most once per dedupeWindow so a retry loop cannot inflate a count.
+// at most once per dedupeWindow while the daemon runs, so a retry loop cannot
+// inflate a count. Alerts count unique users, so a repeat after a restart does
+// not change them.
 package failuretelemetry
 
 import (
