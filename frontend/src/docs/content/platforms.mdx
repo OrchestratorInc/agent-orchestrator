@@ -59,7 +59,7 @@ Linux has no tray icon: closing the window quits Orchestrator. A daemon the app 
 
 Windows supports the desktop workflow, structured Chat, and native Terminal UI through Orchestrator's ConPTY host. It does not require tmux, and iTerm2-specific helpers do not apply. Closing the window leaves Orchestrator running in the notification-area tray; use **Quit Orchestrator Completely** in the tray menu to exit.
 
-Use PowerShell, Command Prompt, or Git Bash for optional CLI commands. The app does not add `ao` to your `PATH` on Windows, so run `resources\daemon\ao.exe` from the app's install folder by its full path. The installer installs per user, in a folder under `%LOCALAPPDATA%\Programs` unless you choose another one. The CLI installer and `ao service` are not available on Windows. Orchestrator suppresses transient console windows for tools launched by the desktop daemon.
+Use PowerShell, Command Prompt, or Git Bash for optional CLI commands. The app does not add `ao` to your `PATH` on Windows, so run `resources\daemon\ao.exe` from the app's install folder by its full path. The installer installs per user by default, in a folder under `%LOCALAPPDATA%\Programs`; it also lets you choose an all-users install in Program Files, or another folder. The CLI installer and `ao service` are not available on Windows. Orchestrator suppresses transient console windows for tools launched by the desktop daemon.
 
 ## Mobile companion
 

@@ -20,7 +20,7 @@ On a server, a VM, or a machine where you don't want the desktop app, install ju
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime and tmux, but not Git; install Git yourself. The installer itself needs `curl`, `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
+The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime and tmux, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
 
 | Option | Effect |
 | --- | --- |
@@ -78,7 +78,7 @@ The desktop app bundles the `ao` CLI. You don't need it for normal desktop use, 
 | --- | --- |
 | Homebrew cask (macOS) | On your `PATH` as `ao`, linked from the app bundle |
 | Disk image or zip (macOS) | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` (or under `~/Applications` for a per-user install) |
-| Windows installer or winget | `resources\daemon\ao.exe` inside the app's install folder, a per-user folder under `%LOCALAPPDATA%\Programs` unless you chose another in the installer |
+| Windows installer or winget | `resources\daemon\ao.exe` inside the app's install folder, by default a per-user folder under `%LOCALAPPDATA%\Programs`, a folder under Program Files for an all-users install, or the folder you chose in the installer |
 | Linux `.deb` or `.rpm` | `resources/daemon/ao` inside the app's install folder |
 | CLI installer (macOS, Linux) | `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), which runs `~/.ao/host/current/resources/daemon/ao` |
 
@@ -190,7 +190,7 @@ If you already have it installed, run `ao start` to fetch and open the desktop b
 <span id="where-ao-stores-data" />
 ## Where Orchestrator stores data
 
-All Orchestrator application state lives under `~/.ao` by default, including the daemon database (`~/.ao/data`), run file (`~/.ao/running.json`), managed worktrees (`~/.ao/data/worktrees`), Electron browser data (`~/.ao/electron`), mobile pairing configuration, and a CLI-only install (`~/.ao/host`). `AO_DATA_DIR` points the daemon at a different data directory, and `AO_RUN_FILE` at a different run file. A new `AO_DATA_DIR` starts a separate, empty Orchestrator instance; it does not move existing data. That directory then holds the database, managed worktrees, and the daemon's other state (agent accounts, harness state) that normally sit directly under `~/.ao`. `~/.ao/electron` and `~/.ao/host` always stay in `~/.ao`. Copying `~/.ao/data` elsewhere does not relocate existing worktrees, because Git records their absolute paths. To run a second instance alongside the default one, also set `AO_RUN_FILE` and `AO_PORT`. The only files written elsewhere hold no state: the `ao` launcher or link on your `PATH`, the user service file from `ao service install`, and, for an AppImage on Linux, a desktop entry that registers its link handler.
+All Orchestrator application state lives under `~/.ao` by default, including the daemon database (`~/.ao/data`), run file (`~/.ao/running.json`), managed worktrees (`~/.ao/data/worktrees`), Electron browser data (`~/.ao/electron`), mobile pairing configuration, and a CLI-only install (`~/.ao/host`). `AO_DATA_DIR` points the daemon at a different data directory, and `AO_RUN_FILE` at a different run file. A new `AO_DATA_DIR` starts a separate, empty Orchestrator instance; it does not move existing data. That directory then holds the database, managed worktrees, and the daemon's other state (agent accounts, harness state). The desktop app always sets `AO_DATA_DIR`, to `~/.ao/data` by default, so it keeps that state there too; only an `ao serve` started without `AO_DATA_DIR` keeps it directly under `~/.ao`. `~/.ao/electron` and `~/.ao/host` always stay in `~/.ao`. Copying `~/.ao/data` elsewhere does not relocate existing worktrees, because Git records their absolute paths. To run a second instance alongside the default one, also set `AO_RUN_FILE` and `AO_PORT`. The only files written elsewhere hold no state: the `ao` launcher or link on your `PATH`, the user service file from `ao service install`, and, for an AppImage on Linux, a desktop entry that registers its link handler.
 
 ## Common installation problems
 

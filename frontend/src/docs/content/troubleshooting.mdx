@@ -25,7 +25,7 @@ ao doctor --json
 
 <Accordions>
 	<Accordion title="The app opens but no projects appear">
-		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` or `AO_RUN_FILE` override points the app and daemon at a different, separate data directory.
+		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` override points the app and daemon at a different, separate data directory, and `AO_RUN_FILE` at a different run file.
 	</Accordion>
 	<Accordion title="The CLI says the daemon is not running">
 		Open the desktop app, or run `ao serve` to start the daemon without it. Product CLI commands are thin clients and need a running daemon. A stale `~/.ao/running.json` is not enough; Orchestrator also verifies the recorded process. `ao status` shows whether the daemon is ready, stopped, or stale. If `ao serve` exits 1 because the run file names a daemon for a different data directory, set `AO_RUN_FILE` and `AO_PORT` along with `AO_DATA_DIR`.
