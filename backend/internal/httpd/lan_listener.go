@@ -47,6 +47,7 @@ type LANManager struct {
 	bindHost     string
 
 	daemonPort atomic.Int64
+	portPolicy atomic.Pointer[LoopbackPortPolicy]
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware

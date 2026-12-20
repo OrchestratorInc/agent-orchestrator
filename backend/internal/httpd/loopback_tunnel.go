@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
@@ -35,6 +37,10 @@ func (m *LANManager) serveLoopbackTunnel(w http.ResponseWriter, r *http.Request)
 	}
 	if m.isOwnPort(port) {
 		refuseLoopback(w, fmt.Sprintf("Port %d is this Orchestrator daemon's own port.", port))
+		return
+	}
+	if !m.loopbackPortAllowed(r.Context(), port) {
+		refuseLoopback(w, fmt.Sprintf("Port %d is not a registered session preview.", port))
 		return
 	}
 	upstream, err := dialLoopback(r.Context(), port)
@@ -67,6 +73,62 @@ func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
 		conn, err = dialer.DialContext(ctx, "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
 	}
 	return conn, err
+}
+
+// LoopbackPortPolicy reports whether a loopback port may be tunneled.
+type LoopbackPortPolicy func(ctx context.Context, port int) bool
+
+// SetLoopbackPortPolicy installs the allowlist the tunnel checks before it
+// dials. With no policy installed every port is refused.
+func (m *LANManager) SetLoopbackPortPolicy(p LoopbackPortPolicy) {
+	m.portPolicy.Store(&p)
+}
+
+func (m *LANManager) loopbackPortAllowed(ctx context.Context, port int) bool {
+	p := m.portPolicy.Load()
+	return p != nil && *p != nil && (*p)(ctx, port)
+}
+
+// PreviewURLSource lists the preview URLs that live sessions registered.
+type PreviewURLSource interface {
+	ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error)
+}
+
+// PreviewPortPolicy allows only loopback ports named by a live session's
+// registered preview URL. A source error refuses every port.
+func PreviewPortPolicy(src PreviewURLSource) LoopbackPortPolicy {
+	return func(ctx context.Context, port int) bool {
+		sessions, err := src.ListPreviewSessions(ctx)
+		if err != nil {
+			return false
+		}
+		for _, s := range sessions {
+			if p, ok := loopbackPreviewPort(s.PreviewURL); ok && p == port {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func loopbackPreviewPort(raw string) (int, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return 0, false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return 0, false
+	}
+	if u.Port() == "" {
+		if u.Scheme == "https" {
+			return 443, true
+		}
+		return 80, true
+	}
+	p, err := strconv.Atoi(u.Port())
+	return p, err == nil && p >= 1 && p <= 65535
 }
 
 // SetDaemonPort names the daemon's API port, which no tunnel may reach.
