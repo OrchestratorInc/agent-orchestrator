@@ -6562,6 +6562,7 @@ describe("SessionInspector summary reviews", () => {
     let reviewFetchCount = 0;
     let activityState: "active" | "idle" = "active";
     let idleLastActivityMs = 0;
+    let daemonClockOffsetMs = 0;
     let stickyThreshold = false;
 
     getMock.mockImplementation(async (path: string) => {
@@ -6578,12 +6579,13 @@ describe("SessionInspector summary reviews", () => {
       }
       if (path === "/api/v1/sessions/{sessionId}/reviews") {
         reviewFetchCount += 1;
-        const evaluatedAt = new Date(Date.now()).toISOString();
+        const daemonNowMs = Date.now() + daemonClockOffsetMs;
+        const evaluatedAt = new Date(daemonNowMs).toISOString();
         const autoReviewDecision = stickyThreshold
           ? { code: "idle_threshold_not_met", reason: "Waiting for idle threshold before starting review", isError: false, evaluatedAt }
           : activityState !== "idle"
             ? { code: "not_idle", reason: "Waiting for worker to become idle", isError: false, evaluatedAt }
-            : Date.now() - idleLastActivityMs < 60_000
+            : daemonNowMs - idleLastActivityMs < 60_000
               ? { code: "idle_threshold_not_met", reason: "Waiting for idle threshold before starting review", isError: false, evaluatedAt }
               : { code: "already_approved", reason: "Current commit is already approved", isError: false, evaluatedAt };
         return {
@@ -6664,6 +6666,36 @@ describe("SessionInspector summary reviews", () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
       expect(reviewFetchCount).toBe(cappedCount);
+
+      stickyThreshold = false;
+      daemonClockOffsetMs = -40_000;
+      idleLastActivityMs = Date.now() + daemonClockOffsetMs - 15_000;
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                id: "sess-3",
+                activity: { state: "idle", lastActivityAt: new Date(idleLastActivityMs).toISOString() },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(reviewFetchCount).toBe(7));
+      expect(await screen.findByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(reviewFetchCount).toBe(7);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
+      await waitFor(() => expect(reviewFetchCount).toBe(8));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(8);
     } finally {
       vi.useRealTimers();
     }

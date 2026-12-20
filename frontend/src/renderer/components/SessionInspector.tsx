@@ -2742,15 +2742,10 @@ function idleThresholdFollowUpDelayMs(
 	const lastActivityMs = lastActivityAt ? Date.parse(lastActivityAt) : Number.NaN;
 	const evaluatedAtMs = evaluatedAt ? Date.parse(evaluatedAt) : Number.NaN;
 	if (Number.isFinite(lastActivityMs)) {
-		const clientRemainingMs = lastActivityMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - nowMs;
-		if (clientRemainingMs > 0 && clientRemainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
-			return clientRemainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
-		}
-		if (Number.isFinite(evaluatedAtMs)) {
-			const daemonRemainingMs = lastActivityMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - evaluatedAtMs;
-			if (daemonRemainingMs > 0 && daemonRemainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
-				return daemonRemainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
-			}
+		const referenceMs = Number.isFinite(evaluatedAtMs) ? evaluatedAtMs : nowMs;
+		const elapsedMs = referenceMs - lastActivityMs;
+		if (elapsedMs >= 0 && elapsedMs < AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			return AUTO_REVIEW_IDLE_THRESHOLD_MS - elapsedMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
 		}
 		return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 	}
