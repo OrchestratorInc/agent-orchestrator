@@ -3,7 +3,7 @@ title: Webhook notifier
 description: Send every new Orchestrator notification and agent turn event to one webhook URL through the daemon API.
 ---
 
-The legacy notifier plugin, its routing configuration, and `ao setup webhook` are not in the current CLI. Instead, the daemon can post every new notification to one webhook per instance, stored in its data directory. There is no CLI command or Settings screen for it yet; set it through the local API from your own terminal:
+The legacy notifier plugin, its routing configuration, and `ao setup webhook` are not in the current CLI. Instead, the daemon can post each new notification to one webhook per instance, stored in its data directory. Delivery is best effort: a notification the receiver still refuses after a few retries is dropped and not sent again. There is no CLI command or Settings screen for it yet; set it through the local API from your own terminal:
 
 ```bash
 curl -X PUT http://127.0.0.1:3001/api/v1/webhook \
