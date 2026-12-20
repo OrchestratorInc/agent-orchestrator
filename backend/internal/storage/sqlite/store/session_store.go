@@ -372,6 +372,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		ProvisionState:      rec.ProvisionState.WithDefault(),
 		ClientRequestID:     rec.ClientRequestID,
 		ClientRequestHash:   rec.ClientRequestHash,
+		StartedByUser:       boolInt(rec.StartedByUser),
 		ID:                  id,
 	})
 	if err != nil {

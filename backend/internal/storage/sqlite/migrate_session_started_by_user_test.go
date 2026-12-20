@@ -11,12 +11,12 @@ func TestSessionStartedByUserBackfill(t *testing.T) {
 	)
 	db := openMigratedDatabaseCopy(t, before)
 	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('p', '/p', CURRENT_TIMESTAMP)`)
-	for i, s := range []struct{ id, kind, creator string }{
-		{"mine", "worker", "user"}, {"orch", "orchestrator", "user"}, {"spawned", "worker", "orchestrator"},
-		{"intake", "worker", "automation"}, {"old", "worker", ""},
+	for i, s := range []struct{ id, kind, creator, hash string }{
+		{"mine", "worker", "user", "v1:ab"}, {"moved", "worker", "user", "ab"}, {"orch", "orchestrator", "user", "v1:ab"}, {"spawned", "worker", "orchestrator", ""},
+		{"intake", "worker", "automation", ""}, {"old", "worker", "", "v1:ab"},
 	} {
-		mustExec(t, db, `INSERT INTO sessions (id, project_id, num, kind, harness, activity_state, activity_last_at, created_at, updated_at)
-			VALUES (?, 'p', ?, ?, 'codex', 'idle', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, s.id, i+1, s.kind)
+		mustExec(t, db, `INSERT INTO sessions (id, project_id, num, kind, harness, activity_state, activity_last_at, created_at, updated_at, client_request_hash)
+			VALUES (?, 'p', ?, ?, 'codex', 'idle', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)`, s.id, i+1, s.kind, s.hash)
 		if s.creator != "" {
 			mustExec(t, db, `INSERT INTO session_telemetry (session_id, created_by) VALUES (?, ?)`, s.id, s.creator)
 		}

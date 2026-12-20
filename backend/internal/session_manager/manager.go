@@ -1642,7 +1642,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.ID = id
-		seed.StartedByUser = rec.StartedByUser
+		seed.StartedByUser = startedByUser(ctx, cfg)
 		seed.Metadata.ArtifactDir = artifactDir
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
@@ -2215,6 +2215,9 @@ func unattendedSpawn(cfg ports.SpawnConfig) bool {
 		cfg.CreatedBy == domain.SessionCreatedByScheduled ||
 		cfg.CreatedBy == domain.SessionCreatedByOrchestrator
 }
+
+// startedByUserKey carries startedByUser from a spawn to its first system prompt.
+type startedByUserKey struct{}
 
 // startedByUser reports a worker the user started themselves, with New task or the CLI outside any session.
 // Anything uncertain is not, so its reports still reach the orchestrator.
@@ -7986,6 +7989,8 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 		// original here; restores read it from the lineage.
 		ctx = withForkOrigin(ctx, cfg.Fork.SourceSessionID, cfg.Fork.SourceTitle, cfg.Fork.SourceWorkspace, cfg.Fork.SeedDir != "")
 	}
+	// A prepared task's row gets this only when it is promoted, after the prompt.
+	ctx = context.WithValue(ctx, startedByUserKey{}, startedByUser(ctx, cfg))
 	// Decide attribution once, before the first prompt asks for the footer.
 	attr = m.recordSpawnAttribution(ctx, cfg.ProjectID, sessionID)
 	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
@@ -8058,7 +8063,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if err != nil {
 			return "", errors.Errorf("read session %s: %w", sessionID, err)
 		}
-		cfg.StartedByUser = rec.StartedByUser
+		starting, _ := ctx.Value(startedByUserKey{}).(bool)
+		cfg.StartedByUser = rec.StartedByUser || starting
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,

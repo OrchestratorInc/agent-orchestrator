@@ -1743,8 +1743,9 @@ UPDATE sessions SET
     provision_error = '',
     client_request_id = ?20,
     client_request_hash = ?21,
+    started_by_user = ?22,
     is_task_preparation = 0
-WHERE id = ?22 AND is_task_preparation = 1
+WHERE id = ?23 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -1769,6 +1770,7 @@ type PromoteTaskPreparationParams struct {
 	ProvisionState      domain.SessionProvisionState
 	ClientRequestID     string
 	ClientRequestHash   string
+	StartedByUser       int64
 	ID                  domain.SessionID
 }
 
@@ -1797,6 +1799,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.ProvisionState,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
+		arg.StartedByUser,
 		arg.ID,
 	)
 	if err != nil {

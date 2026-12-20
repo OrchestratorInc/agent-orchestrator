@@ -61,3 +61,33 @@ func TestUserStartedV2WorkerAnswersTheUser(t *testing.T) {
 		t.Error("the V1 worker prompt depends on who started it")
 	}
 }
+
+func TestPreparedTaskIsCreditedToWhoeverClaimsIt(t *testing.T) {
+	for creator, want := range map[domain.SessionCreator]bool{domain.SessionCreatedByUser: true, domain.SessionCreatedByOrchestrator: false} {
+		m, st, _, _ := newManager()
+		m.runBackground = func(work func()) { work() }
+		token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskPreparation: token, CreatedBy: creator})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[rec.ID].StartedByUser; rec.ID != "mer-1" || got != want {
+			t.Errorf("claimed by %s: session %s StartedByUser = %v, want %v", creator, rec.ID, got, want)
+		}
+	}
+}
+
+// A prepared task's row is marked only after its first prompt is built.
+func TestFirstPromptKnowsTheUserStartedTheTask(t *testing.T) {
+	m, st, _, _ := newManager()
+	setOrchestratorMode(m, domain.OrchestratorModeV2)
+	st.sessions["mer-9"] = domain.SessionRecord{ID: "mer-9", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTaskPreparation: true}
+	_, prompt, err := m.buildSpawnTexts(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, CreatedBy: domain.SessionCreatedByUser}, "mer-1")
+	if err != nil || !strings.Contains(prompt, "The user started this task themselves") {
+		t.Fatalf("first prompt does not say the user started the task: err=%v", err)
+	}
+}
