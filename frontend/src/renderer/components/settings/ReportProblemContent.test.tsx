@@ -57,6 +57,20 @@ describe("Report a problem", () => {
 		expect(useUiStore.getState().newTaskRequest).toBeNull();
 		expect(captureRendererEvent).toHaveBeenCalledWith("ao.renderer.support_submitted", { destination: "terminal", outcome: "failed" });
 	});
+	it("preserves terminal recovery instructions when retrying the policy link", async () => {
+		h.daemonState = "stopped";
+		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: false, error: "report.terminalFailed", command: "ao triage" });
+		vi.spyOn(aoBridge.app, "openExternal").mockRejectedValueOnce(new Error("blocked")).mockResolvedValue(undefined);
+		renderReport();
+		fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+		const recovery = await screen.findByText(/ao triage/);
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		fireEvent.click(policy);
+		const failure = await screen.findByText("Could not open the link. Try again.");
+		fireEvent.click(policy);
+		await waitFor(() => expect(failure).not.toBeInTheDocument());
+		expect(recovery).toBeVisible();
+	});
 	it("reports a successful terminal fallback when the daemon is down", async () => {
 		h.daemonState = "stopped";
 		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: true });
