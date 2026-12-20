@@ -1304,8 +1304,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	// OpenCode and Grok take an effort only in Chat; a terminal launch has no
-	// effort flag, so a TUI launch must not send the catalog's levels.
 	const effortNeedsChatLaunch = !isCloudProject &&
 		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
 	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
@@ -1485,10 +1483,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;
+			const keptEffort = requestedEffort ?? (effortBlockedForLaunch ? rememberedConfigForSelectedAgent?.effort : undefined);
 			return {
 				model: selectedModel && keepModel ? requestedModel ?? "" : "",
 				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
-				...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
+				...(keptEffort ? { effort: keptEffort } : {}),
 			};
 		}
 		// A level the user picked, as the task sends it; one the task does not
@@ -1557,7 +1556,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
-					effort: requestedEffort,
+					effort: interfaceMode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort,
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
 					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
@@ -1801,7 +1800,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	// A cloud task shows the effort it sends.
 	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -1814,7 +1813,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			id: item.id,
 			displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 			default: Boolean(item.isDefault),
-			efforts: item.efforts,
+			efforts: effortBlockedForLaunch ? undefined : item.efforts,
 			defaultEffort: item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
 			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
@@ -1823,7 +1822,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
-	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	], [catalogModels, catalogUsesModes, effortBlockedForLaunch, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
 		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,

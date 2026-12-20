@@ -499,6 +499,7 @@ func (c *probeCleanup) remove(
 	if sessionID == "" {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	if init.AgentCapabilities.SessionCapabilities.Delete != nil {
 		deleteCtx, cancel := context.WithTimeout(ctx, probeDeleteTimeout)
 		_, err := conv.conn.UnstableDeleteSession(deleteCtx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
