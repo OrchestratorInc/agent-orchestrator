@@ -274,11 +274,14 @@ describe("BotChatView", () => {
 
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
 		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true, repos: { names: ["web"] }, done: true }));
+		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("ready")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
+		// Nothing stands in for its hello, so the chat shows the start until it arrives.
+		expect(lastSurface().hideStartup).toBe(false);
 	});
 
 	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {

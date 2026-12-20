@@ -74,7 +74,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	// session's own last-sent time ends that at once when the first message goes,
 	// so the row is back for it without waiting for the last-message poll. A read
 	// still out or failed says nothing, so a restarting bot still shows its start.
-	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	// One made in the New orchestrator pop-up on this computer writes its own hello, so
+	// nothing stands in for the row: it shows the start until that hello arrives.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !home?.cloud);
+	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {

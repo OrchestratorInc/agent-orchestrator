@@ -34,13 +34,22 @@ type clientMessageSender interface {
 // wantsOrchestratorGreeting reports whether the orchestrator about to start is
 // the first one of a project made in the New orchestrator pop-up: its identity
 // is set up and no orchestrator ever ran in the project. Only that one greets.
+// A start that failed never ran, so the Retry after it still greets.
 func (s *Service) wantsOrchestratorGreeting(ctx context.Context, projectID domain.ProjectID, project domain.ProjectRecord) bool {
 	identity := project.Config.Identity
 	if identity == nil || !identity.SetUp {
 		return false
 	}
 	before, err := s.List(ctx, ListFilter{ProjectID: projectID, OrchestratorOnly: true})
-	return err == nil && len(before) == 0
+	if err != nil {
+		return false
+	}
+	for _, sess := range before {
+		if sess.ProvisionState.WithDefault() != domain.SessionProvisionFailed {
+			return false
+		}
+	}
+	return true
 }
 
 // greetOrchestrator asks a new orchestrator, in the background, to open its

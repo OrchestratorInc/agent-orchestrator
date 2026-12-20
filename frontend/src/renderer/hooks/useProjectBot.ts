@@ -177,8 +177,15 @@ export function useStartNewOrchestratorChat() {
 		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
 		let sessionId = "";
 		while (!signal.aborted) {
-			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal });
+			// A request that fails to reach the daemon (it throws, not an error reply) tries again within
+			// the budget; an abort ends the wait.
+			const started = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal }).catch(() => null);
 			if (signal.aborted) return;
+			if (!started) {
+				await wait();
+				continue;
+			}
+			const { data, error } = started;
 			if (error) throw error;
 			if (data.state === "failed") throw new AoError("ORCHESTRATOR_START_FAILED", data.reason || "The orchestrator could not start.");
 			if (data.state === "ready") {
@@ -189,9 +196,9 @@ export function useStartNewOrchestratorChat() {
 			await wait();
 		}
 		while (sessionId && !signal.aborted) {
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal });
+			const read = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal }).catch(() => null);
 			if (signal.aborted) return;
-			if (!error && data?.session && data.session.provisionState !== "provisioning") break;
+			if (read && !read.error && read.data?.session && read.data.session.provisionState !== "provisioning") break;
 			await wait();
 		}
 		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
