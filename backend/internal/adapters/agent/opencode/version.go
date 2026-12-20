@@ -89,8 +89,8 @@ func linkedByHomebrewV2(path string) bool {
 
 // ResolveBinaryForMajor returns the opencode executable whose major version
 // matches. OpenCode 1 and 2 share an executable name and can be installed side
-// by side, so every candidate is probed in resolution order. Results are never
-// cached across attempts. Candidate discovery and probing share one deadline;
+// by side, so candidates are checked in resolution order using cached probe
+// output for unchanged binaries. Discovery and probing share one deadline;
 // when none match, a classified version mismatch takes precedence over generic
 // shim failures so readiness can provide actionable guidance.
 func ResolveBinaryForMajor(ctx context.Context, major int) (string, error) {
@@ -132,17 +132,26 @@ func probeBinaryMajor(ctx context.Context, binary string, major int) (string, er
 	if err != nil {
 		return "", err
 	}
-	cmd := aoprocess.CommandContext(ctx, binary, "--version")
-	// A wrapper may leave descendants holding stdout open after cancellation.
-	cmd.WaitDelay = 100 * time.Millisecond
-	out, err := cmd.Output()
+	// Readiness builds fresh adapters for every check, and OpenCode and OpenCode 2
+	// both probe the same candidates: reuse the output while the file is
+	// unchanged (about 1 CPU-s per run).
+	out, err := binaryutil.RememberProbe(ctx, "opencode --version", binary, func() (string, error) {
+		cmd := aoprocess.CommandContext(ctx, binary, "--version")
+		// A wrapper may leave descendants holding stdout open after cancellation.
+		cmd.WaitDelay = 100 * time.Millisecond
+		out, err := cmd.Output()
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return string(out), err
+	})
 	if ctx.Err() != nil {
 		return "", errors.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
 	}
 	if err != nil {
 		return "", errors.Errorf("opencode: version probe for %q failed: %w", binary, err)
 	}
-	version := strings.TrimSpace(string(out))
+	version := strings.TrimSpace(out)
 	match := versionPattern.FindStringSubmatch(version)
 	if match == nil {
 		return "", errors.Errorf("opencode: cannot determine version of %q", binary)
