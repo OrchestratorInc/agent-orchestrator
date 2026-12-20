@@ -22,6 +22,7 @@ type parkedInput struct {
 	params   codexproto.ToolRequestUserInputParams
 	custom   map[string]string
 	result   chan inputResult
+	written  chan error
 	resolved bool
 }
 
@@ -29,6 +30,17 @@ type inputResult struct {
 	reply userInputReply
 	err   error
 }
+
+// inputReply carries a structured answer back to the connection, which reports
+// the outcome of writing it to the app-server.
+type inputReply struct {
+	reply   userInputReply
+	written chan error
+}
+
+func (r inputReply) payload() any { return r.reply }
+
+func (r inputReply) replyWritten(err error) { r.written <- err }
 
 type userInputAnswer struct {
 	Answers []string `json:"answers"`
@@ -60,7 +72,7 @@ func parseUserInput(raw json.RawMessage) (*parkedInput, ports.ChatInputRequest, 
 		}
 		ids[question.ID] = true
 	}
-	parked := &parkedInput{params: params, custom: make(map[string]string), result: make(chan inputResult, 1)}
+	parked := &parkedInput{params: params, custom: make(map[string]string), result: make(chan inputResult, 1), written: make(chan error, 1)}
 	properties := make(map[string]any)
 	required := make([]string, 0, len(params.Questions))
 	for index, question := range params.Questions {
@@ -146,7 +158,10 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	}
 	select {
 	case result := <-parked.result:
-		return result.reply, result.err
+		if result.err != nil {
+			return nil, result.err
+		}
+		return inputReply{reply: result.reply, written: parked.written}, nil
 	case <-deadline:
 		err = errors.New("input request timed out without an answer")
 	case <-ctx.Done():
@@ -161,6 +176,7 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	delete(c.pendingInputs, requestID)
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID, Detail: []byte(`{"action":"cancel"}`)})
+	parked.written <- err
 	return nil, err
 }
 
@@ -210,8 +226,20 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		ProviderTurnID: parked.params.TurnID, ActivityKind: domain.ActivityKindUserInput,
 		ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
 	})
-	parked.result <- inputResult{reply: reply}
-	return nil
+	select {
+	case parked.result <- inputResult{reply: reply}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-parked.written:
+		if err != nil {
+			return errors.Errorf("%w: %w", ErrConnClosed, err)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, error) {
