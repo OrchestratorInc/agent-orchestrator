@@ -171,7 +171,10 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	if c.pendingInputs[requestID] != parked || parked.resolved {
 		c.mu.Unlock()
 		result := <-parked.result
-		return result.reply, result.err
+		if result.err != nil {
+			return nil, result.err
+		}
+		return inputReply{reply: result.reply, written: parked.written}, nil
 	}
 	delete(c.pendingInputs, requestID)
 	c.mu.Unlock()
@@ -226,11 +229,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		ProviderTurnID: parked.params.TurnID, ActivityKind: domain.ActivityKindUserInput,
 		ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
 	})
-	select {
-	case parked.result <- inputResult{reply: reply}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	parked.result <- inputResult{reply: reply}
 	select {
 	case err := <-parked.written:
 		if err != nil {
