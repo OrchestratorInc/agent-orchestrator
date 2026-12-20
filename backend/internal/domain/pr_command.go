@@ -42,17 +42,36 @@ func createsPR(command string) bool {
 		return command != "" && (command[0] == '\'' || command[0] == '"') && prCreatingCommand.MatchString(command[1:])
 	}
 	found := false
-	syntax.Walk(file, func(n syntax.Node) bool {
-		// Declaring a function does not execute its body.
-		if _, declaration := n.(*syntax.FuncDecl); declaration {
+	functions := make(map[string]*syntax.Stmt)
+	visited := make(map[*syntax.Stmt]bool)
+	var visit func(syntax.Node) bool
+	visit = func(n syntax.Node) bool {
+		if found {
 			return false
 		}
-		if call, ok := n.(*syntax.CallExpr); !found && ok && len(call.Args) > 0 {
-			args := call.Args
-			found = prCreatingCommand.MatchString(command[args[0].Pos().Offset():args[len(args)-1].End().Offset()])
+		switch node := n.(type) {
+		case *syntax.FuncDecl:
+			// A declaration is not a call. Follow literal invocations only.
+			functions[node.Name.Value] = node.Body
+			return false
+		case *syntax.CallExpr:
+			args := node.Args
+			if len(args) == 0 {
+				return true
+			}
+			if body := functions[args[0].Lit()]; body != nil {
+				// Visit each definition at most once, including recursive calls.
+				if !visited[body] {
+					visited[body] = true
+					syntax.Walk(body, visit)
+				}
+			} else {
+				found = prCreatingCommand.MatchString(command[args[0].Pos().Offset():args[len(args)-1].End().Offset()])
+			}
 		}
 		return !found
-	})
+	}
+	syntax.Walk(file, visit)
 	return found
 }
 
