@@ -5,17 +5,28 @@ import { clientForSessionHost } from "./host-clients";
 
 type Selection = { agent: string; model: string };
 
+export class OrchestratorBusyError extends Error {
+	constructor(cause: Error) {
+		super(cause.message, { cause });
+	}
+}
+
+const BUSY_CODES = new Set(["PROVIDER_SWITCH_busy", "PROVIDER_SWITCH_pending_interaction"]);
+
 // Apply Settings through the same provider/settings boundary as Chat. A failed
 // switch must never be followed by saving its requested project defaults.
-export async function applyOrchestratorSelection(session: WorkspaceSession, selection: Selection, hostId?: string): Promise<string> {
+export async function applyOrchestratorSelection(session: WorkspaceSession, selection: Selection, hostId?: string, force = false): Promise<string> {
 	const client = clientForSessionHost(hostId);
 	const params = { path: { sessionId: session.id } };
 	if (selection.agent !== session.provider) {
 		const { error } = await client.POST("/api/v1/sessions/{sessionId}/provider-switch", {
 			params,
-			body: { targetHarness: selection.agent, model: selection.model.trim() || undefined, idempotencyKey: crypto.randomUUID() },
+			body: { targetHarness: selection.agent, model: selection.model.trim() || undefined, idempotencyKey: crypto.randomUUID(), ...(force ? { force: true } : {}) },
 		});
-		if (error) throw apiErrorException(error);
+		if (error) {
+			const exception = apiErrorException(error);
+			throw BUSY_CODES.has(String((error as { code?: unknown }).code ?? "")) ? new OrchestratorBusyError(exception) : exception;
+		}
 	}
 	const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/conversation/models", { params });
 	if (error || !data) throw apiErrorException(error, appI18n.t("settings.project.orchestratorSettingsUnavailable"));

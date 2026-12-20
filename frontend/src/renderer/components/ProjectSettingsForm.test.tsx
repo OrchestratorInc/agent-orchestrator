@@ -28,7 +28,7 @@ const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, 
 	defaultPermissionsGate: { claude: undefined as string | undefined },
 }));
 
-vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
+vi.mock("../lib/apply-orchestrator-selection", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/apply-orchestrator-selection")>(), applyOrchestratorSelection: applySelectionMock }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useAgentReadinessQuery")>();
@@ -91,6 +91,7 @@ vi.mock("../lib/api-client", () => ({
 import { ProjectSettingsForm, type ProjectSettingsSaveState, type ProjectSettingsSection } from "./ProjectSettingsForm";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
+import { OrchestratorBusyError } from "../lib/apply-orchestrator-selection";
 
 async function beginEdit(label: string) {
 	await userEvent.click(await screen.findByRole("button", { name: `Edit ${label}` }));
@@ -2914,6 +2915,32 @@ describe("ProjectSettingsForm", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("stops the busy orchestrator and switches when asked to", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValueOnce(new OrchestratorBusyError(new Error("the provider is still working"))).mockResolvedValueOnce("target-model");
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Stop and switch" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "goose", model: "" }, undefined, true);
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "goose", agentConfig: { model: "target-model" } });
+	});
+
+	it("saves the other changes and keeps the agent when the busy orchestrator keeps working", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValue(new OrchestratorBusyError(new Error("the provider is still working")));
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Keep working" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "claude-code" });
+		await screen.findByText("Saved");
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a failed switch visible and does not save requested defaults", async () => {
