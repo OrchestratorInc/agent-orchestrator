@@ -424,8 +424,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
+	// Inherit the process workspace. Codex can treat an explicit thread/start cwd as project consent.
 	params := map[string]any{
-		"cwd":               cfg.WorkspacePath,
 		"approvalPolicy":    policy,
 		"approvalsReviewer": reviewer,
 		"sandbox":           sandbox,
@@ -617,6 +617,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The caller proved the thread never had a turn (a switch target that
 		// had not answered), so Codex never saved it: a new thread loses nothing.
 		delete(params, "threadId")
+		delete(params, "cwd")
 		var started struct {
 			Thread struct {
 				ID string `json:"id"`

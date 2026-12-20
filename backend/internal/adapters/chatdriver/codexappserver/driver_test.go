@@ -267,7 +267,6 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 
 	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
 	var params struct {
-		Cwd                   string         `json:"cwd"`
 		ApprovalPolicy        string         `json:"approvalPolicy"`
 		Sandbox               string         `json:"sandbox"`
 		DeveloperInstructions string         `json:"developerInstructions"`
@@ -277,9 +276,6 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 	}
 	if err := json.Unmarshal(start.Params, &params); err != nil {
 		t.Fatalf("thread/start params: %v", err)
-	}
-	if params.Cwd != "/tmp/ws" {
-		t.Errorf("cwd = %q", params.Cwd)
 	}
 	if params.DeveloperInstructions != "standing rules" {
 		t.Errorf("developerInstructions = %q", params.DeveloperInstructions)
@@ -293,6 +289,9 @@ func TestStartCompletesHandshakeAndOpensThread(t *testing.T) {
 	var rawParams map[string]json.RawMessage
 	if err := json.Unmarshal(start.Params, &rawParams); err != nil {
 		t.Fatalf("thread/start raw params: %v", err)
+	}
+	if _, ok := rawParams["cwd"]; ok {
+		t.Error("fresh thread must inherit the process workspace")
 	}
 	if _, ok := rawParams["reasoningEffort"]; ok {
 		t.Fatal("thread/start sent unsupported top-level reasoningEffort")

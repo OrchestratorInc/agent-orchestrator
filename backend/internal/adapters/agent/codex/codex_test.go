@@ -154,9 +154,6 @@ func TestNativeConversationExistsRequiresActivePersistedCodexRollout(t *testing.
 	}
 }
 
-// canonicalTempDir returns a t.TempDir() with symlinks resolved so the
-// workspace trust flag collapses to a single predictable entry (macOS TempDir
-// lives under a /var -> /private/var symlink).
 func canonicalTempDir(t *testing.T) string {
 	t.Helper()
 	raw := t.TempDir()
@@ -408,7 +405,6 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 		"codex",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 		"--dangerously-bypass-approvals-and-sandbox",
 	}
 	want = append(want, sessionHookFlags(t)...)
@@ -416,11 +412,10 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
 		"-c", "model_instructions_file="+systemFile,
 		"--", "-fix this",
 	)
-	if !reflect.DeepEqual(cmd, want) {
+	if !reflect.DeepEqual(checkHookState(t, cmd), want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
 }
@@ -665,44 +660,6 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 				t.Fatalf("command %#v contains %q", cmd, tt.notExpected)
 			}
 		})
-	}
-}
-
-func TestAppendWorkspaceTrustFlagCoversLiteralAndResolvedPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation needs extra privileges on Windows")
-	}
-	base := canonicalTempDir(t)
-	target := filepath.Join(base, "real")
-	if err := os.Mkdir(target, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(base, "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-
-	var cmd []string
-	appendWorkspaceTrustFlag(&cmd, link)
-	want := []string{
-		"-c",
-		`projects={'` + link + `'={trust_level="trusted"},'` + target + `'={trust_level="trusted"}}`,
-	}
-	if !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("trust flag\nwant: %#v\n got: %#v", want, cmd)
-	}
-
-	cmd = nil
-	appendWorkspaceTrustFlag(&cmd, target)
-	want = []string{"-c", `projects={'` + target + `'={trust_level="trusted"}}`}
-	if !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("canonical-path trust flag\nwant: %#v\n got: %#v", want, cmd)
-	}
-
-	cmd = nil
-	appendWorkspaceTrustFlag(&cmd, "   ")
-	if cmd != nil {
-		t.Fatalf("blank workspace produced %#v, want no flag", cmd)
 	}
 }
 
@@ -955,7 +912,6 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		"resume",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 		"--ask-for-approval", "on-request",
 		"-c", `approvals_reviewer="auto_review"`,
 	}
@@ -964,12 +920,11 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
 		"-c", "model_instructions_file="+systemFile,
 		"thread-123",
 		"--", "continue from AO",
 	)
-	if !reflect.DeepEqual(cmd, want) {
+	if !reflect.DeepEqual(checkHookState(t, cmd), want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
 }
@@ -1174,26 +1129,34 @@ func countCodexHookCommand(entries []codexMatcherGroup, command string) int {
 
 func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 	probes := DoctorLaunchProbes()
-	if len(probes) != 2 {
-		t.Fatalf("probes = %d, want 2", len(probes))
+	if len(probes) != 1 {
+		t.Fatalf("got %d probes, want just the offline config check", len(probes))
 	}
-	if !reflect.DeepEqual(probes[0], []string{"--dangerously-bypass-hook-trust", "--version"}) {
-		t.Fatalf("flag probe = %#v", probes[0])
+	want := []string{"features", "list", "-c", "check_for_update_on_startup=false", "-c", "notice.hide_rate_limit_model_nudge=true"}
+	want = append(want, sessionHookFlags(t)...)
+	if !reflect.DeepEqual(checkHookState(t, probes[0]), want) {
+		t.Fatal("doctor probe differs from launch overrides")
 	}
-	override := probes[1]
-	if len(override) < 2 || override[0] != "features" || override[1] != "list" {
-		t.Fatalf("override probe must ride `features list`, got %#v", override)
-	}
-	joined := strings.Join(override, " ")
-	for _, want := range []string{
-		"hooks.SessionStart=", "hooks.UserPromptSubmit=", "hooks.PermissionRequest=", "hooks.PostToolUse=", "hooks.SubagentStart=", "hooks.SubagentStop=", "hooks.Stop=",
-		"notice.hide_rate_limit_model_nudge=true",
-		`projects={`,
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("override probe missing %q in %s", want, joined)
+}
+
+func checkHookState(t *testing.T, args []string) []string {
+	t.Helper()
+	for i, arg := range args {
+		if i == 0 || args[i-1] != "-c" || !strings.HasPrefix(arg, "hooks.state={") {
+			continue
 		}
+		if strings.Count(arg, "trusted_hash=") != 7 || strings.Count(arg, "<session-flags>") != 7 || strings.Contains(arg, "enabled") {
+			t.Fatal("expected only the seven session hook hashes")
+		}
+		for _, name := range []string{"session_start", "user_prompt_submit", "permission_request", "post_tool_use", "subagent_start", "subagent_stop", "stop"} {
+			if !strings.Contains(arg, "config.toml:"+name+":0:0") {
+				t.Errorf("no session state for %s", name)
+			}
+		}
+		return append(args[:i-1:i-1], args[i+1:]...)
 	}
+	t.Fatal("missing session hook state")
+	return nil
 }
 
 // An account home links its sessions folder to the computer's own, so the
