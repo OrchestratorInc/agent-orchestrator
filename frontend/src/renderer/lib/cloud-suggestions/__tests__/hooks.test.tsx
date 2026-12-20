@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { workspaceQueryKey } from "../../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../../stores/ui-store";
-import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../../types/workspace";
 import { canMoveToCloud, movableSessions, openMoveFlow, useCloudSuggestion, useCloudSuggestionsEnabled } from "../hooks";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../store";
 import { suggestion } from "./fixtures";
@@ -31,6 +31,8 @@ describe("the move flow from a suggestion", () => {
 		expect(canMoveToCloud(ws("r", { hostId: "h" }))).toBe(false);
 		expect(canMoveToCloud(ws("m", { movedTo: { orgId: "o", sessionId: "s" } }))).toBe(false);
 		expect(canMoveToCloud(ws("t", { isTerminated: true }))).toBe(false);
+		expect(canMoveToCloud(ws("s", { workspaceId: STANDALONE_WORKSPACE_ID }))).toBe(false);
+		expect(canMoveToCloud(ws("e", { workspaceId: "" }))).toBe(false);
 	});
 
 	it("resolves ids against the local daemon's sessions only", () => {

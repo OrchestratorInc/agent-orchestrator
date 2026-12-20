@@ -28,7 +28,6 @@ import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
-import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
@@ -1799,7 +1798,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
 				<ArchiveOnMergeNotice />
-				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />

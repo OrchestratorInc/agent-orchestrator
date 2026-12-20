@@ -127,7 +127,6 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
 					) : (
 						<BotRepoAdder
-							orchestrator={bot.orchestrator}
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
