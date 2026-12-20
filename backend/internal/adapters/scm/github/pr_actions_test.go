@@ -332,3 +332,15 @@ func TestPullRequestDetailsCarryConversationComments(t *testing.T) {
 		t.Fatalf("conversation without comments = %#v, want an empty list", empty.Conversation)
 	}
 }
+
+func TestReviewThreadSideIsKeptOnlyForTheOldFile(t *testing.T) {
+	for side, want := range map[string]string{"LEFT": "LEFT", "RIGHT": "", "": ""} {
+		thread := scmThreadFromGraphQL(map[string]any{"id": "PRRT_1", "path": "a.go", "line": float64(3), "diffSide": side})
+		if thread.Side != want {
+			t.Errorf("side %q = %q, want %q", side, thread.Side, want)
+		}
+	}
+	if query := buildReviewThreadsQuery(ports.SCMPRRef{Number: 1}, "", false); !strings.Contains(query, "diffSide") {
+		t.Errorf("review threads query does not read diffSide:\n%s", query)
+	}
+}

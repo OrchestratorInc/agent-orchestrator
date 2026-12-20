@@ -5,8 +5,15 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
+import { isMacPlatform } from "../lib/platform";
+
+// With the desktop bridge, main forwards each change it reads for the menu bar
+// (every 5 s), so the sidebar's own poll only backs that up.
+const AWAKE_PUSH_BACKSTOP_MS = 60_000;
 
 export type AwakeState = components["schemas"]["AwakeState"];
 export type AwakeSettings = components["schemas"]["AwakeSettings"];
@@ -14,6 +21,23 @@ export type AwakeRule = components["schemas"]["AwakeRule"];
 export type AwakeCondition = components["schemas"]["AwakeCondition"];
 export type AwakeStart = components["schemas"]["StartAwakeRequest"];
 export const awakeQueryKey = ["awake"] as const;
+
+async function readAwake(detailed: boolean): Promise<AwakeState> {
+	const { data, error } = detailed
+		? await apiClient.GET("/api/v1/awake/observations")
+		: await apiClient.GET("/api/v1/awake");
+	if (error) throw apiErrorException(error);
+	if (!data) throw new Error("Stay Awake status is unavailable");
+	return data;
+}
+
+/**
+ * Reads the Stay Awake status for `awakeQueryKey`. Pass it to every
+ * `fetchQuery` on that key: a fetch without its own queryFn fails with
+ * "Missing queryFn" once no mounted `useAwake` is observing the key, as when
+ * picking the footer menu row closes the menu mid-start.
+ */
+export const fetchAwakeState = () => readAwake(false);
 
 type Action =
 	| { kind: "start"; request: Partial<AwakeStart> }
@@ -25,20 +49,24 @@ type Action =
 
 export function useAwake(enabled = true, detailed = false) {
 	const cache = useQueryClient();
+	// Only the real desktop bridge on macOS pushes (main reads the state for its menu
+	// bar there); tests, the browser preview and other platforms keep polling.
+	const pushed = !detailed && window.ao?.awake?.pushes === true && isMacPlatform();
+	useEffect(() => {
+		if (!enabled || !pushed) return;
+		return aoBridge.awake.onState((state) => {
+			// A read already in flight started before this change: drop it, so its
+			// older answer cannot replace the pushed one until the next backstop.
+			void cache.cancelQueries({ queryKey: awakeQueryKey, exact: true }).then(() => cache.setQueryData(awakeQueryKey, state as AwakeState));
+		});
+	}, [cache, enabled, pushed]);
 	const query = useQuery<AwakeState>({
 		queryKey: detailed ? [...awakeQueryKey, "observations"] : awakeQueryKey,
 		enabled,
-		queryFn: async () => {
-			const { data, error } = detailed
-				? await apiClient.GET("/api/v1/awake/observations")
-				: await apiClient.GET("/api/v1/awake");
-			if (error) throw apiErrorException(error);
-			if (!data) throw new Error("Stay Awake status is unavailable");
-			return data;
-		},
+		queryFn: () => readAwake(detailed),
 		// Back off while the endpoint is failing (Stay Awake disabled at startup,
 		// daemon restarting) so every poll is not reported as a fresh API error.
-		refetchInterval: enabled ? (q) => (q.state.status === "error" ? 60_000 : 5_000) : false,
+		refetchInterval: enabled ? (q) => (q.state.status === "error" ? 60_000 : pushed ? AWAKE_PUSH_BACKSTOP_MS : 5_000) : false,
 		retry: false,
 	});
 	const mutation = useMutation<AwakeState, Error, Action>({

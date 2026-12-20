@@ -23,15 +23,22 @@ func (s *harnessDefaultSettingsService) Get(context.Context) (settingssvc.Snapsh
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func (s *harnessDefaultSettingsService) SetHarnessDefault(_ context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error) {
+func (s *harnessDefaultSettingsService) UpdateHarnessDefault(_ context.Context, agent domain.AgentHarness, disabledModels *[]string, permissions *domain.PermissionMode) (settingssvc.Snapshot, error) {
 	if agent != domain.HarnessCodex {
 		return settingssvc.Snapshot{}, settingssvc.ErrUnknownHarness
+	}
+	value := s.defaults[string(agent)]
+	if disabledModels != nil {
+		value.DisabledModels = *disabledModels
+	}
+	if permissions != nil {
+		value.Permissions = *permissions
 	}
 	s.defaults[string(agent)] = value
 	return settingssvc.Snapshot{HarnessDefaults: s.defaults}, nil
 }
 
-func TestSettingsHarnessDefaultPatchRequiresDisabledModels(t *testing.T) {
+func TestSettingsHarnessDefaultPatchRequiresAPreference(t *testing.T) {
 	svc := &harnessDefaultSettingsService{defaults: map[string]domain.HarnessDefault{}}
 	c := &SettingsController{Svc: svc}
 	patch := func(agent, body string) int {
@@ -52,8 +59,11 @@ func TestSettingsHarnessDefaultPatchRequiresDisabledModels(t *testing.T) {
 	if code := patch("codex", `{"disabledModels":["gpt-5","gpt-5-mini"]}`); code != http.StatusOK {
 		t.Fatalf("disabled models status=%d", code)
 	}
-	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}}
+	if code := patch("codex", `{"permissions":"bypass-permissions"}`); code != http.StatusOK {
+		t.Fatalf("permissions status=%d", code)
+	}
+	want := domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
-		t.Fatalf("after disabled models = %+v", got)
+		t.Fatalf("after both = %+v", got)
 	}
 }

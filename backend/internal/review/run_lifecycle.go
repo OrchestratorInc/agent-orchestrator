@@ -2,13 +2,13 @@ package review
 
 import (
 	stdctx "context"
-	"errors"
-	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -234,6 +234,34 @@ func (e *Engine) failRuns(ctx stdctx.Context, runs []domain.ReviewRun, reason do
 	return errors.Join(errs...)
 }
 
+// failUndeliveredRuns fails the worker's in-flight runs served by launchID
+// when their review task could not be typed after the launch or Notify had
+// already returned. Without it they would stay running with no task. When
+// runIDs names the runs whose tasks were not typed, only those fail: the
+// reviewer is still working on the others.
+func (e *Engine) failUndeliveredRuns(ctx stdctx.Context, workerID domain.SessionID, launchID string, runIDs []string, cause error) {
+	active, err := e.store.ListActiveReviewRunsBySession(ctx, workerID)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "list review runs after a failed task delivery", "session", workerID, "err", err)
+		return
+	}
+	var undelivered []domain.ReviewRun
+	for _, run := range active {
+		if launchID != "" && run.LaunchID != launchID {
+			continue
+		}
+		if len(runIDs) > 0 && !slices.Contains(runIDs, run.ID) {
+			continue
+		}
+		if run.Status == domain.ReviewRunLaunching || run.Status == domain.ReviewRunRunning {
+			undelivered = append(undelivered, run)
+		}
+	}
+	if err := e.failRuns(ctx, undelivered, domain.ReviewFailureLaunchFailed, cause); err != nil {
+		slog.Default().WarnContext(ctx, "fail review runs after a failed task delivery", "session", workerID, "err", err)
+	}
+}
+
 // markRunsLaunching moves freshly queued runs to launching just before the
 // reviewer is started or notified.
 func (e *Engine) markRunsLaunching(ctx stdctx.Context, runs []domain.ReviewRun, launchID string) error {
@@ -265,12 +293,12 @@ func (e *Engine) markRunRunning(ctx stdctx.Context, run domain.ReviewRun, from [
 
 // markRunsRelaunching moves passes being restarted under a replacement
 // reviewer to launching on that launch.
-func (e *Engine) markRunsRelaunching(ctx stdctx.Context, runs []domain.ReviewRun, launchID string) error {
+func (e *Engine) markRunsRelaunching(ctx stdctx.Context, runs []domain.ReviewRun, launchID, model string) error {
 	now := e.clock()
 	for _, run := range runs {
 		// The replacement must report its own first activity: evidence from the
 		// launch it replaces would skip the never-started check.
-		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunRunning, domain.ReviewRunLaunching}, domain.ReviewRunLaunching, domain.ReviewRunPatch{LaunchID: launchID, LaunchingAt: &now, ClearFirstActivity: true}); err != nil {
+		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunRunning, domain.ReviewRunLaunching}, domain.ReviewRunLaunching, domain.ReviewRunPatch{LaunchID: launchID, ReviewerModel: &model, LaunchingAt: &now, ClearFirstActivity: true}); err != nil {
 			return err
 		}
 	}
@@ -283,7 +311,7 @@ func (e *Engine) revertRelaunch(ctx stdctx.Context, runs []domain.ReviewRun) err
 	var errs []error
 	for _, run := range runs {
 		// Back on the launch that was serving it, with that launch's evidence.
-		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunLaunching}, domain.ReviewRunRunning, domain.ReviewRunPatch{LaunchID: run.LaunchID, FirstActivityAt: run.FirstActivityAt}); err != nil {
+		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunLaunching}, domain.ReviewRunRunning, domain.ReviewRunPatch{LaunchID: run.LaunchID, ReviewerModel: &run.ReviewerModel, FirstActivityAt: run.FirstActivityAt}); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1047,7 +1075,7 @@ func (e *Engine) reapOrphan(ctx stdctx.Context, workerID domain.SessionID, revie
 		return err
 	}
 	if !stopped {
-		return fmt.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
+		return errors.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
 	}
 	return e.store.ClearReviewerHandleByHarness(ctx, workerID, review.Harness)
 }

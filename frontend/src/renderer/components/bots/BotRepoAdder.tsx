@@ -1,0 +1,192 @@
+import { FolderOpen, GitBranch, Plus } from "@/components/app-icons";
+import { useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClone";
+import { apiErrorMessage } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import CloneRepositoryDialog, { LAST_CLONE_DESTINATION_KEY, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
+import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
+import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { useOptionalBotOps } from "./bot-ops";
+
+function defaultCloneDetails(): CloneRepositoryDetails {
+	const parent = typeof window === "undefined" ? "" : window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
+	return { remoteUrl: "", destinationParent: parent || "~/ao/projects" };
+}
+
+function isAbort(error: unknown) {
+	return error instanceof DOMException && error.name === "AbortError";
+}
+
+/**
+ * Adding a repo to a bot from a local folder or a clone URL, with the same
+ * folder picker and Clone Repository dialog projects use. A clone is checked
+ * out without registering a project, then handed to the bot by path: bots
+ * never create or read projects. `elements` holds the clone dialog and the
+ * folder error, to render wherever the actions are offered.
+ */
+export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = false }: {
+	/** Adds the repo at this absolute path; a rejection is shown to the user. */
+	onAdd: (path: string) => Promise<unknown> | unknown;
+	existingPaths?: readonly string[];
+	/** Adding to a project's orchestrator rather than a standalone bot. */
+	orchestrator?: boolean;
+}) {
+	const { t } = useTranslation();
+	// A self-hosted orchestrator's repos are folders on its machine: picked from
+	// that machine's folders, never this one's, and never cloned here.
+	const host = useOptionalBotOps()?.host;
+	const [remotePicking, setRemotePicking] = useState(false);
+	const clone = usePreparedClone();
+	const [cloneOpen, setCloneOpen] = useState(false);
+	const [details, setDetails] = useState<CloneRepositoryDetails>(defaultCloneDetails);
+	const [activity, setActivity] = useState<"cloning" | null>(null);
+	const [progress, setProgress] = useState<CloneProgress | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [folderError, setFolderError] = useState<string | null>(null);
+
+	const add = async (path: string) => {
+		await onAdd(path);
+	};
+
+	const addFolder = async (path: string) => {
+		try {
+			await add(path);
+		} catch (err) {
+			setFolderError(apiErrorMessage(err, t("bots.repos.addFailed")));
+		}
+	};
+
+	const openFolder = async () => {
+		setFolderError(null);
+		if (host) {
+			setRemotePicking(true);
+			return;
+		}
+		const path = await aoBridge.app.chooseDirectory({ title: orchestrator ? t("orchestratorView.chooseRepoFolder") : t("bots.repos.chooseFolder") });
+		if (!path) return;
+		await addFolder(path);
+	};
+
+	const closeClone = () => {
+		clone.cancel();
+		setCloneOpen(false);
+		setActivity(null);
+		setProgress(null);
+		setError(null);
+	};
+
+	const cloneAndAdd = async (selection: CloneRepositorySelection) => {
+		setError(null);
+		setActivity("cloning");
+		try {
+			const prepared = await clone.prepare(selection.remoteUrl, selection.destinationParent, setProgress);
+			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
+			await clone.cleanup();
+			await add(prepared.path);
+			setCloneOpen(false);
+			setDetails(defaultCloneDetails());
+		} catch (err) {
+			if (!isAbort(err)) setError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
+		} finally {
+			setActivity(null);
+			setProgress(null);
+		}
+	};
+
+	const elements = (
+		<>
+			{folderError ? (
+				<p role="alert" className="text-sm text-error">{folderError}</p>
+			) : null}
+			{host && remotePicking ? (
+				<RemoteDirectoryPicker
+					hostId={host.id}
+					hostLabel={host.label}
+					connected
+					onClose={() => setRemotePicking(false)}
+					onChoose={(path) => {
+						setRemotePicking(false);
+						void addFolder(path);
+					}}
+				/>
+			) : null}
+			<CloneRepositoryDialog
+				backdrop
+				open={cloneOpen}
+				disabled={activity !== null}
+				cloning={activity === "cloning"}
+				activity={activity}
+				progress={progress}
+				error={error}
+				value={details}
+				existingProjectPaths={existingPaths}
+				onChange={(next) => {
+					setDetails(next);
+					setError(null);
+				}}
+				onBack={closeClone}
+				onClose={closeClone}
+				onCancel={() => clone.cancel()}
+				onCheckDestination={clone.checkDestination}
+				onUseExisting={(path) => {
+					void add(path).then(closeClone, (err: unknown) => setError(apiErrorMessage(err, t("bots.repos.addFailed"))));
+				}}
+				onContinue={(selection) => void cloneAndAdd(selection)}
+				onError={setError}
+			/>
+		</>
+	);
+
+	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), canClone: !host, elements };
+}
+
+/** The "Add repo" menu: open a local folder, or clone a repo. */
+export function BotRepoAdder({
+	onAdd,
+	disabled,
+	existingPaths = [],
+	trigger,
+	orchestrator,
+}: {
+	/** Adds the repo at this absolute path; a rejection is shown to the user. */
+	onAdd: (path: string) => Promise<unknown> | unknown;
+	disabled?: boolean;
+	existingPaths?: readonly string[];
+	/** Replaces the default "Add repo" button. */
+	trigger?: ReactNode;
+	/** Adding to a project's orchestrator rather than a standalone bot. */
+	orchestrator?: boolean;
+}) {
+	const { t } = useTranslation();
+	const adding = useBotRepoAdding({ onAdd, existingPaths, orchestrator });
+	const host = useOptionalBotOps()?.host;
+	return (
+		<>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild disabled={disabled}>
+					{trigger ?? (
+						<Button type="button" variant="ghost" size="sm">
+							<Plus aria-hidden="true" />
+							{t("bots.repos.add")}
+						</Button>
+					)}
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start">
+					<DropdownMenuItem onSelect={adding.openFolder}>
+						<FolderOpen aria-hidden="true" />
+						{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
+					</DropdownMenuItem>
+					{adding.canClone ? (
+						<DropdownMenuItem onSelect={adding.openClone}>
+							<GitBranch aria-hidden="true" />
+							{t("bots.repos.clone")}
+						</DropdownMenuItem>
+					) : null}
+				</DropdownMenuContent>
+			</DropdownMenu>
+			{adding.elements}
+		</>
+	);
+}

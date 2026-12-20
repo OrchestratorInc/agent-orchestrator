@@ -240,6 +240,33 @@ func TestDelegatedTaskTitles(t *testing.T) {
 	}
 }
 
+func TestDelegateTaskTitlesATokensWorkerFromTheBriefAlone(t *testing.T) {
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
+	cmd := &fakeCommander{backgroundResult: "Fix login test"}
+	cmd.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+		rec := domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+		st.sessions[rec.ID] = rec
+		return rec
+	}
+	brief := "[via api-bot] fix the login test"
+	_, err := (&Service{store: st, manager: cmd, runBackground: runInline}).DelegateTask(
+		context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: brief},
+	)
+	if err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	if cmd.spawnedCfg.Prompt != brief || cmd.spawnedCfg.DisplayName != "fix the login test" {
+		t.Fatalf("spawn prompt %q, display name %q", cmd.spawnedCfg.Prompt, cmd.spawnedCfg.DisplayName)
+	}
+	if len(cmd.backgroundCalls) != 1 || cmd.backgroundCalls[0].prompt != "fix the login test" {
+		t.Fatalf("title calls = %#v", cmd.backgroundCalls)
+	}
+	if got := st.sessions["mer-9"].DisplayName; got != "Fix login test" {
+		t.Fatalf("display name = %q, want the generated title", got)
+	}
+}
+
 func TestDelegateTaskStartsPromptlessWorkerWithoutGeneratingTitle(t *testing.T) {
 	st := newFakeStore()
 	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
@@ -416,4 +443,60 @@ func TestSpawnNamesImplicitWorkerBranchesFromEveryEntryPoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
+	img := ports.SpawnAttachment{Ext: ".png", Data: []byte("\x89PNG\r\n\x1a\nshot")}
+
+	t.Run("standalone", func(t *testing.T) {
+		st := newFakeStore()
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				rec := domain.SessionRecord{ID: "standalone-1", Kind: cfg.Kind, Harness: cfg.Harness, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, _, _, err := svc.Spawn(t.Context(), ports.SpawnConfig{
+			Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+			DisplayName: "obvious alignment issues here", Prompt: "obvious alignment issues here",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["standalone-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
+
+	t.Run("scratch image-only", func(t *testing.T) {
+		st := newFakeStore()
+		st.projects["scratch"] = domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch}
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				rec := domain.SessionRecord{ID: "scratch-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, err := svc.DelegateTask(t.Context(), DelegateTaskInput{
+			ProjectID:   "scratch",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["scratch-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
 }

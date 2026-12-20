@@ -5,12 +5,15 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shellTerminalsQueryKey, type ShellTerminal } from "../hooks/useShellTerminals";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import type { AttachableTerminal } from "../hooks/useTerminalSession";
 import type { TerminalMux } from "../lib/terminal-mux";
 import type { TerminalTarget } from "../types/terminal";
 import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
+import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
+import { CloudCpError } from "../lib/cloud-cp";
 import {
 	cloudTerminalKind,
 	TerminalCacheProvider,
@@ -220,6 +223,7 @@ beforeEach(() => {
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
 	useUiStore.setState({ inspectorSessions: {} });
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 describe("cloud terminal routing", () => {
@@ -360,6 +364,7 @@ function renderPane(
 	onInputRequestResult?: (id: number, accepted: boolean) => void,
 	terminalTarget?: TerminalTarget,
 	onTerminalContentReadyChange?: (ready: boolean) => void,
+	onLinkOpen?: (uri: string) => void,
 ) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const previousAO = window.ao;
@@ -373,6 +378,7 @@ function renderPane(
 					inputRequest={inputRequest}
 					onInputRequestResult={onInputRequestResult}
 					onTerminalContentReadyChange={onTerminalContentReadyChange}
+					onLinkOpen={onLinkOpen}
 					session={session}
 					terminalTarget={terminalTarget}
 					theme="dark"
@@ -409,6 +415,7 @@ function renderCachedPane({
 	terminalTarget,
 	focusRequested = false,
 	createMux,
+	onLinkOpen,
 }: {
 	session?: WorkspaceSession;
 	sessions: WorkspaceSession[];
@@ -416,8 +423,10 @@ function renderCachedPane({
 	terminalTarget?: TerminalTarget;
 	focusRequested?: boolean;
 	createMux?: () => TerminalMux;
+	onLinkOpen?: (uri: string) => void;
 }) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryDefaults(shellTerminalsQueryKey, { staleTime: Infinity });
 	queryClient.setQueryData(workspaceQueryKey, workspaceWithSessions(sessions));
 	queryClient.setQueryData(shellTerminalsQueryKey, shellTerminals);
 	const previousAO = window.ao;
@@ -436,6 +445,7 @@ function renderCachedPane({
 							theme="dark"
 							focusRequested={focusRequested}
 							createMux={createMux}
+							onLinkOpen={onLinkOpen}
 						/>
 					) : (
 						<div data-testid="away" />
@@ -862,6 +872,58 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
+	it("attaches and lifts the cover even when activation preparation rejects", async () => {
+		prepareForActivationMock.mockRejectedValue(new Error("viewport gone"));
+		replaySettled.value = false;
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			await waitFor(() => expect(attachMock).toHaveBeenCalled());
+			replaySettled.value = true;
+			view.rerender(
+				<QueryClientProvider client={view.queryClient}>
+					<TooltipProvider>
+						<TerminalPane
+							daemonReady
+							fontSize={12}
+							session={{ ...worker, terminalHandleId: "term-1" }}
+							theme="dark"
+						/>
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+			await waitFor(() =>
+				expect(screen.queryByTestId("terminal-replay-cover")).not.toBeInTheDocument(),
+			);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("says the session is moving instead of showing the empty terminal the move leaves", () => {
+		replaySettled.value = true;
+		const key = moveKey(undefined, worker.id);
+		useMoveStore.setState({ moves: { [key]: { phase: "moving", targetHostId: "h_b", targetProjectId: "proj-1", targetLabel: "MacBook B" } }, shown: {} });
+		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
+		try {
+			expect(screen.getByText("Moving to MacBook B")).toBeInTheDocument();
+			act(() => useMoveStore.setState({ moves: {}, shown: {} }));
+			expect(screen.queryByText("Moving to MacBook B")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+			useMoveStore.setState({ moves: {}, shown: {} });
+		}
+	});
+
+	it("says Connecting while a session on another computer replays", () => {
+		replaySettled.value = false;
+		const view = renderPane({ ...worker, terminalHandleId: "term-1", hostId: "h_b" });
+		try {
+			expect(screen.getByTestId("terminal-replay-cover")).toHaveTextContent("Connecting");
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("keeps the replay cover silent even when attachment takes longer", () => {
 		vi.useFakeTimers();
 		try {
@@ -894,6 +956,68 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
+	it("words a Cloud terminal's reconnect as a reconnect, not a disconnect", () => {
+		const shellTarget = {
+			kind: "shell",
+			handleId: "cloud-shell-1",
+			generation: "2026-09-01T00:00:00Z",
+			sessionId: worker.id,
+			title: "Terminal 1",
+		} satisfies TerminalTarget;
+		const running = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" } } as WorkspaceSession;
+		const paused = { ...running, cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } } as WorkspaceSession;
+		// A new Cloud shell tab has no connecting cover, so the banner says it is
+		// connecting, on its first attach and while that attach is retried.
+		hasAttached.value = false;
+		terminalState.value = "connecting";
+		let view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+		} finally {
+			// Each case renders its own pane; unmount so the next one is alone.
+			view.unmount();
+			view.restore();
+		}
+		terminalState.value = "reattaching";
+		view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+			expect(screen.queryByText("Terminal disconnected — reattaching…")).not.toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		hasAttached.value = true;
+		view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Reconnecting terminal…")).toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+
+		// A paused session refuses a first attach too, so it says paused, not connecting.
+		hasAttached.value = false;
+		terminalState.value = "connecting";
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+			expect(screen.queryByText("Connecting to terminal…")).not.toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
+	});
+
 	it("keeps the startup card, not the blank cover, when there is no terminal handle yet", () => {
 		replaySettled.value = false;
 		const view = renderPane(worker);
@@ -909,6 +1033,22 @@ describe("TerminalPane replay cover", () => {
 describe("TerminalCacheProvider", () => {
 	const sessionA = { ...worker, id: "sess-a", title: "session A", terminalHandleId: "handle-a" };
 	const sessionB = { ...worker, id: "sess-b", title: "session B", terminalHandleId: "handle-b" };
+	it("opens a standalone Cline link from the cached terminal", async () => {
+		const shell = { handleId: "cline-login", title: "Cline login", workingDir: "/repo", createdAt: "2026-11-22T00:00:00Z" } satisfies ShellTerminal;
+		const onLinkOpen = vi.fn();
+		const view = renderCachedPane({
+			sessions: [], shellTerminals: [shell], onLinkOpen,
+			terminalTarget: { kind: "shell", handleId: shell.handleId, generation: shell.createdAt, title: shell.title },
+		});
+		try {
+			await waitFor(() => expect(activeXterm()).toBeInTheDocument(), { timeout: 10_000 });
+			act(() => terminalLinkHandler?.("https://app.cline.bot/auth/device"));
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("https://app.cline.bot/auth/device");
+			expect(postMock).not.toHaveBeenCalled();
+		} finally {
+			view.restore();
+		}
+	});
 
 	it("uses a caller-provided mux without retaining a remote shell in the local cache", async () => {
 		const shell = { handleId: "auth-a", title: "Log in", workingDir: "/host-a", createdAt: "2026-09-29T00:00:00Z" } satisfies ShellTerminal;
@@ -939,6 +1079,76 @@ describe("TerminalCacheProvider", () => {
 			view.unmount();
 			expect(document.querySelectorAll("[data-terminal-cache-key]")).toHaveLength(0);
 			expect(xtermUnmounts.value).toBe(2);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("reveals a returning retained terminal even when its preparation rejects", async () => {
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA, sessionB] });
+		try {
+			await waitFor(() => activeXterm());
+			view.show(sessionB);
+			await waitFor(() => expect(screen.getAllByTestId("xterm")).toHaveLength(2));
+
+			// Returning to a retained terminal runs the cached preparation path. A
+			// rejection there must not strand the entry in "preparing", which stays
+			// visibility:hidden and reads as a permanently black pane.
+			prepareForActivationMock.mockRejectedValue(new Error("viewport gone"));
+			view.show(sessionA);
+			await waitFor(() => {
+				const container = document.querySelector<HTMLElement>(
+					`[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`,
+				);
+				expect(container?.dataset.terminalActivationPhase).toBe("visible");
+				expect(container?.style.visibility).not.toBe("hidden");
+			});
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("replaces only the stalled terminal on a write-stall rebuild", async () => {
+		const shell = { createdAt: "2026-09-01T00:00:00Z", handleId: "shell-a", projectId: "proj-1", sessionId: sessionA.id, title: "Shell A", workingDir: "/repo" } satisfies ShellTerminal;
+		const shellTarget = { kind: "shell", handleId: shell.handleId, generation: shell.createdAt, sessionId: sessionA.id, title: shell.title } satisfies TerminalTarget;
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA], shellTerminals: [shell] });
+		const workerSelector = `[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`;
+		const shellSelector = `[data-terminal-cache-key^="shell:${sessionA.id}:shell-a|"]`;
+		try {
+			await waitFor(() => activeXterm());
+			const workerHost = document.querySelector(workerSelector);
+			view.show(sessionA, shellTarget);
+			await waitFor(() => expect(document.querySelector(shellSelector)).not.toBeNull());
+			const mounts = xtermMounts.value;
+
+			// The session's shell keeps stalling. The rebuild is keyed by the
+			// shell's own handle: the shell is replaced, the parked agent
+			// terminal of the same session is not.
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(shell.handleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 1));
+			expect(document.querySelector(workerSelector)).toBe(workerHost);
+
+			// And the other way round: a stalled agent terminal must not remount
+			// the session's healthy shell.
+			const shellHost = document.querySelector(shellSelector);
+			view.show(sessionA);
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 2));
+			expect(document.querySelector(shellSelector)).toBe(shellHost);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("gives a terminal rebuilt for a write stall a fresh Cloud mux factory", async () => {
+		const cloudSession = { ...sessionA, cloud: { orgId: "cloud-org" } } satisfies WorkspaceSession;
+		const view = renderCachedPane({ session: cloudSession, sessions: [cloudSession] });
+		try {
+			// The rebuilt pane mounts an empty xterm. A factory shared with the
+			// stalled one would resume from its replay cursor and never repaint.
+			const stalledFactory = terminalSessionOptions.at(-1)?.createMux;
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).not.toBe(stalledFactory));
 		} finally {
 			view.restore();
 		}
@@ -1357,6 +1567,76 @@ describe("terminal restore", () => {
 		}
 	});
 
+	it("discloses raw Cloud restore failures and request IDs in the strip", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("restore exploded", { status: 503, requestId: "req-restore" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			const raw = await screen.findByText(/restore exploded/);
+			expect(raw).toHaveTextContent("req-restore");
+			expect(raw).not.toBeVisible();
+			await userEvent.click(screen.getByText("Details"));
+			expect(raw).toBeVisible();
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("says a Cloud session past its data retention can't be restored, and stops offering Restore", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError(
+			"This session is older than its creator's data retention period, so its content is being deleted. It can't be restored.",
+			{ status: 410, code: "SESSION_CONTENT_EXPIRED" },
+		));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			expect(await screen.findByText(
+				"This session is past its data retention period, so its content is being removed. It can't be restored.",
+			)).toBeInTheDocument();
+			expect(screen.queryByText(/older than its creator's data retention period/)).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+			expect(screen.getByText("Session terminated")).toBeInTheDocument();
+			expect(useContentExpiredSessionsStore.getState().ids[worker.id]).toBe(true);
+		} finally {
+			view.restore();
+			useContentExpiredSessionsStore.setState({ ids: {} });
+		}
+	});
+
+	it("says a Cloud session that moved to another computer continues there when its restore is refused", async () => {
+		terminalState.value = "exited";
+		cloudRestoreMock.mockRejectedValueOnce(new CloudCpError("moved away (CP text)", { status: 409, code: "SESSION_MOVED_AWAY" }));
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
+		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
+		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
+			expect(await screen.findByText(
+				"This session moved to another computer and continues there. To use Orchestrator Cloud again, move it from that computer.",
+			)).toBeInTheDocument();
+			expect(screen.queryByText("moved away (CP text)")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("offers no Restore on a Cloud session marked as moved away, and says where it continues", () => {
+		terminalState.value = "exited";
+		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", movedAway: true }, terminalHandleId: "term-1" });
+		try {
+			expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
+			expect(screen.getByTestId("moved-away")).toHaveTextContent("This session moved to another computer and continues there.");
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("offers no Restore to a guest on an archived Cloud session shared with them", () => {
 		// Only the sharer's organization restores a session; a guest's restore
 		// would not even reach the control plane (the session is not in their
@@ -1620,6 +1900,18 @@ describe("terminal link preview", () => {
 		const view = renderPane();
 		try {
 			act(() => terminalLinkHandler?.("http://localhost:3000"));
+			expect(postMock).not.toHaveBeenCalled();
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("uses the standalone terminal's link handler when supplied", () => {
+		const onLinkOpen = vi.fn();
+		const view = renderPane(undefined, undefined, undefined, { kind: "shell", handleId: "cline-login", generation: "2026-11-22T00:00:00Z", title: "Cline login" }, undefined, onLinkOpen);
+		try {
+			act(() => terminalLinkHandler?.("https://app.cline.bot/auth/device"));
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("https://app.cline.bot/auth/device");
 			expect(postMock).not.toHaveBeenCalled();
 		} finally {
 			view.restore();

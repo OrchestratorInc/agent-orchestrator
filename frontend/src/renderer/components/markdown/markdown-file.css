@@ -26,7 +26,7 @@
 	margin-inline: auto;
 	padding: var(--space-8) var(--space-6) var(--space-10);
 	font-family: var(--font-family-base);
-	font-size: 16px;
+	font-size: var(--font-size-reading);
 	line-height: 1.65;
 }
 
@@ -53,6 +53,14 @@
 }
 
 .markdown-body.ao-markdown li + li { margin-top: 0.4em; }
+
+/* Markers Tailwind's preflight removes; :where() lets .no-list and ol[type] still win. */
+.markdown-body.ao-markdown :where(ul) { list-style-type: disc; }
+.markdown-body.ao-markdown :where(ul, ol) :where(ul) { list-style-type: circle; }
+.markdown-body.ao-markdown :where(ul, ol) :where(ul, ol) :where(ul) { list-style-type: square; }
+.markdown-body.ao-markdown :where(ol) { list-style-type: decimal; }
+.markdown-body.ao-markdown :where(ul, ol) :where(ol) { list-style-type: lower-roman; }
+.markdown-body.ao-markdown :where(ul, ol) :where(ul, ol) :where(ol) { list-style-type: lower-alpha; }
 
 .markdown-body.ao-markdown a:hover { color: var(--color-text-markdown-link-hover); }
 

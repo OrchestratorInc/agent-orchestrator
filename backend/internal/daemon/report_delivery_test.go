@@ -19,6 +19,7 @@ type reportDeliverySession struct {
 	sentKey     string
 	interrupted domain.SessionID
 	sendErr     error
+	turnID      string
 }
 
 func TestSessionStopTurnRoutesByMode(t *testing.T) {
@@ -72,9 +73,12 @@ func TestSessionStopTurnReportsTUIRefusals(t *testing.T) {
 	}
 }
 
-func (s *reportDeliverySession) SendSemantic(_ context.Context, id domain.SessionID, message, key string) error {
+func (s *reportDeliverySession) SendSemantic(_ context.Context, id domain.SessionID, message, key string) (string, error) {
 	s.sentID, s.sentMessage, s.sentKey = id, message, key
-	return s.sendErr
+	if s.sendErr != nil {
+		return "", s.sendErr
+	}
+	return s.turnID, nil
 }
 
 func (s *reportDeliverySession) InterruptTUI(_ context.Context, id domain.SessionID) error {
@@ -89,15 +93,19 @@ func (s reportDeliveryStore) GetSession(context.Context, domain.SessionID) (doma
 }
 
 func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
-	sessions := &reportDeliverySession{}
+	sessions := &reportDeliverySession{turnID: "turn-7"}
 	delivery := reportSemanticDelivery{
 		sessions: sessions,
 		store: reportDeliveryStore{rec: domain.SessionRecord{
 			ID: "ao-1", Mode: domain.SessionModeTUI,
 		}},
 	}
-	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); err != nil {
+	turnID, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if turnID != "turn-7" {
+		t.Fatalf("turn id = %q, want the accepted turn", turnID)
 	}
 	if sessions.sentID != "ao-1" || sessions.sentMessage != "report context" || sessions.sentKey != "report-batch:abc123" {
 		t.Fatalf("semantic send = %+v", sessions)
@@ -115,13 +123,35 @@ func TestReportSemanticDeliveryMarksAComposerDraftAsBusy(t *testing.T) {
 	// of every other project, so the draft refusal must reach it as busy.
 	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ao-1: %w", sessionmanager.ErrComposerBusy)}
 	delivery := reportSemanticDelivery{sessions: sessions}
-	err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
+	_, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
 	if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, sessionmanager.ErrComposerBusy) {
 		t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping ErrComposerBusy", err)
 	}
 
 	sessions.sendErr = sessionmanager.ErrTerminated
-	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrOrchestratorBusy) {
+	if _, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrOrchestratorBusy) {
 		t.Fatalf("Submit error = %v, want other failures left as they are", err)
+	}
+}
+
+func TestReportSemanticDeliveryMarksPromptSubmissionUnobservedAsUnacknowledged(t *testing.T) {
+	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ao-1: %w", sessionmanager.ErrPromptSubmissionUnobserved)}
+	delivery := reportSemanticDelivery{sessions: sessions}
+	_, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
+	if !errors.Is(err, reportsvc.ErrUnacknowledgedDelivery) || !errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) {
+		t.Fatalf("Submit error = %v, want ErrUnacknowledgedDelivery wrapping ErrPromptSubmissionUnobserved", err)
+	}
+}
+
+func TestReportSemanticDeliveryMarksAHarnessWithoutAcceptanceAsUnsupported(t *testing.T) {
+	sessions := &reportDeliverySession{sendErr: sessionmanager.ErrSemanticAcceptanceUnsupported}
+	delivery := reportSemanticDelivery{sessions: sessions}
+	if _, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); !errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
+		t.Fatalf("Submit error = %v, want ErrReportDeliveryModeUnsupported", err)
+	}
+
+	sessions.sendErr = fmt.Errorf("%w: %w", sessionmanager.ErrSemanticAcceptanceUnsupported, sessionmanager.ErrPromptSubmissionUnobserved)
+	if _, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
+		t.Fatalf("Submit error = %v, want an unobserved prompt left as unacknowledged", err)
 	}
 }

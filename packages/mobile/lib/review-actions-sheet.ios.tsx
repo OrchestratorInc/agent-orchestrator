@@ -1,9 +1,7 @@
-import { Host } from "@expo/ui";
 import { Button, Form, HStack, Image, Label, ProgressView, Section, Spacer, Text, Toggle, VStack } from "@expo/ui/swift-ui";
-import { accessibilityHint, disabled, foregroundStyle, italic, lineLimit, listRowBackground, scrollContentBackground, textSelection, tint } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityHint, disabled, foregroundStyle, listRowBackground, scrollContentBackground, tint } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
-import { ItemActionsPullDown } from "./item-actions-menu.ios";
-import type { ReviewActionsSheetProps, ReviewFeedbackItem, ReviewPolicyRow } from "./review-actions-sheet.types";
+import type { ReviewActionsSheetProps, ReviewPolicyRow } from "./review-actions-sheet.types";
 import { ReviewerPicker } from "./reviewer-picker.ios";
 import { reviewerSectionFooter } from "./reviewer-picker.types";
 import { symbols } from "./symbols";
@@ -14,12 +12,13 @@ import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { sheetInset, space } from "./tokens";
 import { SheetHeader } from "./ui";
 import { useAnnounceAlerts } from "./useAnnounceAlerts";
+import { ScreenHost } from "./native-host";
 
 /**
  * The review actions sheet as a SwiftUI Form: switches, menu pickers and
  * button rows in grouped sections, with each section's hint as its footer.
  */
-export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolicyChange, reviewer, externalReviewers, onRerequest, feedback, emptyFeedback }: ReviewActionsSheetProps) {
+export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolicyChange, reviewer, reviewersLoading, externalReviewers, onRerequest }: ReviewActionsSheetProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
@@ -30,7 +29,7 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 	return (
 		<View style={styles.screen}>
 			<View style={styles.header}><SheetHeader title="Review actions" subtitle={subtitle} /></View>
-			<Host style={styles.form} colorScheme={scheme}>
+			<ScreenHost style={styles.form} colorScheme={scheme}>
 				<Form modifiers={[scrollContentBackground("hidden")]}>
 					{alerts.length ? (
 						<Section>
@@ -43,7 +42,10 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 					<Section title="Orchestrator reviewer" footer={<Text>{reviewerSectionFooter(reviewer)}</Text>}>
 						{reviewer
 							? <ReviewerPicker {...reviewer} />
-							: <Text modifiers={[appFont("subheadline"), secondary, row]}>No reviewer agents are available. Install or sign in to an agent on desktop.</Text>}
+							: reviewersLoading
+								// As a switch that loads: its label, with a spinner in place of the value.
+								? <HStack modifiers={[row]}><Text modifiers={[appFont("body")]}>Reviewer</Text><Spacer /><ProgressView /></HStack>
+								: <Text modifiers={[appFont("subheadline"), secondary, row]}>No reviewer agents are available. Install or sign in to an agent on desktop.</Text>}
 					</Section>
 					{externalReviewers.length ? (
 						<Section title="External reviewers" footer={<Text>Ask a GitHub reviewer to look at the latest changes again.</Text>}>
@@ -63,14 +65,8 @@ export function ReviewActionsSheet({ subtitle, alerts, policies, locked, onPolic
 							))}
 						</Section>
 					) : null}
-					{feedback.map((section) => (
-						<Section key={section.id} title={section.title} footer={<Text>{section.footer}</Text>}>
-							{section.items.map((item) => <FeedbackRow key={item.key} item={item} locked={locked} />)}
-						</Section>
-					))}
-					{emptyFeedback ? <Section><Text modifiers={[appFont("subheadline"), secondary, row]}>{emptyFeedback}</Text></Section> : null}
 				</Form>
-			</Host>
+			</ScreenHost>
 		</View>
 	);
 }
@@ -96,24 +92,6 @@ function PolicyToggle({ policy, locked, onChange }: { policy: ReviewPolicyRow; l
 			{title}
 			{description}
 		</Toggle>
-	);
-}
-
-function FeedbackRow({ item, locked }: { item: ReviewFeedbackItem; locked: boolean }) {
-	const t = useTheme();
-	return (
-		<VStack alignment="leading" spacing={space.xs} modifiers={[listRowBackground(t.bgElevated)]}>
-			<HStack spacing={space.sm}>
-				<Text modifiers={[appFont("subheadline", { weight: "600" }), lineLimit(1)]}>{item.author}</Text>
-				<Spacer />
-				<Text modifiers={[appFont("footnote"), secondary, lineLimit(1)]}>{item.meta}</Text>
-				{item.working ? <ProgressView /> : <ItemActionsPullDown actions={item.actions} accessibilityLabel={item.menuLabel} disabled={locked} tintColor={t.textSecondary} />}
-			</HStack>
-			{item.notInjected ? <Text modifiers={[appFont("footnote"), foregroundStyle(t.amber)]}>Not automatically sent to the worker</Text> : null}
-			{item.location ? <Text modifiers={[appFont("footnote", { mono: true }), secondary]}>{item.location}</Text> : null}
-			<Text modifiers={item.bodyMissing ? [appFont("subheadline"), secondary, italic()] : [appFont("subheadline"), textSelection(true)]}>{item.body}</Text>
-			{item.sent ? <Label title="Sent to worker" systemImage={symbols.checkmark.ios} modifiers={[appFont("footnote", { weight: "600" }), foregroundStyle(t.green)]} /> : null}
-		</VStack>
 	);
 }
 

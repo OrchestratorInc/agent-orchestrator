@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 // ListTerminalCleanupCandidates mirrors the SQLite scan: terminated sessions
@@ -96,6 +97,10 @@ func TestCleanup_RecordsReleaseAndSkipsItOnTheNextRun(t *testing.T) {
 			}
 			if ws.destroyed != 1 {
 				t.Fatalf("destroyed = %d, want 1", ws.destroyed)
+			}
+			// The session can still be restored, so its agent's conversation stays.
+			if ws.lastDestroyInfo.ReleaseAgentState {
+				t.Fatal("cleanup released the agent's restorable state of a session that can still be restored")
 			}
 		})
 	}
@@ -397,6 +402,93 @@ func TestDeleteSession(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionRemovesPersistedBackgroundTasks(t *testing.T) {
+	m, st, _, _ := newManager()
+	m.dataDir = t.TempDir()
+
+	hostDir := filepath.Join(m.dataDir, "chat-hosts", "mer-1")
+	if err := os.MkdirAll(hostDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	taskFile := filepath.Join(hostDir, "background-tasks.json")
+	if err := os.WriteFile(taskFile, []byte(`[{"taskId":"t","runId":"r","startedAt":"2026-01-01T00:00:00Z"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(taskFile); !os.IsNotExist(err) {
+		t.Fatalf("background task start times survived the session delete: %v", err)
+	}
+}
+
+type fakeBrowserDestroyer struct {
+	destroyed []domain.SessionID
+}
+
+func (f *fakeBrowserDestroyer) DestroySession(_ context.Context, id domain.SessionID) error {
+	f.destroyed = append(f.destroyed, id)
+	return nil
+}
+
+type fakeForceBrowserDestroyer struct {
+	fakeBrowserDestroyer
+	forced []domain.SessionID
+}
+
+func (f *fakeForceBrowserDestroyer) ForceDestroySession(_ context.Context, id domain.SessionID) error {
+	f.forced = append(f.forced, id)
+	return nil
+}
+
+func TestDeleteSessionDestroysRetainedBrowser(t *testing.T) {
+	m, st, _, _ := newManager()
+	targets, err := browsersvc.OpenTargetStore(filepath.Join(t.TempDir(), "browser-targets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.Set("mer-1", browsersvc.TargetChrome); err != nil {
+		t.Fatal(err)
+	}
+	panel := &fakeForceBrowserDestroyer{}
+	chrome := &fakeBrowserDestroyer{}
+	lender := &fakeBrowserDestroyer{}
+	m.browser = browsersvc.Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: targets}
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(panel.forced) != 1 || panel.forced[0] != "mer-1" || len(panel.destroyed) != 0 {
+		t.Fatalf("panel forced=%v destroyed=%v, want forced=[mer-1] destroyed=[]", panel.forced, panel.destroyed)
+	}
+	if len(chrome.destroyed) != 1 || chrome.destroyed[0] != "mer-1" || len(lender.destroyed) != 1 || lender.destroyed[0] != "mer-1" {
+		t.Fatalf("chrome=%v lender=%v, want [mer-1]", chrome.destroyed, lender.destroyed)
+	}
+	if targets.Get("mer-1") != browsersvc.TargetPanel {
+		t.Fatalf("target after delete = %q, want %q", targets.Get("mer-1"), browsersvc.TargetPanel)
+	}
+}
+
+func TestDeleteImportedKimiSessionCleansPrivateCredentialLinks(t *testing.T) {
+	m, st, _, _ := newManager()
+	agent := &cleaningAgent{}
+	m.agents = singleAgent{agent: agent}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessKimi, IsTerminated: true,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", ImportSource: &domain.SessionImportSource{
+			NativeID: "source", ConfigDir: "/user/profile", ResumeNativeID: "copied", ResumeConfigDir: "/private/import",
+		}}}
+	st.cleanupFacts = map[domain.SessionID]domain.SessionCleanupRecord{"mer-1": {SessionID: "mer-1", WorkspaceDisposition: domain.DispositionRemoved}}
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if agent.cleanupCalls != 1 || agent.cleanupConfigs[0].ImportConfigDir != "/private/import" || agent.cleanupConfigs[0].NativeSessionID != "copied" {
+		t.Fatal("session deletion did not clean the exact imported native home")
+	}
+}
+
 // With cleanup, a worktree still on disk is released first, the way cleanup
 // does it; a refusal keeps both the worktree and the session.
 func TestDeleteSession_CleansUpFirst(t *testing.T) {
@@ -421,6 +513,9 @@ func TestDeleteSession_CleansUpFirst(t *testing.T) {
 			if tc.wantCode == "" {
 				if err != nil || ws.destroyed != 1 {
 					t.Fatalf("delete with cleanup = %v, destroyed = %d; want deleted after one teardown", err, ws.destroyed)
+				}
+				if !ws.lastDestroyInfo.ReleaseAgentState {
+					t.Fatal("delete teardown kept the agent's restorable state; nothing can restore it after the delete")
 				}
 				if _, ok := st.sessions["mer-1"]; ok {
 					t.Fatal("session survived its delete")

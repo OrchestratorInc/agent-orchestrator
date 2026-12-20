@@ -2,13 +2,13 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // workspaceCacheTTL bridges the short window between a session's workspace
@@ -216,7 +216,7 @@ func (s *Service) workspacePaths(ctx context.Context, id domain.SessionID, root 
 	}
 	paths, ok := result.Val.([]string)
 	if !ok {
-		return nil, fmt.Errorf("workspacePaths: unexpected singleflight result type %T", result.Val)
+		return nil, errors.Errorf("workspacePaths: unexpected singleflight result type %T", result.Val)
 	}
 	return paths, nil
 }

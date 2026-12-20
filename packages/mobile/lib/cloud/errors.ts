@@ -4,14 +4,17 @@
  * and `requestId` come from the control plane's error envelope.
  */
 export class CloudError extends Error {
+	readonly telemetryCode: string = "CLOUD_ERROR";
 	readonly status: number;
 	readonly code?: string;
 	readonly requestId?: string;
 	readonly details?: Record<string, unknown>;
 	/** When a plan limit lifts, for a plan refusal that says (WINDOW_/WEEKLY_LIMIT_REACHED). */
 	readonly resetsAt?: string;
+	/** How long the control plane asked the caller to wait (its Retry-After), in milliseconds. */
+	readonly retryAfterMs?: number;
 
-	constructor(message: string, options: { status: number; code?: string; requestId?: string; details?: Record<string, unknown>; resetsAt?: string; cause?: unknown }) {
+	constructor(message: string, options: { status: number; code?: string; requestId?: string; details?: Record<string, unknown>; resetsAt?: string; retryAfterMs?: number; cause?: unknown }) {
 		super(message);
 		this.name = "CloudError";
 		this.status = options.status;
@@ -19,12 +22,14 @@ export class CloudError extends Error {
 		this.requestId = options.requestId;
 		this.details = options.details;
 		this.resetsAt = options.resetsAt;
+		this.retryAfterMs = options.retryAfterMs;
 		if (options.cause !== undefined) (this as { cause?: unknown }).cause = options.cause;
 	}
 }
 
 /** The account token is missing, expired or refused: the person has to sign in again. */
 export class CloudAuthError extends CloudError {
+	override readonly telemetryCode: string = "CLOUD_AUTH_ERROR";
 	constructor(message: string, options: { status: number; code?: string; requestId?: string }) {
 		super(message, options);
 		this.name = "CloudAuthError";
@@ -34,6 +39,7 @@ export class CloudAuthError extends CloudError {
 /** Codes the control plane uses when the organization's plan does not allow a request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",

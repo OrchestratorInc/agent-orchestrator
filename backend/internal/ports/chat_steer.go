@@ -2,7 +2,8 @@ package ports
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Steering: guidance delivered INTO a turn that is already running.
@@ -49,6 +50,15 @@ type ChatSteerer interface {
 // effect.
 type ChatSteerWithdrawer interface {
 	WithdrawPendingSteers() (restore func())
+}
+
+// ChatTurnSteerWithdrawer withdraws steers only while providerTurnID is still
+// the running turn, checked and withdrawn in one step. A Stop aimed at a named
+// turn uses it: if that turn already ended and the next one started, the next
+// turn's waiting steers are left alone, since settling them cannot be undone.
+// restore is nil when nothing was withdrawn.
+type ChatTurnSteerWithdrawer interface {
+	WithdrawPendingSteersFor(providerTurnID string) (restore func())
 }
 
 // Errors a ChatSteerer returns. Both are ordinary outcomes rather than failures,
