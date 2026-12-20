@@ -3963,7 +3963,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<span className={cn("inline-flex", !dictating && !downloadingModel && !loadingModel && "-ml-2")}>
+									<span className={cn("inline-flex", !dictating && !downloadingModel && !loadingModel && "-ml-1")}>
 										<Button
 											type="button"
 											variant={dictating ? "primary" : "quiet"}
