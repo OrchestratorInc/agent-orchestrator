@@ -2296,7 +2296,11 @@ function ChatWorkspaceContent({
 		if (historyShowsSwitch) markAgentSwitched(snapshot.sessionId);
 	}, [historyShowsSwitch, snapshot.sessionId]);
 	// The one-time agent switch coachmark: only on a live chat's own composer, never mid-turn.
-	const showSwitchCoachmark = Boolean(agentSwitch) && !draftSettings && !terminated && !inspectorScoped;
+	// Only where switching is possible now: not refused (a Cloud chat someone else started, read-only,
+	// or a switch in progress) and, where the chat names its agents, with another one to pick.
+	const switchPossible = Boolean(agentSwitch) && !agentSwitch?.disabled &&
+		(agentSwitch?.agents === undefined || agentSwitch.agents.filter((agent) => !agent.unavailable).length > 1);
+	const showSwitchCoachmark = switchPossible && !draftSettings && !terminated && !inspectorScoped;
 	const switchCoachmarkBusy = Boolean(turn) || snapshot.controller.state === "busy";
 	const composerSettingsSlot = useMemo(
 		() =>

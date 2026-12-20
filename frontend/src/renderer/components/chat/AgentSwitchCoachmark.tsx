@@ -48,13 +48,15 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 	const sentinel = useRef<HTMLSpanElement>(null);
 	const [trigger, setTrigger] = useState<HTMLElement | null>(null);
 	const [open, setOpen] = useState(false);
-	const tick = useAgentSwitchCoachmarkStore((state) => state.tick);
+	// Only a tip that may still show follows the active-time tick; afterwards it never re-renders for it.
+	const tick = useAgentSwitchCoachmarkStore((state) => (coachmarkMayShow(state, owner) ? state.tick : -1));
 	const may = useAgentSwitchCoachmarkStore((state) => coachmarkMayShow(state, owner));
 	// Another overlay opening or closing, or the window's focus changing, reads the page gates
 	// again at once rather than at the next tick. Watched only while it may show (once per install).
 	const [pageChange, setPageChange] = useState(0);
 	useEffect(() => {
-		if (!may) return;
+		// While the agent works it cannot show, so the page's churn is not watched.
+		if (!may || busy) return;
 		let frame = 0;
 		const recheck = () => {
 			if (!frame) frame = requestAnimationFrame(() => { frame = 0; setPageChange((count) => count + 1); });
@@ -69,7 +71,7 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 			window.removeEventListener("focus", recheck);
 			window.removeEventListener("blur", recheck);
 		};
-	}, [may]);
+	}, [may, busy]);
 	// Gates read from the page are read again on every active-time tick and page change.
 	useEffect(() => {
 		const found = sentinel.current?.parentElement?.querySelector<HTMLElement>(PICKER_SELECTOR) ?? null;

@@ -14,7 +14,8 @@ const HOLD_MS = 2_500;
 const FALLBACK_MS = 8_000;
 const EASE = "cubic-bezier(0.77, 0, 0.175, 1)";
 /** Another agent in the open selector's rail: the second click's target. */
-const OTHER_AGENT = '[role="menu"] [role="radiogroup"] [role="radio"][aria-checked="false"]';
+// data-agent marks the rail's agents, so Auto-compact's radios (the menu's other radio group) never match.
+const OTHER_AGENT = '[role="menu"] [role="radiogroup"] [role="radio"][data-agent][aria-checked="false"]:not([aria-disabled="true"])';
 const GAP = 16;
 
 type Point = { x: number; y: number };
@@ -42,6 +43,8 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 	const ripple = useRef<HTMLDivElement>(null);
 	const done = useRef(onDone);
 	done.current = onDone;
+	// The effect's finish, so the close button ends it the same way (closing the menu it opened).
+	const end = useRef<() => void>(() => done.current());
 
 	useEffect(() => {
 		const still = reducedMotion();
@@ -88,25 +91,25 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 				{ duration: still ? 0 : 600, easing: "ease-out" },
 			);
 		};
+		const closeMenu = (tries: number) => {
+			if (tries <= 0 || trigger.getAttribute("data-state") !== "open") return;
+			dispatch(document.querySelector('[role="menu"]'), new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			timers.push(window.setTimeout(() => closeMenu(tries - 1), 40));
+		};
 		// Ends after its fade on a timer, not the animation's own callback, which may never fire.
 		let ending = 0;
 		const finish = () => {
 			if (ending) return;
 			stopped = true;
 			// Close the menu this demo opened, without picking anything. One Escape closes only the
-			// topmost layer (a submenu the person opened), so it repeats while the selector is open.
-			if (menuOpened) {
-				const close = (tries: number) => {
-					if (tries <= 0 || trigger.getAttribute("data-state") !== "open") return;
-					dispatch(document.querySelector('[role="menu"]'), new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-					window.setTimeout(() => close(tries - 1), 60);
-				};
-				close(4);
-			}
+			// topmost layer (a submenu the person opened), so it repeats while the selector is open,
+			// all within the fade, before the demo unmounts.
+			if (menuOpened) closeMenu(4);
 			root.current?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 0 : 200, fill: "forwards" });
 			ending = window.setTimeout(() => done.current(), still ? 0 : 200);
 		};
 
+		end.current = finish;
 		const run = async () => {
 			place(cursor.current, from, 0);
 			place(bubble.current, bubbleAt(from), 0);
@@ -152,6 +155,8 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 		window.addEventListener("keydown", onKey, true);
 		window.addEventListener("pointerdown", onPointer, true);
 		return () => {
+			// Unmounted mid-demo (the chat closed): still leave the menu it opened closed.
+			if (menuOpened && !ending) closeMenu(1);
 			stopped = true;
 			for (const timer of timers) window.clearTimeout(timer);
 			window.clearTimeout(ending);
@@ -174,7 +179,7 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 				className="pointer-events-auto absolute left-0 top-0 flex w-72 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay px-3 py-2 shadow-(--shadow-popover)"
 			>
 				<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.demoCaption")}</p>
-				<CloseButton size="icon-xs" aria-label={t("agentSwitchCoachmark.dismiss")} title={t("agentSwitchCoachmark.dismiss")} onClick={() => done.current()} />
+				<CloseButton size="icon-xs" aria-label={t("agentSwitchCoachmark.dismiss")} title={t("agentSwitchCoachmark.dismiss")} onClick={() => end.current()} />
 			</div>
 			<div ref={cursor} aria-hidden="true" className="absolute left-0 top-0">
 				<MousePointer2 className="size-icon-lg -translate-x-0.5 -translate-y-0.5 text-foreground drop-shadow-md" />

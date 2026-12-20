@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COACHMARK_ACTIVE_MS, resetAgentSwitchCoachmarkForTest, useAgentSwitchCoachmarkStore } from "../../lib/agent-switch-coachmark";
 import { AgentSwitchCoachmark } from "./AgentSwitchCoachmark";
@@ -178,6 +178,37 @@ describe("AgentSwitchCoachmark", () => {
 			fireEvent.click(screen.getByText("Show me"));
 			expect(screen.getByTestId("agent-switch-demo")).not.toBeNull();
 			act(() => vi.advanceTimersByTime(9_000));
+			await waitFor(() => expect(screen.queryByTestId("agent-switch-demo")).toBeNull());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("the demo's close button also closes the selector menu it opened", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			render(<Composer />);
+			await waitFor(() => expect(coachmark()).not.toBeNull());
+			// A stand-in for the real menu: opens on pointerdown, closes on Escape.
+			const trigger = screen.getByText("Claude Code");
+			trigger.addEventListener("pointerdown", () => {
+				trigger.setAttribute("data-state", "open");
+				const menu = document.createElement("div");
+				menu.setAttribute("role", "menu");
+				menu.addEventListener("keydown", (event) => {
+					if (event.key !== "Escape") return;
+					trigger.setAttribute("data-state", "closed");
+					menu.remove();
+				});
+				document.body.append(menu);
+			});
+			fireEvent.click(screen.getByText("Show me"));
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(trigger.getAttribute("data-state")).toBe("open");
+			const demo = screen.getByTestId("agent-switch-demo");
+			fireEvent.click(within(demo).getByLabelText("Close"));
+			expect(trigger.getAttribute("data-state")).toBe("closed");
+			act(() => vi.advanceTimersByTime(500));
 			await waitFor(() => expect(screen.queryByTestId("agent-switch-demo")).toBeNull());
 		} finally {
 			vi.useRealTimers();

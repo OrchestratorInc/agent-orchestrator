@@ -165,6 +165,21 @@ describe("active time", () => {
 		expect(store().activeMs).toBe(ACTIVE_TICK_MS * 3);
 	});
 
+	it("stops for good once the tip can never show", () => {
+		stop = startActiveTimeTracker();
+		vi.advanceTimersByTime(ACTIVE_TICK_MS);
+		markAgentSwitched("s1");
+		const tick = store().tick;
+		vi.advanceTimersByTime(ACTIVE_TICK_MS * 4);
+		expect(store().tick).toBe(tick);
+		expect(readActiveMs()).toBe(ACTIVE_TICK_MS);
+		// A later launch does not start it at all.
+		relaunch();
+		stop = startActiveTimeTracker();
+		vi.advanceTimersByTime(ACTIVE_TICK_MS * 2);
+		expect(readActiveMs()).toBe(ACTIVE_TICK_MS);
+	});
+
 	it("stops counting once there is no input for a while", () => {
 		stop = startActiveTimeTracker();
 		vi.advanceTimersByTime(IDLE_AFTER_MS + ACTIVE_TICK_MS * 4);

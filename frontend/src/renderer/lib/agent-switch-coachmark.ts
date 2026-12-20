@@ -152,9 +152,16 @@ export function markAgentSwitched(sessionId?: string): void {
  * Counts active time: each tick credits the time since the window last became
  * active (focused, visible, with input within IDLE_AFTER_MS) or since the last
  * tick, whichever is later, so time spent unfocused or idle never counts. Only
- * one window has focus at a time, so windows never double count. Returns a stop.
+ * one window has focus at a time, so windows never double count. It stops for
+ * good once the tip can never show. Returns a stop.
  */
 export function startActiveTimeTracker(target: Window = window): () => void {
+	// Once the tip can never show (this install switched, or it was dismissed), nothing needs the time.
+	const finished = () => {
+		const state = useAgentSwitchCoachmarkStore.getState();
+		return state.switched || state.done === "dismissed";
+	};
+	if (finished()) return () => {};
 	let lastInput = Date.now();
 	let lastTick = Date.now();
 	// When the window last became active: focused, shown, or used again after going idle.
@@ -171,6 +178,10 @@ export function startActiveTimeTracker(target: Window = window): () => void {
 	target.addEventListener("focus", onActive);
 	target.document.addEventListener("visibilitychange", onVisibility);
 	const timer = target.setInterval(() => {
+		if (finished()) {
+			stop();
+			return;
+		}
 		const now = Date.now();
 		const elapsed = Math.min(now - Math.max(lastTick, activeFrom), ACTIVE_TICK_MS * 2);
 		lastTick = now;
@@ -188,12 +199,13 @@ export function startActiveTimeTracker(target: Window = window): () => void {
 		}
 		useAgentSwitchCoachmarkStore.setState({ tick: state.tick + 1 });
 	}, ACTIVE_TICK_MS);
-	return () => {
+	const stop = () => {
 		target.clearInterval(timer);
 		for (const name of events) target.removeEventListener(name, onInput, { capture: true });
 		target.removeEventListener("focus", onActive);
 		target.document.removeEventListener("visibilitychange", onVisibility);
 	};
+	return stop;
 }
 
 // Another window's switch, dismissal or time shows here at once.

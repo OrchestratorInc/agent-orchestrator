@@ -2590,13 +2590,20 @@ your computer.
 It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
 `ao.renderer.nudge_dismissed`, each with only:
 
-- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `reengage`.
+- `nudge`: `near_limit`, `upgrade`, `try_cloud`, `reengage` or `agent_switch`.
 - `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
 - For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
   `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
   `other`).
 - On `_clicked`, `action` (`upgrade`, `see_usage`, `try_cloud`, `sign_in`,
-  `start_task`); on `_dismissed`, `dismiss` (`snooze` or `never`).
+  `start_task`, `continue_on_credits`, `open_selector`, `switch_agent` or
+  `show_me`); on `_dismissed`, `dismiss` (`snooze`, `never`, `close`,
+  `open_selector`, `switched`, `timeout` or `show_me`).
+
+`agent_switch` is the one-time tip on a chat's agent selector, shown once per
+install to someone who has never switched agents, after 30 minutes of active
+use. Its `_clicked` events say the person opened the selector, used Show me, or
+switched agents in a chat where they saw it.
 
 No usage numbers, prices, session or organization ids are sent. Plans opened
 from a nudge carry `source` `nudge` on `ao.renderer.cloud_upgrade_viewed`, and
