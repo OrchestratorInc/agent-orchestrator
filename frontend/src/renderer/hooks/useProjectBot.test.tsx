@@ -2,14 +2,18 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
+import { useAddNewOrchestratorRepos, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
 
-const { postMock, getMock } = vi.hoisted(() => ({ postMock: vi.fn(), getMock: vi.fn() }));
+const { postMock, getMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
 	apiErrorCode: () => undefined,
 	apiErrorMessage: (_error: unknown, fallback = "Request failed") => fallback,
+}));
+
+vi.mock("../lib/host-clients", () => ({
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock }),
 }));
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -52,4 +56,27 @@ describe("useStartNewOrchestratorChat", () => {
 		await act(() => result.current("nova"));
 		expect(getMock).toHaveBeenCalledTimes(3);
 	});
+});
+
+it("makes, fills and starts a new orchestrator on the self-hosted machine given, never here", async () => {
+	postMock.mockReset();
+	getMock.mockReset();
+	hostPost.mockImplementation(async (path: string) =>
+		path.endsWith("ensure-chat") ? { data: { state: "ready", session: { id: "s1" } } } : { data: { project: { id: "nova" } } });
+	hostGet.mockResolvedValue({ data: { session: { id: "s1", provisionState: "ready" } } });
+	const { result } = renderHook(() => ({
+		create: useCreateOrchestratorProject("box"),
+		addRepos: useAddNewOrchestratorRepos(undefined, "box"),
+		start: useStartNewOrchestratorChat("box"),
+	}), { wrapper });
+	await act(async () => {
+		const id = await result.current.create.mutateAsync({ name: "Nova", color: "violet" });
+		await result.current.addRepos(id, false, ["/srv/api"]);
+		await result.current.start(id);
+	});
+	expect(hostPost.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects", "/api/v1/projects/{id}/repos", "/api/v1/projects/{id}/orchestrator/ensure-chat"]);
+	expect(hostGet).toHaveBeenCalledTimes(1);
+	expect(postMock).not.toHaveBeenCalled();
+	// This app still reads its own settings here; the new chat's session is read only there.
+	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
 });
