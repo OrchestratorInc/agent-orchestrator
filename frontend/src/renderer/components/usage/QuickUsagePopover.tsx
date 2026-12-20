@@ -1,6 +1,6 @@
 import { Gauge, RefreshCw } from "@/components/app-icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	agentAccountLabel,
@@ -77,6 +77,10 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 	const [refreshing, setRefreshing] = useState(false);
 	const [refreshError, setRefreshError] = useState<string | null>(null);
 	const providers = useMemo(() => groupAccounts(accounts.data ?? []), [accounts.data]);
+
+	useEffect(() => {
+		if (accounts.data && !accounts.error) setRefreshError(null);
+	}, [accounts.data, accounts.error]);
 
 	const refresh = async () => {
 		setRefreshing(true);
