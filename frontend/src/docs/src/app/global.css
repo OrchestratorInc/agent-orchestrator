@@ -659,8 +659,6 @@ body {
   }
 }
 
-/* Copy page: one control in two parts, the action and its menu, joined by
-   a hairline. */
 /* Full-width pages, such as the overview, keep the page actions above their own layout. */
 .docs-full-actions {
   display: flex;
@@ -668,6 +666,8 @@ body {
   margin-bottom: 8px;
 }
 
+/* Copy page: one control in two parts, the action and its menu, joined by
+   a hairline. */
 .docs-split {
   display: inline-flex;
   flex-shrink: 0;

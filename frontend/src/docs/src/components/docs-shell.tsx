@@ -279,13 +279,18 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   useEffect(() => {
     const panel = panelRef.current;
     if (!open || !panel) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = document.activeElement;
+    const opener =
+      active instanceof HTMLElement && active !== document.body
+        ? active
+        : document.querySelector<HTMLElement>(".docs-header-mobile button");
     const frame = document.querySelector<HTMLElement>(".docs-frame");
     frame?.setAttribute("inert", "");
     panel.querySelector<HTMLElement>("button, a[href]")?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      // A language popover opened from the menu handles its own keys.
-      if (!panel.contains(document.activeElement)) return;
+      // A language popover opened from the menu handles its own keys. Safari leaves focus on the body after a tap.
+      const focused = document.activeElement;
+      if (focused !== document.body && !panel.contains(focused)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
@@ -295,10 +300,13 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
       const items = [...panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
       const first = items[0];
       const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!(focused instanceof HTMLElement) || !items.includes(focused)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      } else if (event.shiftKey && focused === first) {
         event.preventDefault();
         last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && focused === last) {
         event.preventDefault();
         first?.focus();
       }
@@ -316,7 +324,8 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <div
       ref={panelRef}
-      className="docs-mobile-menu"
+      className="docs-mobile-menu outline-none"
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={i18n._(msg({ message: "Sections", context: "header" }))}
