@@ -386,6 +386,15 @@ func TestMusePickerRejectsSandboxCrossingAndKeepsHostReconnectable(t *testing.T)
 	}); err != nil {
 		t.Fatalf("SetTurnSettings(default -> auto): %v", err)
 	}
+	saved, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model: "muse-ember-1.1",
+	})
+	if err != nil {
+		t.Fatalf("SetTurnSettings(model with omitted approval): %v", err)
+	}
+	if saved.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("omitted ApprovalMode cleared active mode: got %q, want %q", saved.ApprovalMode, domain.PermissionModeAuto)
+	}
 	if _, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
 		ApprovalMode: domain.PermissionModeBypassPermissions,
 	}); !errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
