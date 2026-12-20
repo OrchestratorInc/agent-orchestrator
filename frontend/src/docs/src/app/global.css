@@ -1105,6 +1105,75 @@ button.docs-dock-field:hover {
   background: var(--selected);
 }
 
+/* Desktop downloads: a filled button per OS with its mark, each opening a
+   menu of that system's builds and files. */
+.docs-download-systems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 24px;
+}
+
+.docs-download-system {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 9.5rem;
+  height: 44px;
+  padding-inline: 16px;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.docs-download-system:hover,
+.docs-download-system[data-state="open"] {
+  background: var(--primary-hover);
+}
+
+.docs-download-system:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.docs-download-system > svg:first-child {
+  width: 18px;
+  height: 18px;
+}
+
+.docs-download-chevron {
+  width: 14px;
+  height: 14px;
+  margin-inline-start: auto;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.docs-download-system[data-state="open"] .docs-download-chevron {
+  transform: rotate(180deg);
+}
+
+.docs-download-menu {
+  min-width: max(17rem, var(--radix-popover-trigger-width, 0px));
+}
+
+@media (max-width: 39.99rem) {
+  .docs-download-system {
+    flex: 1 1 100%;
+  }
+}
+
+.docs-download-type {
+  margin-inline-start: auto;
+  padding-inline-start: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .docs-button svg {
   width: 14px;
   height: 14px;
