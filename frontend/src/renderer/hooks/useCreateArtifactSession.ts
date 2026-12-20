@@ -11,7 +11,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { useUiStore } from "../stores/ui-store";
 import { useAgentReadinessQuery } from "./useAgentReadinessQuery";
 import { useCloudCp } from "./useCloudCp";
-import { useSettings } from "./useSettings";
+import { settingsQueryOptions, useSettings } from "./useSettings";
 import { cloudSessionsQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
@@ -45,6 +45,16 @@ export function useCreateArtifactSession() {
 	// No agent is chosen until settings settle, so the saved order is never
 	// skipped just because readiness loaded first; a failed read ranks without it.
 	const readyAgent = settingsLoading ? "" : rankedReadyAgent;
+	const resolveReadyAgent = useCallback(async () => {
+		if (!settingsLoading) return readyAgent;
+		const fetched = await queryClient.fetchQuery(settingsQueryOptions()).catch(() => undefined);
+		return buildRankedAgentOptions({
+			agents: agentsQuery.data?.agents,
+			priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+			agentOrder: fetched?.agentOrder,
+			fallbackAgents: [],
+		}).find(isReadyAgent)?.id ?? "";
+	}, [agentsQuery.data, queryClient, readyAgent, settingsLoading]);
 
 	const create = useCallback(
 		async (projectId?: string, cloudOrgId?: string) => {
@@ -72,7 +82,7 @@ export function useCreateArtifactSession() {
 					navigateToSession(projectId, session.id);
 					return;
 				}
-				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
+				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || (await resolveReadyAgent()) : await resolveReadyAgent();
 				const { data, error, response } = await apiClient.POST("/api/v1/sessions", {
 					body: {
 						kind: "worker",
@@ -99,7 +109,7 @@ export function useCreateArtifactSession() {
 				setPending(false);
 			}
 		},
-		[cloudClient, navigateToSession, queryClient, readyAgent, settings, t],
+		[cloudClient, navigateToSession, queryClient, resolveReadyAgent, settings, t],
 	);
 
 	return {
@@ -107,6 +117,8 @@ export function useCreateArtifactSession() {
 		pending,
 		/** False once readiness has loaded and no agent can launch. */
 		agentReady: agentsQuery.data === undefined || rankedReadyAgent !== "",
+		/** True while settings load; local creation waits so the saved order is not skipped. */
+		settingsLoading,
 	};
 }
 
