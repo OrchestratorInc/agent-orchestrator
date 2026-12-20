@@ -554,11 +554,15 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
 	}
 	var effortsByModel map[string]ports.ChatConfigOption
+	var probeErr error
 	if probeModelEfforts {
-		effortsByModel = probeEffortsByModel(openCtx, conv, string(resp.SessionId), options)
+		effortsByModel, probeErr = probeEffortsByModel(openCtx, conv, string(resp.SessionId), options)
 	}
 	if cleanup != nil {
 		cleanup.remove(ctx, conv, init, string(resp.SessionId), d.log)
+	}
+	if probeErr != nil {
+		return nil, nil, probeErr
 	}
 	return options, effortsByModel, nil
 }
@@ -566,7 +570,7 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 // probeEffortsByModel switches the disposable probe session through every
 // advertised model and records the effort option each model carries. A model
 // whose switch fails is skipped rather than failing the whole discovery.
-func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID string, options []ports.ChatConfigOption) map[string]ports.ChatConfigOption {
+func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID string, options []ports.ChatConfigOption) (map[string]ports.ChatConfigOption, error) {
 	var modelOption *ports.ChatConfigOption
 	for i := range options {
 		if options[i].ID == "model" || options[i].Category == "model" {
@@ -575,7 +579,7 @@ func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID stri
 		}
 	}
 	if modelOption == nil {
-		return nil
+		return nil, nil
 	}
 	byModel := map[string]ports.ChatConfigOption{}
 	record := func(model string, opts []ports.ChatConfigOption) {
@@ -609,10 +613,13 @@ func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID stri
 		}
 		record(value, normalizeConfigOptions(resp.ConfigOptions))
 	}
-	if len(byModel) == 0 {
-		return nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return byModel
+	if len(byModel) == 0 {
+		return nil, nil
+	}
+	return byModel, nil
 }
 
 // sessionModes drops a legacy session-mode list whose catalog the binding

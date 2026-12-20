@@ -1304,7 +1304,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = listsModelVariants(selectedAgent)
+	// OpenCode and Grok take an effort only in Chat; a terminal launch has no
+	// effort flag, so a TUI launch must not send the catalog's levels.
+	const effortNeedsChatLaunch = !isCloudProject &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
+	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
+		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
+	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
+	const requestedEffort = listsModelVariants(selectedAgent) || effortBlockedForLaunch
 		? undefined
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
 		// only with the model: the daemon applies a saved effort only to a request
@@ -1323,7 +1330,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
-	const effortAvailability: EffortAvailability = requiresTuiFallback
+	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
 		? "launch-unavailable"
 		: !effortModel || effortModel.efforts === undefined
 			? "unknown"

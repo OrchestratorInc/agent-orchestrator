@@ -422,6 +422,23 @@ describe("TaskComposer", () => {
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(h.post).toHaveBeenCalledTimes(1);
 	});
+	it("does not send OpenCode effort on a terminal-default launch", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "catalog", models: [{ id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", provider: "opencode-go", isDefault: true, efforts: ["low", "high", "max"] }], allowCustom: false } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: ["opencode"] } };
+			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
+		});
+		h.post.mockResolvedValue({ data: { workerId: "tui-task" } });
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Fix it" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
+		const body = h.post.mock.calls.find(([path]) => path === "/api/v1/orchestrators/delegate")?.[1].body;
+		expect(body.agent).toBe("opencode");
+		expect(body.effort).toBeUndefined();
+	});
 	it("explains how to resolve a missing base branch", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { error: { code: "DEFAULT_BRANCH_UNRESOLVED", message: "unresolved" } }
