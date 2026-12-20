@@ -2409,6 +2409,32 @@ func TestPRObservation_CancelledChecksDoNotNudge(t *testing.T) {
 	}
 }
 
+func TestPRObservation_FailedRetryOnTheSameCommitNudgesAgain(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	failed := func(at time.Time) ports.PRObservation {
+		// A status context: same name, commit and URL on every run, no log tail.
+		return ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{
+			{Name: "deploy", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci.example/deploy", CompletedAt: at},
+		}}
+	}
+	first := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	for range 2 {
+		if err := m.ApplyPRObservation(ctx, "mer-1", failed(first)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("the same failed run must nudge once, got %d: %v", len(msg.msgs), msg.msgs)
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", failed(first.Add(5*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("a failed retry of the same commit must nudge again, got %d: %v", len(msg.msgs), msg.msgs)
+	}
+}
+
 func TestPRObservation_CIFailureNotInjectedWhenPRPolicyDisabled(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")

@@ -989,7 +989,10 @@ func failedPRChecks(checks []ports.PRCheckObservation) []ports.PRCheckObservatio
 func ciFailureSignature(checks []ports.PRCheckObservation) string {
 	parts := make([]string, 0, len(checks))
 	for _, ch := range checks {
-		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, string(ch.Status), ch.URL, ch.LogTail}, "\x00"))
+		// CompletedAt tells a retried run apart from the one before it: a
+		// retry keeps the commit, and a status context keeps its URL and
+		// has no log tail.
+		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, string(ch.Status), ch.URL, ch.LogTail, ch.CompletedAt.UTC().Format(time.RFC3339Nano)}, "\x00"))
 	}
 	return strings.Join(parts, "\x01")
 }
