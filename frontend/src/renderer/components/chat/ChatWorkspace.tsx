@@ -197,7 +197,7 @@ import {
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
-import { timeStampedMessageIds } from "./chatTimeStamps";
+import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -5851,7 +5851,10 @@ export function Timeline({
 		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
-	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
+	const timelineStartTime = useContext(TimelineStartTime);
+	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
+	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
+	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems, stampedSince) : NO_TIME_STAMPS), [bubbleReplies, timelineItems, stampedSince]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(

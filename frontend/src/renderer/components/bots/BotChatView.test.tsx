@@ -97,7 +97,7 @@ vi.mock("./BotSetup", () => ({
 			<button type="button" onClick={() => onRecord({ repos: { names: ["web"] }, done: true })}>finish setup</button>
 		</div>
 	),
-	BotSetupGreeting: () => <p data-testid="greeting" />,
+	BotSetupGreeting: ({ plain }: { plain?: boolean }) => <p data-testid="greeting" data-plain={plain ? "" : undefined} />,
 	BotSetupRecords: () => <ol data-testid="records" />,
 	BotSetupReady: () => <p data-testid="ready" />,
 	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -270,6 +270,23 @@ describe("BotChatView", () => {
 		state.bot = { ...bot, repos: [{ id: "r1", name: "web", path: "/code/web", addedAt: "2026-12-04T00:00:00Z", setup: {} }] };
 		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
+	});
+
+	it("opens the chat of an orchestrator whose repos the onboarding asked on a plain hello, with no record of the answer", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true, repos: { names: ["web"] }, done: true }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
+		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
+		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
+	});
+
+	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
+		expect(screen.getByTestId("greeting")).not.toHaveAttribute("data-plain");
 	});
 
 	it("reopens a half-answered setup in the chat even after the chat has messages", () => {
