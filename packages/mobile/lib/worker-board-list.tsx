@@ -30,7 +30,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
 import { filterWorkerSessions } from "./worker-search";
-import { archivedSessionHref } from "./session/sessionRoute";
+import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
 import { iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
@@ -563,7 +563,11 @@ function WorkerBoard({
 		}
 	}, [restore, router, currentHostId, machineOffline]);
 	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
-	const openArchived = useCallback((session: DashboardSession) => router.push(archivedSessionHref(session, currentHostId)), [router, currentHostId]);
+	const openArchived = useCallback((session: DashboardSession) => {
+		const href = archivedSessionHref(session, currentHostId);
+		rememberArchivedRow(session, href.params.hostId);
+		router.push(href);
+	}, [router, currentHostId]);
 
 	// Recycled list cells must never carry animated offsets across reordering.
 	const toggleArchive = useCallback(() => {

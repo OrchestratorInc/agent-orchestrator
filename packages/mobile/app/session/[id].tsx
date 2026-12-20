@@ -13,6 +13,7 @@ import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { lookUpSession } from "../../lib/session/sessionLookup";
 import TerminalSessionScreen from "../../lib/session/TerminalSessionScreen";
 import {
+	archivedRouteSession,
 	currentSessionLookup,
 	sessionLookupDue,
 	sessionLookupKey,
@@ -74,11 +75,11 @@ function SessionRouteContent() {
 	const errorStatus = useAppSelector((state) => state.errorStatus);
 	const loading = useAppSelector((state) => state.loading);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const listed = useAppSelector(
+	const inLists = useAppSelector(
 		(state) => (hostMatches ? state.sessions.find((item) => item.id === id) ?? state.orchestrators.find((item) => item.id === id) : undefined),
 		sameSessionItem,
 	);
-	const isListed = Boolean(listed);
+	const isListed = Boolean(inLists);
 	const key = sessionLookupKey(machine, id);
 	const [stored, setStored] = useState<KeyedSessionLookup | null>(null);
 	const [attempt, setAttempt] = useState(0);
@@ -158,6 +159,10 @@ function SessionRouteContent() {
 		setAttempt((n) => n + 1);
 	}, []);
 
+	// An archived row is in neither list: until the daemon answers (never, offline)
+	// the row it was opened from stands in. `isListed` stays the lists' alone, so
+	// the lookup is still asked.
+	const listed = inLists ?? (hostMatches ? archivedRouteSession(archived, routeHostId, id, lookup) : undefined);
 	const view = sessionRouteView({ listed, paired, unreachable, connection, error, errorStatus, loading, lookup, routeHostId, currentHostId: currentHostId ?? undefined });
 	// The session on screen, listed or looked up. A session can outlive its
 	// project; only a project still listed is worth starting in.

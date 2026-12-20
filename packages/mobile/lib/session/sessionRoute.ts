@@ -53,6 +53,33 @@ export function archivedSessionHref(session: DashboardSession, fallbackHostId: s
 	};
 }
 
+// The rows last opened from the archive, by machine and id. A paged archive row
+// is in neither of the board's lists, and the route only asks the daemon while
+// connected, so offline it had nothing to show and said the machine was offline
+// instead of showing the conversation (with Restore disabled and saying why).
+const openedArchive = new Map<string, DashboardSession>();
+const OPENED_ARCHIVE_LIMIT = 20;
+const openedArchiveKey = (hostId: string | undefined, id: string) => `${hostId ?? ""}|${id}`;
+
+/** Remembers the row an archived route was opened from (see `archivedRouteSession`). */
+export function rememberArchivedRow(session: DashboardSession, hostId: string | undefined): void {
+	const key = openedArchiveKey(hostId, session.id);
+	openedArchive.delete(key);
+	openedArchive.set(key, session);
+	if (openedArchive.size > OPENED_ARCHIVE_LIMIT) openedArchive.delete(openedArchive.keys().next().value!);
+}
+
+/**
+ * The row an archived route was opened from, while the daemon has not answered
+ * for it: still pending (always so offline), or failed for a reason other than
+ * the session being gone. An answer, when there is one, is the fresher copy.
+ */
+export function archivedRouteSession(archivedParam: string | string[] | undefined, hostId: string | undefined, id: string, lookup: SessionLookup): DashboardSession | undefined {
+	if (archivedParam !== "1") return undefined;
+	if (lookup.state === "found" || (lookup.state === "failed" && isSessionGone(lookup.status))) return undefined;
+	return openedArchive.get(openedArchiveKey(hostId, id));
+}
+
 /**
  * Whether the route shows a session as an archived, read-only conversation:
  * opened from the archive, still a terminated worker, and a chat. Once it is
