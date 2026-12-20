@@ -57,6 +57,16 @@ func init() {
 	}
 }
 
+// ErrCallerInput marks a refusal of the caller's own input that shares a fault
+// code with a daemon fault, so it is not sent to Sentry.
+var ErrCallerInput = errors.New("refused caller input")
+
+// IsFault reports whether a request that failed with code and err is a daemon
+// fault: a registered fault code not marked ErrCallerInput.
+func IsFault(code string, err error) bool {
+	return IsFaultCode(code) && !errors.Is(err, ErrCallerInput)
+}
+
 // IsFaultCode reports whether a 4xx or 503 error code is a daemon fault worth
 // a Sentry issue.
 func IsFaultCode(code string) bool {

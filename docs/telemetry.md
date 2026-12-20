@@ -2728,7 +2728,8 @@ Canceled requests, plain transient 503 responses, and expected upstream link-pre
 a registered daemon fault code is reportable. The registered codes include a
 model or effort the agent refused (`UNSUPPORTED_MODEL`, `UNSUPPORTED_EFFORT`,
 `MODEL_CAPABILITIES_UNAVAILABLE`): the app offered it, so the refusal is AO's
-fault, not bad input. Registered route templates remain
+fault, not bad input. An automation create or update that refuses the effort
+its caller chose is bad input and stays out. Registered route templates remain
 available for diagnosis. Unmatched URLs are reported as `unmatched` instead of
 their raw path. Every daemon Sentry event has release and environment values.
 Typed daemon 503 envelopes remain breadcrumbs in the renderer, matching daemon
