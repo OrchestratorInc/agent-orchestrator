@@ -25,7 +25,7 @@ import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard
 import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
-export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
+export type BotRepoToSetUp = { path: string; check: BotRepoCheck; hostId?: string };
 /** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
 export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
 
@@ -268,7 +268,9 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 	const { t } = useTranslation();
 	const { check } = item;
 	// The folder is on the orchestrator's machine, so its daemon plans and runs the setup.
-	const hostId = useOptionalBotOps()?.host?.id;
+	// The New orchestrator pop-up has no orchestrator yet, so there the folder names its machine.
+	const opsHostId = useOptionalBotOps()?.host?.id;
+	const hostId = item.hostId ?? opsHostId;
 	const fields = (check.gaps ?? []).flatMap((gap) => gap.options).find((option) => option.id === "create_github")?.inputs ?? [];
 	const owners = check.owners ?? [];
 	const [owner, setOwner] = useState(owners[0] ?? "");

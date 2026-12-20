@@ -113,7 +113,8 @@ describe("BotsSidebarSection", () => {
 	it("shows self-hosted machines' orchestrators in the V2 rail, each opening on its machine", async () => {
 		state.mode = "v2";
 		const remote = { id: "ao", hostId: "box-b", name: "ao", path: "", sessions: [], identity: { name: "Release", color: "green" } } as unknown as WorkspaceSummary;
-		render(<BotsSidebarRail remoteWorkspaces={[remote]} renderBot={({ bot: shown, open }) => <button key={shown.id} type="button" onClick={open}>{shown.name}</button>} />);
+		const local = { id: "ao", name: "ao", path: "", sessions: [], identity: { name: "Ops", color: "blue" } } as unknown as WorkspaceSummary;
+		render(<BotsSidebarRail workspaces={[local]} remoteWorkspaces={[remote]} renderBot={({ bot: shown, open }) => <button key={shown.id} type="button" onClick={open}>{shown.name}</button>} />);
 		expect(screen.getByRole("button", { name: "Ops" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Release" }));
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao" }, search: { host: "box-b" } });

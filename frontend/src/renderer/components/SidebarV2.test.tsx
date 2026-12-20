@@ -16,6 +16,7 @@ import { act, cleanup, render, screen, within, waitFor } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionUiKey } from "../lib/hosts";
 import type { components } from "../../api/schema";
 import { SidebarV2 as Sidebar } from "./SidebarV2";
 import { SettingsProvider } from "./SettingsDialog";
@@ -819,6 +820,10 @@ describe("Sessions view menu (group by, density)", () => {
 			const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
 			expect(names()[0]).toContain("Nova");
 			expect(names()[1]).toContain("Release");
+			// Dragging tells the two apart too: the remote row moves above this computer's.
+			act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
+			expect(names()[0]).toContain("Release");
+			expect(names()[1]).toContain("Nova");
 		} finally {
 			settingsState.orchestratorMode = "v1";
 		}
