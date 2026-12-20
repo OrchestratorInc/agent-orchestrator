@@ -825,9 +825,28 @@ func (t *chatRouteEnvTracker) current() string {
 	return t.route
 }
 
+var claudeManagedSettingsDir = func() string {
+	return claudeManagedSettingsDirForOS(runtime.GOOS)
+}
+
+func claudeManagedSettingsDirForOS(goos string) string {
+	switch goos {
+	case "darwin":
+		return "/Library/Application Support/ClaudeCode"
+	case "windows":
+		return `C:\Program Files\ClaudeCode`
+	default:
+		return "/etc/claude-code"
+	}
+}
+
 func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) func(string) string {
-	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(launchEnv, workspace), workspace)
+	managedEnv := readClaudeManagedSettingsEnv(ctx)
+	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(managedEnv, launchEnv, workspace), workspace)
 	return func(key string) string {
+		if v, ok := lookupEnvValue(managedEnv, key); ok {
+			return v
+		}
 		if v, ok := lookupEnvValue(launchEnv, key); ok {
 			return v
 		}
@@ -858,9 +877,15 @@ func lookupEnvValue(env map[string]string, key string) (string, bool) {
 	return "", false
 }
 
-func claudeConfigDirForLaunch(launchEnv map[string]string, workspace string) string {
+func claudeConfigDirForLaunch(managedEnv, launchEnv map[string]string, workspace string) string {
+	lookup := func(key string) (string, bool) {
+		if v, ok := lookupEnvValue(managedEnv, key); ok {
+			return v, true
+		}
+		return lookupEnvValue(launchEnv, key)
+	}
 	var dir string
-	if v, ok := lookupEnvValue(launchEnv, "CLAUDE_CONFIG_DIR"); ok {
+	if v, ok := lookup("CLAUDE_CONFIG_DIR"); ok {
 		dir = strings.TrimSpace(v)
 	} else {
 		dir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
@@ -871,7 +896,7 @@ func claudeConfigDirForLaunch(launchEnv map[string]string, workspace string) str
 			homeKey = "USERPROFILE"
 		}
 		var home string
-		if v, ok := lookupEnvValue(launchEnv, homeKey); ok {
+		if v, ok := lookup(homeKey); ok {
 			home = strings.TrimSpace(v)
 		} else {
 			home = strings.TrimSpace(os.Getenv(homeKey))
@@ -898,6 +923,33 @@ func claudeConfigDirForLaunch(launchEnv map[string]string, workspace string) str
 		return abs
 	}
 	return filepath.Clean(dir)
+}
+
+func readClaudeManagedSettingsEnv(ctx context.Context) map[string]string {
+	if ctx.Err() != nil {
+		return nil
+	}
+	dir := strings.TrimSpace(claudeManagedSettingsDir())
+	if dir == "" {
+		return nil
+	}
+	paths := []string{filepath.Join(dir, "managed-settings.json")}
+	dropInDir := filepath.Join(dir, "managed-settings.d")
+	if info, err := os.Stat(dropInDir); err == nil && info.IsDir() {
+		if entries, err := os.ReadDir(dropInDir); err == nil {
+			for _, entry := range entries {
+				if ctx.Err() != nil {
+					return nil
+				}
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") || entry.IsDir() {
+					continue
+				}
+				paths = append(paths, filepath.Join(dropInDir, name))
+			}
+		}
+	}
+	return mergeClaudeSettingsEnvFiles(ctx, paths)
 }
 
 func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map[string]string {
@@ -927,6 +979,10 @@ func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map
 		}
 		paths = append(paths, filepath.Join(wsClaudeDir, "settings.local.json"))
 	}
+	return mergeClaudeSettingsEnvFiles(ctx, paths)
+}
+
+func mergeClaudeSettingsEnvFiles(ctx context.Context, paths []string) map[string]string {
 	var merged map[string]string
 	for _, path := range paths {
 		if ctx.Err() != nil {

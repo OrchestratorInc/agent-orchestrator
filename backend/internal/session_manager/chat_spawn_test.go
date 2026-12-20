@@ -2496,6 +2496,13 @@ func (r *recordingChatRouteUsage) RecordChatRoute(_ context.Context, sessionID d
 	return nil
 }
 
+func overrideClaudeManagedSettingsDir(t *testing.T, dir string) {
+	t.Helper()
+	previous := claudeManagedSettingsDir
+	claudeManagedSettingsDir = func() string { return dir }
+	t.Cleanup(func() { claudeManagedSettingsDir = previous })
+}
+
 func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -2509,6 +2516,7 @@ func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
 		{name: "default anthropic", env: nil, want: "anthropic"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
 			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
 			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
@@ -2639,6 +2647,7 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
 			fakeHome := t.TempDir()
 			workspace := t.TempDir()
 			t.Setenv("HOME", fakeHome)
@@ -2713,6 +2722,7 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 }
 
 func TestClaudeChatRouteWriteFencedToLatestLaunch(t *testing.T) {
+	overrideClaudeManagedSettingsDir(t, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
 	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
@@ -2796,5 +2806,169 @@ func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) 
 	cancel()
 	if got := readClaudeSettingsEnv(cancelled, dir, ""); got != nil {
 		t.Fatalf("readClaudeSettingsEnv(cancelled) = %v, want nil", got)
+	}
+
+	managedDir := t.TempDir()
+	overrideClaudeManagedSettingsDir(t, managedDir)
+	if err := os.Mkdir(filepath.Join(managedDir, "managed-settings.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(managedDir, "managed-settings.d")
+	if err := os.MkdirAll(filepath.Join(dropInDir, "05-subdir.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "10-gateway.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1","CLAUDE_CODE_USE_BEDROCK":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "20-null.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, ".99-hidden.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "99-ignored.txt"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	gotManaged := readClaudeManagedSettingsEnv(context.Background())
+	if gotManaged["ANTHROPIC_BASE_URL"] != "https://gateway.corp.example/v1" {
+		t.Fatalf("readClaudeManagedSettingsEnv = %v, want gateway URL from 10-gateway.json", gotManaged)
+	}
+	if _, ok := gotManaged["CLAUDE_CODE_USE_BEDROCK"]; ok {
+		t.Fatalf("readClaudeManagedSettingsEnv included null env entry: %v", gotManaged)
+	}
+	if got := readClaudeManagedSettingsEnv(cancelled); got != nil {
+		t.Fatalf("readClaudeManagedSettingsEnv(cancelled) = %v, want nil", got)
+	}
+}
+
+func TestClaudeChatSpawnResolvesUsageProviderHintFromManagedSettings(t *testing.T) {
+	if got := claudeManagedSettingsDirForOS("darwin"); got != "/Library/Application Support/ClaudeCode" {
+		t.Fatalf("darwin managed settings dir = %q", got)
+	}
+	if got := claudeManagedSettingsDirForOS("windows"); got != `C:\Program Files\ClaudeCode` {
+		t.Fatalf("windows managed settings dir = %q", got)
+	}
+	if got := claudeManagedSettingsDirForOS("linux"); got != "/etc/claude-code" {
+		t.Fatalf("linux managed settings dir = %q", got)
+	}
+
+	for _, tc := range []struct {
+		name           string
+		managedJSON    string
+		managedDropIns map[string]string
+		homeSettings   string
+		workspaceLocal string
+		projectEnv     map[string]string
+		daemonEnv      map[string]string
+		want           string
+	}{
+		{
+			name:        "custom gateway set only in managed-settings.json",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "zai set only in managed-settings.json",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "zai",
+		},
+		{
+			name:        "managed-settings.d overrides managed-settings.json in sorted order",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			managedDropIns: map[string]string{
+				"10-zai.json":     `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+				"20-gateway.json": `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+				".30-hidden.json": `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			},
+			want: pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:           "managed-settings.json overrides launch, user/workspace settings, and daemon env",
+			managedJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			homeSettings:   `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceLocal: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:     map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			daemonEnv:      map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			want:           pricing.UnidentifiedBillingRoute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			managedDir := t.TempDir()
+			overrideClaudeManagedSettingsDir(t, managedDir)
+			fakeHome := t.TempDir()
+			workspace := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			t.Setenv("USERPROFILE", fakeHome)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			for k, v := range tc.daemonEnv {
+				t.Setenv(k, v)
+			}
+
+			if tc.managedJSON != "" {
+				if err := os.WriteFile(filepath.Join(managedDir, "managed-settings.json"), []byte(tc.managedJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(tc.managedDropIns) > 0 {
+				dropInDir := filepath.Join(managedDir, "managed-settings.d")
+				if err := os.MkdirAll(dropInDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for name, body := range tc.managedDropIns {
+					if err := os.WriteFile(filepath.Join(dropInDir, name), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.homeSettings != "" {
+				dir := filepath.Join(fakeHome, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.homeSettings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.workspaceLocal != "" {
+				dir := filepath.Join(workspace, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(tc.workspaceLocal), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			launcher := &recordingLauncher{providerConversationID: "claude-native-managed"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: workspace}
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = tc.projectEnv
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
+			}
+		})
 	}
 }
