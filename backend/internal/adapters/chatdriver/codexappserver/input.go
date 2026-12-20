@@ -233,7 +233,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 	select {
 	case err := <-parked.written:
 		if err != nil {
-			return errors.Errorf("%w: %w", ErrConnClosed, err)
+			return errors.Errorf("%w: %w: %w", ports.ErrChatReplyUndelivered, ErrConnClosed, err)
 		}
 		return nil
 	case <-ctx.Done():

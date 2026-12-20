@@ -3288,9 +3288,11 @@ func (c *Controller) ResolveInput(
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
-	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
+	err := responder.ResolveInput(ctx, requestID, response)
+	if err != nil && !errors.Is(err, ports.ErrChatReplyUndelivered) {
 		return errors.Errorf("resolve input %s: %w", requestID, err)
 	}
+	undelivered := err
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
@@ -3300,6 +3302,9 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
+	if undelivered != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, undelivered)
+	}
 	return nil
 }
 

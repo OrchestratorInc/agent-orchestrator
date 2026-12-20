@@ -130,7 +130,7 @@ func TestUserInputReplyWriteFailureIsReported(t *testing.T) {
 	}
 	responder := conv.(ports.ChatInputResponder)
 	err = responder.ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
-	if !errors.Is(err, ErrConnClosed) {
+	if !errors.Is(err, ports.ErrChatReplyUndelivered) || !errors.Is(err, ErrConnClosed) {
 		t.Fatalf("undelivered answer reported as %v", err)
 	}
 	resolved := nextEvent(t, conv.Events(), ports.ChatEventInputResolved)
