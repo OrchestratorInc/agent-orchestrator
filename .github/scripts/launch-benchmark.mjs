@@ -190,7 +190,6 @@ const summary = {
 		results: app.results,
 	})),
 };
-writeFileSync(out, JSON.stringify(summary, null, 2));
 
 const header = `| step | ${apps.map((app) => `${app.label} median (n=${app.results.length})`).join(" | ")} |${apps.length === 2 ? " change |" : ""}`;
 const rows = keys.map((key) => {
@@ -199,7 +198,21 @@ const rows = keys.map((key) => {
 	const change = apps.length === 2 && values.every(Number.isFinite) ? ` ${values[1] - values[0] > 0 ? "+" : ""}${values[1] - values[0]} ms |` : apps.length === 2 ? " - |" : "";
 	return `| ${key} | ${cells.join(" | ")} |${change}`;
 });
-const table = [`### Launch benchmark, ${summary.platform}`, "", header, `|---|${apps.map(() => "---|").join("")}${apps.length === 2 ? "---|" : ""}`, ...rows, ""].join("\n");
+// How often a head launch beat a base launch (0.5 is no difference), with the
+// Mann-Whitney z, so a median gap within the runner's noise reads as such.
+let odds = "";
+if (apps.length === 2) {
+	const [a, b] = apps.map((app) => app.results.map((r) => r.wallMs));
+	let wins = 0;
+	for (const x of b) for (const y of a) wins += x < y ? 1 : x === y ? 0.5 : 0;
+	const n = a.length * b.length;
+	const z = n ? (wins - n / 2) / Math.sqrt((n * (a.length + b.length + 1)) / 12) : 0;
+	odds = `${apps[1].label} launch faster than ${apps[0].label}: ${n ? Math.round((wins / n) * 100) : 0}% of pairs (z=${z.toFixed(2)}; |z| under 2 is within noise)`;
+	summary.headFasterShare = n ? wins / n : null;
+	summary.z = z;
+}
+writeFileSync(out, JSON.stringify(summary, null, 2));
+const table = [`### Launch benchmark, ${summary.platform}`, "", header, `|---|${apps.map(() => "---|").join("")}${apps.length === 2 ? "---|" : ""}`, ...rows, "", odds, ""].join("\n");
 console.log(table);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
 if (apps.some((app) => app.results.length === 0)) process.exitCode = 1;

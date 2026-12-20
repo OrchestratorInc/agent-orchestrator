@@ -6,6 +6,15 @@ name: Launch benchmark
 # then launches both builds in turn on one runner per OS and reports the
 # median of each "launch timing" step (see frontend/src/main/launch-timing.ts)
 # in the run summary. Holds no secrets and publishes nothing.
+#
+# Reading the results: wallMs (launch to the first frame showing the
+# workspace, timed from outside the app) is the number to compare. The in-app
+# steps count from process.getCreationTime(), which on Linux runs early by a
+# fixed amount per machine (up to a second), so compare Linux steps between
+# the two builds only. The macOS arm64 runner spreads launches over about two
+# seconds; differences under ~0.5 s there need several runs to show. On
+# Windows both builds share the runner's Chromium profile: a substitute
+# USERPROFILE stops the app from starting.
 
 on:
   workflow_dispatch:
@@ -26,9 +35,6 @@ on:
         description: "Run id whose packaged builds to benchmark again (skips building)"
         type: string
         default: ""
-  # Temporary: lets this branch run the benchmark before the workflow is on main.
-  push:
-    branches: [orchestrator/posthog-telemetry/launch-bench]
 
 permissions:
   contents: read
@@ -40,13 +46,13 @@ concurrency:
 
 env:
   VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
-  BASE_REF: ${{ inputs.base || 'main' }}
-  HEAD_REF: ${{ inputs.head || 'orchestrator/posthog-telemetry/launch-time' }}
-  RUNS: ${{ inputs.runs || '12' }}
+  BASE_REF: ${{ inputs.base }}
+  HEAD_REF: ${{ inputs.head }}
+  RUNS: ${{ inputs.runs }}
 
 jobs:
   build:
-    if: ${{ !(inputs.reuse_run || github.event_name == 'push') }}
+    if: ${{ !inputs.reuse_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -125,7 +131,7 @@ jobs:
         with:
           pattern: app-${{ matrix.os }}-*
           path: builds
-          run-id: ${{ inputs.reuse_run || (github.event_name == 'push' && '50611539373') || github.run_id }}
+          run-id: ${{ inputs.reuse_run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Unpack builds
         id: unpack
