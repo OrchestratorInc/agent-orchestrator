@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -6649,7 +6650,63 @@ func TestACPResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 	})
 
-	t.Run("active_prompt_finishes_then_retires", func(t *testing.T) {
+	t.Run("idle_with_background_work_defers_retirement", func(t *testing.T) {
+		_, c2aW, a2cR := newPipeAgent(t)
+		var canSleep atomic.Bool
+		var checkCalls atomic.Int32
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{
+				ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+			},
+			CanHibernate: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error) {
+				checkCalls.Add(1)
+				return canSleep.Load(), nil
+			},
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				t.Fatal("background work must keep stale ACP host live")
+				return Launch{}, nil
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin: c2aW, Stdout: a2cR, Reconnected: true,
+				ACPState: &persistenthost.ACPState{
+					InitializeResult: initialize,
+					SessionResult:    session,
+					SessionID:        "provider-session",
+					AOMCPURL:         oldURL,
+				},
+			}, nil
+		}
+		opened, err := driver.Reconnect(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+			MCPServers: newMCP,
+		})
+		if err != nil {
+			t.Fatalf("Reconnect with active background work: %v", err)
+		}
+		defer func() { _ = opened.Close() }()
+		if checkCalls.Load() != 1 {
+			t.Fatalf("CanHibernate calls during Reconnect = %d, want 1", checkCalls.Load())
+		}
+		if !opened.(ports.ChatLiveReconnector).ReconnectedLive() {
+			t.Fatal("ACP host with background work was not adopted live")
+		}
+		if !opened.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+			t.Fatal("stale ACP host did not report NeedsEndpointRefresh=true")
+		}
+		if ready, err := opened.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || ready {
+			t.Fatalf("CanHibernate while background work remains = %v, %v; want false, nil", ready, err)
+		}
+		canSleep.Store(true)
+		if ready, err := opened.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || !ready {
+			t.Fatalf("CanHibernate after background work finished = %v, %v; want true, nil", ready, err)
+		}
+	})
+
+	t.Run("active_prompt_defers_retirement_to_controller", func(t *testing.T) {
 		_, c2aW, a2cR := newPipeAgent(t)
 		driver := New(Config{
 			Harness: domain.HarnessClaudeCode,
@@ -6685,6 +6742,9 @@ func TestACPResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		if !opened.(ports.ChatLiveReconnector).ReconnectedLive() {
 			t.Fatal("busy ACP host was not adopted live")
 		}
+		if !opened.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+			t.Fatal("busy stale ACP host did not report NeedsEndpointRefresh=true")
+		}
 		conv := opened.(*conversation)
 		terminated := make(chan struct{})
 		prevTerminate := conv.proc.terminate
@@ -6699,6 +6759,9 @@ func TestACPResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		if err := conv.ActivateLiveReconnect(context.Background(), "turn-live"); err != nil {
 			t.Fatalf("ActivateLiveReconnect: %v", err)
 		}
+		if ready, err := conv.CanHibernate(context.Background()); err != nil || ready {
+			t.Fatalf("CanHibernate during active turn = %v, %v; want false, nil", ready, err)
+		}
 		conv.mu.Lock()
 		conv.activeTurn = ""
 		conv.terminalEventID = "acp-host:1"
@@ -6708,8 +6771,14 @@ func TestACPResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 		select {
 		case <-terminated:
-		case <-time.After(3 * time.Second):
-			t.Fatal("stale busy ACP host did not retire after turn acknowledgement")
+			t.Fatal("ACP completion ACK retired host directly instead of coordinating through controller")
+		case <-time.After(150 * time.Millisecond):
+		}
+		if !conv.NeedsEndpointRefresh() {
+			t.Fatal("NeedsEndpointRefresh cleared before controller retirement")
+		}
+		if ready, err := conv.CanHibernate(context.Background()); err != nil || !ready {
+			t.Fatalf("CanHibernate after turn finished = %v, %v; want true, nil", ready, err)
 		}
 	})
 }

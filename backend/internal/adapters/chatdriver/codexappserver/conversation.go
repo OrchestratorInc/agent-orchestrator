@@ -129,8 +129,8 @@ type conversation struct {
 	activeTurn        string
 	lastCompletedTurn string
 	reloadAfterTurn   bool
-	retireAfterTurn   bool
-	retired           bool
+	staleAOMCP        bool
+	reconnectedBusy   bool
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -168,6 +168,7 @@ type conversation struct {
 
 var _ ports.ChatConversation = (*conversation)(nil)
 var _ ports.ChatProviderHibernator = (*conversation)(nil)
+var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 
 // Asserted here so a refactor cannot silently drop model listing: the service
 // feature-detects this interface, and a missed method would just mean "no models"
@@ -221,6 +222,12 @@ func (c *conversation) PreservesProviderOnClose() bool { return c.proc.terminate
 // ReconnectedLive distinguishes attachment to the same initialized process from
 // native-history resume in a replacement process.
 func (c *conversation) ReconnectedLive() bool { return c.proc.reconnected }
+
+func (c *conversation) NeedsEndpointRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.staleAOMCP
+}
 
 // Capabilities reports what this conversation can do.
 func (c *conversation) Capabilities() ports.ChatCapabilities { return capabilities() }
@@ -372,6 +379,7 @@ func (c *conversation) pump() {
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
 				c.lastCompletedTurn = ev.ProviderTurnID
+				c.reconnectedBusy = false
 				if c.activeTurn == ev.ProviderTurnID {
 					c.activeTurn = ""
 				}
@@ -427,29 +435,14 @@ func (c *conversation) pump() {
 			if threadStatus != nil {
 				c.emit(*threadStatus)
 			}
-			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
-				c.mu.Lock()
-				retire := c.retireAfterTurn && c.activeTurn == ""
-				if retire {
-					c.retireAfterTurn = false
-					c.retired = true
-				}
-				c.mu.Unlock()
-				if retire {
-					go func() { _ = c.Hibernate() }()
-				}
-			}
 		}
 		c.emitRouted(subagents, subagents.release())
 	}
 	c.emitRouted(subagents, subagents.flush())
 	// The connection ended. Say so explicitly rather than letting the stream go
 	// quiet: a silent channel close is indistinguishable from an idle agent.
-	c.mu.Lock()
-	retired := c.retired
-	c.mu.Unlock()
 	state := ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped}
-	if err := c.conn.err(); err != nil && !retired {
+	if err := c.conn.err(); err != nil {
 		state.Err = err
 	}
 	c.emit(state)
@@ -590,18 +583,6 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-
-	c.mu.Lock()
-	retire := c.retireAfterTurn && c.activeTurn == ""
-	if retire {
-		c.retireAfterTurn = false
-		c.retired = true
-	}
-	c.mu.Unlock()
-	if retire {
-		_ = c.Hibernate()
-		return ports.ChatTurnRef{}, errors.Errorf("%w: AO MCP endpoint changed", ports.ErrChatProviderSessionLost)
-	}
 
 	params := map[string]any{
 		"threadId": c.threadID,
@@ -1493,7 +1474,7 @@ func (c *conversation) Terminate() error {
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	c.mu.Lock()
-	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != "" || c.reconnectedBusy
 	c.mu.Unlock()
 	if busy {
 		return false, nil

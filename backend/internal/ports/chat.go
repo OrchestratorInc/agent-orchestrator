@@ -1493,6 +1493,12 @@ type ChatProviderHibernator interface {
 	Hibernate() error
 }
 
+// ChatEndpointRefresher reports a live-reconnected provider holding a stale
+// daemon endpoint that should be replaced once CanHibernate allows it.
+type ChatEndpointRefresher interface {
+	NeedsEndpointRefresh() bool
+}
+
 // ChatLiveReconnector identifies attachment to the same initialized provider
 // process, as distinct from native resume in a replacement process.
 type ChatLiveReconnector interface {

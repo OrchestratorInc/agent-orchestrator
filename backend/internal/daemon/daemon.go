@@ -1950,6 +1950,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					if err := sweep(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
+					chatSvc.RefreshStaleEndpoints(ctx)
 				}
 			}
 		}()

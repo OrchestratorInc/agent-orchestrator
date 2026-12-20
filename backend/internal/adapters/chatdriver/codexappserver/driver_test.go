@@ -2158,6 +2158,7 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 	t.Run("idle_reconnect_only_stops_stale_host", func(t *testing.T) {
 		d, srv := newTestDriver(t)
 		srv.replyError("initialize", -32600, "Already initialized")
+		srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
 		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -2178,11 +2179,15 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		if !errors.Is(err, ports.ErrChatHostNotRunning) || !errors.Is(err, ports.ErrChatLaunchChanged) {
 			t.Fatalf("Reconnect error = %v, want ErrChatHostNotRunning + ErrChatLaunchChanged", err)
 		}
+		if !srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("idle stale Codex retirement bypassed thread/backgroundTerminals/list")
+		}
 	})
 
 	t.Run("idle_resume_rebuilds_with_new_url", func(t *testing.T) {
 		staleDriver, staleSrv := newTestDriver(t)
 		staleSrv.replyError("initialize", -32600, "Already initialized")
+		staleSrv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
 		staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -2227,6 +2232,9 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		if connects != 2 || prepareCalls != 1 {
 			t.Fatalf("connects=%d prepareCalls=%d, want 2 and 1", connects, prepareCalls)
 		}
+		if !staleSrv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("stale Codex retirement bypassed thread/backgroundTerminals/list")
+		}
 		resumeFrame := freshSrv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
 		var params struct {
 			Config struct {
@@ -2245,9 +2253,61 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 	})
 
-	t.Run("active_turn_finishes_then_retires", func(t *testing.T) {
+	t.Run("idle_with_background_terminal_keeps_host_live", func(t *testing.T) {
+		for _, reconnectOnly := range []bool{true, false} {
+			name := "resume"
+			if reconnectOnly {
+				name = "reconnect_only"
+			}
+			t.Run(name, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				srv.replyError("initialize", -32600, "Already initialized")
+				srv.reply("thread/backgroundTerminals/list", `{"data":[{"processId":"63962","osPid":20205}],"nextCursor":null}`)
+				proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.persistent = true
+				connects := 0
+				d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					connects++
+					return &persistenthost.Transport{
+						Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41, AOMCPURL: oldURL, ActiveTurn: false,
+					}, nil
+				}
+				conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+					ReconnectOnly: reconnectOnly,
+				})
+				if err != nil {
+					t.Fatalf("Resume with background terminal: %v", err)
+				}
+				defer func() { _ = conv.Close() }()
+				if connects != 1 {
+					t.Fatalf("connects = %d, want 1 (must not relaunch while background terminal runs)", connects)
+				}
+				if !conv.(ports.ChatLiveReconnector).ReconnectedLive() {
+					t.Fatal("host with background terminal was not adopted live")
+				}
+				if !conv.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+					t.Fatal("stale host with background terminal did not report NeedsEndpointRefresh=true")
+				}
+				if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || ready {
+					t.Fatalf("CanHibernate with active background terminal = %v, %v; want false, nil", ready, err)
+				}
+				srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || !ready {
+					t.Fatalf("CanHibernate after background terminal ended = %v, %v; want true, nil", ready, err)
+				}
+			})
+		}
+	})
+
+	t.Run("active_turn_defers_retirement_to_controller", func(t *testing.T) {
 		d, srv := newTestDriver(t)
 		srv.replyError("initialize", -32600, "Already initialized")
+		srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
 		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -2269,6 +2329,12 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		if !conv.(*conversation).ReconnectedLive() {
 			t.Fatal("busy Codex host was not adopted live")
 		}
+		if !conv.(ports.ChatEndpointRefresher).NeedsEndpointRefresh() {
+			t.Fatal("busy stale Codex host did not report NeedsEndpointRefresh=true")
+		}
+		if ready, err := conv.(ports.ChatProviderHibernator).CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatalf("CanHibernate while recovered turn active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+		}
 		terminated := make(chan struct{})
 		concrete := conv.(*conversation)
 		prevTerminate := concrete.proc.terminate
@@ -2286,8 +2352,14 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 		select {
 		case <-terminated:
-		case <-time.After(3 * time.Second):
-			t.Fatal("stale busy Codex host did not retire after turn/completed")
+			t.Fatal("Codex pump retired host directly instead of coordinating through controller")
+		case <-time.After(150 * time.Millisecond):
+		}
+		if !concrete.NeedsEndpointRefresh() {
+			t.Fatal("NeedsEndpointRefresh cleared before controller retirement")
+		}
+		if ready, err := concrete.CanHibernate(context.Background()); err != nil || !ready || !srv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatalf("CanHibernate after turn completed = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
 		}
 	})
 }

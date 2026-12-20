@@ -530,24 +530,32 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
 	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && desiredAOMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
 	if staleAOMCP && !conv.proc.activeTurn {
-		if err := conv.Terminate(); err != nil {
-			return nil, errors.Errorf("%w: stop Codex host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
+		conv.threadID = cfg.ProviderConversationID
+		canHibernate, checkErr := conv.CanHibernate(ctx)
+		if checkErr != nil {
+			d.log.Warn("codex: background work check inconclusive before stale AO MCP retirement; keeping host live",
+				"sessionID", cfg.SessionID, "error", checkErr)
 		}
-		if cfg.ReconnectOnly {
-			return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+		if checkErr == nil && canHibernate {
+			if err := conv.Terminate(); err != nil {
+				return nil, errors.Errorf("%w: stop Codex host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
+			}
+			if cfg.ReconnectOnly {
+				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+			}
+			conv, reconnected, err = d.connectSession(
+				ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+				false, !cfg.ReadOnly && cfg.SkillSessionID == "",
+			)
+			if err != nil {
+				return nil, err
+			}
+			if reconnected {
+				_ = conv.Close()
+				return nil, errors.Errorf("%w: Codex host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
+			}
+			staleAOMCP = false
 		}
-		conv, reconnected, err = d.connectSession(
-			ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
-			false, !cfg.ReadOnly && cfg.SkillSessionID == "",
-		)
-		if err != nil {
-			return nil, err
-		}
-		if reconnected {
-			_ = conv.Close()
-			return nil, errors.Errorf("%w: Codex host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
-		}
-		staleAOMCP = false
 	}
 	if reconnected {
 		// The host preserved the already-initialized app-server connection and its
@@ -557,7 +565,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.noFileEdits = cfg.NoFileEdits
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
-		conv.retireAfterTurn = staleAOMCP
+		conv.staleAOMCP = staleAOMCP
+		conv.reconnectedBusy = conv.proc.activeTurn
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
 		conv.tierUnknown, conv.planUnknown = true, true

@@ -1083,6 +1083,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	queuedBeforeFirstController := false
 	preserveUndispatchedQueue := false
 	waking := s.isWaking(cfg.SessionID)
+	if s.stoppedForLaunchChange(cfg.SessionID) {
+		waking = true
+	}
 	// A session whose move to a new harness release failed kept its queued
 	// messages for this start, the way a wake does (see versionSwitchFailed).
 	if sessionFound && sessionRecord.StaleBinary != nil && sessionRecord.StaleBinary.SwitchFailedAt != nil {
@@ -1533,6 +1536,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
+		controller.canRefreshEndpoint = s.canRefreshEndpoint
+		controller.endpointRefresh = s.requestEndpointRefresh
 		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
@@ -1779,6 +1784,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if owner.Kind == domain.ConversationOwnerSession {
 		// A live reconnect can bring back tasks that kept running.
 		s.publishBackgroundTasksChanged(cfg.SessionID)
+		if liveReconnect && !controller.busy() && controller.needsEndpointRefresh() {
+			controller.tryTriggerEndpointRefresh()
+		}
 	}
 
 	// Drop the registry entry when the provider stream ends, so a later command

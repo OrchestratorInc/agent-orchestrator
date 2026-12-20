@@ -940,27 +940,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
 		staleAOMCP := live.AOMCPURL != "" && desiredAOMCPURL != "" && live.AOMCPURL != desiredAOMCPURL
 		canRestore := supportsSessionRestore(init) && !d.cfg.LoadLosesContext
-		if staleAOMCP && canRestore && !live.ActivePrompt && !live.ActiveCompaction && live.PendingResultEventID == "" {
-			if err := conv.Hibernate(); err != nil {
-				return nil, errors.Errorf("%w: stop ACP host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
-			}
-			if cfg.ReconnectOnly {
-				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
-			}
-			conv, init, live, err = d.connect(ctx, launchCfg, cfg.PrepareEnv)
-			if err != nil {
-				return nil, err
-			}
-			if live != nil {
-				conv.discard()
-				return nil, errors.Errorf("%w: ACP host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
-			}
-			return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
-		}
 		conv.liveState = live
 		conv.hasDurableTurns = cfg.HasPriorTurns
 		if staleAOMCP && canRestore {
-			conv.retireAfterTurn = true
+			conv.staleAOMCP = true
 		}
 		// The host opened the session for an earlier daemon. Record how, as the
 		// cold-resume path does, so a rollback can reopen it in place rather than
@@ -997,6 +980,33 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The snapshot's current values are the agent's launch defaults; the
 		// provider process is in the state these restored settings describe.
 		conv.markSettingsApplied(ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions})
+		if staleAOMCP && canRestore && !live.ActivePrompt && !live.ActiveCompaction && live.PendingResultEventID == "" {
+			if conv.hibernationCheck != nil && conv.proc.gate != nil {
+				conv.proc.gate.Open()
+			}
+			canHibernate, checkErr := conv.CanHibernate(ctx)
+			if checkErr != nil {
+				d.log.Warn("chat: ACP background work check inconclusive before stale AO MCP retirement; keeping host live",
+					"sessionID", launchCfg.SessionID, "error", checkErr)
+			}
+			if checkErr == nil && canHibernate {
+				if err := conv.Hibernate(); err != nil {
+					return nil, errors.Errorf("%w: stop ACP host with stale AO MCP endpoint: %w", ports.ErrChatRecoveryInconclusive, err)
+				}
+				if cfg.ReconnectOnly {
+					return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+				}
+				conv, init, live, err = d.connect(ctx, launchCfg, cfg.PrepareEnv)
+				if err != nil {
+					return nil, err
+				}
+				if live != nil {
+					conv.discard()
+					return nil, errors.Errorf("%w: ACP host reattached unexpectedly after stale AO MCP shutdown", ports.ErrChatRecoveryInconclusive)
+				}
+				return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
+			}
+		}
 		return conv, nil
 	}
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
