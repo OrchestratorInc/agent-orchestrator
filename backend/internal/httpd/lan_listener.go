@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -322,9 +323,7 @@ func (m *LANManager) ConnectedCredentials() map[string]bool {
 	ln.mu.Lock()
 	defer ln.mu.Unlock()
 	for conn := range ln.conns {
-		if conn.tokenHash != "" {
-			connected[conn.tokenHash] = true
-		}
+		maps.Copy(connected, conn.tokenHashes)
 	}
 	return connected
 }
@@ -503,14 +502,13 @@ func (l *lanListener) Close() error {
 	return l.closeErr
 }
 
-// An empty tokenHash closes every connection; account rotation passes the
-// retired token's hash so password-authenticated clients keep their connections.
+// An empty tokenHash closes every connection.
 func (l *lanListener) closeConnections(tokenHash string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var errs []error
 	for conn := range l.conns {
-		if tokenHash != "" && conn.tokenHash != tokenHash {
+		if tokenHash != "" && !conn.tokenHashes[tokenHash] {
 			continue
 		}
 		// Keep selection and TCP close atomic with credential recording. Calling
@@ -528,8 +526,15 @@ type lanConnContextKey struct{}
 type lanConn struct {
 	net.Conn
 	owner *lanListener
-	// Last authenticated credential, guarded by owner.mu; includes hijacked streams.
-	tokenHash string
+	// All credentials used on this connection, guarded by owner.mu.
+	tokenHashes map[string]bool
+}
+
+func (c *lanConn) recordCredentialLocked(hash string) {
+	if c.tokenHashes == nil {
+		c.tokenHashes = make(map[string]bool)
+	}
+	c.tokenHashes[hash] = true
 }
 
 // Preserve the TCP capabilities net/http uses for response copying and sending
