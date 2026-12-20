@@ -46,7 +46,9 @@ func (s *Store) UpsertUsageBindingForChatGeneration(
 	if !rec.Harness.IsKnown() {
 		return domain.UsageBindingRecord{}, false, false, errors.Errorf("upsert usage binding: unknown harness %q", rec.Harness)
 	}
-	s.writeMu.Lock()
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return domain.UsageBindingRecord{}, false, false, err
+	}
 	defer s.writeMu.Unlock()
 	var (
 		previous domain.UsageBindingRecord

@@ -2780,13 +2780,16 @@ func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) 
 	if err := os.Mkdir(filepath.Join(dir, "settings.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","CLAUDE_CODE_USE_VERTEX":null}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	got := readClaudeSettingsEnv(context.Background(), dir, "")
 	if got["CLAUDE_CODE_USE_BEDROCK"] != "1" {
 		t.Fatalf("readClaudeSettingsEnv with directory settings.json = %v, want bedrock from settings.local.json", got)
+	}
+	if _, ok := got["CLAUDE_CODE_USE_VERTEX"]; ok {
+		t.Fatalf("readClaudeSettingsEnv included null env entry: %v", got)
 	}
 
 	cancelled, cancel := context.WithCancel(context.Background())

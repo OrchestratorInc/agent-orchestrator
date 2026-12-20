@@ -487,6 +487,10 @@ func TestUpsertUsageBindingForChatGenerationIsGenerationFenced(t *testing.T) {
 		t.Fatalf("binding after current upsert = %+v ok=%v err=%v", got, ok, err)
 	}
 
+	sess, ok, err = s.GetSession(ctx, sess.ID)
+	if err != nil || !ok || sess.Metadata.ControllerGeneration != "gen-2" {
+		t.Fatalf("reload session: ok=%v gen=%q err=%v", ok, sess.Metadata.ControllerGeneration, err)
+	}
 	sess.IsTerminated = true
 	mustNoError(t, s.UpdateSession(ctx, sess))
 	terminatedUpdate := base

@@ -3,6 +3,7 @@
 package sessionmanager
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -977,6 +978,9 @@ func readClaudeSettingsEnvFile(ctx context.Context, path string) map[string]stri
 	}
 	out := make(map[string]string, len(payload.Env))
 	for k, rawVal := range payload.Env {
+		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+			continue
+		}
 		var value string
 		if json.Unmarshal(rawVal, &value) == nil {
 			out[k] = value
