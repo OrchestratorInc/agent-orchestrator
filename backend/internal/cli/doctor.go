@@ -135,13 +135,18 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
-	var asJSON, verbose bool
+	var asJSON, verbose, fix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Run local Orchestrator health checks",
-		Args:  noArgs,
+		Long: `Run local Orchestrator health checks.
+
+--fix quarantines a malformed Codex SQLite database: close every Codex process
+first. Files are renamed to <name>.malformed-<UTC date>, never deleted, and
+Codex rebuilds its history index on the next start.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			checks := ctx.runDoctor(cmd.Context())
+			checks := ctx.runDoctorWithFix(cmd.Context(), fix)
 			failures := 0
 			for _, check := range checks {
 				if check.Level == doctorFail {
@@ -169,6 +174,7 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 	}
 	ctx.bindJSON(cmd, &asJSON)
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List every agent harness, including the ones that are not installed")
+	cmd.Flags().BoolVar(&fix, "fix", false, "Quarantine malformed Codex SQLite databases (close Codex first; files are renamed, never deleted)")
 	return cmd
 }
 
@@ -214,7 +220,7 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 		case check.notInstalled:
 			missing = append(missing, check.Name)
 			pathOnly = pathOnly || check.pathOnly
-		case check.Name == "codex-launch-flags", check.Name == "agent-inventory":
+		case check.Name == "codex-launch-flags", check.Name == "codex-sqlite", check.Name == "agent-inventory":
 			// Diagnostics about agents, not agents themselves.
 		default:
 			// Found, even when its version probe warned.
@@ -250,6 +256,10 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 }
 
 func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
+	return c.runDoctorWithFix(ctx, false)
+}
+
+func (c *commandContext) runDoctorWithFix(ctx context.Context, fix bool) []doctorCheck {
 	checks := []doctorCheck{}
 
 	cfg, err := config.Load()
@@ -350,6 +360,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		defer binaryutil.SetManagedBinDir("")
 	}
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
+	checks = append(checks, c.checkCodexSQLite(ctx, fix)...)
 	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks
 }
