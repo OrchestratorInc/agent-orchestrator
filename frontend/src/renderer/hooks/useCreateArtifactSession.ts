@@ -42,19 +42,21 @@ export function useCreateArtifactSession() {
 			}).find(isReadyAgent)?.id ?? "",
 		[agentsQuery.data, settings?.agentOrder, settingsError],
 	);
-	// No agent is chosen until settings settle, so the saved order is never
-	// skipped just because readiness loaded first; a failed read ranks without it.
-	const readyAgent = settingsLoading ? "" : rankedReadyAgent;
+	// Creation re-resolves against settled settings and readiness, so the
+	// saved order is never skipped just because one loaded first.
 	const resolveReadyAgent = useCallback(async () => {
-		if (!settingsLoading) return readyAgent;
+		const agents = agentsQuery.data?.agents ?? (await agentsQuery.refetch().then((result) => result.data?.agents).catch(() => undefined));
+		const rank = (agentOrder?: string[]) =>
+			buildRankedAgentOptions({
+				agents,
+				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+				agentOrder,
+				fallbackAgents: [],
+			}).find(isReadyAgent)?.id ?? "";
+		if (!settingsLoading) return rank(settingsError ? undefined : settings?.agentOrder);
 		const fetched = await queryClient.fetchQuery(settingsQueryOptions()).catch(() => undefined);
-		return buildRankedAgentOptions({
-			agents: agentsQuery.data?.agents,
-			priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-			agentOrder: fetched?.agentOrder,
-			fallbackAgents: [],
-		}).find(isReadyAgent)?.id ?? "";
-	}, [agentsQuery.data, queryClient, readyAgent, settingsLoading]);
+		return rank(fetched?.agentOrder);
+	}, [agentsQuery.data, agentsQuery.refetch, queryClient, settings?.agentOrder, settingsError, settingsLoading]);
 
 	const create = useCallback(
 		async (projectId?: string, cloudOrgId?: string) => {
@@ -83,6 +85,7 @@ export function useCreateArtifactSession() {
 					return;
 				}
 				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || (await resolveReadyAgent()) : await resolveReadyAgent();
+				if (!harness) throw new Error(t("artifacts.createError"));
 				const { data, error, response } = await apiClient.POST("/api/v1/sessions", {
 					body: {
 						kind: "worker",

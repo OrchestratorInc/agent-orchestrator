@@ -732,13 +732,8 @@ export function ArtifactsView() {
 									label="new"
 									align="end"
 									triggerRef={createButtonRef}
-									localDisabledReason={
-										createArtifact.agentReady
-											? createArtifact.settingsLoading
-												? t("dictation.loading")
-												: undefined
-											: t("artifacts.noAgent.description")
-									}
+									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
+									localLoading={createArtifact.settingsLoading}
 								/>}
 							</>
 						)}
@@ -1156,9 +1151,8 @@ function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef
 					pending={pending}
 					align="center"
 					triggerRef={triggerRef}
-					localDisabledReason={
-						agentReady ? (settingsLoading ? t("dictation.loading") : undefined) : t("artifacts.noAgent.description")
-					}
+					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+					localLoading={settingsLoading}
 				/>
 			)}
 			className={className}
@@ -1182,6 +1176,7 @@ function CreateArtifactMenu({
 	className,
 	localDisabledReason,
 	triggerRef,
+	localLoading = false,
 }: {
 	workspaces: readonly WorkspaceSummary[];
 	create: (projectId?: string, cloudOrgId?: string) => Promise<void>;
@@ -1192,6 +1187,8 @@ function CreateArtifactMenu({
 	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
 	localDisabledReason?: string;
 	triggerRef?: RefObject<HTMLElement | null>;
+	/** Settings still loading: Scratchpad waits for the saved order, projects resolve their agent on create. */
+	localLoading?: boolean;
 }) {
 	const { t } = useTranslation();
 	const projectAvatars = useProjectAvatars(workspaces);
@@ -1249,8 +1246,8 @@ function CreateArtifactMenu({
 			)}
 			<DropdownMenuContent align={align} className="min-w-56">
 				{/* Says why Scratchpad and local projects are disabled while cloud ones are not. */}
-				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : null}
-				<DropdownMenuItem disabled={localBlocked} onSelect={() => void create()}>
+				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : localLoading ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{t("dictation.loading")}</DropdownMenuLabel> : null}
+				<DropdownMenuItem disabled={localBlocked || localLoading} onSelect={() => void create()}>
 					<File aria-hidden="true" className="size-icon-sm" />
 					{t("standalone.workspaceName")}
 				</DropdownMenuItem>
