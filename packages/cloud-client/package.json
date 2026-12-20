@@ -28,6 +28,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@redocly/ajv": "8.11.2",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "js-yaml": "^4.3.0",
     "openapi-typescript": "7.4.4",
