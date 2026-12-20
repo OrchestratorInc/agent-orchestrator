@@ -118,7 +118,7 @@ func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
 	}
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, ""} {
 		env, err := svc.SessionLaunchEnv(t.Context(), "s", harness)
-		if err != nil || env == nil || env["CODEX_SQLITE_HOME"] != "" {
+		if err != nil || env["CODEX_HOME"] != home || env["CODEX_SQLITE_HOME"] != os.DevNull {
 			t.Fatalf("harness %q should omit the unsafe store, got %v, %v", harness, env, err)
 		}
 	}
@@ -133,6 +133,7 @@ func TestUnsafeCodexStoreAllowsClaudeMoveAndKeepsLoginForLogoutRetry(t *testing.
 	if err := os.WriteFile(filepath.Join(home, ".ao-sqlite"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("CODEX_API_KEY", "device-test-key")
 	target := t.TempDir()
 	store := &memStore{
 		accounts: []domain.AgentAccount{
@@ -148,9 +149,16 @@ func TestUnsafeCodexStoreAllowsClaudeMoveAndKeepsLoginForLogoutRetry(t *testing.
 	providers := []ports.AgentAccountProviderCLI{&fakeClaude{}, &agentaccount.Codex{Accounts: factory, DeviceHome: t.TempDir()}}
 	svc := New(store, providers, root, nil, nil)
 	env, err := svc.SessionLaunchEnvWith(t.Context(), "s", domain.HarnessClaudeCode, "target")
-	if err != nil || env["CLAUDE_CONFIG_DIR"] != target || env["CODEX_HOME"] != "" {
-		t.Errorf("Claude move lost its target or included unsafe Codex env: %v, %v", env, err)
+	if err != nil || env["CLAUDE_CONFIG_DIR"] != target || env["CODEX_HOME"] != home || env["CODEX_SQLITE_HOME"] != os.DevNull {
+		t.Errorf("Claude move lost a bound login or selected unsafe storage: %v", err)
 	}
+	if key, ok := env["CODEX_API_KEY"]; !ok || key != "" {
+		t.Error("nested Codex command could inherit device credentials")
+	}
+	svc.SetAgentStopper(func(context.Context, string) error {
+		t.Error("stopped running agents before refusing removal")
+		return nil
+	})
 	if err := svc.Remove(t.Context(), "saved"); !errors.Is(err, ports.ErrCodexSQLiteHome) {
 		t.Errorf("removal after blocked logout returned %v", err)
 	}

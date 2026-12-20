@@ -1535,6 +1535,11 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	if account.Device() {
 		return ports.ErrAgentAccountDeviceFixed
 	}
+	if account.Provider == domain.AgentAccountProviderCodex && !account.APIKey() {
+		if err := codexagent.CheckAccountSQLiteDir(account.Home); err != nil {
+			return err
+		}
+	}
 	// From here no launch resolves to the account; then its agents stop, so
 	// none runs on a login AO deletes. An agent that cannot be stopped keeps the
 	// account, usable again.
@@ -1933,19 +1938,22 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		if account.Device() {
 			continue
 		}
-		if err := s.prepare(provider, account.Home); err != nil {
-			if errors.Is(err, ports.ErrCodexSQLiteHome) {
-				if harness == domain.HarnessCodex {
-					return nil, err
-				}
-				s.log.Warn("omitting unsafe Codex account from session environment", "session", id, "error", err)
-				continue
-			}
-			errs = append(errs, err)
+		prepareErr := s.prepare(provider, account.Home)
+		unsafeStore := errors.Is(prepareErr, ports.ErrCodexSQLiteHome)
+		if unsafeStore && harness == domain.HarnessCodex {
+			return nil, prepareErr
+		}
+		if prepareErr != nil && !unsafeStore {
+			errs = append(errs, prepareErr)
 		}
 		accountEnv, err := s.accountLaunchEnv(provider, account)
 		if err != nil {
 			errs = append(errs, err)
+		}
+		if unsafeStore {
+			// Keep nested CLI identity without letting Codex open the rejected store.
+			accountEnv["CODEX_SQLITE_HOME"] = os.DevNull
+			s.log.Warn("unsafe Codex SQLite store unavailable to nested commands", "session", id, "error", prepareErr)
 		}
 		for key, value := range accountEnv {
 			env[key] = value
