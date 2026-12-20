@@ -401,6 +401,7 @@ export function TurnSettingsBar({
 	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
 	const planOn = planning || Boolean(settings.planMode);
+	const showPlanPill = unified && planOn && !(standaloneExecutionMode && onChangeConfigOption);
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
 	const leavePlan = () => {
 		if (settings.planMode) onChange?.({ ...settings, planMode: undefined });
@@ -619,7 +620,7 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || (unified && planOn) ? (
+				{showRightDropdown || children || showPlanPill ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
 						{showPermissions && pending && agentSwitch ? (
@@ -710,7 +711,7 @@ export function TurnSettingsBar({
 								{rememberAction}
 							</Picker>
 						) : null}
-						{unified && planOn ? (
+						{showPlanPill ? (
 							<Button
 								type="button"
 								variant="quiet"
