@@ -52,8 +52,8 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			if err != nil {
 				t.Fatalf("DelegateTask: %v", err)
 			}
-			if out.WorkerID != "mer-9" || out.OrchestratorID != "" {
-				t.Fatalf("out = %#v, want worker mer-9 only", out)
+			if out.WorkerID != "mer-9" || out.OrchestratorID != "" || out.Session == nil || out.Session.ID != "mer-9" {
+				t.Fatalf("out = %#v, want worker mer-9 with session", out)
 			}
 			if !cmd.spawned || cmd.spawnedCfg.ProjectID != "ao" || cmd.spawnedCfg.Kind != domain.KindWorker || cmd.spawnedCfg.Harness != tt.wantAgent || cmd.spawnedCfg.Prompt != brief || cmd.spawnedCfg.DisplayName != "Fix the renderer without changing the API." {
 				t.Fatalf("spawn cfg = %#v", cmd.spawnedCfg)
@@ -201,6 +201,41 @@ func TestDelegateTaskEmitsFirstSessionOnboarding(t *testing.T) {
 	}
 	if len(sink.events) != 2 || sink.events[0].Name != "ao.sessions.spawned" || sink.events[1].Name != "ao.sessions.first_spawned" {
 		t.Fatalf("events = %#v, want spawned + first_session", sink.events)
+	}
+}
+
+type countingFirstSessionStore struct {
+	*fakeStore
+	hasClaimingCalls int
+	listAllCalls     int
+	hasClaiming      bool
+}
+
+func (s *countingFirstSessionStore) HasClaimingSession(context.Context) (bool, error) {
+	s.hasClaimingCalls++
+	return s.hasClaiming, nil
+}
+
+func (s *countingFirstSessionStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	s.listAllCalls++
+	return s.fakeStore.ListAllSessions(ctx)
+}
+
+func TestIsFirstSessionUsesFastExistenceCheck(t *testing.T) {
+	st := &countingFirstSessionStore{fakeStore: newFakeStore()}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st})
+
+	first, err := svc.isFirstSession(context.Background())
+	if err != nil || !first {
+		t.Fatalf("empty store: first=%v err=%v", first, err)
+	}
+	st.hasClaiming = true
+	first, err = svc.isFirstSession(context.Background())
+	if err != nil || first {
+		t.Fatalf("non-empty store: first=%v err=%v", first, err)
+	}
+	if st.hasClaimingCalls != 2 || st.listAllCalls != 0 {
+		t.Fatalf("calls = hasClaiming:%d listAll:%d; want 2, 0", st.hasClaimingCalls, st.listAllCalls)
 	}
 }
 
@@ -387,6 +422,7 @@ func TestKillCancelsBackgroundTitle(t *testing.T) {
 		return "", call.ctx.Err()
 	}}
 	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	svc.titleRefinementDelay = 0
 
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)
@@ -403,6 +439,55 @@ func TestKillCancelsBackgroundTitle(t *testing.T) {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("background title request was not cancelled")
+	}
+}
+
+func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T) {
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
+	called := make(chan time.Time, 2)
+	cmd := &fakeCommander{backgroundFunc: func(backgroundTaskCall) (string, error) {
+		called <- time.Now()
+		return "Fix it", nil
+	}}
+	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	if svc.titleRefinementDelay != defaultDelegatedTaskTitleDelay {
+		t.Fatalf("default delay = %s, want %s", svc.titleRefinementDelay, defaultDelegatedTaskTitleDelay)
+	}
+	svc.titleRefinementDelay = 60 * time.Millisecond
+
+	started := time.Now()
+	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	select {
+	case at := <-called:
+		t.Fatalf("title refinement ran after %s, want >= %s", at.Sub(started), svc.titleRefinementDelay)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if occupied := len(svc.titleRefinementSlots); occupied != 0 {
+		t.Fatalf("titleRefinementSlots occupied = %d while sleeping, want 0", occupied)
+	}
+	select {
+	case at := <-called:
+		if at.Sub(started) < svc.titleRefinementDelay {
+			t.Fatalf("title refinement ran after %s, want >= %s", at.Sub(started), svc.titleRefinementDelay)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("deferred title refinement did not run")
+	}
+
+	svc.titleRefinementDelay = time.Hour
+	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Cancel me"}); err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	if _, err := svc.Kill(context.Background(), "mer-9"); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	select {
+	case <-called:
+		t.Fatal("cancelled deferred title refinement invoked RunBackgroundTask")
+	case <-time.After(20 * time.Millisecond):
 	}
 }
 

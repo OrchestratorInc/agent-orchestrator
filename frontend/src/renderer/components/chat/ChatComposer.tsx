@@ -2554,11 +2554,11 @@ export const ChatComposer = memo(function ChatComposer({
 		// Artifacts still being read attach first, then settle with the other files.
 		// One that could not be read stops the send and keeps the draft, as a file
 		// that fails to stage does; its error says which.
-		if ((await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
-		await fileAttachments.toSettledPayload();
+		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
+		if (fileAttachments.hasPendingWork()) await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
-		if ((await Promise.all(textPastes)).includes(false)) return;
+		if (textPastes.length > 0 && (await Promise.all(textPastes)).includes(false)) return;
 		const settledAttachments = fileAttachments.getAttachments();
 		const settledPaths = settledAttachments.flatMap((attachment) =>
 			attachment.stagedPath ? [attachment.stagedPath] : []);
@@ -2569,7 +2569,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// Staging that just settled has filled its inline chips, so read the text the
 		// user sees now. First drop chips whose image is gone (an undo can restore
 		// one); typed paths are the user's text and stay.
-		editor.current?.pruneImages(attachedPaths);
+		if (editor.current?.pruneImages(attachedPaths)) await Promise.resolve();
 		currentText = textRef.current;
 		body = proseBesideImages(currentText.trim(), attachedPaths);
 		// The message carries only each chip's text; remember the chips so its bubble
@@ -2670,8 +2670,11 @@ export const ChatComposer = memo(function ChatComposer({
 		});
 		let nativePayloads = nativeImageAttachments.flatMap(({ mimeType, data }) =>
 			data ? [{ mimeType, data }] : []);
+		const needsRestoreNativePayloads =
+			Boolean(attachmentScope && sendNativeImages && recoveringDelivery?.kind !== "steer" && recoveringDelivery?.state !== "accepted") &&
+			nativeImageAttachments.some((attachment) => !attachment.data);
 		const restoreNativePayloads = async (): Promise<boolean> => {
-			if (!attachmentScope || !sendNativeImages || recoveringDelivery?.kind === "steer" || recoveringDelivery?.state === "accepted") return true;
+			if (!attachmentScope || !needsRestoreNativePayloads) return true;
 			const restored: FileAttachmentPayload[] = [];
 			try {
 				for (const attachment of nativeImageAttachments) {
@@ -2702,7 +2705,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return false;
 			}
 		};
-		if ((!draftScope || savingQueuedEdit) && !await restoreNativePayloads()) return;
+		if ((!draftScope || savingQueuedEdit) && needsRestoreNativePayloads && !await restoreNativePayloads()) return;
 
 		if (savingQueuedEdit && nativePayloads.length + retainedNativeImageCount > MAX_ATTACHMENTS) {
 			setSendError({ message: `You can attach up to ${MAX_ATTACHMENTS} images.`, code: "TOO_MANY_ATTACHMENTS" });
@@ -2866,7 +2869,7 @@ export const ChatComposer = memo(function ChatComposer({
 		let mutationFinished = false;
 		setSubmitting(true);
 		try {
-			if (!await restoreNativePayloads()) return;
+			if (needsRestoreNativePayloads && !await restoreNativePayloads()) return;
 			if (!isChatComposerMutationCurrent(draftScope, mutationToken)) return;
 			if (delivery.kind === "steer") {
 				if (!onSteer) throw new Error("Steering is unavailable");
@@ -3015,12 +3018,12 @@ export const ChatComposer = memo(function ChatComposer({
 		event: globalThis.KeyboardEvent,
 	): boolean {
 		textRef.current = snapshot.text;
-		return handleEnterKey(event);
+		return handleEnterKey(event, snapshot);
 	}
 
 	const handleEnterKey = useCallback(
-		(event: globalThis.KeyboardEvent): boolean => {
-			const liveSnapshot = editor.current?.getSnapshot();
+		(event: globalThis.KeyboardEvent, snapshot?: ComposerEditorSnapshot): boolean => {
+			const liveSnapshot = snapshot ?? editor.current?.getSnapshot();
 			if (liveSnapshot) textRef.current = liveSnapshot.text;
 			const liveTrigger = liveSnapshot?.trigger;
 			const liveSuggestions = suggestionsFor(liveTrigger);

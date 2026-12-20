@@ -221,6 +221,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err != nil {
 		return err
 	}
+	prep.systemPromptFile = systemPromptFile
 	releaseHarness, err := m.beginHarnessUse(spawn.Harness)
 	if err != nil {
 		return err
@@ -295,7 +296,18 @@ func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) erro
 		return err
 	}
 	prep.agent = nil
+	prep.systemPromptFile = ""
 	return nil
+}
+
+func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string) bool {
+	if prep == nil || accountID == "" || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
+		return false
+	}
+	prep.agentMu.Lock()
+	matched := prep.agent != nil && prep.agent.harness == harness && prep.agent.accountID == accountID
+	prep.agentMu.Unlock()
+	return matched
 }
 
 func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {

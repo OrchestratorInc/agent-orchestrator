@@ -50,6 +50,7 @@ func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fak
 		DataDir:   t.TempDir(),
 		LookPath:  lookPath,
 	})
+	m.taskNamingDelay = 0
 	return m, st, rt
 }
 

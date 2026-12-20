@@ -10,7 +10,7 @@ vi.mock("./api-client", async (importOriginal) => ({
 	apiClient: { GET: get },
 }));
 
-const session = (id: string, projectId: string) => ({
+const session = (id: string, projectId: string, overrides?: Record<string, unknown>) => ({
 	id,
 	projectId,
 	kind: "worker",
@@ -21,6 +21,7 @@ const session = (id: string, projectId: string) => ({
 	activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" },
 	createdAt: "2026-01-01T00:00:00Z",
 	updatedAt: "2026-01-01T00:00:00Z",
+	...overrides,
 });
 
 const project = { id: "proj", name: "Project", kind: "single_repo", path: "/repo", sessions: [] } as unknown as WorkspaceSummary;
@@ -59,12 +60,13 @@ describe("publishCreatedSession", () => {
 		expect(listed()).toBeUndefined();
 	});
 
-	it("does not wait for the list read when the session is already listed", async () => {
+	it("does not invalidate or wait for the list read when the session is already listed", async () => {
 		queryClient.setQueryData(workspaceQueryKey, [project]);
 		await publishCreatedSession(queryClient, "proj-1", undefined, session("proj-1", "proj") as never);
-		vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
 
 		await refreshAfterCreate(queryClient, "proj-1");
+		expect(invalidate).not.toHaveBeenCalled();
 	});
 
 	it("waits for the list read while a remote session view's list is stale", async () => {
@@ -80,4 +82,42 @@ describe("publishCreatedSession", () => {
 		finishRead();
 		await waiting;
 	});
+
+	it.each(["ready", "failed"] as const)(
+		"does not regress an already-%s session back to provisioning",
+		async (provisionState) => {
+			queryClient.setQueryData(workspaceQueryKey, [project]);
+			await publishCreatedSession(
+				queryClient,
+				"proj-1",
+				undefined,
+				session("proj-1", "proj", { provisionState, displayName: "Settled name" }) as never,
+			);
+			await publishCreatedSession(
+				queryClient,
+				"proj-1",
+				undefined,
+				session("proj-1", "proj", { provisionState: "provisioning", displayName: "Stale name" }) as never,
+			);
+
+			expect(listed()?.[0].sessions).toHaveLength(1);
+			expect(listed()?.[0].sessions[0]).toMatchObject({ id: "proj-1", provisionState, title: "Settled name" });
+
+			queryClient.setQueryData(remoteSessionsQueryKey("h"), [
+				session("proj-1", "proj", { provisionState, displayName: "Settled name" }),
+			]);
+			await publishCreatedSession(
+				queryClient,
+				"proj-1",
+				"h",
+				session("proj-1", "proj", { provisionState: "provisioning", displayName: "Stale name" }) as never,
+			);
+			expect(
+				queryClient.getQueryData<Array<{ provisionState?: string; displayName?: string }>>(remoteSessionsQueryKey("h"))?.[0],
+			).toMatchObject({
+				provisionState,
+				displayName: "Settled name",
+			});
+		},
+	);
 });

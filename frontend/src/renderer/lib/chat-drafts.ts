@@ -1103,10 +1103,16 @@ export function prepareChatComposerDelivery(
 	}
 	const excerpts = input.excerpts ?? [];
 	const fileReferences = input.fileReferences ?? [];
+	const loadedExcerpts = loaded.draft.composer.excerpts ?? [];
+	const loadedFileReferences = loaded.draft.composer.fileReferences ?? [];
+	const excerptsEqual = (loadedExcerpts.length === 0 && excerpts.length === 0) ||
+		(loadedExcerpts.length === excerpts.length && JSON.stringify(loadedExcerpts) === JSON.stringify(excerpts));
+	const fileReferencesEqual = (loadedFileReferences.length === 0 && fileReferences.length === 0) ||
+		(loadedFileReferences.length === fileReferences.length && JSON.stringify(loadedFileReferences) === JSON.stringify(fileReferences));
 	const exact =
 		loaded.draft.composer.text === input.composerText &&
 		attachmentsEqual(loaded.draft.composer.attachments, input.attachments) &&
-		JSON.stringify(loaded.draft.composer.excerpts ?? []) === JSON.stringify(excerpts) && JSON.stringify(loaded.draft.composer.fileReferences ?? []) === JSON.stringify(fileReferences);
+		excerptsEqual && fileReferencesEqual;
 	const revision = exact
 		? loaded.draft.composer.revision
 		: loaded.draft.composer.revision + 1;

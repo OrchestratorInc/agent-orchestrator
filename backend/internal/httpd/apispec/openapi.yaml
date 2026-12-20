@@ -31396,6 +31396,8 @@ components:
           type: boolean
         orchestratorId:
           type: string
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
         workerId:
           type: string
       required:

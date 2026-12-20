@@ -2856,7 +2856,12 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID})
+	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID}
+	if out.Session != nil {
+		view := sessionView(r, c.HostID, *out.Session)
+		resp.Session = &view
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, resp)
 }
 
 func validClientRequestID(id string) bool {

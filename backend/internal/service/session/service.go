@@ -309,6 +309,7 @@ type Service struct {
 	// and the emitter degrades to anonymous.
 	githubIdentity         ports.ScopedIdentityResolver
 	titleRefinementSlots   chan struct{}
+	titleRefinementDelay   time.Duration
 	titleRefinementMu      sync.Mutex
 	titleRefinementCancels map[domain.SessionID]context.CancelFunc
 	// outputTypeReconciler lets ClaimPR persist the pr OutputType immediately
@@ -576,7 +577,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
@@ -849,9 +850,20 @@ func (s *Service) finishFirstSession(exempt, eligible, succeeded bool) (first, k
 	return s.firstSession.finish(s.milestones, eligible, succeeded)
 }
 
+type firstSessionExistenceChecker interface {
+	HasClaimingSession(ctx context.Context) (bool, error)
+}
+
 func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 	if s.store == nil {
 		return false, nil
+	}
+	if checker, ok := s.store.(firstSessionExistenceChecker); ok {
+		hasPrior, err := checker.HasClaimingSession(ctx)
+		if err != nil {
+			return false, err
+		}
+		return !hasPrior, nil
 	}
 	rows, err := s.store.ListAllSessions(ctx)
 	if err != nil {
@@ -2317,6 +2329,10 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = clearStaleChangesRequested(deduplicatePRFacts(prs), runs)
+	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup), nil
+}
+
+func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord) domain.Session {
 	// Both derivations read the clock once, from the same instant: they share
 	// the no-signal rule, and two reads could put them either side of its grace
 	// period and have the card contradict its own status.
@@ -2352,7 +2368,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
-	}, nil
+	}
+}
+
+func (s *Service) toFreshSession(rec domain.SessionRecord) domain.Session {
+	if rec.Metadata.ArtifactDir == "" {
+		rec.Metadata.ArtifactDir = sessionartifacts.Dir(s.dataDir, rec.ID)
+	}
+	return s.buildSession(rec, nil, nil, false, nil, domain.SessionCleanupRecord{})
 }
 
 // toAPIError maps the session engine's sentinel errors to their REST API

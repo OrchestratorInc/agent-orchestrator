@@ -496,12 +496,12 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
 	"use no memo";
 	const gate = useContext(ChatEntrance);
-	const [mounted, setMounted] = useState(false);
-	useEffect(() => {
-		setMounted(true);
-		return () => setMounted(false);
-	}, []);
 	const quiet = isChatQuiet(gate);
+	const [mounted, setMounted] = useState(quiet);
+	useEffect(() => {
+		if (mounted) return;
+		setMounted(true);
+	}, [mounted]);
 	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {

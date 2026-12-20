@@ -25,6 +25,8 @@ import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
 import {
+	type AgentReadiness,
+	agentReadinessQueryKeyForHost,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
@@ -358,7 +360,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		addFiles,
 		remove: removeAttachment,
 		clear: clearAttachments,
+		getAttachments,
 		toSettledPayload,
+		hasPendingWork,
 	} = useFileAttachments();
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
@@ -541,7 +545,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
-				await publishCreatedSession(queryClient, data.workerId, hostId);
+				await publishCreatedSession(queryClient, data.workerId, hostId, data.session);
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -1423,7 +1427,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchingPreparationRef.current = heldPreparation;
 		let submittedPreparation = heldPreparation;
 		try {
-			if (!isCloudProject && selectedAgent) {
+			const readinessCatalog = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKeyForHost(hostId)) ?? agentCatalog;
+			const cachedAgent = readinessCatalog?.agents.find((candidate) => candidate.id === selectedAgent);
+			const cachedReady = cachedAgent?.effectiveReadiness === "ready"
+				&& cachedAgent.installation.freshness !== "stale"
+				&& cachedAgent.authentication.freshness !== "stale";
+			if (!isCloudProject && selectedAgent && !cachedReady) {
 				// This check lacks the selected project's cwd and environment, so it
 				// is advisory: the project-aware launch path remains authoritative.
 				// It refreshes the readiness snapshot in the background rather than
@@ -1433,7 +1442,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					.then((readiness) => cacheAgentReadiness(queryClient, readiness, hostId))
 					.catch(() => {});
 			}
-			const attachmentPayloads = files ?? await toSettledPayload();
+			const attachmentPayloads = files ?? (getAttachments().length > 0 || hasPendingWork() ? await toSettledPayload() : []);
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
@@ -1502,11 +1511,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
-			// DELETE is intentionally idempotent after a successful claim. It also
-			// reclaims a preparation that resolved after this submission captured its
-			// token, instead of leaving that unused worktree until TTL expiry.
-			cancelTaskPreparation(submittedPreparation, hostId);
-			cancelTaskPreparation(preparationAfterSubmit, hostId);
+			if (submittedPreparation && sessionId !== submittedPreparation) {
+				cancelTaskPreparation(submittedPreparation, hostId);
+			}
+			if (preparationAfterSubmit && preparationAfterSubmit !== submittedPreparation && preparationAfterSubmit !== sessionId) {
+				cancelTaskPreparation(preparationAfterSubmit, hostId);
+			}
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
 				agentDrafts[selectedAgent] = preference;

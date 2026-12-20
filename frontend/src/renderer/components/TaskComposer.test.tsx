@@ -125,6 +125,10 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	seedCreatedFreestyleSession: vi.fn(),
 	seedCreatedStandaloneAgent: h.seedCreatedStandaloneAgent,
 	useCachedProjectListed: (projectId?: string) => Boolean(projectId) && h.listedProjects.includes(projectId ?? ""),
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	toWorkspaceSession: (session: { id: string }) => session,
+	toLocalWorkspaceSession: (session: { id: string }) => session,
+	standaloneWorkspace: (sessions: unknown[]) => ({ id: "__standalone__", name: "Scratchpad", sessions }),
 }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
@@ -1050,6 +1054,9 @@ describe("TaskComposer", () => {
 				},
 			};
 		});
+		h.agentCatalog = {
+			agents: [agentReadiness("claude-code", "Claude Code", { freshness: "stale" })],
+		};
 		const unauthorized = agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" });
 		h.ensureTargetedReadiness.mockResolvedValueOnce({ agents: [unauthorized] });
 		h.post.mockResolvedValueOnce({ data: { workerId: "worker-1" } });
@@ -4953,9 +4960,6 @@ describe("useTaskLaunch on the new chat page", () => {
 			if (path === "/api/v1/orchestrators/delegate") return new Promise((done) => { created = done; });
 			return { data: {} };
 		});
-		// The readiness check before the create is the window in which the page can go away.
-		let checked!: () => void;
-		h.ensureTargetedReadiness.mockReturnValue(new Promise((done) => { checked = () => done({ agents: [] }); }));
 		let task!: ReturnType<typeof useTaskLaunch>;
 		function Launcher() {
 			task = useTaskLaunch({ projectId: "proj-1" });
@@ -4968,15 +4972,60 @@ describe("useTaskLaunch on the new chat page", () => {
 		unmount();
 		expect(h.delete).not.toHaveBeenCalled();
 
-		await act(async () => { checked(); });
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
 			body: expect.objectContaining({ taskPreparation: "proj-1-7" }),
 		})));
+		expect(h.ensureTargetedReadiness).not.toHaveBeenCalled();
 		await act(async () => {
 			created({ data: { workerId: "proj-1-7" } });
 			await launched;
 		});
-		// Answered, the send releases it as any send does.
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
+	});
+
+	it("publishes delegate session inline without fetching it and only cancels an unclaimed preparation", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } };
+			return { data: {} };
+		});
+		h.delete.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "proj-1-7" } };
+			if (path === "/api/v1/orchestrators/delegate") {
+				return {
+					data: {
+						ok: true,
+						workerId: "proj-1-9",
+						session: {
+							id: "proj-1-9",
+							projectId: "proj-1",
+							status: "spawning",
+							activity: "active",
+							mode: "chat",
+							createdAt: "2026-04-01T00:00:00Z",
+							lastActivityAt: "2026-04-01T00:00:00Z",
+						},
+					},
+				};
+			}
+			return { data: {} };
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(["workspaces"], [{ id: "proj-1", name: "Proj 1", path: "/repo", sessions: [] }]);
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await act(async () => {
+			await task.launch("Fix it");
+		});
+		expect(h.get).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", expect.anything());
+		const workspaces = queryClient.getQueryData<Array<{ id: string; sessions: Array<{ id: string }> }>>(["workspaces"]);
+		expect(workspaces?.[0]?.sessions.map((s) => s.id)).toContain("proj-1-9");
 		expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
 	});
 
