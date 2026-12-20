@@ -1074,8 +1074,11 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
 - `stale_fallback` is true when AO kept showing the last model list it loaded;
   `explicit_refresh` is true when the user asked for the refresh.
 
-The matching Sentry events carry the same `agent`, `operation` and `error_type`
-tags, so a spike in PostHog can be opened in Sentry for the stack.
+Only `ao.chat.turn_failed` has a matching Sentry event: the same failure, with
+the same `agent` and `operation` tags and the error's `error_type`, so a spike
+can be opened in Sentry for the stack. An ACP failure reaches Sentry only when
+it also fails a Chat turn or a session start. Sign-in, check and model list
+failures are not sent to Sentry; they are mostly the user's own setup.
 
 ## GitHub feedback latency
 
