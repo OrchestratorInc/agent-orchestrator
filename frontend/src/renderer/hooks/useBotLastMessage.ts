@@ -27,7 +27,7 @@ export const botLastMessageQueryOptions = (homeSessionId: string, hostId?: strin
 		return {
 			...preview,
 			assistantMessageTimes: assistantMessageTimes(messages),
-			truncated: messages.length >= BOT_LAST_MESSAGE_TAIL,
+			truncated: Boolean(data?.hasMoreBefore),
 		};
 	},
 });
