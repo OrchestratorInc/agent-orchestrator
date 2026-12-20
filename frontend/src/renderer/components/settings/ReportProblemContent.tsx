@@ -10,6 +10,7 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 	const { t } = useTranslation();
 	const { daemonStatus } = useShell();
 	const [opening, setOpening] = useState(false);
+	const [linkFailed, setLinkFailed] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [githubUrl, setGithubUrl] = useState("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
 	useEffect(() => {
@@ -45,16 +46,17 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 					<a key={label} href={href} className="text-muted-foreground underline-offset-2 hover:underline"
 						onClick={(event) => {
 							event.preventDefault();
-							setError(null);
 							void aoBridge.app.openExternal(href).then(() => {
+								setLinkFailed(false);
 								if (destination) void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "succeeded" });
 							}).catch(() => {
-								setError(t("report.linkFailed"));
+								setLinkFailed(true);
 								if (destination) void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "failed" });
 							});
 						}}>{t(label)}</a>
 				))}
 			</div>
+			{linkFailed ? <p role="alert" className="text-sm text-error">{t("report.linkFailed")}</p> : null}
 		</div>
 	);
 }
