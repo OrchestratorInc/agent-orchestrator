@@ -258,7 +258,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
-	const prSummary = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url));
+	const prSummary = (pr: PullRequestFacts) => {
+		const summaries = scmSummary.data?.prs;
+		if (!summaries || summaries.length === 0) return undefined;
+		const byUrl = summaries.find((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url));
+		if (byUrl) return byUrl;
+		const byNumber = summaries.filter((summary) => summary.number === pr.number);
+		return byNumber.length === 1 ? byNumber[0] : undefined;
+	};
 	// Re-renders when a PR with no checks reported stops counting as starting them.
 	usePRNoChecksClock(scmSummary.data?.prs ?? NO_PR_SUMMARIES);
 
@@ -514,9 +521,18 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
-							const PrIcon = prIcons[pr.state].icon;
-							const summary = prSummary(pr.url);
-							const status = prQuickStatus(pr, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
+							const summary = prSummary(pr);
+							const effectiveState = pr.state === "open" && summary?.state === "merged" ? "merged" : pr.state;
+							const PrIcon = prIcons[effectiveState].icon;
+							const effectiveFacts = summary
+								? {
+									state: effectiveState,
+									ci: pr.ci && pr.ci !== "unknown" ? pr.ci : (summary.ci?.state ?? pr.ci),
+									mergeability: pr.mergeability && pr.mergeability !== "unknown" ? pr.mergeability : (summary.mergeability?.state ?? pr.mergeability),
+									review: pr.review && pr.review !== "none" ? pr.review : (summary.review?.decision ?? pr.review),
+								}
+								: pr;
+							const status = prQuickStatus(effectiveFacts, summary?.ci.checks, summary?.ci.state, summary !== undefined && prAwaitingChecks(summary));
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
@@ -532,7 +548,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									? <span className="inline-flex items-center gap-1" data-checks-state="starting"><span aria-hidden="true" className="inline-flex size-3 shrink-0"><QuickChecksRing fraction={0} /></span>{status.label}</span>
 									: status.label;
 							const row: QuickRowProps = {
-								icon: <PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />,
+								icon: <PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[effectiveState].className)} />,
 								label: title || number,
 								labelDetail: title ? number : undefined,
 								meta: checksMeta,
