@@ -770,14 +770,13 @@ function $caretBoundary(editor: LexicalEditor): { atStart: boolean; atEnd: boole
 	};
 }
 
-/** True when the character before the caret would run into an inserted chip's text. */
-function $joinsPreviousWord(selection: RangeSelection): boolean {
-	const { anchor } = selection;
-	const node = anchor.getNode();
+/** True when the character before the point would run into an inserted chip's text. */
+function $joinsPreviousWord(point: RangeSelection["anchor"]): boolean {
+	const node = point.getNode();
 	const before = $isTextNode(node)
-		? node.getTextContent().slice(0, anchor.offset) || (node.getPreviousSibling()?.getTextContent() ?? "")
-		: $isElementNode(node) && anchor.offset > 0
-			? (node.getChildAtIndex(anchor.offset - 1)?.getTextContent() ?? "")
+		? node.getTextContent().slice(0, point.offset) || (node.getPreviousSibling()?.getTextContent() ?? "")
+		: $isElementNode(node) && point.offset > 0
+			? (node.getChildAtIndex(point.offset - 1)?.getTextContent() ?? "")
 			: "";
 	return /\S$/.test(before);
 }
@@ -800,7 +799,7 @@ function $reserveImages(): string | undefined {
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
-	if ($joinsPreviousWord(selection)) nodes.unshift($createTextNode(" "));
+	if ($joinsPreviousWord(selection.anchor)) nodes.unshift($createTextNode(" "));
 	selection.insertNodes(nodes);
 	return reservation.getKey();
 }
@@ -878,7 +877,6 @@ function $caretOffset(): number | undefined {
 	return undefined;
 }
 
-/** Where a node starts in $serializeComposer's text. */
 function $nodeOffset(target: LexicalNode): number | undefined {
 	let offset = 0;
 	for (const paragraph of $getRoot().getChildren()) {
@@ -889,7 +887,6 @@ function $nodeOffset(target: LexicalNode): number | undefined {
 	return undefined;
 }
 
-/** Whether the caret still sits in the dictated run, whose letters follow the anchor. */
 function $caretInDictation(run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
 	const caret = $caretOffset();
 	const anchor = $getNodeByKey(run.anchor);
@@ -1347,7 +1344,6 @@ const EditorBridge = forwardRef<
 						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
 						dictation.current = run;
 					}
-					// Once the user moves the caret out of the run, the words no longer follow it.
 					const follow = !continuing || $caretInDictation(run);
 					const letters = Array.from(run.prefix + text);
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
@@ -1383,11 +1379,11 @@ const EditorBridge = forwardRef<
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
 					const selection = $getSelection();
-					// The words go where the caret is now, unless it is still in the run.
 					const moved = $isRangeSelection(selection) && !$caretInDictation(run);
 					if (text && $isRangeSelection(selection) && (moved || !anchor)) {
 						const body = run.prefix && text.startsWith(run.prefix) ? text.slice(run.prefix.length) : text;
-						const prefix = $joinsPreviousWord(selection) && !/^\s/.test(body) ? " " : "";
+						const start = selection.isBackward() ? selection.focus : selection.anchor;
+						const prefix = $joinsPreviousWord(start) && !/^\s/.test(body) ? " " : "";
 						selection.insertText(prefix + body);
 					} else if (text && anchor) {
 						const plain = $createTextNode(text);

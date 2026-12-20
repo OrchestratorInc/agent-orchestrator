@@ -1,5 +1,6 @@
 import { createRef } from "react";
 import { act, render, screen } from "@testing-library/react";
+import { $getRoot, $isTextNode, type LexicalEditor } from "lexical";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
@@ -29,6 +30,21 @@ function renderEditor() {
 	return { ref, field: screen.getByLabelText("Message") as HTMLElement };
 }
 
+function selectBackward(field: HTMLElement, from: number, to: number) {
+	const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+	if (!editor) throw new Error("Expected a Lexical editor");
+	act(() => {
+		editor.update(
+			() => {
+				const node = $getRoot().getFirstDescendant();
+				if (!$isTextNode(node)) throw new Error("Expected composer text");
+				node.select(from, to);
+			},
+			{ discrete: true },
+		);
+	});
+}
+
 describe("dictation insertion", () => {
 	it("lands the finished transcript at the caret as it is when dictation ends", async () => {
 		const { ref, field } = renderEditor();
@@ -39,5 +55,16 @@ describe("dictation insertion", () => {
 		act(() => ref.current?.dictate("spoken"));
 		act(() => ref.current?.endDictation(true));
 		expect(lexicalEditorText(field)).toBe("Hello world spoken");
+	});
+
+	it("spaces the final words from the start of a backward selection they replace", async () => {
+		const { ref, field } = renderEditor();
+		await typeInLexicalEditor(field, "Hello world");
+		await placeLexicalCaretAtEnd(field);
+		act(() => ref.current?.dictate("spoken"));
+		selectBackward(field, 11, 6);
+		act(() => ref.current?.dictate("spoken"));
+		act(() => ref.current?.endDictation(true));
+		expect(lexicalEditorText(field)).toBe("Hello spoken");
 	});
 });
