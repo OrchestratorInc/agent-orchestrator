@@ -43,7 +43,7 @@ Recovery messages go only to a session whose **Automatically fix CI failures** s
 
 ## What the agent receives
 
-The message includes each failed check's name, its run URL, the PR link, and the last 20 lines of that job's log (or a note if Orchestrator could not fetch it). The agent is told to start from the log tail and fetch full logs only if it needs more. Cancelled checks are listed in the inspector but never sent to the agent. The desktop's PR summary shows check names and links, not logs.
+The message includes each failed check's name, its run URL, and the PR link. For a GitHub check run or a GitLab job it also includes the last 20 lines of that job's log, or a note if Orchestrator could not fetch it. A check reported as a plain commit status has no job to read, so it gets neither. The agent is told to start from the log tail and fetch full logs only if it needs more. Cancelled checks are listed in the inspector but never sent to the agent. The desktop's PR summary shows check names and links, not logs.
 
 ## Follow progress
 

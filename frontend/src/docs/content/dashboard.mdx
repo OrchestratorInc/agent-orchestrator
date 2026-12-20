@@ -12,12 +12,14 @@ The project board is the home screen. The sidebar on the left stays on every scr
 <Annotated src="/docs/images/desktop/shell-board.jpg" alt="The project board, with the sidebar on the left and Building, Validating, In review and Ready columns" width={2160} height={1350}>
 	<Mark x={11.6} y={10.6} title="Search, Automations, Artifacts">Search opens the command palette (Cmd+K or Ctrl+K). Automations holds recurring work; Artifacts collects what agents produced.</Mark>
 	<Mark x={8.3} y={24.1} title="Projects">Each project lists its orchestrator and worker sessions. **+** adds a project; **Sessions** above holds agents outside any project.</Mark>
-	<Mark x={28.9} y={8.3} title="Board columns">**Building**, **Validating** (a draft, or Orchestrator is reviewing it, fixing CI, or addressing review comments), **In review** (a person's turn) and **Ready** (mergeable or approved, or merged or closed).</Mark>
+	<Mark x={28.9} y={8.3} title="Board columns">**Building**, **Validating** (a draft, or Orchestrator's own review or CI fix is under way), **In review** (a person's turn) and **Ready** (nothing blocks the merge, or merged or closed).</Mark>
 	<Mark x={49.4} y={43.3} title="Card status">What is happening inside a column, such as **Fixing CI failures**, **Addressing comments** or **Merge conflicts**.</Mark>
 	<Mark x={65.5} y={3.6} title="Search the board">Find a card on the board. Cmd+F (Ctrl+F).</Mark>
 	<Mark x={93.8} y={8.3} title="Orchestrator, Task, alerts">Open the project's orchestrator, start a task, or open the notification bell.</Mark>
 	<Mark x={7.6} y={97.1} title="Sidebar footer">Your account, **Usage**, **Mobile** (**Connect mobile** on Windows and Linux) and **Settings**.</Mark>
 </Annotated>
+
+A card's column follows its pull request. **Validating** holds Orchestrator's own loop: a draft, a review Orchestrator is running or one that requested changes, a pull request Orchestrator's review has not approved yet while **Auto-review** is on, and failing CI while **Automatically fix CI failures** is on. A person's review that requests changes puts the card in **In review**, and so does an approved pull request with conflicts or failing CI when no fix loop is running. **Ready** holds approved or mergeable pull requests with nothing blocking the merge, and merged or closed ones.
 
 Select a session in the sidebar or on the board to open it. The center pane holds the agent; the inspector on the right holds everything about its work.
 
@@ -99,7 +101,7 @@ Once a session has a linked pull request, the inspector's **Summary** shows a co
 - Reviewer information and unresolved-review counts.
 - Mergeability and reasons the pull request is not ready.
 
-To merge, use the green button at the bottom of the pull request card. It is labelled with the merge method (**Squash and merge** by default; Orchestrator remembers your choice per repository), and its menu offers **Create a merge commit** and **Rebase and merge**. A draft shows **Ready for review** instead, a repository with a merge queue shows **Add to merge queue**, and a blocked pull request shows the reason in the button's tooltip.
+To merge, use the button at the bottom of the pull request card. It turns green when the pull request can merge; a blocked pull request gets a grey button with the reason in its tooltip. The button is labelled with the merge method, **Squash and merge** by default. Pick another under **Merge method** in its menu (**Squash and merge**, **Create a merge commit** or **Rebase and merge**); Orchestrator keeps that choice for the repository until you quit the app. A draft shows **Ready for review** instead. A repository with a merge queue shows **Add to merge queue**, and its menu lists no methods, only "The merge queue sets the merge method." When the branch has work to do first, such as uncommitted changes, unpushed commits or conflicts with the base, the button shows that step and the merge moves into its menu.
 
 Orchestrator can run configured reviewer agents, send review findings back to the worker, resolve review comments, and request a merge. Raw CI logs and full review bodies are not part of the concise desktop summary.
 
@@ -203,9 +205,9 @@ Press Cmd+/ (Ctrl+/) to list every shortcut. Change or add bindings in **Setting
 | New terminal | Cmd+T | Ctrl+T or Ctrl+Shift+\` |
 | Close tab | Cmd+W | Ctrl+W or Ctrl+Shift+W |
 | Reopen closed tab | Cmd+Shift+T | Ctrl+Shift+T |
-| Previous or next session | Cmd+Shift+\[ or Cmd+Shift+\] | Ctrl+PageUp or Ctrl+PageDown, or Ctrl+Shift+\[ or Ctrl+Shift+\] |
+| Previous or next session | Cmd+Shift+\[ or Cmd+Shift+\], or Cmd+Option+Up or Cmd+Option+Down | Ctrl+PageUp or Ctrl+PageDown, or Ctrl+Shift+\[ or Ctrl+Shift+\] |
 | Jump to session 1–9 | Cmd+1 to Cmd+9 | Ctrl+1 to Ctrl+9 |
-| Previous or next tab | Ctrl+Shift+Tab or Ctrl+Tab | Ctrl+Shift+Tab or Ctrl+Tab |
+| Previous or next tab | Ctrl+Shift+Tab or Ctrl+Tab, or Cmd+Option+Left or Cmd+Option+Right | Ctrl+Shift+Tab or Ctrl+Tab |
 | Choose model | Cmd+Shift+M | Ctrl+Shift+M |
 | Open orchestrator | Cmd+Shift+O | Ctrl+Shift+G |
 | Archive session | Cmd+Shift+A | Ctrl+Shift+A |
