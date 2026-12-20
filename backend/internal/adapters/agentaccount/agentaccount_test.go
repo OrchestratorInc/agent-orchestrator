@@ -250,7 +250,7 @@ func TestCodexSQLiteIsolationAcrossAccountSwitches(t *testing.T) {
 	write(t, filepath.Join(first, db), "private")
 	write(t, filepath.Join(device, db), "device")
 	if err := os.Symlink(filepath.Join(device, db+"-wal"), filepath.Join(first, db+"-wal")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	write(t, filepath.Join(device, db+"-wal"), "device")
 	write(t, filepath.Join(device, "sqlite", "old"), "device")

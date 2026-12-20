@@ -73,7 +73,7 @@ func TestAccountFactoryRejectsLinkedSQLiteStore(t *testing.T) {
 	}
 	protectManagedHomeForTest(t, home)
 	if err := os.Symlink(t.TempDir(), filepath.Join(home, ".ao-sqlite")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	factory := NewAccountFactory(fakePlugin{bin: "codex"}, nil)
 	factory.spawn = func(context.Context, string, string, []string, []string) (*process, error) {

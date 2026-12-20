@@ -604,9 +604,18 @@ func TestLaunchStopsOnUnsafeCodexSQLiteHome(t *testing.T) {
 	if env != nil || !errors.Is(err, ports.ErrCodexSQLiteHome) {
 		t.Fatalf("unsafe launch returned env %v, error %v", env, err)
 	}
+	project := map[string]string{"CLAUDE_CONFIG_DIR": "/profiles/work"}
+	env, _, err = manager.launchRuntimeEnvForHarness("session-1", "project", "", project, domain.HarnessClaudeCode)
+	if err != nil || env["CLAUDE_CONFIG_DIR"] != "/profiles/work" {
+		t.Errorf("Claude launch lost its profile: %q, %v", env["CLAUDE_CONFIG_DIR"], err)
+	}
+	if got := manager.runtimeEnv("session-1", "project", "", project)["CLAUDE_CONFIG_DIR"]; got != "/profiles/work" {
+		t.Errorf("transcript lookup lost its profile: %q", got)
+	}
 	accounts.launchErr = ports.ErrAgentAccountUnshared
-	if _, _, err := manager.launchRuntimeEnvForHarness("session-1", "project", "", nil, domain.HarnessCodex); err != nil {
-		t.Fatalf("ordinary link warning blocked launch: %v", err)
+	env, _, err = manager.launchRuntimeEnvForHarness("session-1", "project", "", nil, domain.HarnessCodex)
+	if err != nil || env == nil {
+		t.Fatalf("ordinary link warning blocked launch or dropped environment: %v", err)
 	}
 }
 

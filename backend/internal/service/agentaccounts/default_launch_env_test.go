@@ -101,7 +101,7 @@ func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
 	device, home := t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", device)
 	if err := os.Symlink(device, filepath.Join(home, ".ao-sqlite")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	store := &memStore{
 		accounts: []domain.AgentAccount{{ID: "saved", Provider: domain.AgentAccountProviderCodex, Home: home}},
@@ -114,5 +114,11 @@ func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
 	}
 	if env, err := svc.SessionLaunchEnv(t.Context(), "s", domain.HarnessCodex); !errors.Is(err, ports.ErrCodexSQLiteHome) || env != nil {
 		t.Fatalf("session returned env %v, error %v", env, err)
+	}
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, ""} {
+		env, err := svc.SessionLaunchEnv(t.Context(), "s", harness)
+		if !errors.Is(err, ports.ErrCodexSQLiteHome) || env == nil || env["CODEX_SQLITE_HOME"] != "" {
+			t.Fatalf("harness %q should omit the unsafe store and warn, got %v, %v", harness, env, err)
+		}
 	}
 }

@@ -1931,10 +1931,14 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 			continue
 		}
 		if err := s.prepare(provider, account.Home); err != nil {
-			if errors.Is(err, ports.ErrCodexSQLiteHome) {
-				return nil, err
-			}
 			errs = append(errs, err)
+			if errors.Is(err, ports.ErrCodexSQLiteHome) {
+				if harness == domain.HarnessCodex {
+					return nil, err
+				}
+				// Other harnesses can run without the unsafe Codex environment.
+				continue
+			}
 		}
 		accountEnv, err := s.accountLaunchEnv(provider, account)
 		if err != nil {
