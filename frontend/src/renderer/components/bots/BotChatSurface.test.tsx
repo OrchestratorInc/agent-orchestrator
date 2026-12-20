@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: (id: string) => ({ data: { id }, isLoading: false }) }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined }));
+
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
+}));
 vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: null }) }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
@@ -17,7 +21,11 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 }));
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
-vi.mock("./BotChatReader", () => ({ BotChatReader: ({ timelineStart }: { timelineStart?: ReactNode }) => <div data-testid="chat">{timelineStart}</div> }));
+vi.mock("./BotChatReader", () => ({
+	BotChatReader: ({ timelineStart, hideStartup }: { timelineStart?: ReactNode; hideStartup?: boolean }) => (
+		<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
+	),
+}));
 vi.mock("./BotSetup", () => ({
 	BotSetup: () => <div data-testid="setup" />,
 	BotSetupGreeting: ({ plain }: { plain?: boolean }) => <p data-testid="greeting" data-plain={plain ? "" : undefined} />,
@@ -38,6 +46,7 @@ function show(record?: object) {
 
 describe("BotChatSurface", () => {
 	beforeEach(() => {
+		state.cloud = undefined;
 		window.localStorage.clear();
 		resetBotSetupCache();
 	});
@@ -46,7 +55,15 @@ describe("BotChatSurface", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
 	});
 
-	it("opens the chat of an orchestrator whose repos the onboarding asked on a plain hello, with no record of the answer", () => {
+	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
+		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
+		expect(chat).toBeEmptyDOMElement();
+		// Nothing stands in for its hello, so the chat shows the start until it arrives.
+		expect(chat).toHaveAttribute("data-hide-startup", "false");
+	});
+
+	it("opens a Cloud chat made in the onboarding on a plain hello, with no record of the answer", () => {
+		state.cloud = { orgId: "org-1" };
 		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
 		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
 		expect(chat).toContainElement(screen.getByTestId("greeting"));
