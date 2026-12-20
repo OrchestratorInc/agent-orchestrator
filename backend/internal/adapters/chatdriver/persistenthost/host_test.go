@@ -53,6 +53,15 @@ func TestProviderHelper(t *testing.T) {
 			continue
 		}
 		switch frame.Method {
+		case "workspace":
+			cwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"id": frame.ID, "result": map[string]string{"cwd": cwd}}); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		case "account-change":
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"account/updated","params":{"planType":"pro"}}`)
 			continue
@@ -1418,6 +1427,45 @@ func TestPooledShutdownInterruptsBlockedController(t *testing.T) {
 	}
 	if _, err := readDescriptor(dir, "other"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSharedCodexInheritsEachWorkspace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dataDir := t.TempDir()
+	for _, id := range []string{"chat-first", "chat-second"} {
+		workspace := t.TempDir()
+		tr, err := ConnectOrStart(ctx, Config{
+			ShareCodex: true, SessionID: id, DataDir: dataDir, Workdir: workspace,
+			Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+			Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tr.Stdin.Close(); _ = Shutdown(context.Background(), dataDir, id) })
+		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
+		sendFrame(t, tr, `{"id":1,"method":"workspace"}`)
+		var reply struct {
+			Result struct {
+				Cwd string `json:"cwd"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(readFrame(t, tr.Stdout.(*bufio.Reader)), &reply); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.Stat(reply.Result.Cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.Stat(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(got, want) {
+			t.Errorf("%s provider directory = %q, want %q", id, reply.Result.Cwd, workspace)
+		}
 	}
 }
 
