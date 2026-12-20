@@ -74,7 +74,7 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 	}
 	id := sess.ID
 	text := orchestratorStartupSummary(project)
-	clientMessageID := OrchestratorGreetingMessagePrefix + string(project.ID)
+	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
 	if first {
 		text = orchestratorGreetingPrompt(project)
 	} else {
