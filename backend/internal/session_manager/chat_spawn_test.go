@@ -2906,6 +2906,14 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromManagedSettings(t *testing.
 			daemonEnv:      map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
 			want:           pricing.UnidentifiedBillingRoute,
 		},
+		{
+			name:        "managed-settings.d policyHelper resolves to unidentified",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			managedDropIns: map[string]string{
+				"10-helper.json": `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			},
+			want: pricing.UnidentifiedBillingRoute,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			managedDir := t.TempDir()
@@ -2994,6 +3002,7 @@ func TestEffectiveClaudeManagedPolicyJSONParsing(t *testing.T) {
 		isPlist          bool
 		wantEnv          map[string]string
 		wantPolicy       bool
+		wantPolicyHelper bool
 		wantMergeSources bool
 		wantUnreadable   bool
 	}{
@@ -3034,6 +3043,25 @@ func TestEffectiveClaudeManagedPolicyJSONParsing(t *testing.T) {
 			wantMergeSources: true,
 		},
 		{
+			name:             "policyHelper marks policy helper present",
+			raw:              `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			isPlist:          false,
+			wantPolicy:       true,
+			wantPolicyHelper: true,
+		},
+		{
+			name:       "empty policyHelper path is ignored",
+			raw:        `{"policyHelper":{"path":"  "}}`,
+			isPlist:    false,
+			wantPolicy: true,
+		},
+		{
+			name:       "null policyHelper is ignored",
+			raw:        `{"policyHelper":null}`,
+			isPlist:    false,
+			wantPolicy: false,
+		},
+		{
 			name:           "invalid json is unreadable",
 			raw:            `{broken`,
 			isPlist:        false,
@@ -3068,6 +3096,9 @@ func TestEffectiveClaudeManagedPolicyJSONParsing(t *testing.T) {
 			}
 			if got.hasPolicyContent != tc.wantPolicy {
 				t.Fatalf("hasPolicyContent = %v, want %v", got.hasPolicyContent, tc.wantPolicy)
+			}
+			if got.hasPolicyHelper != tc.wantPolicyHelper {
+				t.Fatalf("hasPolicyHelper = %v, want %v", got.hasPolicyHelper, tc.wantPolicyHelper)
 			}
 			if got.mergeSources != tc.wantMergeSources {
 				t.Fatalf("mergeSources = %v, want %v", got.mergeSources, tc.wantMergeSources)
@@ -3151,11 +3182,61 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 			want:        "anthropic",
 		},
 		{
+			name:        "launch env disable admin env union overrides unset daemon env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "anthropic",
+		},
+		{
+			name:        "launch env false admin env union overrides daemon env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "0"},
+			daemonEnv:   map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "zai",
+		},
+		{
 			name:        "managedSourcesBehavior merge still merges managed-settings.json env when union is disabled",
 			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
 			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
 			daemonEnv:   map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
 			want:        "zai",
+		},
+		{
+			name:        "selected OS admin policyHelper resolves to unidentified",
+			osAdminJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "selected managed-settings.json policyHelper resolves to unidentified",
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:       "selected HKCU policyHelper resolves to unidentified when no admin policy exists",
+			osUserJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:       pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "suppressed HKCU policyHelper does not force unidentified when admin policy exists",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			osUserJSON:  `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        "anthropic",
+		},
+		{
+			name:        "unselected managed-settings.json policyHelper ignored when launch env disables union",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "anthropic",
+		},
+		{
+			name:        "merged managed-settings.json policyHelper resolves to unidentified",
+			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        pricing.UnidentifiedBillingRoute,
 		},
 		{
 			name:        "OS admin policy suppresses Windows HKCU user policy",

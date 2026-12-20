@@ -824,7 +824,7 @@ func (t *chatRouteEnvTracker) current() string {
 }
 
 func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) (func(string) string, bool) {
-	managed := resolveClaudeManagedPolicy(ctx)
+	managed := resolveClaudeManagedPolicy(ctx, launchEnv)
 	if managed.indeterminate {
 		return nil, false
 	}

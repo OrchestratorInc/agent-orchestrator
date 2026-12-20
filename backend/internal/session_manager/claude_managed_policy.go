@@ -22,6 +22,7 @@ const claudeManagedPolicyMaxBytes = 2 << 20
 type claudeManagedPolicyDoc struct {
 	env              map[string]string
 	hasPolicyContent bool
+	hasPolicyHelper  bool
 	blocksUserPolicy bool
 	mergeSources     bool
 	unreadable       bool
@@ -57,7 +58,7 @@ func resolveClaudeChatBillingRoute(ctx context.Context, launchEnv map[string]str
 	return pricing.ClaudeRouteFromEnv(lookup)
 }
 
-func resolveClaudeManagedPolicy(ctx context.Context) claudeManagedPolicyResult {
+func resolveClaudeManagedPolicy(ctx context.Context, launchEnv map[string]string) claudeManagedPolicyResult {
 	if ctx.Err() != nil {
 		return claudeManagedPolicyResult{}
 	}
@@ -74,18 +75,34 @@ func resolveClaudeManagedPolicy(ctx context.Context) claudeManagedPolicyResult {
 	}
 	hasAdmin := osAdmin.hasPolicyContent || fileDoc.hasPolicyContent || fileDoc.blocksUserPolicy
 	if !hasAdmin {
-		if osUser.unreadable {
+		if osUser.unreadable || osUser.hasPolicyHelper {
 			return claudeManagedPolicyResult{indeterminate: true}
 		}
 		return claudeManagedPolicyResult{env: osUser.env}
 	}
 	if osAdmin.hasPolicyContent {
-		if claudeEnvFlagEnabled(os.Getenv("CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION")) && !osAdmin.mergeSources {
+		if osAdmin.hasPolicyHelper {
+			return claudeManagedPolicyResult{indeterminate: true}
+		}
+		if claudeAdminEnvUnionDisabled(launchEnv) && !osAdmin.mergeSources {
 			return claudeManagedPolicyResult{env: osAdmin.env}
+		}
+		if fileDoc.hasPolicyHelper {
+			return claudeManagedPolicyResult{indeterminate: true}
 		}
 		return claudeManagedPolicyResult{env: mergeClaudeAdminEnv(osAdmin.env, fileDoc.env)}
 	}
+	if fileDoc.hasPolicyHelper {
+		return claudeManagedPolicyResult{indeterminate: true}
+	}
 	return claudeManagedPolicyResult{env: fileDoc.env}
+}
+
+func claudeAdminEnvUnionDisabled(launchEnv map[string]string) bool {
+	if v, ok := lookupEnvValue(launchEnv, "CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION"); ok {
+		return claudeEnvFlagEnabled(v)
+	}
+	return claudeEnvFlagEnabled(os.Getenv("CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION"))
 }
 
 func readClaudeManagedSettingsEnv(ctx context.Context) map[string]string {
@@ -139,6 +156,9 @@ func readClaudeManagedSettingsFiles(ctx context.Context) claudeManagedPolicyDoc 
 		if doc.hasPolicyContent {
 			merged.hasPolicyContent = true
 			merged.blocksUserPolicy = true
+		}
+		if doc.hasPolicyHelper {
+			merged.hasPolicyHelper = true
 		}
 		if len(doc.env) == 0 {
 			continue
@@ -239,6 +259,9 @@ func parseClaudeManagedPolicyJSON(raw []byte, isPlist bool) claudeManagedPolicyD
 		if json.Unmarshal(rawBehavior, &behavior) == nil && behavior == "merge" {
 			doc.mergeSources = true
 		}
+	}
+	if rawHelper, ok := docMap["policyHelper"]; ok && hasClaudePolicyHelper(rawHelper) {
+		doc.hasPolicyHelper = true
 	}
 	for k, rawVal := range docMap {
 		if k == "managedSourcesBehavior" || k == "wslInheritsWindowsSettings" || k == "$schema" {
@@ -343,6 +366,45 @@ func mergeClaudeAdminEnv(higher, lower map[string]string) map[string]string {
 		seen[upper] = v
 	}
 	return out
+}
+
+func hasClaudePolicyHelper(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	switch trimmed[0] {
+	case '"':
+		var value string
+		if json.Unmarshal(trimmed, &value) == nil {
+			return strings.TrimSpace(value) != ""
+		}
+		return true
+	case '{':
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &obj) != nil {
+			return true
+		}
+		if len(obj) == 0 {
+			return false
+		}
+		if rawPath, ok := obj["path"]; ok {
+			var path string
+			if json.Unmarshal(rawPath, &path) == nil {
+				return strings.TrimSpace(path) != ""
+			}
+			p := bytes.TrimSpace(rawPath)
+			return len(p) > 0 && !bytes.Equal(p, []byte("null"))
+		}
+		for _, v := range obj {
+			if vt := bytes.TrimSpace(v); len(vt) > 0 && !bytes.Equal(vt, []byte("null")) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func claudeEnvFlagEnabled(value string) bool {
