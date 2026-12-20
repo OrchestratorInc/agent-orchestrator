@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { activeCloudNotification, cloudInboxQueryKey, resetCloudInboxSupport, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
@@ -9,8 +9,8 @@ import { isCleared, readCloudSessionMentions, useCloudNotifications } from "./us
 
 const { cloudCpMock, subscribeNotificationsMock, subscribeMyNotificationsMock } = vi.hoisted(() => ({
 	cloudCpMock: vi.fn(),
-	subscribeNotificationsMock: vi.fn(async (_options?: { onEvent: (event: { sequence: number }) => void; after?: number }): Promise<void> => undefined),
-	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; after?: number; signal?: AbortSignal }): Promise<void> => undefined),
+	subscribeNotificationsMock: vi.fn(async (_options?: { onEvent: (event: { sequence: number }) => void; after?: number; signal?: AbortSignal; onError?: (error: CloudCpError) => void }): Promise<void> => undefined),
+	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; after?: number; signal?: AbortSignal; onError?: (error: CloudCpError) => void }): Promise<void> => undefined),
 }));
 
 /** A control plane from before mentions: it has no /me inbox route. */
@@ -233,6 +233,239 @@ it("reconnects the notification stream after it closes and resumes after the las
 	await waitFor(() => expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2), { timeout: 2500 });
 	expect(subscribeNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 42 });
 	hook.unmount();
+});
+
+describe("a notification stream the control plane refuses", () => {
+	const refused = (retryAfterMs: number) => new CloudCpError("Too many streams.", { status: 429, retryAfterMs });
+	/** Until the signal aborts, as an open stream does. */
+	const open = (signal?: AbortSignal) => new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
+	const noEvents = { items: [], hasMore: false };
+	const listPage = (latestSequence: number) => ({ items: [], unreadCount: 0, page: { hasMore: false }, latestSequence });
+	const created = (sequence: number) => ({
+		sequence,
+		orgId: "org-1",
+		recipientUserId: "user-1",
+		kind: "notification_created" as const,
+		notification: cloudRow({ id: `cntf_${sequence}`, status: "unread" }),
+		createdAt: "2026-07-21T10:00:00Z",
+	});
+	// The events read while refused: 60 s +-20% while active.
+	const EARLIEST = 48_000;
+	const LATEST = 72_000;
+
+	function render(client: Record<string, unknown>) {
+		cloudCpMock.mockReturnValue({ client, ready: true, baseUrl: "https://cloud.test", userId: "user-1" });
+		// As the app's client: no read when the window gets the focus back.
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
+		return renderHook(() => useCloudNotifications("all"), { wrapper });
+	}
+
+	/** Runs timers and promises until `done`, a millisecond at a time. */
+	async function until(done: () => boolean): Promise<void> {
+		for (let i = 0; i < 1000 && !done(); i++) await vi.advanceTimersByTimeAsync(1);
+		expect(done()).toBe(true);
+	}
+
+	/** Runs timers and promises up to `at` (Date.now() time). */
+	const advanceTo = (at: number) => vi.advanceTimersByTimeAsync(at - Date.now());
+
+	/** Hides or shows the page, as a hidden window does: nobody can see the app. */
+	function setPageHidden(hidden: boolean): void {
+		if (hidden) Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		else Reflect.deleteProperty(document, "visibilityState");
+		document.dispatchEvent(new Event("visibilitychange"));
+	}
+
+	/**
+	 * A stream whose first open is refused with `first` and whose later opens
+	 * stay open, unless `closes(call)`; `at.refused` says when it was refused.
+	 */
+	function refuseFirst(calls: () => number, first: CloudCpError, closes?: (call: number) => boolean) {
+		const at = { refused: 0 };
+		const impl = async (options?: { signal?: AbortSignal; onError?: (error: CloudCpError) => void }) => {
+			const call = calls();
+			if (call === 1) {
+				at.refused = Date.now();
+				options?.onError?.(first);
+				return;
+			}
+			if (closes?.(call)) return;
+			await open(options?.signal);
+		};
+		return { at, impl };
+	}
+	const meCalls = () => subscribeMyNotificationsMock.mock.calls.length;
+	const orgCalls = () => subscribeNotificationsMock.mock.calls.length;
+
+	let random: { mockRestore(): void } | undefined;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		// Half the 20% jitter on Retry-After; the usual backoff lands on its middle.
+		random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+		resetCloudInboxSupport();
+		subscribeNotificationsMock.mockReset();
+		subscribeMyNotificationsMock.mockReset();
+	});
+
+	afterEach(() => {
+		if (document.visibilityState === "hidden") setPageHidden(false);
+		vi.useRealTimers();
+		random?.mockRestore();
+	});
+
+	it("opens the /me stream again only after its Retry-After, plus up to 20%, reading its events meanwhile instead of the inbox", async () => {
+		const listMyNotifications = vi.fn(async () => listPage(7));
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => noEvents);
+		const { at, impl } = refuseFirst(meCalls, refused(300_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications, listMyNotificationEvents });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		// The inbox is read once at the refusal, as after any stream that fails.
+		await until(() => listMyNotifications.mock.calls.length >= 2);
+		const inboxReads = listMyNotifications.mock.calls.length;
+		await advanceTo(at.refused + EARLIEST - 1);
+		expect(listMyNotificationEvents).not.toHaveBeenCalled();
+		await advanceTo(at.refused + LATEST);
+		expect(listMyNotificationEvents).toHaveBeenCalledOnce();
+		// 300 s plus 10%, not the 2 s backoff after one failure.
+		await advanceTo(at.refused + 330_000 - 1);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledOnce();
+		const eventReads = listMyNotificationEvents.mock.calls.length;
+		expect(eventReads).toBeGreaterThanOrEqual(Math.floor(330_000 / LATEST));
+		expect(eventReads).toBeLessThanOrEqual(Math.floor(330_000 / EARLIEST));
+		expect(listMyNotificationEvents.mock.calls.every(([after]) => after === 7)).toBe(true);
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledTimes(2);
+		// It resumes after what it read, without reading the inbox for a cursor.
+		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 7 });
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads);
+		// Nothing on a timer while the stream is open.
+		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		expect(listMyNotificationEvents).toHaveBeenCalledTimes(eventReads);
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads);
+		hook.unmount();
+	});
+
+	it("reads the inbox only when the events read returns events, publishes them for alerts, and resumes after the newest", async () => {
+		const listMyNotifications = vi.fn(async () => listPage(7));
+		const event = created(8);
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => (listMyNotificationEvents.mock.calls.length === 1 ? { items: [event], hasMore: false } : noEvents));
+		const heard = vi.fn();
+		const stop = subscribeLiveCloudNotificationEvents(heard);
+		const { at, impl } = refuseFirst(meCalls, refused(300_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications, listMyNotificationEvents });
+		await until(() => listMyNotifications.mock.calls.length >= 2);
+		const inboxReads = listMyNotifications.mock.calls.length;
+		await advanceTo(at.refused + LATEST);
+		expect(listMyNotificationEvents).toHaveBeenCalledOnce();
+		await until(() => listMyNotifications.mock.calls.length === inboxReads + 1);
+		expect(heard).toHaveBeenCalledWith(event);
+		await advanceTo(at.refused + 2 * LATEST);
+		expect(listMyNotificationEvents.mock.calls[1]?.[0]).toBe(8);
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads + 1);
+		await advanceTo(at.refused + 330_000);
+		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 8 });
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads + 1);
+		stop();
+		hook.unmount();
+	});
+
+	it("reads nothing while nobody can see the app, and at once on coming back when a read is due", async () => {
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => noEvents);
+		const { at, impl } = refuseFirst(meCalls, refused(1_800_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications: vi.fn(async () => listPage(7)), listMyNotificationEvents });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		setPageHidden(true);
+		await advanceTo(at.refused + 10 * 60_000);
+		expect(listMyNotificationEvents).not.toHaveBeenCalled();
+		setPageHidden(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(listMyNotificationEvents).toHaveBeenCalledOnce();
+		hook.unmount();
+	});
+
+	it("does the same on an organization's stream, from the list's sequence before its first event", async () => {
+		const listNotifications = vi.fn(async () => listPage(5));
+		const listNotificationEvents = vi.fn(async (_orgId: string, _after?: number) => (listNotificationEvents.mock.calls.length === 1 ? { items: [created(6)], hasMore: false } : noEvents));
+		// The stream it opens after the wait closes on its own.
+		const { at, impl } = refuseFirst(orgCalls, refused(120_000), (call) => call === 2);
+		subscribeNotificationsMock.mockImplementation(impl);
+		const hook = render({ listNotifications, listMyNotifications: noInbox(), listNotificationEvents });
+		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
+		// The list read at the refusal joins the first one when that is still under way.
+		await vi.advanceTimersByTimeAsync(100);
+		const listReads = listNotifications.mock.calls.length;
+		await advanceTo(at.refused + LATEST);
+		expect(listNotificationEvents).toHaveBeenCalledOnce();
+		expect(listNotificationEvents.mock.calls[0]).toEqual(["org-1", 5, expect.anything()]);
+		await until(() => listNotifications.mock.calls.length === listReads + 1);
+		// 120 s plus 10%, not the 1 s it waits after a stream that closes.
+		await advanceTo(at.refused + 132_000 - 1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledOnce();
+		// Later reads found no events, so the list was not read again.
+		expect(listNotifications).toHaveBeenCalledTimes(listReads + 1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2);
+		expect(subscribeNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 6 });
+		// The wait belonged to that refusal: a stream that closes is opened again after the usual 1 s.
+		const reopenedAt = Date.now();
+		await advanceTo(reopenedAt + 1_000 - 1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(3);
+		hook.unmount();
+	});
+
+	it("reads the organization's list on the same timer where the control plane has no JSON events read", async () => {
+		const listNotifications = vi.fn(async () => listPage(5));
+		const listNotificationEvents = vi.fn(async (_orgId: string, _after?: number) => {
+			throw new CloudCpError("Not found.", { status: 404 });
+		});
+		const { at, impl } = refuseFirst(orgCalls, refused(600_000));
+		subscribeNotificationsMock.mockImplementation(impl);
+		const hook = render({ listNotifications, listMyNotifications: noInbox(), listNotificationEvents });
+		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
+		await vi.advanceTimersByTimeAsync(100);
+		const listReads = listNotifications.mock.calls.length;
+		await advanceTo(at.refused + LATEST);
+		await until(() => listNotifications.mock.calls.length === listReads + 1);
+		await advanceTo(at.refused + 2 * LATEST);
+		await until(() => listNotifications.mock.calls.length >= listReads + 2);
+		expect(listNotificationEvents).toHaveBeenCalledOnce();
+		hook.unmount();
+	});
+
+	it("waits at most 30 minutes, plus up to 20%, however long Retry-After says", async () => {
+		const { at, impl } = refuseFirst(orgCalls, refused(40 * 24 * 60 * 60_000));
+		subscribeNotificationsMock.mockImplementation(impl);
+		const hook = render({ listNotifications: vi.fn(async () => listPage(0)), listMyNotifications: noInbox(), listNotificationEvents: vi.fn(async () => noEvents) });
+		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
+		await advanceTo(at.refused + 1_980_000 - 1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2);
+		hook.unmount();
+	});
+
+	it("keeps the usual backoff, and reads no events, for a failure that names no wait", async () => {
+		const listNotificationEvents = vi.fn(async () => noEvents);
+		const { at, impl } = refuseFirst(orgCalls, new CloudCpError("Unavailable.", { status: 503 }));
+		subscribeNotificationsMock.mockImplementation(impl);
+		const hook = render({ listNotifications: vi.fn(async () => listPage(0)), listMyNotifications: noInbox(), listNotificationEvents });
+		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
+		await advanceTo(at.refused + 1_000 - 1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(10 * 60_000);
+		expect(listNotificationEvents).not.toHaveBeenCalled();
+		hook.unmount();
+	});
 });
 
 describe("the personal inbox (/me)", () => {

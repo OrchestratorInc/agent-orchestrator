@@ -877,15 +877,20 @@ describe("mentions and the personal inbox", () => {
 		return { client, calls };
 	}
 
-	it("reads and marks the caller's notifications across organizations", async () => {
-		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1 });
+	it("reads and marks the caller's notifications across organizations, and reads their events as JSON", async () => {
+		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1, hasMore: false });
 		await client.listMyNotifications({ status: "unread", limit: 20 });
 		await client.changeMyNotificationState({ ids: ["n-1"], read: true });
 		await client.changeMyNotificationState({ orgId: "org", sessionId: "session", read: true });
+		await client.listMyNotificationEvents(7);
 		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications?status=unread&limit=20");
 		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications/state");
 		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ ids: ["n-1"], read: true });
 		expect(JSON.parse(calls()[2][1].body as string)).toEqual({ orgId: "org", sessionId: "session", read: true });
+		// The stream's route, read as JSON: what a refused stream reads meanwhile.
+		expect(calls()[3][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notification-events?after=7");
+		expect(calls()[3][1].method).toBe("GET");
+		expect(new Headers(calls()[3][1].headers).get("accept")).not.toBe("text/event-stream");
 	});
 
 	it("reads and changes the mention and reply switches", async () => {

@@ -18,13 +18,13 @@ import {
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { subscribeMyNotificationEventsBridged, subscribeNotificationEventsBridged } from "../lib/cloud-cp/stream-bridge";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
-import type { CloudCpNotification, CloudCpNotificationListResponse } from "../lib/cloud-cp/types";
+import type { CloudCpNotification, CloudCpNotificationEvent, CloudCpNotificationEventsResponse, CloudCpNotificationListResponse } from "../lib/cloud-cp/types";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 import { useMentionsOffered } from "./useMentionsOffered";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "./useWorkspaceQuery";
 import { orchestratorChildrenQueryKey } from "./useOrchestratorChildren";
-import { jitteredMs } from "../lib/cloud-poll";
+import { jitteredMs, subscribeCloudTicker } from "../lib/cloud-poll";
 
 type UseCloudNotificationsOptions = {
 	/**
@@ -48,6 +48,16 @@ export type CloudNotificationsMode = "pending" | "inbox" | "legacy";
 // while the control plane keeps failing so an outage isn't hammered.
 const STREAM_RETRY_MS = 1000;
 const STREAM_RETRY_MAX_MS = 30_000;
+// A refused stream (429 with Retry-After: the caller or the control plane holds
+// as many streams as it may) opens again no sooner than its Retry-After, counted up to this,
+// and up to STREAM_RETRY_AFTER_JITTER of it later still, so apps refused
+// together do not all come back together.
+const STREAM_RETRY_AFTER_MAX_MS = 30 * 60_000;
+const STREAM_RETRY_AFTER_JITTER = 0.2;
+// While a refused stream waits, the events it would have carried are read as
+// JSON on a paced timer from this interval: about this while active, 2 minutes
+// while idle, none while away (cloud-poll's levels).
+const REFUSED_EVENTS_READ_MS = 60_000;
 // An inbox read this fresh is still a safe cursor for a new stream: the probe
 // that found the inbox has usually just made it.
 const STREAM_CURSOR_MAX_AGE_MS = 5000;
@@ -93,7 +103,7 @@ export function useCloudNotifications(
 	});
 
 	useInboxStream(live && mode === "inbox", client, base, userId, queryClient);
-	useLegacyStream(live && mode === "legacy" && orgId !== "", base, orgId, userId, status, queryClient);
+	useLegacyStream(live && mode === "legacy" && orgId !== "", client, base, orgId, userId, status, queryClient);
 
 	const active = mode === "legacy" ? legacyQuery : inboxQuery;
 	// Cleared rows are hidden per signed-in user: notifications belong to one
@@ -300,11 +310,80 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
+ * How long a stream the control plane refused with a Retry-After (a 429, as
+ * the session list's stream reads it) waits before it opens again; 0 for a
+ * failure that names no wait.
+ */
+function refusedForMs(error: CloudCpError): number {
+	const asked = error.retryAfterMs;
+	if (asked === undefined || !(asked > 0)) return 0;
+	return Math.round(Math.min(asked, STREAM_RETRY_AFTER_MAX_MS) * (1 + Math.random() * STREAM_RETRY_AFTER_JITTER));
+}
+
+/** What a refused stream reads while it waits; see waitOutRefusal. */
+interface RefusalReads {
+	/** One paced timer for every loop of the same stream. */
+	key: string;
+	/** The sequence to read the events after; undefined reads the list instead, which gives one. */
+	cursor(): number | undefined;
+	readEvents(after: number, signal: AbortSignal): Promise<CloudCpNotificationEventsResponse>;
+	/** A page that has events: take them in, which reads the list. */
+	onEvents(events: CloudCpNotificationEvent[]): void;
+	readList(): void;
+}
+
+/**
+ * Waits `ms` for a refused stream. Meanwhile it reads the events the stream
+ * would have carried, as JSON after the cursor (an indexed read, unlike the
+ * list), on a paced timer: about REFUSED_EVENTS_READ_MS while someone uses the
+ * app, 2 minutes while idle, none while away, and at once on coming back when a
+ * read is due. The list is read only when that read returns events. A control
+ * plane without the JSON read (404 without an error code, 405, 501) has its
+ * list read on the same timer instead. Resolves true when it fell back so.
+ */
+async function waitOutRefusal(ms: number, signal: AbortSignal, reads: RefusalReads): Promise<boolean> {
+	let listOnly = false;
+	let reading = false;
+	const read = async () => {
+		const after = listOnly ? undefined : reads.cursor();
+		if (after === undefined) {
+			reads.readList();
+			return;
+		}
+		try {
+			const page = await reads.readEvents(after, signal);
+			if (!signal.aborted && page.items.length > 0) reads.onEvents(page.items);
+		} catch (error) {
+			if (signal.aborted || !cloudInboxUnavailable(error)) return;
+			listOnly = true;
+			reads.readList();
+		}
+	};
+	const stop = subscribeCloudTicker(reads.key, REFUSED_EVENTS_READ_MS, () => {
+		// A read still under way is not started again.
+		if (reading || signal.aborted) return;
+		reading = true;
+		void read().finally(() => { reading = false; });
+	});
+	try {
+		await pause(ms, signal);
+	} finally {
+		stop();
+	}
+	return listOnly;
+}
+
+const newestSequence = (events: readonly CloudCpNotificationEvent[], after: number): number =>
+	events.reduce((newest, event) => Math.max(newest, event.sequence), after);
+
+/**
  * Keeps the inbox live from the caller's /me stream. Each connection resumes
  * from the sequence of a fresh inbox read, so it carries only events newer
  * than what the list shows: neither the first load nor a reconnect replays
  * old events, and every event it delivers is published for desktop alerts and
- * for prefetching the session a mention points at.
+ * for prefetching the session a mention points at. A refused stream waits out
+ * its Retry-After, reading the events meanwhile (waitOutRefusal), and resumes
+ * after the last one it read.
  */
 function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, userId: string, queryClient: QueryClient): void {
 	useEffect(() => {
@@ -316,44 +395,75 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 		// source rather than being patched into the cache.
 		const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
 		const stopHints = subscribeCloudNotificationHints(refresh);
+		// A resolved row leaves the bell at once, before the list is read again.
+		const take = (event: CloudCpNotificationEvent) => { if (event.kind === "notification_resolved") resolveInCache(queryClient, key, event.notification); };
+		const reread = () => {
+			refresh();
+			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+			void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
+		};
 		const run = async () => {
 			let delay = STREAM_RETRY_MS;
+			// Where a refused stream's wait read the events up to: the next
+			// connection resumes there, without reading the list for a cursor.
+			let resumeAfter: number | undefined;
 			while (!controller.signal.aborted) {
-				let after: number | undefined;
-				try {
-					const page = await queryClient.fetchQuery({
-						queryKey: key,
-						queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
-						staleTime: STREAM_CURSOR_MAX_AGE_MS,
-					});
-					after = page.latestSequence;
-				} catch {
-					// Read again after the pause below.
+				let after = resumeAfter;
+				resumeAfter = undefined;
+				if (after === undefined) {
+					try {
+						const page = await queryClient.fetchQuery({
+							queryKey: key,
+							queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
+							staleTime: STREAM_CURSOR_MAX_AGE_MS,
+						});
+						after = page.latestSequence;
+					} catch {
+						// Read again after the pause below.
+					}
 				}
 				if (controller.signal.aborted) return;
 				let failed = after === undefined;
+				let refusedFor = 0;
 				if (after !== undefined) {
 					await subscribeMyNotificationEventsBridged({
 						baseUrl: base,
 						after,
 						signal: controller.signal,
 						onEvent: (event) => {
-							// A resolved row leaves the bell at once, before the list is read again.
-							if (event.kind === "notification_resolved") resolveInCache(queryClient, key, event.notification);
-							refresh();
-							void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-							void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
-							void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
+							take(event);
+							reread();
 							publishLiveCloudNotificationEvent(event);
 						},
-						onError: () => { failed = true; },
+						onError: (error) => { failed = true; refusedFor = refusedForMs(error); },
 					});
 				}
 				if (controller.signal.aborted) return;
 				refresh();
 				delay = failed ? Math.min(delay * 2, STREAM_RETRY_MAX_MS) : STREAM_RETRY_MS;
-				// +-20%, so apps that lost the stream together do not come back together.
-				await pause(jitteredMs(delay), controller.signal);
+				// +-20%, so apps that lost the stream together do not come back together;
+				// a refused stream waits out its Retry-After as well.
+				const wait = Math.max(jitteredMs(delay), refusedFor);
+				if (refusedFor === 0 || after === undefined) {
+					await pause(wait, controller.signal);
+					continue;
+				}
+				let cursor = after;
+				const viaList = await waitOutRefusal(wait, controller.signal, {
+					key: `cloud-notification-events|${base}|me`,
+					cursor: () => cursor,
+					readEvents: (from, signal) => client.listMyNotificationEvents(from, { signal }),
+					onEvents: (events) => {
+						cursor = newestSequence(events, cursor);
+						for (const event of events) take(event);
+						reread();
+						for (const event of events) publishLiveCloudNotificationEvent(event);
+					},
+					readList: refresh,
+				});
+				// After list reads alone the cursor is stale: the next connection reads the list for one.
+				resumeAfter = viaList ? undefined : cursor;
 			}
 		};
 		void run();
@@ -362,7 +472,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 }
 
 /** The active organization's stream, on a control plane from before mentions. */
-function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: string, status: "all" | "unread" | "read", queryClient: QueryClient): void {
+function useLegacyStream(enabled: boolean, client: CloudCpClient, base: string, orgId: string, userId: string, status: "all" | "unread" | "read", queryClient: QueryClient): void {
 	useEffect(() => {
 		if (!enabled) return;
 		const notificationsKey = cloudNotificationsQueryKey(base, orgId, userId, status);
@@ -375,24 +485,43 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 		// inbox row commits, so it acts as a low-latency refetch trigger; REST/SSE
 		// remain the recovery source after a reconnect.
 		const refresh = () => { void queryClient.invalidateQueries({ queryKey: notificationsKey }); };
+		const reread = () => {
+			refresh();
+			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
+		};
 		const stopHints = subscribeCloudNotificationHints(refresh);
 		let after: number | undefined;
 		const reconnect = async () => {
 			while (!controller.signal.aborted) {
+				let refusedFor = 0;
 				await subscribeNotificationEventsBridged({ baseUrl: base, orgId, after, signal: controller.signal, onEvent: (event) => {
 					after = Math.max(after ?? 0, event.sequence);
-					refresh();
-					void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-					void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
-				}, onError: refresh });
+					reread();
+				}, onError: (error) => { refusedFor = refusedForMs(error); refresh(); } });
 				if (controller.signal.aborted) return;
 				refresh();
-				await pause(jitteredMs(STREAM_RETRY_MS), controller.signal);
+				const wait = Math.max(jitteredMs(STREAM_RETRY_MS), refusedFor);
+				if (refusedFor === 0) {
+					await pause(wait, controller.signal);
+					continue;
+				}
+				await waitOutRefusal(wait, controller.signal, {
+					key: `cloud-notification-events|${base}|org|${orgId}`,
+					// Before the stream gave an event, the list's own sequence.
+					cursor: () => after ?? queryClient.getQueryData<CloudCpNotificationListResponse>(notificationsKey)?.latestSequence,
+					readEvents: (from, signal) => client.listNotificationEvents(orgId, from, { signal }),
+					onEvents: (events) => {
+						after = newestSequence(events, after ?? 0);
+						reread();
+					},
+					readList: refresh,
+				});
 			}
 		};
 		void reconnect();
 		return () => { stopHints(); controller.abort(); };
-	}, [base, enabled, orgId, queryClient, status, userId]);
+	}, [base, client, enabled, orgId, queryClient, status, userId]);
 }
 
 /**

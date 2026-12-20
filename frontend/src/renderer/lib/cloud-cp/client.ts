@@ -900,6 +900,8 @@ export interface CloudCpClient {
 	subscribeNotificationEvents(orgId: string, options: CloudCpNotificationEventsOptions): Promise<void>;
 	/** The caller's notifications from every organization, a mentioned guest's included. */
 	listMyNotifications(query?: CloudCpNotificationListQuery, options?: CloudCpRequestOptions): Promise<CloudCpNotificationListResponse>;
+	/** The caller's notification events from every organization after `after`, as JSON: what the /me stream would carry. */
+	listMyNotificationEvents(after?: number, options?: CloudCpRequestOptions): Promise<CloudCpNotificationEventsResponse>;
 	/** Marks some of the caller's notifications read, in any organization: ids, all, or one session's mentions. */
 	changeMyNotificationState(change: CloudCpMyNotificationStateChange, options?: CloudCpRequestOptions): Promise<{ updated: number }>;
 	/** Which notifications alert the caller on the desktop and the phone. */
@@ -1967,6 +1969,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			: Promise.all(notificationIds.map((id) => requestJson<{ updated: number }>("PATCH", `/orgs/${seg(orgId)}/notifications/${seg(id)}`, { body: { status: "read" }, signal: o?.signal }))).then((rows) => ({ updated: rows.reduce((total, row) => total + row.updated, 0) })),
 		subscribeNotificationEvents,
 		listMyNotifications: (query, o) => requestJson("GET", "/me/notifications", { query: { status: query?.status, limit: query?.limit, cursor: query?.cursor }, signal: o?.signal }),
+		listMyNotificationEvents: (after, o) => requestJson("GET", "/me/notification-events", { query: { after }, signal: o?.signal }),
 		changeMyNotificationState: (change, o) => requestJson("POST", "/me/notifications/state", { body: change, signal: o?.signal }),
 		getMyNotificationPreferences: (o) => requestJson("GET", "/me/notification-preferences", { signal: o?.signal }),
 		setMyNotificationPreferences: (change, o) => requestJson("PUT", "/me/notification-preferences", { body: change, signal: o?.signal }),
