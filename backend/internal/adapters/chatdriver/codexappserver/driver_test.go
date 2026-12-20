@@ -389,6 +389,55 @@ func TestReconnectInitializesAHostThatNeverWas(t *testing.T) {
 	}
 }
 
+func TestReconnectedPoolChecksFreshThreadWorkspace(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		fallback, match bool
+	}{
+		{"wrong workspace", false, false},
+		{"fallback in wrong workspace", true, false},
+		{"same workspace", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			workspace, reported := t.TempDir(), t.TempDir()
+			if test.match {
+				reported = workspace
+			}
+			proc, err := d.spawn(t.Context(), "codex", reported, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.persistent = true
+			d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+				return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, SharedCodex: true, Reconnected: true}, nil
+			}
+			cwd, err := json.Marshal(reported)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.reply("thread/start", `{"thread":{"id":"new"},"cwd":`+string(cwd)+`}`)
+			var conv ports.ChatConversation
+			if test.fallback {
+				srv.replyError("thread/resume", -32603, "thread not found")
+				conv, err = d.Resume(t.Context(), ports.ChatResumeConfig{SessionID: "retry", DataDir: t.TempDir(), WorkspacePath: workspace, ProviderConversationID: "missing", FreshIfMissing: true})
+			} else {
+				conv, err = d.Start(t.Context(), ports.ChatStartConfig{SessionID: "retry", DataDir: t.TempDir(), WorkspacePath: workspace})
+			}
+			if conv != nil {
+				defer func() { _ = conv.Close() }()
+			}
+			if test.match {
+				if err != nil || conv == nil {
+					t.Fatalf("expected a fresh thread: %v", err)
+				}
+			} else if conv != nil || err == nil || !strings.Contains(err.Error(), "workspace") {
+				t.Fatalf("expected workspace mismatch, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCodexHibernateStopsAppServerAndNativeResumesThread(t *testing.T) {
 	d, firstServer := newTestDriver(t)
 	workspace := t.TempDir()
