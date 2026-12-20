@@ -49,7 +49,7 @@ import {
 } from "../session/useInterfaceTransition";
 import { Spinner } from "../Spinner";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
-import { useApp } from "../store";
+import { useAppSnapshot } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -133,7 +133,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const openPage = useOpenPage();
 	const focused = useIsFocused();
 	const cloud = useCloud();
-	const { kill, restore: restoreWorker, setWorkerPinned } = useApp();
+	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
 	const where = useCloudSessionOrg(sessionId, routeOrgId);
 	const orgId = where.orgId;
@@ -294,10 +294,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, []);
 	const restore = useCallback(() => {
 		void runAction("restore", async () => {
-			await restoreWorker(sessionId, CLOUD_HOST_ID);
+			await getAppState().restore(sessionId, CLOUD_HOST_ID);
 			await conversation.refresh();
 		});
-	}, [conversation, restoreWorker, runAction, sessionId]);
+	}, [conversation, getAppState, runAction, sessionId]);
 	const retryStart = useCallback(() => {
 		// The list is read again whether or not the retry worked, so it never
 		// keeps the state from before the retry.
@@ -666,10 +666,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			// Leave first, as a local chat does: the board is where its row goes.
 			{ text: ARCHIVE_CLOUD_SESSION_CONFIRM.confirm, style: "destructive", onPress: () => {
 				backOr(router);
-				void kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
+				void getAppState().kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
 			} },
 		]);
-	}, [kill, router, sessionId]);
+	}, [getAppState, router, sessionId]);
 
 	// Each item's work, read when it is chosen.
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
@@ -684,7 +684,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			if (!project) return;
 			router.push({ pathname: "/project/[id]", params: { id: project.id, hostId: CLOUD_HOST_ID, ...(isShared ? { orgId: project.orgId } : {}) } });
 		},
-		pin: () => void setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
+		pin: () => void getAppState().setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
 			haptics.error();
 			Alert.alert("Couldn't update pin", cloudErrorMessage(error));
 		}),
