@@ -80,7 +80,7 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 
 	useEffect(() => {
 		if (accounts.data && !accounts.error) setRefreshError(null);
-	}, [accounts.data, accounts.error]);
+	}, [accounts.data, accounts.error, accounts.dataUpdatedAt]);
 
 	const refresh = async () => {
 		setRefreshing(true);
