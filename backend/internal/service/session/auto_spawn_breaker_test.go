@@ -710,7 +710,14 @@ func TestAgentSpawnChatDriverPauseKeepsTerminalAndHostFailuresOut(t *testing.T) 
 	}
 }
 
-type chatDefaultCommander struct{ *fakeCommander }
+type chatDefaultCommander struct {
+	*fakeCommander
+	v2 bool
+}
+
+func (c chatDefaultCommander) ChatOnlyOrchestrator(_ context.Context, kind domain.SessionKind) bool {
+	return c.v2 && kind == domain.KindOrchestrator
+}
 
 func (chatDefaultCommander) ResolveSessionMode(_ context.Context, _ domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
 	if requested.Valid() {
@@ -723,7 +730,7 @@ func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
 	fc := &fakeCommander{}
-	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fc}, Store: st})
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	svc.clock = stepClock(&now)
 	explicitChat, defaultStart := agentStart, agentStart
@@ -748,6 +755,29 @@ func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
 	}
 	if _, _, _, err := svc.Spawn(t.Context(), defaultStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("default-mode start after three missing-agent failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+}
+
+func TestChatPauseKeepsV2OrchestratorsInChat(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+		fc := &fakeCommander{}
+		svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc, v2: v2}, Store: st})
+		now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+		svc.clock = stepClock(&now)
+		explicitChat, defaultStart := agentStart, agentStart
+		explicitChat.Kind, defaultStart.Kind = domain.KindOrchestrator, domain.KindOrchestrator
+		explicitChat.RequestedMode = domain.SessionModeChat
+		fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			_, _, _, _ = svc.Spawn(t.Context(), explicitChat)
+		}
+		fc.spawnErr = nil
+		_, _, _, err := svc.Spawn(t.Context(), defaultStart)
+		if paused := spawnCode(err) == "AUTO_SPAWN_PAUSED"; paused != v2 {
+			t.Fatalf("v2=%v default-mode orchestrator start under a Chat pause = %v, want paused only for V2", v2, err)
+		}
 	}
 }
 
