@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
+import { useSyncNotificationsRevamp } from "../hooks/useSyncNotificationsRevamp";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
 import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
 import { AppBrowserLinkContext } from "../components/AppLink";
@@ -26,12 +27,11 @@ import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
-import { BotOnboarding } from "../components/bots/BotOnboarding";
+import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
-import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
@@ -45,6 +45,7 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
@@ -69,7 +70,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
@@ -112,6 +113,8 @@ import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
+import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
+import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
@@ -405,6 +408,7 @@ function ShellLayout() {
 	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
+	useSyncPersonalSkillsToCloud();
 	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -441,10 +445,12 @@ function ShellLayout() {
 	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSettingsPolling();
+	useSyncNotificationsRevamp();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
 	useHostUpdatePolling(remoteHosts);
+	useOrchestratorModeHostSync();
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -806,7 +812,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
 	// means the row below the current one on screen.
-	const sidebarSessionOrder = useCallback((includeHidden = false) => {
+	const sidebarSessionOrder = useCallback(() => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			workspaces: workspacesRef.current,
@@ -814,7 +820,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
-			includeHidden,
 		});
 	}, []);
 	const openNavSession = useCallback(
@@ -829,8 +834,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
 			const target = stepSessionNav(
-				// An attention jump also reaches sessions inside a collapsed folder.
-				sidebarSessionOrder(onlyNeedingAttention),
+				sidebarSessionOrder(),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
@@ -1603,7 +1607,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			|| (remoteLoadedProjectHostIds.includes(hostId) && remoteLoadedSessionHostIds.includes(hostId))
 			|| remoteFailedHostIds.includes(hostId)));
 	const sessionDeepLinksReady = workspaceQuery.isSuccess && workspaceStartupState === "ready" && remoteWorkspaceLoadSettled;
-	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading;
+	const { isLoading: sharedCloudLoading } = useSharedCloudWorkspacesQuery();
+	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const sessionDeepLinkRequestRef = useRef(0);
 	const handleSessionDeepLink = useCallback(
@@ -1632,13 +1637,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
 				: remoteWorkspace;
-			const open = (projectId: string, sessionId: string, isTerminated: boolean, hostId?: string) => {
-				// Same refusal as in-app ao:// links; a terminated session's
-				// artifact files are still served.
-				if (isTerminated && !artifact) {
-					useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId }));
-					return;
-				}
+			const open = (projectId: string, sessionId: string, hostId?: string) => {
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
@@ -1659,7 +1658,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (!cloudOrg) return showMiss(true);
 				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					if (session.projectId === target.projectId) open(session.projectId, session.id, session.isTerminated);
+					if (session.projectId === target.projectId) open(session.projectId, session.id);
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
@@ -1667,7 +1666,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				});
 				return;
 			}
-			open(resolved.projectId, resolved.sessionId, resolved.isTerminated, workspace.hostId);
+			open(resolved.projectId, resolved.sessionId, workspace.hostId);
 		},
 		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
 	);
@@ -1798,14 +1797,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
-				<BotOnboarding />
+				<ArchiveOnMergeNotice />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
-				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
+				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />
 				<UnfinishedMoves />

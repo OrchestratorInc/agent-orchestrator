@@ -28,6 +28,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
+		SplitModelVariant:    splitModelVariant,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
@@ -44,7 +45,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if !ok {
 		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
 	}
-	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions)
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions, cfg.NoFileEdits)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,6 +103,15 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		return nil
 	}
 	return options
+}
+
+// splitModelVariant maps provider/model#high to the base model plus an effort option.
+func splitModelVariant(model string) (string, acpdriver.SessionOption, bool) {
+	base, variant, found := strings.Cut(model, "#")
+	if !found || base == "" || variant == "" || strings.Contains(variant, "#") {
+		return "", acpdriver.SessionOption{}, false
+	}
+	return base, acpdriver.SessionOption{ID: "effort", Value: variant}, true
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

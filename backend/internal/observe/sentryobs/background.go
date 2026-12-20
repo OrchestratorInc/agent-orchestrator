@@ -112,7 +112,10 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 		}
 	}
 	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	// Used only when err carries no stack of its own (a driver or stdlib
+	// error returned as it is): the event then shows who reported it.
+	site := telemetrymeta.CallerFailureSite()
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.

@@ -270,6 +270,56 @@ func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
 	if strings.Contains(string(got), "/ws/mer-1") || !strings.Contains(string(got), codexID) {
 		t.Fatalf("carried rollout = %q; want it with the working folder replaced", got)
 	}
+
+	dest, dst, ws, _ := newMoveManager(t)
+	agent := &recordingAgent{}
+	dest.agents = singleAgent{agent: nativeConfigAgent{recordingAgent: agent, dir: t.TempDir()}}
+	origin := "https://github.com/o/r"
+	dst.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+	ws.path, ws.head = t.TempDir(), transfer.HeadSHA
+	transfer.RepoKey, transfer.Mode = domain.TransferRepoKey(origin), domain.SessionModeChat
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := dest.StoreTransferArchive(transfer.TransferID, f); err != nil {
+		t.Fatal(err)
+	}
+	const note = "This session just moved to another computer."
+	received, err := dest.ReceiveTransfer(ctx, "web", transfer, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.Metadata.AgentSessionID != codexID {
+		t.Fatalf("received conversation %q, want %q", received.Metadata.AgentSessionID, codexID)
+	}
+	if agent.lastRestore.Prompt != "" || received.Metadata.LatestUserPrompt != "" || !received.Metadata.LatestUserPromptAt.IsZero() {
+		t.Fatal("the move note became a checkpoint before Codex replayed its history")
+	}
+	transitions := newTransitionStore()
+	transitions.fakeStore = dst.fakeStore
+	dest.store = transitions
+	switchChat := ReceiveEffect{Key: "chat", Apply: func(bool) string {
+		transitions.transitions["switch"] = domain.SessionInterfaceTransition{
+			ID: "switch", SessionID: received.ID, Phase: domain.SessionInterfaceTransitionRequested,
+		}
+		return ""
+	}}
+	transitions.activeErr = errors.New("queue unavailable")
+	resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
+	if err != nil || !resumed || len(warnings) != 1 || !strings.Contains(warnings[0], "queue unavailable") {
+		t.Fatalf("failed queue: resumed %v, warnings %v, err %v", resumed, warnings, err)
+	}
+	transitions.activeErr = nil
+	for range 2 {
+		resumed, warnings, err := dest.ConfirmReceive(ctx, transfer, received, []ReceiveEffect{switchChat})
+		if err != nil || !resumed || len(warnings) != 0 {
+			t.Fatalf("confirm receive: resumed %v, warnings %v, err %v", resumed, warnings, err)
+		}
+	}
+	pending, err := transitions.ListPendingSessionInterfaceTransitionMessages(ctx, "switch")
+	if err != nil || len(pending) != 1 || pending[0].Message != note || pending[0].AuthoredByUser {
+		t.Fatalf("queued move note: %+v, err %v", pending, err)
+	}
 }
 
 func TestCancelReceivePreventsLateLaunch(t *testing.T) {

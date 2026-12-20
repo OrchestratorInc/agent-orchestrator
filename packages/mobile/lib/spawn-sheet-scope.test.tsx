@@ -17,6 +17,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 
 vi.mock("expo-router", () => ({
+	useIsFocused: () => true,
 	useLocalSearchParams: () => ({}),
 	useRouter: () => ({ back: vi.fn(), canGoBack: () => true, push: fixtures.push, replace: vi.fn() }),
 	useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true, setOptions: vi.fn() }),
@@ -52,6 +53,16 @@ vi.mock("react-native-keyboard-controller", () => ({
 }));
 vi.mock("./chat/useChatKeyboard", () => ({
 	useChatKeyboard: () => ({ restingInset: 0, dockRiseOverride: undefined, rootStyle: {}, behavior: "padding", keyboardVerticalOffset: 0 }),
+}));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("./viewMachine", () => ({ viewMachine: () => ({ machine: undefined }) }));
+vi.mock("expo-router/react-navigation", () => ({ usePreventRemove: () => () => {} }));
+vi.mock("./experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("./incomingShare", () => ({ handOnShare: vi.fn(), onShareHanded: () => () => {}, takeHandedShare: () => null }));
+vi.mock("./cloud/useCloudPlanWatch", () => ({ useCloudPlanWatch: () => {} }));
+vi.mock("./chat/composerDock", () => ({ useComposerDockRise: () => ({}) }));
+vi.mock("./chat/FloatingComposerLayout", () => ({
+	FloatingComposerLayout: ({ content, composer }: { content?: unknown; composer?: unknown }) => [content, composer],
 }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 vi.mock("./stackScreenOptions", () => ({ SYSTEM_GLASS_HEADER: false }));
@@ -158,7 +169,7 @@ async function openSheet(projects = listed("ao", "scratch")) {
 }
 
 async function startTask() {
-	await settled(() => controls().onSpawn());
+	await settled(() => controls().onSpawn("Fix the build"));
 	return fixtures.spawn.mock.calls.at(-1)?.[0] as { projectId?: string; harness?: string; model?: string; effort?: string };
 }
 

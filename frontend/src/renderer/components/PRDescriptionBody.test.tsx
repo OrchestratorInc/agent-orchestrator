@@ -31,7 +31,7 @@ const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary =>
 
 const loaded = (overrides: Partial<SessionPRSummary> = {}) => summary({ detailsObservedAt: "2026-10-22T00:00:00Z", ...overrides });
 
-const renderDescription = (pr: SessionPRSummary, cloud = false) => render(<PRDescriptionBody cloud={cloud} pr={pr} />);
+const renderDescription = (pr: SessionPRSummary) => render(<PRDescriptionBody pr={pr} />);
 
 describe("PRDescriptionBody", () => {
   it("renders the body as markdown that never runs raw HTML", () => {
@@ -68,6 +68,21 @@ describe("PRDescriptionBody", () => {
     expect(container.textContent).not.toContain("template hint");
     expect(screen.getByText("<div>").tagName).toBe("CODE");
     expect(container.textContent).toContain("<span>kept</span>");
+  });
+
+  const fenceThenImage = ["~~~html", "<span>kept</span>", "~~~", "", '<img alt="after" src="https://example.com/after.png">'];
+  it.each([
+    ["LF", "an opening paragraph", "\n", ["Before the example.", "", ...fenceThenImage]],
+    ["LF", "the fence first", "\n", fenceThenImage],
+    ["CRLF", "an opening paragraph", "\r\n", ["Before the example.", "", ...fenceThenImage]],
+    ["CRLF", "the fence first", "\r\n", fenceThenImage],
+    ["CR", "an opening paragraph", "\r", ["Before the example.", "", ...fenceThenImage]],
+    ["CR", "the fence first", "\r", fenceThenImage],
+  ])("keeps a fenced example and the screenshot below it with %s line ends and %s", (_name, _layout, eol, lines) => {
+    const { container } = renderDescription(loaded({ description: lines.join(eol) }));
+    expect(container.querySelector("pre")?.textContent).toContain("<span>kept</span>");
+    expect(screen.getByRole("button", { name: "Open image: after" })).toBeInTheDocument();
+    expect(container.textContent).not.toContain("<img");
   });
 
   it("says when an image cannot load, and keeps the link to the original", async () => {
@@ -123,16 +138,12 @@ describe("PRDescriptionBody", () => {
   it("says so when details have not been observed yet, instead of claiming there are none", () => {
     renderDescription(summary());
     expect(screen.getByText("Details load on the next sync.")).toBeInTheDocument();
-    expect(screen.queryByText("No description.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No description")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-ruto-scene]")).not.toBeInTheDocument();
   });
 
   it("does not promise details that only the local GitHub observer fetches", () => {
     renderDescription(summary({ provider: "gitlab" }));
-    expect(screen.getByText("Not available for this pull request yet.")).toBeInTheDocument();
-  });
-
-  it("does not promise details for a Cloud session", () => {
-    renderDescription(summary(), true);
     expect(screen.getByText("Not available for this pull request yet.")).toBeInTheDocument();
   });
 
@@ -143,6 +154,7 @@ describe("PRDescriptionBody", () => {
 
   it("says a PR has no description once details are loaded", () => {
     renderDescription(loaded());
-    expect(screen.getByText("No description.")).toBeInTheDocument();
+    expect(screen.getByText("No description")).toBeInTheDocument();
+    expect(document.querySelector('[data-ruto-scene="prDescription"]')).toBeInTheDocument();
   });
 });

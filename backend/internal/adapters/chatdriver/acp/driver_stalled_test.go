@@ -55,6 +55,8 @@ func TestUsageLimitedOrMarksResume429s(t *testing.T) {
 	}{
 		"top level":         {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": details}}, true},
 		"wrapped by relay":  {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"details": details}}}, true},
+		"agy quota message": {&acpsdk.RequestError{Code: -32603, Message: "You have exhausted your quota on this model."}, true},
+		"agy relay error":   {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"error": "5-hour usage limit reached"}}}, true},
 		"other api error":   {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "API error: 500 · model not changed"}}, false},
 		"429 on other code": {&acpsdk.RequestError{Code: -32602, Message: "bad params", Data: map[string]any{"details": details}}, false},
 		"plain error":       {errors.New(details), false},

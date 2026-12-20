@@ -1,9 +1,9 @@
 -- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id, delivery_state
+    settlement_deadline, repeat_count, target_session_id, delivery_state, follow_up_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: CreateReportOutput :exec
@@ -43,7 +43,8 @@ LIMIT ?;
 -- name: ListPendingReportsOfDoneProjects :many
 SELECT * FROM reports
 WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
-  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+  SELECT project_id, target_session_id FROM reports
+  WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision IS NOT 'ride_along'
 )
 ORDER BY project_id, target_session_id, available_at, created_at, id;
 
@@ -64,14 +65,16 @@ RETURNING *;
 
 -- name: AcknowledgeReportBatch :many
 UPDATE reports
-SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at)
+SET delivery_state = 'acknowledged', acknowledged_at = sqlc.arg(acknowledged_at),
+    delivered_turn_id = sqlc.arg(delivered_turn_id)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING *;
 
 -- name: ReleaseReportBatch :many
 UPDATE reports
-SET delivery_state = 'pending', available_at = min(available_at, sqlc.arg(available_at)),
+SET delivery_state = 'pending',
+    available_at = CASE WHEN filter_decision = 'ride_along' THEN available_at ELSE min(available_at, sqlc.arg(available_at)) END,
     claim_token = '', claimed_at = NULL, last_error = sqlc.arg(last_error)
 WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
@@ -174,3 +177,84 @@ SELECT EXISTS (
     JOIN sessions child ON child.id = r.session_id AND child.kind = 'subagent'
     WHERE r.target_session_id = CAST(sqlc.arg(session_id) AS TEXT) AND r.delivery_state IN ('pending', 'claimed')
 );
+
+-- name: ListPendingReportsBySession :many
+SELECT * FROM reports
+WHERE session_id = ? AND delivery_state = 'pending'
+ORDER BY created_at, id;
+
+-- name: GetLatestReportBySession :one
+SELECT * FROM reports
+WHERE session_id = ?
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: SetReportFilterDecision :execrows
+UPDATE reports
+SET filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter_reason),
+    available_at = sqlc.arg(available_at)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: RetireFilteredReport :execrows
+UPDATE reports
+SET delivery_state = 'acknowledged', claim_token = sqlc.arg(claim_token),
+    claimed_at = sqlc.arg(retired_at), acknowledged_at = sqlc.arg(retired_at),
+    filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter_reason)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: AddReportRepeats :execrows
+UPDATE reports
+SET repeat_count = repeat_count + sqlc.arg(repeats)
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+
+-- name: ListRideAlongReportsCreatedBefore :many
+SELECT id, project_id FROM reports
+WHERE delivery_state = 'pending' AND filter_decision = 'ride_along' AND state IN ('checkpoint', 'waiting', 'silent') AND created_at <= sqlc.arg(cutoff)
+  AND filter_reason IS NOT sqlc.arg(held_reason)
+ORDER BY created_at, id;
+
+-- name: ListWaitingDoneReports :many
+SELECT * FROM reports
+WHERE delivery_state = 'pending' AND state = 'done' AND filter_decision = 'ride_along'
+ORDER BY project_id, created_at, id;
+
+-- name: GetRecentDeliveredReportBySessionState :one
+SELECT * FROM reports
+WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'acknowledged'
+  AND acknowledged_at >= sqlc.arg(since) AND filter_decision IS NOT 'hold'
+ORDER BY acknowledged_at DESC, id DESC
+LIMIT 1;
+
+-- name: HoldPendingProjectReports :execrows
+UPDATE reports
+SET filter_decision = 'ride_along',
+    filter_reason = CASE WHEN filter_decision = 'ride_along' AND filter_reason NOT LIKE sqlc.arg(cooldown_pattern) THEN filter_reason ELSE sqlc.arg(filter_reason) END,
+    available_at = sqlc.arg(available_at),
+    delivery_batch_id = ''
+WHERE project_id = sqlc.arg(project_id) AND target_session_id = '' AND delivery_state = 'pending';
+
+-- name: ListHeldReports :many
+SELECT * FROM reports
+WHERE delivery_state = 'pending' AND filter_reason = sqlc.arg(filter_reason)
+ORDER BY project_id, created_at, id;
+
+-- name: ListReportIDsByProjectSince :many
+-- A routine's own hidden workers are left out: their results are not a change in the project.
+SELECT r.id FROM reports r
+WHERE r.project_id = ? AND r.created_at > ?
+  AND r.session_id NOT IN (SELECT s.id FROM sessions s WHERE s.requested_output = 'routine')
+ORDER BY r.created_at, r.id;
+
+-- name: SetReportsWakeKey :exec
+UPDATE reports SET wake_key = sqlc.arg(wake_key)
+WHERE id IN (sqlc.slice(ids));
+
+-- name: ListRetainableReportIDs :many
+SELECT id FROM reports
+WHERE project_id = sqlc.arg(project_id) AND created_at < sqlc.arg(cutoff) AND delivery_state = 'acknowledged'
+ORDER BY created_at, id
+LIMIT sqlc.arg(row_limit);
+
+-- name: DeleteReportsByIDs :execrows
+DELETE FROM reports
+WHERE delivery_state = 'acknowledged' AND id IN (sqlc.slice(ids));

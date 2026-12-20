@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -102,8 +103,7 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
-	// BotID and ParentSessionID are set on a bot's sessions.
-	BotID           string `json:"botId,omitempty"`
+	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
@@ -112,12 +112,14 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path      string    `json:"path"`
-	Name      string    `json:"name,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Size      int64     `json:"size,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
-	ShareURL  string    `json:"shareUrl,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Path       string    `json:"path"`
+	Name       string    `json:"name,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Size       int64     `json:"size,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt,omitzero"`
+	ShareURL   string    `json:"shareUrl,omitempty"`
+	Registered bool      `json:"registered,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -330,7 +332,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(cmd, &opts.json)
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
-	f.BoolVar(&opts.mine, "mine", false, "Inside a bot's session: only the sessions this session started")
+	f.BoolVar(&opts.mine, "mine", false, "Inside a session: only the sessions this session started")
 	return cmd
 }
 
@@ -663,10 +665,11 @@ func resolveSessionClaimPRArgs(args []string) (sessionID, ref string, err error)
 	return sessionID, args[0], err
 }
 
-func addSessionProjectFlag(flags interface {
-	StringVarP(*string, string, string, string, string)
-}, target *string, usage string) {
-	flags.StringVarP(target, "project", "p", "", usage)
+// addSessionProjectFlag adds --project (-p); --orchestrator is its Orchestrator
+// V2 alias.
+func addSessionProjectFlag(flags *pflag.FlagSet, target *string, usage string) {
+	flags.StringVarP(target, "project", "p", "", usage+" (alias: --orchestrator)")
+	aliasOrchestratorFlag(flags)
 }
 
 func oneSessionIDArg(cmd *cobra.Command, args []string) error {
@@ -792,7 +795,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	parent := ""
 	if opts.mine {
-		if parent, err = c.mineParent(ctx, opts.project); err != nil {
+		if parent, err = mineParent(opts.project); err != nil {
 			return err
 		}
 	}
@@ -870,22 +873,15 @@ func sessionListParams(project, parent string) url.Values {
 	return params
 }
 
-// mineParent is the calling session for --mine. Only a bot's sessions record
-// the sessions they start, so --mine works only inside one.
-func (c *commandContext) mineParent(ctx context.Context, project string) (string, error) {
+// mineParent is the calling session for --mine, which lists the sessions it
+// started.
+func mineParent(project string) (string, error) {
 	if project != "" {
 		return "", usageError{fmt.Errorf("--mine cannot be used with --project")}
 	}
 	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if id == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session (AO_SESSION_ID is not set)")}
-	}
-	self, err := c.fetchScopedSession(ctx, id, "")
-	if err != nil {
-		return "", err
-	}
-	if self.BotID == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session")}
+		return "", usageError{fmt.Errorf("--mine works only inside a session (AO_SESSION_ID is not set)")}
 	}
 	return id, nil
 }
@@ -1665,7 +1661,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	for _, artifact := range sess.ArtifactFiles {
 		line := "  " + artifact.Path
 		if artifact.ShareURL != "" {
-			line += " (public link: " + artifact.ShareURL + ")"
+			line += " (share link: " + artifact.ShareURL + ")"
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
