@@ -558,7 +558,8 @@ func readinessFailureCategory(snapshot domain.AgentReadinessSnapshot) string {
 }
 
 // reportAuthenticationFailure counts a check that could not finish, or a
-// signed-in CLI whose provider rejected the login. Signed out is not a failure.
+// signed-in CLI whose provider rejected the login. Signed out is not a failure,
+// and callers skip a check the daemon's shutdown cancelled.
 func reportAuthenticationFailure(harness domain.AgentHarness, auth domain.AgentAuthenticationObservation, failed bool) {
 	if failed {
 		failuretelemetry.Check(harness, "auth", auth.ReasonCode)
@@ -599,7 +600,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
 			install, installFailed = c.checkInstallation(item, presenceOnly)
-			if installFailed {
+			if installFailed && c.ctx.Err() == nil {
 				failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
 			}
 		}
@@ -614,7 +615,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
-					reportAuthenticationFailure(item.Harness, auth, authFailed)
+					if c.ctx.Err() == nil {
+						reportAuthenticationFailure(item.Harness, auth, authFailed)
+					}
 				}
 			case domain.AgentInstallationNotInstalled:
 				auth = skippedAuthentication(c.now())
