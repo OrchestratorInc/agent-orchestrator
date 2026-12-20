@@ -4,19 +4,22 @@ import type { ChatModel, TurnSettings } from "../../types/conversation";
 import { useUiStore } from "../../stores/ui-store";
 import { ReviewerChatSurface } from "./ReviewerChatSurface";
 
-const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn(), models: vi.fn(), state: "ready" }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useReviewerConversation", () => ({
 	useReviewerConversation: () => ({
-		snapshot: { sessionId: "review-session", controller: { state: "ready" } },
+		snapshot: { sessionId: "review-session", controller: { state: mocks.state } },
 		isLoading: false,
 		error: undefined,
 		hasOlder: false,
 		isLoadingOlder: false,
 		loadOlder: vi.fn(),
 	}),
-	useReviewerConversationModels: () => ({ models: [{ id: "review-model", displayName: "Review model", efforts: ["high"] }], error: undefined }),
+	useReviewerConversationModels: (_reviewId: string, enabled: boolean) => {
+		mocks.models(enabled);
+		return { models: [{ id: "review-model", displayName: "Review model", efforts: ["high"] }], error: undefined };
+	},
 	useReviewerConversationCommands: () => ({
 		chooseSettings: mocks.chooseSettings,
 		resumeAgent: mocks.resumeAgent,
@@ -81,6 +84,13 @@ describe("ReviewerChatSurface", () => {
 		expect(choose).toHaveAttribute("data-approval-modes", "auto");
 		fireEvent.click(choose);
 		expect(mocks.chooseSettings).toHaveBeenCalledWith({ model: "review-model", reasoningEffort: "high", approvalMode: "auto" });
+	});
+
+	it.each([["ready", true], ["stopped", false], ["hibernated", false]])("asks a %s reviewer for its models: %s", (state, enabled) => {
+		mocks.state = state;
+		render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="review-1" />);
+		mocks.state = "ready";
+		expect(mocks.models).toHaveBeenLastCalledWith(enabled);
 	});
 
 	it("applies a palette hit once, to the reviewer chat it names", () => {

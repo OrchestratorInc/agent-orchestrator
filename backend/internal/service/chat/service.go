@@ -100,6 +100,8 @@ type Service struct {
 	sides              *sideManager
 	wakeChat           func(context.Context, domain.SessionID) error
 	resumeAgent        func(context.Context, domain.SessionID) error
+	wakeReview         func(context.Context, string) error
+	onHibernated       func(context.Context, domain.SessionID)
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
@@ -166,6 +168,8 @@ type Service struct {
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
+	// crashedReviews are reviewer chats whose provider exited on its own.
+	crashedReviews map[string]bool
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
 	handoffInterrupted map[domain.SessionID]string
@@ -452,6 +456,7 @@ func New(opts Options) *Service {
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
 		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
 		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
+		crashedReviews:         make(map[string]bool),
 		gates:                  make(map[domain.ConversationOwner]controllerGate),
 		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
@@ -484,7 +489,7 @@ func conversationOwner(cfg StartConfig) domain.ConversationOwner {
 
 func providerHostID(cfg StartConfig) domain.SessionID {
 	if owner := conversationOwner(cfg); owner.Kind == domain.ConversationOwnerReview {
-		return domain.SessionID("review-" + owner.ID)
+		return domain.ReviewerChatHostID(owner.ID)
 	}
 	return cfg.SessionID
 }
@@ -1762,6 +1767,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	cfg.FastMode, cfg.AutoCompactWindow = false, ""
 	s.startConfigs[owner] = cloneStartConfig(cfg)
 	delete(s.awakeInterrupted, owner)
+	delete(s.crashedReviews, reviewOwnerID(owner))
 	controller.start()
 	s.mu.Unlock()
 	if owner.Kind == domain.ConversationOwnerSession {
@@ -1778,7 +1784,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		if current, ok := s.ownerControllers[owner]; ok && current == controller {
 			controller.mu.Lock()
 			interrupted := controller.transportInterrupted && !controller.explicitClose
+			crashed := !controller.explicitClose && controller.handoff != controllerHandoffHibernate
 			controller.mu.Unlock()
+			if crashed && owner.Kind == domain.ConversationOwnerReview {
+				s.crashedReviews[owner.ID] = true
+			}
 			if interrupted && owner.Kind == domain.ConversationOwnerSession && cfg.ExpectedControllerOwner.ControllerGeneration != "" {
 				s.awakeInterrupted[owner] = domain.AwakeAgentTarget{SessionID: cfg.SessionID, Owner: cfg.ExpectedControllerOwner}
 			}
@@ -2030,7 +2040,15 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 			return domain.ConversationTurn{}, errors.Errorf("%w: file annotations require the main chat", ErrExcerptInvalid)
 		}
 	}
+	// The daemon's own sends come from the review engine, which holds the worker
+	// lock a wake needs.
 	controller, err := s.ControllerForOwner(owner)
+	if msg.Origin == domain.MessageOriginHuman {
+		var release func()
+		if controller, release, err = s.admitOwner(ctx, owner); err == nil {
+			defer release()
+		}
+	}
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -2825,11 +2843,11 @@ func (s *Service) SnapshotForReview(ctx context.Context, reviewID string) (Snaps
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.snapshotForReviewRows(review, rows), nil
+	return s.snapshotForReviewRows(ctx, review, rows), nil
 }
 
-func (s *Service) snapshotForReviewRows(review domain.Review, rows ConversationRows) Snapshot {
-	state := ports.ChatControllerStopped
+func (s *Service) snapshotForReviewRows(ctx context.Context, review domain.Review, rows ConversationRows) Snapshot {
+	state := s.idleReviewState(ctx, review)
 	var caps ports.ChatCapabilities
 	var dispatching []string
 	if controller, err := s.ControllerForOwner(domain.ReviewConversationOwner(review.ID)); err == nil {
@@ -2951,7 +2969,7 @@ func (s *Service) SnapshotPageForReview(ctx context.Context, reviewID string, be
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.snapshotForReviewRows(review, rows), nil
+	return s.snapshotForReviewRows(ctx, review, rows), nil
 }
 
 // SnapshotReaderFunc adapts a plain function to SnapshotReader. The daemon wiring
@@ -3873,10 +3891,11 @@ func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKi
 
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
 func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	controller, err := s.ControllerForOwner(owner)
+	controller, release, err := s.admitOwner(ctx, owner)
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	defer release()
 	return s.setTurnSettings(ctx, controller, owner, settings)
 }
 

@@ -99,6 +99,7 @@ test("a removal Orchestrator Cloud refuses keeps the host and says why @T0", asy
 	await page.getByRole("button", { name: `Actions for ${DEAD.label}` }).click();
 	await page.getByRole("menuitem", { name: `Remove ${DEAD.label}` }).click();
 	const dialog = page.getByRole("dialog", { name: `Remove ${DEAD.label}?` });
+	await expect(dialog).toContainText(`This removes ${DEAD.label} from your account`);
 	await dialog.getByRole("button", { name: "Remove" }).click();
 	await expect(dialog.getByRole("alert")).toContainText("(503)");
 	expect((await lab(page)).removed).toEqual([]);

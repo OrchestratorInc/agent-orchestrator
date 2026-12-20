@@ -65,6 +65,8 @@ func reviewErrorKind(err error) string {
 // Manager is the reviews surface the HTTP controller depends on.
 type Manager interface {
 	RecoverChatReviewers(ctx context.Context) error
+	ResumeChatReviewer(ctx context.Context, reviewID string) error
+	StopIdleChatReviewers(ctx context.Context, workerID domain.SessionID, minIdle time.Duration) error
 	// ReviewerObserver is the review side of the runtime reaper: the reaper
 	// probes reviewers serving an in-progress run and this reduces each pass
 	// into review-run transitions.
@@ -115,6 +117,29 @@ var _ Manager = (*Service)(nil)
 // startup wiring cannot silently omit it.
 func (s *Service) RecoverChatReviewers(ctx context.Context) error {
 	return s.engine.RecoverChatReviewers(ctx)
+}
+
+// ResumeChatReviewer restarts a stopped Chat reviewer on its saved conversation.
+func (s *Service) ResumeChatReviewer(ctx context.Context, reviewID string) error {
+	review, ok, err := s.store.GetReviewByID(ctx, reviewID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.Errorf("%w: review session %q", ErrNotFound, reviewID)
+	}
+	release, err := s.acquireReviewerCodexAdmission(ctx, review.SessionID, review.Harness)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.engine.ResumeChatReviewer(ctx, review)
+}
+
+// StopIdleChatReviewers stops Chat reviewers that have been quiet for minIdle.
+// An empty workerID covers every worker.
+func (s *Service) StopIdleChatReviewers(ctx context.Context, workerID domain.SessionID, minIdle time.Duration) error {
+	return s.engine.StopIdleChatReviewers(ctx, workerID, minIdle)
 }
 
 // ReviewerObserver returns the engine as the runtime reaper's reviewer
