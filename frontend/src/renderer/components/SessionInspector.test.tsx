@@ -7027,6 +7027,94 @@ describe("SessionInspector summary reviews", () => {
     }
   });
 
+  it("drops a stale idle reviewer handle immediately on session-reviews invalidation without steady-state polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const prUrl = "https://example.com/pr/3";
+    const evaluatedAt = new Date(Date.now()).toISOString();
+    let switchedExternally = false;
+    let reviewFetchCount = 0;
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-1" })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        return {
+          data: switchedExternally
+            ? {
+                reviewerHandleId: "",
+                reviewerHarness: "claude-code",
+                reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+                runs: [],
+                activeReviewers: [],
+                autoReviewDecision: {
+                  code: "already_approved",
+                  reason: "Current commit is already approved",
+                  isError: false,
+                  evaluatedAt,
+                },
+              }
+            : {
+                reviewerHandleId: "codex-pane",
+                reviewerHarness: "codex",
+                reviewerActivityState: "idle",
+                reviewerSurface: { mode: "tui", reviewId: "rev-codex", harness: "codex", handleId: "codex-pane" },
+                reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+                runs: [],
+                activeReviewers: [{ mode: "tui", reviewId: "rev-codex", harness: "codex", handleId: "codex-pane" }],
+                autoReviewDecision: {
+                  code: "already_approved",
+                  reason: "Current commit is already approved",
+                  isError: false,
+                  evaluatedAt,
+                },
+              },
+        };
+      }
+      return { data: {} };
+    });
+
+    const idleWorker: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+      activity: { state: "idle", lastActivityAt: evaluatedAt },
+    };
+
+    const { queryClient } = renderWithQuery(<SessionInspector session={idleWorker} view="reviews" />);
+    try {
+      await user.click(await screen.findByRole("button", { name: "More review actions" }));
+      expect(await screen.findByRole("menuitem", { name: "Open Codex reviewer" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      switchedExternally = true;
+      await queryClient.invalidateQueries({ queryKey: sessionReviewsQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "More review actions" })).not.toBeInTheDocument();
+      });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),
