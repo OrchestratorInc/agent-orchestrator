@@ -278,8 +278,11 @@ describe("AutomationsView", () => {
 		expect(mocks.update).toHaveBeenCalledWith({ id: "nightly", hostId: "https://nuc.example", body: { enabled: false } });
 	});
 
-	it("keeps creating here when a remote machine's list fails", () => {
-		mocks.remoteAutomations = [{ hostId: "https://nuc.example", isLoading: false, error: new Error("offline"), data: undefined }];
+	it("keeps creating here while remote machines' lists fail or load", () => {
+		mocks.remoteAutomations = [
+			{ hostId: "https://nuc.example", isLoading: false, error: new Error("offline"), data: undefined },
+			{ hostId: "https://slow.example", isLoading: true, error: null, data: undefined },
+		];
 		renderView();
 
 		expect(screen.getByRole("alert")).toHaveTextContent("NUC: offline");

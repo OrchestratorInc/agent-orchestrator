@@ -345,9 +345,8 @@ export function AutomationsView() {
 	const filterLabel = t("automations.filter.label");
 	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectName(projectId);
 
-	const remoteLoading = remote.some((host) => host.isLoading);
 	const remoteFailed = remote.some((host) => host.error);
-	const emptyShown = !query.isLoading && !query.error && !remoteLoading && !hasAutomations;
+	const emptyShown = !query.isLoading && !query.error && !hasAutomations;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
@@ -360,7 +359,7 @@ export function AutomationsView() {
 				<ScrollArea.Viewport className={cn("h-full w-full overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60", emptyShown && "[&>div]:flex! [&>div]:min-h-full [&>div]:flex-col")} tabIndex={0}>
 				<div className={cn("@container pt-4 pr-4 pb-4 pl-(--space-4_5)", emptyShown && "flex flex-1 flex-col")}>
 					{actionError ? <p role="alert" className="mb-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</p> : null}
-					{query.isLoading || (remoteLoading && !hasAutomations) ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("automations.loading")}</p> : null}
+					{query.isLoading ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("automations.loading")}</p> : null}
 					{query.error ? <p role="alert" className="text-sm text-destructive">{query.error.message}</p> : null}
 					{remote.map((host) => host.error ? <p key={host.hostId} role="alert" className="text-sm text-destructive">{hostDisplayName(host.hostId)}: {host.error.message}</p> : null)}
 					{cloud.error ? <p role="alert" className="text-sm text-destructive">{cloudAutomationErrorMessage(cloud.error, t)}</p> : null}
