@@ -4728,6 +4728,7 @@ export function Timeline({
 		if (!excerptsEnabled) return;
 		const capture = (event: Event) => captureTranscriptSelection(event);
 		const selectionChanged = () => {
+			if (!dismissedSelection.current) return;
 			const current = window.getSelection();
 			if (!current || current.isCollapsed || !current.rangeCount || !selectionRangesEqual(current.getRangeAt(0), dismissedSelection.current?.range)) dismissedSelection.current = null;
 		};

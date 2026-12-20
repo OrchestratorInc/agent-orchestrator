@@ -3429,12 +3429,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
 	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
 	// is actually visible (not covered by Settings or a starting chat).
+	const hasSession = Boolean(session);
 	useLayoutEffect(() => {
 		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
 		if (!surface || !mainViewVisible) return;
 		surface.setAttribute("data-native-rounded-body", "");
 		return () => surface.removeAttribute("data-native-rounded-body");
-	}, [mainViewVisible]);
+	}, [mainViewVisible, hasSession]);
 	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at

@@ -375,6 +375,13 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 		const schedule = () => {
 			if (frame === null) frame = requestAnimationFrame(update);
 		};
+		const onSelectionChange = () => {
+			if (!selectionRef.current) {
+				const active = document.activeElement;
+				if (active instanceof Element && active.closest('[contenteditable="true"], input, textarea')) return;
+			}
+			schedule();
+		};
 		const onPointerDown = (event: PointerEvent) => {
 			if (event.button !== 0) return;
 			pressed = true;
@@ -388,13 +395,13 @@ export function useCodeSelection(containerRef: RefObject<HTMLElement | null>, on
 			pressed = false;
 			schedule();
 		};
-		document.addEventListener("selectionchange", schedule);
+		document.addEventListener("selectionchange", onSelectionChange);
 		document.addEventListener("pointerdown", onPointerDown, true);
 		document.addEventListener("pointerup", onPointerUp, true);
 		document.addEventListener("pointercancel", onPointerUp, true);
 		schedule();
 		return () => {
-			document.removeEventListener("selectionchange", schedule);
+			document.removeEventListener("selectionchange", onSelectionChange);
 			document.removeEventListener("pointerdown", onPointerDown, true);
 			document.removeEventListener("pointerup", onPointerUp, true);
 			document.removeEventListener("pointercancel", onPointerUp, true);
