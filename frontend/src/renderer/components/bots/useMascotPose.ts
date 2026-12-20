@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { type Pose, rest, turnFrames } from "../../lib/bot-poses";
 
 export const WorkingMascot = createContext<"working" | "paused" | null>(null);
 
-type Frame = [duration: number, pose: Pose];
+export type Frame = [duration: number, pose: Pose];
 const blink: Frame[] = [
 	[50, { eyes: "half" }],
 	[100, { eyes: "blink" }],
@@ -33,6 +33,23 @@ const sequence: Frame[] = [
 	...play,
 	[440, rest],
 ];
+
+/**
+ * Where a loop of `frames` stands at `now`. Every loop runs on the wall clock,
+ * not from when its mascot mounted, so a face that mounts again (switching to or
+ * back to a session, a reload, the same chat in another pane, scrolling back into
+ * view) carries on mid-loop instead of starting over, and two faces of one bot agree.
+ */
+export function loopPosition(frames: readonly Frame[], now: number): { index: number; left: number } {
+	const total = frames.reduce((sum, [duration]) => sum + duration, 0);
+	let at = ((now % total) + total) % total;
+	for (let index = 0; index < frames.length; index++) {
+		const duration = frames[index][0];
+		if (at < duration) return { index, left: duration - at };
+		at -= duration;
+	}
+	return { index: 0, left: frames[0][0] };
+}
 
 type Pointer = { clientX: number; clientY: number } | null;
 const trackers = new Set<(pointer: Pointer) => void>();
@@ -102,7 +119,9 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 	const ref = useRef<SVGSVGElement>(null);
 	const working = useContext(WorkingMascot);
 	const [pose, setPose] = useState<Pose>(rest);
-	useEffect(() => {
+	// Before paint, so a face that mounts mid-loop is drawn in that pose on its first
+	// frame rather than resting for one frame and then jumping.
+	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el || !window.matchMedia || (!working && !sidebar && !preview)) return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -129,15 +148,16 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			let current = rest;
 			const frames = busy ? activeFrames : blinking ? previewBlink : sequence;
 			const idle = () => {
-				let index = 0;
-				const next = () => {
+				const at = loopPosition(frames, Date.now());
+				let index = at.index;
+				const next = (left?: number) => {
 					const [duration, frame] = frames[index];
 					current = frame;
 					setPose(gaze === rest ? frame : { ...frame, ...gaze });
 					index = (index + 1) % frames.length;
-					timer = window.setTimeout(next, duration);
+					timer = window.setTimeout(next, left ?? duration);
 				};
-				next();
+				next(at.left);
 			};
 			if (working) {
 				idle();

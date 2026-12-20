@@ -50,14 +50,13 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
-		if (!bot.orchestrator) return;
 		const updated = Date.parse(home.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
-	}, [bot.orchestrator, home, markRead]);
+	}, [home, markRead]);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
-		welcomeHeading: bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title")),
+		welcomeHeading: bot.objective || t("orchestratorView.pageTitle"),
 		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating || ops.readOnly} onChange={(color) => ops.update({ color })} />,
 		welcomePrompts: false,
 		composerTray: ops.readOnly ? undefined : <BotRepoTray bot={bot} />,

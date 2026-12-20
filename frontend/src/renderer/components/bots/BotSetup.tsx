@@ -484,9 +484,9 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	const projects = useMemo(
 		() => workspaces
 			.filter((workspace) => workspace.hostId === host?.id && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path)
-			.filter((workspace) => !workspace.rootManaged && !(bot.orchestrator && projectBotViewId(workspace) === bot.id))
+			.filter((workspace) => !workspace.rootManaged && projectBotViewId(workspace) !== bot.id)
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
-		[workspaces, host?.id, bot.orchestrator, bot.id],
+		[workspaces, host?.id, bot.id],
 	);
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.
@@ -602,7 +602,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	};
 	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
 	const pickedBlocked = picked.some((path) => blockedOf(path));
-	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
@@ -905,7 +905,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 						setPickingFolder(true);
 						return;
 					}
-					void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+					void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
 						if (chosen) void cloneInto(url, name, chosen);
 					});
 				},

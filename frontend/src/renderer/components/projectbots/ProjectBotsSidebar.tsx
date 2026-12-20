@@ -1,9 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
+import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
-import { isScratchpadWorkspace, type WorkspaceSummary } from "../../types/workspace";
+import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 
 /**
  * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
@@ -57,6 +60,54 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 export function useOpenProjectBotView(workspace: Pick<WorkspaceSummary, "id" | "hostId">): () => void {
 	const navigate = useNavigate();
 	return () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
+}
+
+export type ProjectOrchestratorFace = { id: string; name: string; color: string };
+
+/**
+ * The projects' orchestrators as faces only, for the collapsed sidebar rail,
+ * where the project list is hidden: this computer's and the cloud's
+ * (`workspaces`), then the self-hosted machines' (`remoteWorkspaces`). Each is
+ * drawn by `renderOrchestrator` in the rail's own button. Nothing in V1.
+ */
+export function ProjectOrchestratorsRail(props: OrchestratorsRailProps) {
+	const mode = useOrchestratorMode();
+	return mode === "v2" ? <OrchestratorFaces {...props} /> : null;
+}
+
+type OrchestratorsRailProps = {
+	workspaces: readonly WorkspaceSummary[];
+	remoteWorkspaces: readonly WorkspaceSummary[];
+	renderOrchestrator: (props: { orchestrator: ProjectOrchestratorFace; active: boolean; working: boolean; open: () => void }) => ReactNode;
+};
+
+function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces }: OrchestratorsRailProps) {
+	const navigate = useNavigate();
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
+	const showing = useRouterState({
+		select: (state) => {
+			const id = /^\/orchestrators\/([^/]+)$/.exec(state.location.pathname)?.[1];
+			if (!id) return undefined;
+			const host = (state.location.search as { host?: string }).host;
+			return `${host ?? ""}:${decodeURIComponent(id)}`;
+		},
+	});
+	return (
+		<>
+			{[...workspaces, ...remoteWorkspaces].filter(isProjectBotWorkspace).map((workspace) => {
+				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
+				const session = newestActiveOrchestrator(workspace.sessions);
+				const hostLabel = hosts.find((host) => host.hostId === workspace.hostId)?.label;
+				return renderOrchestrator({
+					working: !!session && isSessionRowWorking(session),
+					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
+					active: key === showing,
+					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
+				});
+			})}
+		</>
+	);
 }
 
 /** The project a page belongs to: its own page, one of its sessions, or the same on a self-hosted host. */
