@@ -485,13 +485,28 @@ describe("render page bootstrap", () => {
 		press("mouseup", 60);
 		page.frames.splice(0).forEach((frame) => frame());
 		expect(picks()).toHaveLength(5);
+		// Comment mode turned off mid-press and back on: Shift picks again.
+		press("mousedown", 10);
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		selectLetters();
+		page.emitDocument("keyup", { isTrusted: true, key: "Shift" });
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(6);
+		// A selection that starts with an emoji is text: its click picks no element.
+		const emoji = page.page.createElement("p");
+		emoji.textContent = "\u{1F600} up";
+		page.page.body.append(emoji);
+		page.page.getSelection()!.selectAllChildren(emoji);
+		clickOn(emoji);
+		expect(picks()).toHaveLength(6);
 		// A drag that selects nothing (one image to another) ends in a click on their container: it picks nothing.
 		page.page.getSelection()!.removeAllRanges();
 		press("mousedown", 10);
 		press("mouseup", 60);
 		clickOn(paragraph);
 		page.frames.splice(0).forEach((frame) => frame());
-		expect(picks()).toHaveLength(5);
+		expect(picks()).toHaveLength(6);
 		// Only space selected: the click still picks its element.
 		const spaced = page.page.createElement("p");
 		spaced.innerHTML = "Costs <b> </b>fell";

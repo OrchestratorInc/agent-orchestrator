@@ -341,6 +341,7 @@ function createCommentMode(notify, zoomOf) {
       ensureCommentUi();
       var wasPicking = picking;
       picking = commentOn && c.picking === true;
+      if (!picking) pressing = false;
       // A selection made before comment mode is not one to comment on.
       if (picking && !wasPicking) clearSelection();
       if (!picking && markLayer) markLayer.style.pointerEvents = "";
@@ -453,7 +454,8 @@ function createCommentMode(notify, zoomOf) {
       var wasDragged = dragged;
       dragged = false;
       var selected = pageSelection();
-      if (wasDragged || (selected && /\S/.test(rangeText(selected, 1).text))) return;
+      // 2: room for an emoji.
+      if (wasDragged || (selected && /\S/.test(rangeText(selected, 2).text))) return;
       var el = pickable(e.target);
       if (!el) return;
       clearPending();
