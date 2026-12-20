@@ -186,8 +186,7 @@ func TestPrepareRefusesWhenItCannotLink(t *testing.T) {
 	}
 }
 
-// TestCodexPrepareKeepsLoginAndDaemonPrivate pins the shadow home: everything
-// is shared except the login and the app-server daemon's control files, so a
+// TestCodexPrepareKeepsLoginAndDaemonPrivate pins the shadow home: a
 // terminal on one account cannot attach to a daemon running as another.
 func TestCodexPrepareKeepsLoginAndDaemonPrivate(t *testing.T) {
 	device, home := t.TempDir(), filepath.Join(t.TempDir(), "acct")
@@ -234,12 +233,57 @@ func TestCodexPrepareDoesNotMixSQLiteFilesAcrossHomes(t *testing.T) {
 	if content, err := os.ReadFile(filepath.Join(home, names[0])); err != nil || string(content) != "existing account database" {
 		t.Fatalf("existing account database was changed: %v", err)
 	}
-	if got := c.LaunchEnv(home)["CODEX_SQLITE_HOME"]; got != device {
-		t.Fatalf("CODEX_SQLITE_HOME = %q, want %q", got, device)
+	if got, want := c.LaunchEnv(home)["CODEX_SQLITE_HOME"], filepath.Join(home, ".ao-sqlite"); got != want {
+		t.Fatalf("CODEX_SQLITE_HOME = %q, want %q", got, want)
 	}
 	t.Setenv("CODEX_SQLITE_HOME", t.TempDir())
-	if got := c.LaunchEnv(home)["CODEX_SQLITE_HOME"]; got != os.Getenv("CODEX_SQLITE_HOME") {
-		t.Fatalf("CODEX_SQLITE_HOME = %q, want configured directory", got)
+	if got := CodexSQLiteHome(device); got != os.Getenv("CODEX_SQLITE_HOME") {
+		t.Fatalf("device SQLite home = %q, want configured directory", got)
+	}
+}
+
+func TestCodexSQLiteIsolationAcrossAccountSwitches(t *testing.T) {
+	device, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_SQLITE_HOME", device)
+	c := &Codex{DeviceHome: device}
+	const db = "thread_history_1.sqlite"
+	write(t, filepath.Join(first, db), "private")
+	write(t, filepath.Join(device, db), "device")
+	if err := os.Symlink(filepath.Join(device, db+"-wal"), filepath.Join(first, db+"-wal")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(device, db+"-wal"), "device")
+	write(t, filepath.Join(device, "sqlite", "old"), "device")
+	write(t, filepath.Join(device, ".ao-sqlite", "old"), "device")
+	private := []string{db + "-shm", db + ".malformed-17", db + "-wal.malformed-19", "STATE_5.SQLITE-journal", ".sqlite-maintenance.lock"}
+	for _, name := range private {
+		write(t, filepath.Join(device, name), "device")
+	}
+	for _, home := range []string{first, second, first} {
+		if err := c.Prepare(home); err != nil {
+			t.Fatal(err)
+		}
+		linksTo(t, filepath.Join(home, "sessions"), filepath.Join(device, "sessions"))
+		absent(t, filepath.Join(home, "sqlite"))
+		for _, name := range private {
+			absent(t, filepath.Join(home, name))
+		}
+		store := c.LaunchEnv(home)["CODEX_SQLITE_HOME"]
+		if store != filepath.Join(home, ".ao-sqlite") {
+			t.Fatalf("unexpected SQLite home %q for %q", store, home)
+		}
+		absent(t, filepath.Join(store, "old"))
+	}
+	if err := os.Symlink(filepath.Join(device, ".ao-sqlite"), filepath.Join(second, ".ao-sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Prepare(second); !errors.Is(err, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("accepted shared SQLite directory: %v", err)
+	}
+	absent(t, filepath.Join(second, db))
+	absent(t, filepath.Join(second, db+"-wal"))
+	if got, err := os.ReadFile(filepath.Join(first, db)); err != nil || string(got) != "private" {
+		t.Fatalf("legacy database changed: %q, %v", got, err)
 	}
 }
 

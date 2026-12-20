@@ -22,7 +22,6 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	clientReads, serverWrites := io.Pipe()
 	var gotArgs []string
 	var gotEnv []string
-	t.Setenv("CODEX_SQLITE_HOME", "")
 	sqliteHome := t.TempDir()
 	factory := NewAccountFactoryWithResolver(fakePlugin{bin: "codex"}.ResolveBinary, sqliteHome, slog.New(slog.DiscardHandler))
 	factory.spawn = func(_ context.Context, _, _ string, env, args []string) (*process, error) {
@@ -42,7 +41,9 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	protectManagedHomeForTest(t, home)
-	client, err := factory.Open(context.Background(), ports.CodexAccountContext{Home: home, Managed: true})
+	t.Setenv("CODEX_SQLITE_HOME", t.TempDir())
+	store := filepath.Join(home, ".ao-sqlite")
+	client, err := factory.Open(context.Background(), ports.CodexAccountContext{Home: home, SQLiteHome: store, Managed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +55,8 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	if !slices.Equal(gotArgs, []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}) {
 		t.Fatalf("args = %#v", gotArgs)
 	}
-	if !slices.Contains(gotEnv, "CODEX_HOME="+home) {
-		t.Fatal("expected the saved login home in CODEX_HOME")
-	}
-	if !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+sqliteHome) {
-		t.Fatal("expected the shared directory in CODEX_SQLITE_HOME")
+	if !slices.Contains(gotEnv, "CODEX_HOME="+home) || !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+store) {
+		t.Fatal("account client did not use the requested login and SQLite directories")
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)

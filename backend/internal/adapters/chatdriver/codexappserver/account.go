@@ -90,7 +90,9 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 		args = []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}
 	}
 	env := map[string]string{"CODEX_HOME": account.Home}
-	if f.sqliteHome != "" {
+	if account.SQLiteHome != "" {
+		env["CODEX_SQLITE_HOME"] = account.SQLiteHome
+	} else if f.sqliteHome != "" {
 		env["CODEX_SQLITE_HOME"] = f.sqliteHome
 	}
 	proc, err := f.spawn(ctx, bin, account.Home, envSlice(env), args)
