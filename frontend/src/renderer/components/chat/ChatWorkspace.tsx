@@ -120,7 +120,6 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { reconcileIntroChatFollowUps, trackIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
@@ -201,7 +200,8 @@ import {
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
-import { timeStampedMessageIds } from "./chatTimeStamps";
+import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -1865,10 +1865,7 @@ function ChatWorkspaceContent({
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			// Sent for its notes alone, which have since gone or are held: there is nothing to send.
 			if (!carried && !text.trim() && !attachments?.length && !excerpts?.length && !fileReferences?.length && !mentions?.length) return SENT_OUTSIDE_TRANSCRIPT;
-			if (clientMessageId) {
-				if (session?.requestedOutput === "onboarding") trackIntroChatFollowUp(session.id, clientMessageId);
-				else tourAwaitedIds.current.add(clientMessageId);
-			}
+			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
 			const openQuestion = openQuestionRequestId();
@@ -1964,7 +1961,6 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
-	const onboardingSession = session?.requestedOutput === "onboarding";
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1976,11 +1972,7 @@ function ChatWorkspaceContent({
 			const id = clientMessageId ?? crypto.randomUUID();
 			const sessionId = steerSessionId();
 			setSteerRefusalSent(false);
-			if (onboardingSession) {
-				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
-			} else {
-				tourAwaitedIds.current.add(id);
-			}
+			tourAwaitedIds.current.add(id);
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
 			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
@@ -2044,7 +2036,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, latestSequence, onboardingSession, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -2095,10 +2087,6 @@ function ChatWorkspaceContent({
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
 	useEffect(() => {
-		if (session?.requestedOutput === "onboarding") {
-			reconcileIntroChatFollowUps(session.id, acceptedClientMessageIds);
-			return;
-		}
 		const awaited = tourAwaitedIds.current;
 		let arrived = false;
 		for (const id of awaited) {
@@ -6012,7 +6000,10 @@ export function Timeline({
 		[minimapEnabled, scrollMarkers, currentMarker, hoveredMarker],
 	);
 	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
-	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems) : NO_TIME_STAMPS), [bubbleReplies, timelineItems]);
+	const timelineStartTime = useContext(TimelineStartTime);
+	// The time over timelineStart counts only while timelineStart shows (showTimelineStart, below).
+	const stampedSince = timelineStart && (!hasOlder || timelineStartWithOlder) ? timelineStartTime : undefined;
+	const timeStamped = useMemo(() => (bubbleReplies ? timeStampedMessageIds(timelineItems, stampedSince) : NO_TIME_STAMPS), [bubbleReplies, timelineItems, stampedSince]);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -8597,6 +8588,8 @@ const TimelineItem = memo(function TimelineItem({
 				</CommentTarget>
 			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only.
+		if (isOrchestratorGreetingNote(item)) return null;
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
 		// The row is the message's focus target, so a search hit or a link to the

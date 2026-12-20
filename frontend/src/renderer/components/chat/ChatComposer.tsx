@@ -200,6 +200,16 @@ const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 
+export function clipboardFiles(clipboard: DataTransfer | null | undefined): File[] {
+	const files = Array.from(clipboard?.files ?? []);
+	if (files.length > 0) return files;
+	return Array.from(clipboard?.items ?? []).flatMap((item) => {
+		if (item.kind !== "file") return [];
+		const file = item.getAsFile();
+		return file ? [file] : [];
+	});
+}
+
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
 const loadArtifactPicker = () => import("./ComposerArtifactPicker");
@@ -3259,7 +3269,7 @@ export const ChatComposer = memo(function ChatComposer({
 		plainPasteShortcut.current = false;
 		if (!acceptsFiles()) return;
 		const clipboard = event.clipboardData;
-		const files = Array.from(clipboard?.files ?? []);
+		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
 		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;

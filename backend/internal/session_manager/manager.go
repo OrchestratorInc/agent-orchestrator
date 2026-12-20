@@ -2185,7 +2185,41 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
+	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
+		// An agent, a schedule or tracker intake asked for (or inherited from
+		// the project or role) a level this harness or model does not offer.
+		// Nobody is there to pick another one, and every retry fails the same
+		// way, so start on the model's default level instead. A person still
+		// gets the error: the picker only offers supported levels.
+		dropped := cfg.AgentConfig.Effort
+		if !cfg.EffortOverride && strings.TrimSpace(dropped) == "" {
+			dropped = effectiveAgentConfig(cfg.Harness, cfg.Kind, project).Effort
+		}
+		if m.logger != nil {
+			m.logger.Warn("spawn: effort is not supported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", dropped, "error", err)
+		}
+		// Keep the override flagged with an empty level, so the retry does not
+		// pick up the project's or role's effort in its place. An empty level
+		// never fails effort validation, so this retries at most once.
+		cfg.AgentConfig.Effort = ""
+		cfg.EffortOverride = true
+		return m.resolveAgentConfigOnce(ctx, cfg, project)
+	}
 	return resolved, err
+}
+
+// unattendedSpawn reports a start no person is waiting on: one an agent asked
+// for (a parent session), a schedule occurrence, or tracker intake. An
+// automation's Run now is a person's request and is not unattended.
+func unattendedSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
+	return cfg.ParentSessionID != "" || cfg.AutomationRunID != nil ||
+		cfg.CreatedBy == domain.SessionCreatedByAutomation ||
+		cfg.CreatedBy == domain.SessionCreatedByScheduled ||
+		cfg.CreatedBy == domain.SessionCreatedByOrchestrator
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
@@ -8023,15 +8057,10 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
 	}
-	// The first-run chat's agent answers questions and may add a first
-	// project; it gets the onboarding guide instead of the worker role and none
-	// of the artifact or computer-use guidance.
-	onboarding := kind == domain.KindWorker && projectID == "" && requestedOutput == domain.RequestedOutputOnboarding
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
 		Chat:       chat,
-		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}
 
@@ -8108,7 +8137,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
-	if chat && !onboarding && m.computerUseEnabled(ctx) {
+	if chat && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
 		m.dropComputerUseTarget(sessionID)
@@ -8119,7 +8148,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if projectID != "" && !v2Orchestrator && m.sessionPRFooter(ctx, project, sessionID) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, prAttributionPrompt())
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" && !onboarding {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -8181,7 +8210,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 func (m *Manager) browserSection() string {
 	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
-		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
+		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
+		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + ownBrowser
 	if m.agentBrowserURL != "" {
 		browserSection = "## Remote Browser panel\n\n" +
 			"To inspect or interact with a page, read `commands/browser-remote.md` and use `ao browser`: it forwards to one remote Chromium shared by all Orchestrator-managed sessions on this host, including tabs, cookies, and logins; coordinate with other agents before acting. " + ownBrowser +

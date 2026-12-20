@@ -23284,6 +23284,43 @@ paths:
       summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
       tags:
       - settings
+  /api/v1/settings/orchestrator-notifications:
+    patch:
+      operationId: updateOrchestratorNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrchestratorNotificationsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose which V2 orchestrator messages notify the user
+      tags:
+      - settings
   /api/v1/settings/session-interface:
     patch:
       operationId: updateSessionInterface
@@ -35087,6 +35124,20 @@ components:
       - setUp
       - nameSet
       type: object
+    OrchestratorNotificationSettings:
+      properties:
+        needsYou:
+          description: Notify when an orchestrator asks something or waits for the
+            user. On by default.
+          type: boolean
+        routines:
+          description: Notify when an orchestrator passes on a routine's result. Off
+            by default.
+          type: boolean
+      required:
+      - needsYou
+      - routines
+      type: object
     OrchestratorResponse:
       properties:
         id:
@@ -39489,6 +39540,10 @@ components:
           - v1
           - v2
           type: string
+        orchestratorNotifications:
+          $ref: '#/components/schemas/OrchestratorNotificationSettings'
+          description: Which of a V2 orchestrator's messages notify the user. Every
+            message reaches the chat either way.
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -39520,6 +39575,7 @@ components:
       - botsExperience
       - notificationsRevamp
       - orchestratorMode
+      - orchestratorNotifications
       - archiveOnMerge
       - sessionRetentionDays
       - cloudEnabled
@@ -40226,7 +40282,6 @@ components:
         requestedOutput:
           enum:
           - artifact
-          - onboarding
           type: string
         senderSessionId:
           type: string
@@ -41309,6 +41364,17 @@ components:
           type: string
       required:
       - mode
+      type: object
+    UpdateOrchestratorNotificationsRequest:
+      properties:
+        needsYou:
+          type:
+          - "null"
+          - boolean
+        routines:
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateProjectRepoInput:
       properties:

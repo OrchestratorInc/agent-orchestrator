@@ -1811,7 +1811,8 @@ textarea,
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
-		[data-sidebar="menu-sub-button"]
+		[data-sidebar="menu-sub-button"],
+		a.chat-agent-card[href]
 	) {
 		cursor: default;
 	}
@@ -1839,12 +1840,15 @@ textarea,
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"],
-		[data-pointer-control]
+		[data-pointer-control],
+		a.chat-agent-card[href]
 	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
 		cursor: pointer;
 	}
 
-	a[href]:not([aria-disabled="true"]) {
+	/* Links in text always point; a link drawn as a control (a worker's card in a
+	   bot's chat) follows the pointer setting above, like a button. */
+	a[href]:not([aria-disabled="true"], .chat-agent-card) {
 		cursor: pointer;
 	}
 }
@@ -4734,6 +4738,15 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
+/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
+[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
+	border-bottom-left-radius: 4px;
+}
+
 /* The user's: a message with no time stamp between it and the one above. */
 [data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
 	border-top-right-radius: 4px;
@@ -4797,10 +4810,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	display: none;
 }
 
-/* The lines of a bubble break evenly, so the longest one is not far past the
-   rest and the bubble (shrunk to it, chatBubble.ts) sits close round its text.
-   Text still streaming wraps plainly: balancing it every frame makes words hop. */
-[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-part="table"], [data-bubble-streaming]) {
+/* The user's bubble breaks its lines evenly, so the longest one is not far past
+   the rest and the bubble (shrunk to it, chatBubble.ts) sits close round its
+   text. A reply wraps plainly throughout: balanced only once it stopped
+   streaming, its lines re-broke and the bubble changed shape the moment it was done. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-streaming]) {
 	text-wrap: balance;
 }
 
@@ -4889,22 +4903,44 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* The typing bubble fades in where it will sit. */
+/* The typing row opens from nothing: it grows to its line's height as it fades
+   and scales in from its top left, so the chat above makes room for it rather
+   than jumping. It plays each time the row comes back between replies (it
+   returns from display: none). Nothing is clipped while it grows: its face and
+   words fade and scale in whole as the room opens under them. */
 .bot-typing-enter {
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
+	interpolate-size: allow-keywords;
+	transform-origin: 0 0;
+	animation: bot-typing-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* A bubble arriving in a bubbles chat fades in where it will sit. It does not
-   move: the view's own glide to the end (shared with every chat) brings it into
-   sight, and a rise on top of that read as two motions at once. */
-@keyframes chat-bubble-in {
+@keyframes bot-typing-in {
 	from {
+		height: 0;
 		opacity: 0;
+		transform: scale(0.96);
 	}
 }
 
-/* The user's own message arrives the same way. */
+/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
+   will sit, from the corner nearest its sender: the bot's top left, the
+   user's top right. It does not rise: the view's own glide to the end (shared
+   with every chat) brings it into sight, and a rise on top of that read as two
+   motions at once. */
+@keyframes chat-bubble-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
+.chat-reply-enter {
+	transform-origin: 0 0;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
+}
+
 [data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 0;
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
@@ -4922,39 +4958,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	pointer-events: none;
 }
 
-/* While a bot works its face is its working mark: it hops twice and rests, and
-   now and then blinks. Both move whole art pixels (the mascot's SVG units), so
-   the pixel art stays crisp, and both are transform and opacity only. */
-.bot-working-face [data-part="figure"] {
-	animation: bot-working-hop 1.6s steps(1, end) infinite;
-}
-
-.bot-working-face [data-part="lid"] {
-	animation: bot-working-blink 3.8s steps(1, end) infinite;
-}
-
-.bot-typing-presence[data-away] .bot-working-face * {
-	animation-play-state: paused;
-}
-
-@keyframes bot-working-hop {
-	0%, 30%, 55%, 100% {
-		transform: none;
-	}
-	20%, 45% {
-		transform: translateY(-1px);
-	}
-}
-
-@keyframes bot-working-blink {
-	0%, 96%, 100% {
-		opacity: 1;
-	}
-	92% {
-		opacity: 0;
-	}
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -4964,8 +4967,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.bot-typing-enter,
-	.bot-working-face [data-part="figure"],
-	.bot-working-face [data-part="lid"] {
+	.chat-reply-enter {
 		animation: none;
 	}
 }
@@ -10205,6 +10207,15 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	border-radius: var(--floating-panel-radius);
 	background-color: var(--split-panel-fill);
 	pointer-events: none;
+}
+
+/* Clear the split-panel plate over a live native browser so raised overlays never blank it. */
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"])::before {
+	background: transparent;
+}
+
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"]) .session-inspector__toolbar {
+	background-color: var(--split-panel-fill);
 }
 
 /* Each split panel draws its own border above content (like .center-panel-surface::after)
