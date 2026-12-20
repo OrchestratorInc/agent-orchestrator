@@ -3962,6 +3962,21 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	if settings.FastMode && !previous.FastMode && !domain.CanUseFastMode(controller.harness) {
 		return domain.ConversationSettings{}, apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", controller.harness), nil)
 	}
+	if validator, ok := controller.conv.(ports.ChatTurnSettingsValidator); ok {
+		changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
+		if settings.Model != previous.Model {
+			changed.Model = settings.Model
+		}
+		if settings.ReasoningEffort != previous.ReasoningEffort {
+			changed.Effort = settings.ReasoningEffort
+		}
+		if settings.ApprovalMode != previous.ApprovalMode {
+			changed.Approval = settings.ApprovalMode
+		}
+		if err := validator.ValidateTurnSettings(changed); err != nil {
+			return domain.ConversationSettings{}, err
+		}
+	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}

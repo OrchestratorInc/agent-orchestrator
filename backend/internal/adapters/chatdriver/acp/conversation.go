@@ -470,6 +470,7 @@ var _ ports.ChatLiveReconnector = (*conversation)(nil)
 var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
 var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
+var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
 var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
@@ -998,6 +999,17 @@ func (c *conversation) revertRestored(id string) {
 			c.mu.Unlock()
 		}
 	}
+}
+
+func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) error {
+	c.mu.Lock()
+	initialPermission := c.initialPermission
+	validateSettings := c.validateSettings
+	c.mu.Unlock()
+	if validateSettings == nil {
+		return nil
+	}
+	return validateSettings(initialPermission, settings)
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {

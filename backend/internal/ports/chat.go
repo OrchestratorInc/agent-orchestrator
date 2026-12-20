@@ -1482,6 +1482,13 @@ type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
 }
 
+// ChatTurnSettingsValidator is optionally implemented by a live conversation
+// that checks per-turn setting changes against the running provider process
+// before AO persists them.
+type ChatTurnSettingsValidator interface {
+	ValidateTurnSettings(settings ChatTurnSettings) error
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
