@@ -1,15 +1,16 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
-const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
+const { replaceRepos, openClone, checkRepo, clone, state } = vi.hoisted(() => ({
 	replaceRepos: vi.fn(),
 	openClone: vi.fn(),
 	checkRepo: vi.fn(),
-	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
+	clone: { fake: undefined as object | undefined },
+	state: { bots: [] as unknown[], workspaces: [] as unknown[], hostWorkspaces: [] as unknown[] },
 }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
@@ -23,7 +24,14 @@ vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
 }));
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.workspaces }) }));
+vi.mock("../../hooks/usePreparedClone", async (importOriginal) => {
+	const { usePreparedClone } = await importOriginal<typeof import("../../hooks/usePreparedClone")>();
+	return { usePreparedClone: (hostId?: string) => ({ ...usePreparedClone(hostId), ...clone.fake }) };
+});
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: state.workspaces }),
+	useRemoteHostWorkspacesQuery: () => ({ data: state.hostWorkspaces }),
+}));
 vi.mock("./BotRepoAdder", () => ({
 	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
@@ -89,8 +97,10 @@ describe("BotSetup", () => {
 		replaceRepos.mockReset().mockResolvedValue({});
 		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 		openClone.mockReset();
+		clone.fake = undefined;
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
+		state.hostWorkspaces = [{ id: "p9", name: "box-api", path: "/srv/box-api", kind: "local", sessions: [], hostId: "box-b" }];
 		latest = {};
 	});
 
@@ -168,25 +178,29 @@ describe("BotSetup", () => {
 		expect(latest).toMatchObject({ repos: { names: ["web", "api", "new"] }, done: true });
 	});
 
-	it("offers a self-hosted orchestrator only folders on its own machine, checked by its daemon", async () => {
+	it("offers a self-hosted orchestrator its own machine's projects, folders and clone, checked by its daemon", async () => {
 		render(<HostHarness />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
-		// Neither this machine's projects nor its recent folders, and no clone onto this machine.
-		expect(choices.some((choice) => choice?.includes("api") || choice?.includes("web"))).toBe(false);
-		expect(choices).not.toContain("Clone a repo");
+		// Neither this machine's projects nor its recent folders.
+		expect(choices).toEqual(["Abox-api", "Open a folder on Box B", "Clone a repo", "Add later", "Continue"]);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
 		expect(checkRepo).toHaveBeenCalledWith("/src/new", "box-b");
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(replaceRepos).toHaveBeenCalled();
 	});
 
-	it("says a host's folder must be set up on that host, rather than setting it up from here", async () => {
+	it("says a self-hosted orchestrator's clone uses that machine's Git credentials", async () => {
+		render(<HostHarness />);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		expect(screen.getByText("Private repositories use credentials already configured for Git on Box B.")).toBeInTheDocument();
+	});
+
+	it("sets up a self-hosted orchestrator's folder that isn't a Git repo yet, as on this computer", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<HostHarness />);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
-		expect(await screen.findByText("new on Box B isn't a Git repo on GitHub yet. Set it up on Box B, then add it again.")).toBeInTheDocument();
-		expect(screen.queryByText("Set up /src/new")).not.toBeInTheDocument();
+		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
 	});
 
@@ -220,6 +234,40 @@ describe("BotSetup", () => {
 		// Back leaves the clone and the repos question returns.
 		await userEvent.click(within(linkCard()).getByRole("button", { name: "Back" }));
 		expect(reposCard()).toBeInTheDocument();
+	});
+
+	const cloneWedFlow = async () => {
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		await userEvent.type(screen.getByRole("textbox"), "https://github.com/acme/wed-flow.git{Enter}");
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+	};
+
+	it("picks nothing when a clone is cancelled while its folder is handed over", async () => {
+		let handOver = () => {};
+		const cleanup = vi.fn(() => new Promise<void>((resolve) => { handOver = resolve; }));
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare: async () => ({ path: "/srv/wed-flow" }), cleanup };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await waitFor(() => expect(cleanup).toHaveBeenCalled());
+		await userEvent.click(screen.getByRole("button", { name: "Cancel clone" }));
+		// Back at the folder question at once, and still there after the hand-over settles.
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+		await act(async () => handOver());
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+	});
+
+	it("finishes a clone whose hand-over failed instead of cloning again", async () => {
+		let prepared: object | null = null;
+		const prepare = vi.fn(async () => (prepared = { path: "/srv/wed-flow" }));
+		const cleanup = vi.fn().mockRejectedValueOnce(new Error("host dropped")).mockResolvedValue(undefined);
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare, cleanup, matches: () => prepared !== null, current: () => prepared };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await screen.findByRole("alert");
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+		await waitFor(() => expect(within(reposCard()).getByRole("button", { name: /wed-flow/ })).toBeInTheDocument());
+		expect(prepare).toHaveBeenCalledTimes(1);
 	});
 
 	it("finishes with Add later, saving nothing", async () => {

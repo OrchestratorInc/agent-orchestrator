@@ -75,6 +75,9 @@ type Snapshot struct {
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
+	// OrchestratorNotifications is which V2 orchestrator messages notify the
+	// user (Settings, Notifications).
+	OrchestratorNotifications domain.OrchestratorNotifications
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -511,6 +514,35 @@ func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.Orchestra
 	}
 	if changed := s.modeChanged.Load(); changed != nil && *changed != nil {
 		(*changed)(ctx, mode)
+	}
+	return s.Get(ctx)
+}
+
+// OrchestratorNotificationsStore persists the orchestrator notification switches.
+type OrchestratorNotificationsStore interface {
+	SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate, now time.Time) error
+}
+
+// ErrOrchestratorNotificationsUnsupported reports a store that cannot save the switches.
+var ErrOrchestratorNotificationsUnsupported = errors.New("orchestrator notification settings are not supported by this store")
+
+// OrchestratorNotifications is the saved switches, or the defaults when they cannot be read.
+func (s *Service) OrchestratorNotifications(ctx context.Context) domain.OrchestratorNotifications {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.DefaultOrchestratorNotifications()
+	}
+	return snapshot.OrchestratorNotifications
+}
+
+// SetOrchestratorNotifications saves the switches the update names.
+func (s *Service) SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate) (Snapshot, error) {
+	store, ok := s.store.(OrchestratorNotificationsStore)
+	if !ok {
+		return Snapshot{}, ErrOrchestratorNotificationsUnsupported
+	}
+	if err := store.SetOrchestratorNotifications(ctx, update, s.now()); err != nil {
+		return Snapshot{}, err
 	}
 	return s.Get(ctx)
 }

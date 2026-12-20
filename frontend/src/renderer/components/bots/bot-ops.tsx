@@ -19,7 +19,7 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary }
  */
 
 /** One of the bot's repos. */
-export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string };
+export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string; /** Part of the project's own folder, so it cannot be removed. */ fixed?: boolean };
 
 /** The bot as the screens draw it. */
 export type BotView = {
@@ -151,10 +151,15 @@ export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children
 	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
 }
 
+/** The id a project's orchestrator has on the bot screens, apart from an equal id on another machine. */
+export function projectBotViewId(workspace: Pick<WorkspaceSummary, "id" | "hostId">): string {
+	return workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id;
+}
+
 /** A project's orchestrator as the bot screens draw it. */
 export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
 	return {
-		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
+		id: projectBotViewId(workspace),
 		name: bot.name,
 		color: bot.color,
 		// A project's orchestrator starts with its chat, so its chat's time opens the thread.
@@ -162,21 +167,23 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
-		repos: repos.map((repo) => ({
-			id: repo.name,
-			name: repo.name,
-			path: repo.sourcePath || repo.relativePath,
-		})),
+		repos: repos.map(projectRepoView),
 	};
+}
+
+/** A project's repo as the bot screens list it. */
+export function projectRepoView(repo: ProjectRepo): BotViewRepo {
+	return { id: repo.name, name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" };
 }
 
 /**
  * A project's orchestrator's operations: its look, name and objective through
  * PATCH /projects/{id}/identity, its repos through /projects/{id}/repos, and its
  * sessions from the project. On its daemon (target.hostId) or in Orchestrator
- * Cloud (target.cloudOrgId), with the same operations.
+ * Cloud (target.cloudOrgId), with the same operations. `routines: false` skips
+ * reading its routines, for a screen that only edits its repos (Settings).
  */
-export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string): BotOps {
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true }: { routines?: boolean } = {}): BotOps {
 	const projectId = workspace.id;
 	const hostId = target.hostId;
 	const cloudOrgId = target.cloudOrgId;
@@ -194,7 +201,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
-		enabled: !cloudOrgId,
+		enabled: !cloudOrgId && readRoutines,
 	});
 	const routinesKey = ["project-routines", hostId ?? "local", projectId];
 	// Every routine with a pause still saving: the mutation itself only names the latest.

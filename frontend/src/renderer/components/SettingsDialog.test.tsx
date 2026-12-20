@@ -357,6 +357,34 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
 	});
 
+	it("in Orchestrator V2 titles every project's settings as an orchestrator's and adds a Pull requests page", async () => {
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/settings" ? { data: { orchestratorMode: "v2" } } : projectGet(path, init));
+		localWorkspacesState.ids = ["proj-1"];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		useUiStore.getState().openProjectSettings("proj-1");
+		const { unmount } = render(settingsTree({}, client));
+		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+		expect(await within(nav).findByRole("button", { name: "Pull requests" })).toBeInTheDocument();
+		expect(screen.getByText("Orchestrator settings")).toBeInTheDocument();
+		expect(screen.queryByText("Project settings")).toBeNull();
+		unmount();
+
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		render(settingsTree({}, client));
+		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
+		expect(await screen.findByText("Orchestrator settings")).toBeInTheDocument();
+	});
+
+	it("keeps Project settings and no Pull requests page in Orchestrator V1", async () => {
+		useUiStore.getState().openProjectSettings("proj-1");
+		renderSettingsDialog();
+		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).queryByRole("button", { name: "Pull requests" })).toBeNull();
+		expect(screen.getByText("Project settings")).toBeInTheDocument();
+	});
+
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1");

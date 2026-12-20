@@ -2216,6 +2216,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const visibleText = useSmoothStreamingText(message);
 	const bubble = useContext(BubbleReplies);
 	const firstNew = useContext(FirstNewMessage) === message.id;
+	// A reply that lands while the reader watches grows in, and so does each bubble it
+	// adds as it streams (each mounts with the class); one read from history is just there.
+	const bubblesEnter = useChatEntrance(`reply:${message.id}`, message.sequence);
 	const { t } = useTranslation();
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
@@ -2225,8 +2228,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
 	const bubbleParts = useMemo(() => {
 		if (!bubble) return undefined;
-		return replyBubbleParts(visibleText);
-	}, [bubble, visibleText]);
+		return replyBubbleParts(visibleText, renderingStreaming);
+	}, [bubble, visibleText, renderingStreaming]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
@@ -2277,7 +2280,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className="group/part flex min-w-0 items-center gap-1" data-bubble-row="">
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="">
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
@@ -2287,8 +2290,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
 							<div
 								data-bubble-part={part.kind}
-								// Text still arriving keeps its own width; it fits its lines once it is all there.
-								ref={part.kind === "text" && !(renderingStreaming && index === bubbleParts.length - 1) ? tightBubbleRef : undefined}
+								// A reply keeps the width its text takes as it arrives, streaming or done, so it
+								// never changes shape when it finishes.
 								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
 								data-bubble-join-above={inBubble(index) && inBubble(index - 1) ? "" : undefined}
 								data-bubble-join-below={inBubble(index) && inBubble(index + 1) ? "" : undefined}

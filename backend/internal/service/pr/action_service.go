@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -150,6 +151,39 @@ type ActionService struct {
 	queuer        ports.SCMMergeQueuer
 	queueWriter   MergeQueueWriter
 	adminMerge    ports.SCMAdminMergeChecker
+	bgMu          sync.Mutex
+	bgClosed      bool
+	bgCancel      context.CancelFunc
+	bgCtx         context.Context
+	bgWG          sync.WaitGroup
+}
+
+const lifecycleNotifyTimeout = 60 * time.Second
+
+// Close stops new post-merge lifecycle notifications and waits for in-flight ones.
+func (s *ActionService) Close(ctx context.Context) error {
+	s.bgMu.Lock()
+	s.bgClosed = true
+	cancel := s.bgCancel
+	s.bgMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		if cancel != nil {
+			cancel()
+		}
+		return nil
+	case <-ctx.Done():
+		if cancel != nil {
+			cancel()
+		}
+		return ctx.Err()
+	}
 }
 
 var _ ActionManager = (*ActionService)(nil)
@@ -287,24 +321,25 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
-	if err := s.guardStackedMerge(ctx, ref); err != nil {
-		return MergeResult{}, err
-	}
-	fresh, review, err := s.fetchMergeReadiness(ctx, ref)
+	fresh, review, err := s.fetchPreMerge(ctx, ref, !request.Admin)
 	if err != nil {
 		return MergeResult{}, err
 	}
+	refuse := func(err error) (MergeResult, error) {
+		s.requestRefresh(tracked.URL)
+		return MergeResult{}, err
+	}
 	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
-		return MergeResult{}, ErrPRHeadChanged
+		return refuse(ErrPRHeadChanged)
 	}
 	if fresh.PR.MergeQueue != nil {
-		return MergeResult{}, ErrPRQueued
+		return refuse(ErrPRQueued)
 	}
 	// An admin merge skips the guard and the queue; the provider refuses it
 	// when this account cannot bypass the branch's protection.
 	if !request.Admin {
 		if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-			return MergeResult{}, ErrPRPreconditions
+			return refuse(ErrPRPreconditions)
 		}
 		if fresh.PR.MergeQueueRequired {
 			return s.enqueue(ctx, tracked, ref, fresh, expectedHead, method)
@@ -319,15 +354,15 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		case errors.Is(err, ports.ErrSCMNotFound):
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRHeadChanged, err))
 		case errors.Is(err, ports.ErrSCMNotMergeable):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotMergeable, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRNotMergeable, err))
 		default:
 			return MergeResult{}, errors.Errorf("merge pull request: %w", err)
 		}
 	}
 	mergedAt := s.clock().UTC()
-	s.recordMerge(ctx, tracked, fresh, out.MergeCommitSHA, mergedAt)
+	s.recordMerge(context.WithoutCancel(ctx), tracked, fresh, out.MergeCommitSHA, mergedAt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),
@@ -351,6 +386,7 @@ func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest,
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMHeadChanged):
+			s.requestRefresh(tracked.URL)
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		default:
 			return MergeResult{}, mapMutationError("add pull request to merge queue", err)
@@ -432,6 +468,10 @@ func (s *ActionService) recordQueue(ctx context.Context, prURL string, entry *do
 			s.logger.Warn("pr merge queue change succeeded but local persistence failed", "pr", prURL, "err", err)
 		}
 	}
+	s.requestRefresh(prURL)
+}
+
+func (s *ActionService) requestRefresh(prURL string) {
 	if s.refresher != nil {
 		s.refresher.RequestReviewRefresh(prURL)
 	}
@@ -477,30 +517,159 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 	fresh.PR.State = string(domain.PRStateMerged)
 	fresh.PR.MergeCommitSHA = mergeCommitSHA
 	fresh.ObservedAt = mergedAt
-	if err := s.lifecycle.ApplySCMObservation(ctx, tracked.SessionID, fresh); err != nil {
-		s.logger.Error("pr merge succeeded but lifecycle notification failed", "session", tracked.SessionID, "pr", tracked.URL, "err", err)
+	s.bgMu.Lock()
+	if s.bgClosed {
+		s.bgMu.Unlock()
+		s.logger.Warn("pr merge succeeded during shutdown; skipping lifecycle notification", "session", tracked.SessionID, "pr", tracked.URL)
+		return
 	}
+	if s.bgCtx == nil {
+		s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
+	}
+	bgCtx := s.bgCtx
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error("pr merge lifecycle notification panicked", "session", tracked.SessionID, "pr", tracked.URL, "panic", r)
+			}
+		}()
+		notifyCtx, cancel := context.WithTimeout(bgCtx, lifecycleNotifyTimeout)
+		defer cancel()
+		if err := s.lifecycle.ApplySCMObservation(notifyCtx, tracked.SessionID, fresh); err != nil {
+			s.logger.Error("pr merge succeeded but lifecycle notification failed", "session", tracked.SessionID, "pr", tracked.URL, "err", err)
+		}
+	}()
+}
+
+func (s *ActionService) fetchPreMerge(ctx context.Context, ref ports.SCMPRRef, includeReviews bool) (ports.SCMObservation, ports.SCMReviewObservation, error) {
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+		stackErr error
+		fresh    ports.SCMObservation
+		review   ports.SCMReviewObservation
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := s.guardStackedMerge(ctx, ref); err != nil {
+			stackErr = err
+			recordErr(err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		obs, err := s.fetchPullRequestForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		fresh = obs
+	}()
+	if includeReviews {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := s.fetchReviewThreadsForMerge(fetchCtx, ref)
+			if err != nil {
+				recordErr(err)
+				return
+			}
+			review = r
+		}()
+	}
+	wg.Wait()
+
+	if stackErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, stackErr
+	}
+	if firstErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, firstErr
+	}
+	return fresh, review, nil
 }
 
 func (s *ActionService) fetchMergeReadiness(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, ports.SCMReviewObservation, error) {
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+		fresh    ports.SCMObservation
+		review   ports.SCMReviewObservation
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		obs, err := s.fetchPullRequestForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		fresh = obs
+	}()
+	go func() {
+		defer wg.Done()
+		r, err := s.fetchReviewThreadsForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		review = r
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, firstErr
+	}
+	return fresh, review, nil
+}
+
+func (s *ActionService) fetchPullRequestForMerge(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
 	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return ports.SCMObservation{}, ports.SCMReviewObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
+			return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, errors.Errorf("refresh pull request before merge: %w", err)
+		return ports.SCMObservation{}, errors.Errorf("refresh pull request before merge: %w", err)
 	}
 	if len(observations) != 1 || !observations[0].Fetched || observations[0].PR.Number != ref.Number {
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, ErrPRNotFound
+		return ports.SCMObservation{}, ErrPRNotFound
 	}
+	return observations[0], nil
+}
+
+func (s *ActionService) fetchReviewThreadsForMerge(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
 	review, err := s.reader.FetchReviewThreads(ctx, ref)
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return ports.SCMObservation{}, ports.SCMReviewObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
+			return ports.SCMReviewObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, errors.Errorf("refresh pull request reviews before merge: %w", err)
+		return ports.SCMReviewObservation{}, errors.Errorf("refresh pull request reviews before merge: %w", err)
 	}
-	return observations[0], review, nil
+	return review, nil
 }
 
 // readyToMerge is the merge guard on a fresh observation. noChecks says the
@@ -951,9 +1120,7 @@ func (s *ActionService) PostComment(ctx context.Context, request CommentRequest)
 		createdAt = s.clock().UTC()
 	}
 	s.storePostedComment(ctx, tracked, thread, posted, createdAt)
-	if s.refresher != nil {
-		s.refresher.RequestReviewRefresh(tracked.URL)
-	}
+	s.requestRefresh(tracked.URL)
 	return CommentResult{ID: posted.ID, URL: posted.URL, CreatedAt: createdAt}, nil
 }
 

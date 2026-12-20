@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1200,6 +1201,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
 	}
+	// A request may leave out its parent or name another session. The session
+	// that sent it is the parent when it acts for a V2 orchestrator.
+	if from := domain.SessionID(caller.From(ctx)); from != "" && from != cfg.ParentSessionID {
+		v2, err := m.actsForV2Orchestrator(ctx, from)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+		if v2 {
+			cfg.ParentSessionID = from
+		}
+	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 		if err != nil {
@@ -1262,10 +1274,29 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
+		// A V2 orchestrator runs with permissions bypassed; the workers it or
+		// its subagents start run in Auto unless the project says otherwise.
+		// Unreal Agent runs only bypassed, so it starts only when the user made it
+		// the worker agent or allowed bypass, and then keeps the spawner's ceiling.
+		v2Worker := false
+		if cfg.Kind == domain.KindWorker {
+			if v2Worker, err = m.actsForV2Orchestrator(ctx, cfg.ParentSessionID); err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+			}
+		}
+		if v2Worker && resolvedHarness == domain.HarnessUnreal {
+			if project.Config.Worker.Harness != domain.HarnessUnreal && projectPermission != ports.PermissionModeBypassPermissions {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s runs only with permissions bypassed, which the user has not allowed here",
+					ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+			}
+			v2Worker = false
+		}
 		if sameProject {
 			// Compared by what each mode allows: Codex's default is full access.
 			ceiling := domain.PortablePermissionMode(resolvedHarness, projectPermission)
-			if ceiling == "" && isOrchestrator {
+			if ceiling == "" && v2Worker {
+				ceiling = ports.PermissionModeAuto
+			} else if ceiling == "" && isOrchestrator {
 				ceiling = domain.PortablePermissionMode(parentHarness, parentPermission)
 				if ceiling == "" {
 					ceiling = ports.PermissionModeAuto
@@ -1275,11 +1306,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			if requested == "" && resolvedHarness == domain.HarnessUnreal {
 				requested = ports.PermissionModeBypassPermissions
 			}
-			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
+			if isOrchestrator && !v2Worker && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
 				cfg.AgentConfig.Permissions = parentPermission
 				if requested == "" {
 					requested = parentPermission
 				}
+			}
+			if isOrchestrator && v2Worker && requested == "" && projectPermission == "" && appPermissions != "" &&
+				permissionRank(domain.PortablePermissionMode(resolvedHarness, appPermissions)) < permissionRank(ceiling) {
+				cfg.AgentConfig.Permissions = appPermissions
 			}
 			if requested != "" && ceiling != "" {
 				mode := domain.PortablePermissionMode(resolvedHarness, requested)
@@ -1290,7 +1325,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		inheritsOrchestrator = sameProject && isOrchestrator
 		if !inheritsOrchestrator {
-			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions); err != nil {
+			if cfg.AgentConfig.Permissions, err = m.clampToParent(ctx, cfg, resolvedHarness, project.Config, appPermissions, v2Worker && projectPermission == ""); err != nil {
 				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 			}
 		}
@@ -1359,7 +1394,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// request AO cannot honor should cost nothing, not leave a terminated row and
 	// a worktree behind. Chat inherited from the daemon preference is best-effort:
 	// if it is unavailable for this harness or installation, fall back to TUI.
-	modeExplicitlyRequested := cfg.RequestedMode.Valid()
+	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
+	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
@@ -2149,7 +2185,41 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
+	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
+		// An agent, a schedule or tracker intake asked for (or inherited from
+		// the project or role) a level this harness or model does not offer.
+		// Nobody is there to pick another one, and every retry fails the same
+		// way, so start on the model's default level instead. A person still
+		// gets the error: the picker only offers supported levels.
+		dropped := cfg.AgentConfig.Effort
+		if !cfg.EffortOverride && strings.TrimSpace(dropped) == "" {
+			dropped = effectiveAgentConfig(cfg.Harness, cfg.Kind, project).Effort
+		}
+		if m.logger != nil {
+			m.logger.Warn("spawn: effort is not supported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", dropped, "error", err)
+		}
+		// Keep the override flagged with an empty level, so the retry does not
+		// pick up the project's or role's effort in its place. An empty level
+		// never fails effort validation, so this retries at most once.
+		cfg.AgentConfig.Effort = ""
+		cfg.EffortOverride = true
+		return m.resolveAgentConfigOnce(ctx, cfg, project)
+	}
 	return resolved, err
+}
+
+// unattendedSpawn reports a start no person is waiting on: one an agent asked
+// for (a parent session), a schedule occurrence, or tracker intake. An
+// automation's Run now is a person's request and is not unattended.
+func unattendedSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
+	return cfg.ParentSessionID != "" || cfg.AutomationRunID != nil ||
+		cfg.CreatedBy == domain.SessionCreatedByAutomation ||
+		cfg.CreatedBy == domain.SessionCreatedByScheduled ||
+		cfg.CreatedBy == domain.SessionCreatedByOrchestrator
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
@@ -2539,8 +2609,12 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	if conversation.Settings.ApprovalMode != "" {
-		return parent.Harness, conversation.Settings.ApprovalMode, true, true, nil
+	mode, err := m.savedApprovalMode(ctx, conversation)
+	if err != nil {
+		return "", "", false, false, err
+	}
+	if mode != "" {
+		return parent.Harness, mode, true, true, nil
 	}
 	return parent.Harness, parent.Metadata.Permissions, true, true, nil
 }
@@ -4064,6 +4138,12 @@ type RestoreSettings struct {
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
 // a spawn validates them. A refused pick leaves the session untouched.
 func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (result RestoreResult, err error) {
+	// Registered first, so it runs once the restore no longer holds the session.
+	defer func() {
+		if err == nil {
+			m.moveTerminalOrchestratorToChat(ctx, result.Session)
+		}
+	}()
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -4515,6 +4595,9 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	mover, ok := m.chat.(ChatUsageLimitMover)
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
+	if err == nil {
+		m.moveTerminalOrchestratorToChat(ctx, result.Session)
+	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
 		return result, err
 	}
@@ -7974,15 +8057,10 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
 	}
-	// The first-run chat's agent answers questions and may add a first
-	// project; it gets the onboarding guide instead of the worker role and none
-	// of the artifact or computer-use guidance.
-	onboarding := kind == domain.KindWorker && projectID == "" && requestedOutput == domain.RequestedOutputOnboarding
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
 		Chat:       chat,
-		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}
 
@@ -8059,7 +8137,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" && !v2Orchestrator {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
-	if chat && !onboarding && m.computerUseEnabled(ctx) {
+	if chat && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
 		m.dropComputerUseTarget(sessionID)
@@ -8070,7 +8148,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if projectID != "" && !v2Orchestrator && m.sessionPRFooter(ctx, project, sessionID) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, prAttributionPrompt())
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" && !onboarding {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -8132,7 +8210,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 func (m *Manager) browserSection() string {
 	const ownBrowser = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
-		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
+		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
+		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + ownBrowser
 	if m.agentBrowserURL != "" {
 		browserSection = "## Remote Browser panel\n\n" +
 			"To inspect or interact with a page, read `commands/browser-remote.md` and use `ao browser`: it forwards to one remote Chromium shared by all Orchestrator-managed sessions on this host, including tabs, cookies, and logins; coordinate with other agents before acting. " + ownBrowser +

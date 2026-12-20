@@ -124,6 +124,13 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(worker.result.current.switchControl).not.toBeNull();
 	});
 
+	it("offers no switch on a chat-only orchestrator", () => {
+		const { cloud: _cloud, ...localSession } = cloudSession;
+		mocks.status = { supported: false, targetMode: "tui", reasonCode: "ORCHESTRATOR_CHAT_ONLY" };
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...localSession, mode: "chat" }));
+		expect(result.current.switchControl).toBeNull();
+	});
+
 	it("does not treat a handoff that finished before the view opened as a switch in progress", () => {
 		mocks.settling = true;
 		mocks.status = {
