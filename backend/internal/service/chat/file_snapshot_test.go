@@ -703,4 +703,55 @@ func TestPreparedCleanSnapshotFallsBackWhenDirtyOrInvalidated(t *testing.T) {
 			t.Fatalf("draft.txt after rollback = %q, want user draft", got)
 		}
 	})
+
+	t.Run("pruned prepared commit before send", func(t *testing.T) {
+		ctx := context.Background()
+		workspace := gitWorkspace(t)
+		if err := filesnapshot.PrecomputeClean(ctx, workspace); err != nil {
+			t.Fatalf("PrecomputeClean: %v", err)
+		}
+		gitOutputIn(t, workspace, "prune", "--expire=now")
+
+		var fastCalls atomic.Int32
+		restoreHook := chatsvc.SetWriteSnapshotRefs(func(callCtx context.Context, top, snapshot string, refs ...string) error {
+			fastCalls.Add(1)
+			return filesnapshot.WriteRefs(callCtx, top, snapshot, refs...)
+		})
+		t.Cleanup(restoreHook)
+
+		recorder := &deferredHistoryRecorder{
+			historyRecorder: newHistoryRecorder(),
+			started:         make(chan string, 2),
+			onStart: func(string) {
+				writeWorkspaceFile(t, workspace, "a.txt", "agent overwrite\n")
+			},
+		}
+		h := newGitHarness(t, recorder, workspace)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first"})
+		if err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		<-recorder.started
+		if fastCalls.Load() != 0 {
+			t.Fatalf("WriteSnapshotRefs called %d times after pruned prepared commit, want 0", fastCalls.Load())
+		}
+		if got := gitOutputIn(t, workspace, "rev-parse", "--verify", filesnapshot.Ref(testSession, turn.ID)); got == "" {
+			t.Fatal("snapshot ref missing when StartDeferredTurn unblocked after pruned prepared commit")
+		}
+		recorder.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+		})
+
+		preview, err := h.svc.RollbackPreview(ctx, testSession, turn.ID)
+		if err != nil || preview.Unavailable != "" {
+			t.Fatalf("RollbackPreview = %+v, %v", preview, err)
+		}
+		if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		if got := readWorkspaceFile(t, workspace, "a.txt"); got != "base\n" {
+			t.Fatalf("a.txt after rollback = %q, want base", got)
+		}
+	})
 }

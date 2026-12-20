@@ -217,17 +217,39 @@ func probeCleanWorktree(ctx context.Context, target captureTarget) worktreeProbe
 	}
 }
 
+func snapshotCommitExists(ctx context.Context, top, snapshot string) bool {
+	if snapshot == "" {
+		return false
+	}
+	_, err := git(ctx, top, nil, nil, "cat-file", "-e", snapshot+"^2^{commit}")
+	return err == nil
+}
+
+func evictCleanSnapshot(top, head, snapshot string) {
+	key := cleanSnapshotKey{top: top, head: head}
+	cleanSnapshotsMu.Lock()
+	if cleanSnapshots[key] == snapshot {
+		delete(cleanSnapshots, key)
+	}
+	cleanSnapshotsMu.Unlock()
+}
+
 func recordCleanSnapshot(ctx context.Context, target captureTarget, refs ...string) (string, error) {
 	key := cleanSnapshotKey{top: target.top, head: target.head}
 	cleanSnapshotsMu.Lock()
 	cached := cleanSnapshots[key]
 	cleanSnapshotsMu.Unlock()
 	if cached != "" {
-		if len(refs) == 0 {
-			return cached, nil
+		if snapshotCommitExists(ctx, target.top, cached) {
+			if len(refs) == 0 {
+				return cached, nil
+			}
+			if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
+				return cached, nil
+			}
 		}
-		if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
-			return cached, nil
+		if ctx.Err() == nil {
+			evictCleanSnapshot(target.top, target.head, cached)
 		}
 	}
 	snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
@@ -338,14 +360,33 @@ func (p *PreparedClean) MatchesUntouched() bool {
 	return headLine == p.Head
 }
 
-// VerifyClean reports whether the worktree is still clean at the prepared HEAD and index.
+// VerifyClean reports whether the worktree is still clean at the prepared HEAD and index and the prepared commit exists.
 func (p *PreparedClean) VerifyClean(ctx context.Context) bool {
 	if !p.MatchesUntouched() {
 		return false
 	}
-	out, err := git(ctx, p.Top, nil, nil,
-		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
-	if err != nil {
+	var out string
+	var statusErr error
+	var exists bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		out, statusErr = git(ctx, p.Top, nil, nil,
+			"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
+	}()
+	go func() {
+		defer wg.Done()
+		exists = snapshotCommitExists(ctx, p.Top, p.Snapshot)
+	}()
+	wg.Wait()
+	if !exists {
+		if ctx.Err() == nil {
+			evictCleanSnapshot(p.Top, p.Head, p.Snapshot)
+		}
+		return false
+	}
+	if statusErr != nil {
 		return false
 	}
 	oid, dirty, _ := parseStatusV2(out)
