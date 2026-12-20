@@ -425,19 +425,32 @@ func installedPackageVersion(binary string) (string, bool) {
 	}
 	for range 4 {
 		dir = filepath.Dir(dir)
-		raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-		if err != nil {
-			continue
-		}
-		var manifest struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(raw, &manifest) == nil && manifest.Name == distributionName {
-			return manifest.Version, true
+		// A Windows npm shim sits beside node_modules rather than in the package.
+		for _, path := range []string{
+			filepath.Join(dir, "package.json"),
+			filepath.Join(dir, "node_modules", filepath.FromSlash(distributionName), "package.json"),
+		} {
+			if installed, ok := packageVersion(path); ok {
+				return installed, true
+			}
 		}
 	}
 	return "", false
+}
+
+func packageVersion(path string) (string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Name != distributionName {
+		return "", false
+	}
+	return manifest.Version, true
 }
 
 type version [3]int
