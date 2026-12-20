@@ -132,6 +132,74 @@ func TestAgentListJSONEmitsRawCatalog(t *testing.T) {
 	}
 }
 
+func TestAgentOrderShowSetAndClear(t *testing.T) {
+	cfg := setConfigEnv(t)
+	order := []string{}
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appendPrimaryRequest(&requests, r)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/settings":
+			_ = json.NewEncoder(w).Encode(agentOrderResponse{AgentOrder: order})
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/settings/agent-order":
+			var req updateAgentOrderRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			order = req.AgentOrder
+			_ = json.NewEncoder(w).Encode(agentOrderResponse{AgentOrder: order})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "agent", "order")
+	if err != nil {
+		t.Fatalf("agent order failed: %v stderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "Automatic order") {
+		t.Fatalf("empty order output = %q", out)
+	}
+
+	out, errOut, err = executeCLI(t, deps, "agent", "order", "set", "opencode-v2", "codex")
+	if err != nil {
+		t.Fatalf("agent order set failed: %v stderr=%s", err, errOut)
+	}
+	if out != "opencode-v2\ncodex\n" {
+		t.Fatalf("set output = %q", out)
+	}
+
+	out, errOut, err = executeCLI(t, deps, "agent", "order", "--json")
+	if err != nil {
+		t.Fatalf("agent order --json failed: %v stderr=%s", err, errOut)
+	}
+	var shown agentOrderResponse
+	if err := json.Unmarshal([]byte(out), &shown); err != nil || !reflect.DeepEqual(shown.AgentOrder, []string{"opencode-v2", "codex"}) {
+		t.Fatalf("json output = %q err=%v", out, err)
+	}
+
+	out, errOut, err = executeCLI(t, deps, "agent", "order", "clear")
+	if err != nil {
+		t.Fatalf("agent order clear failed: %v stderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "Automatic order") || len(order) != 0 {
+		t.Fatalf("clear output = %q stored=%v", out, order)
+	}
+	want := []string{
+		"GET /api/v1/settings",
+		"PATCH /api/v1/settings/agent-order",
+		"GET /api/v1/settings",
+		"PATCH /api/v1/settings/agent-order",
+	}
+	if !reflect.DeepEqual(requests, want) {
+		t.Fatalf("requests=%#v want %#v", requests, want)
+	}
+}
+
 func TestReadinessInventoryProjectsAuthNotApplicableAsLegacyAuthorized(t *testing.T) {
 	inv := readinessInventory(agentReadinessResponse{Agents: []agentReadinessSnapshot{{
 		ID: "local", Label: "Local",

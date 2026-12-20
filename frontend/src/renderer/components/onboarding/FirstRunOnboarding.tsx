@@ -28,6 +28,7 @@ import {
 	useEnsureAgentReadiness,
 } from "../../hooks/useAgentReadinessQuery";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
+import { useSettings } from "../../hooks/useSettings";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import {
@@ -1527,10 +1528,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 /** Ready agents, ranked as a new project would pick them (best first). */
 function useReadyAgents() {
 	const readiness = useAgentReadinessQuery();
+	const { settings } = useSettings();
 	const agents = withOneOpenCode(readiness.data?.agents ?? []);
 	const ready = agents.filter((agent) => agent.effectiveReadiness === "ready");
-	const ranked = preferredAgentList(ready);
-	return { ranked, ranking: defaultProjectAgents(ready), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
+	const ranked = preferredAgentList(ready, settings?.agentOrder);
+	return { ranked, ranking: defaultProjectAgents(ready, settings?.agentOrder), labelFor: (id: string) => agents.find((agent) => agent.id === id)?.label ?? id };
 }
 
 /** The default agent stored from an earlier run, if any. */

@@ -37,9 +37,10 @@ export function useCreateArtifactSession() {
 			buildRankedAgentOptions({
 				agents: agentsQuery.data?.agents,
 				priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+				agentOrder: settings?.agentOrder,
 				fallbackAgents: [],
 			}).find(isReadyAgent)?.id ?? "",
-		[agentsQuery.data],
+		[agentsQuery.data, settings?.agentOrder],
 	);
 
 	const create = useCallback(

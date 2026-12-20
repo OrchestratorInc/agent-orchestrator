@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, CircleArrowUp, LoaderCircle, TriangleAlert } from "@/components/app-icons";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleArrowUp, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
@@ -38,10 +38,11 @@ import {
 import { useRefreshAfterEndpointChange } from "../../../hooks/useAgentEndpoint";
 import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
+import { useSettings, useUpdateAgentOrder } from "../../../hooks/useSettings";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
-import { isUnusedBuiltInAgent, listedAgentId, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
+import { agentOrderRank, compareByAgentOrder, isUnusedBuiltInAgent, listedAgentId, moveAgentInOrder, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -110,6 +111,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const jobsKey = useMemo(() => installJobsQueryKeyForHost(hostId), [hostId]);
 	const authPlansKey = useMemo(() => agentAuthPlansQueryKeyForHost(hostId), [hostId]);
 	const shellKey = useMemo(() => shellTerminalsQueryKeyForHost(hostId), [hostId]);
+	const { settings } = useSettings(hostId);
+	const agentOrder = settings?.agentOrder ?? [];
+	const updateAgentOrder = useUpdateAgentOrder(hostId);
 	const agents = useAgentReadinessQuery(true, hostId);
 	const installers = useQuery(installersQueryOptions(hostId));
 	const jobs = useQuery(installJobsQueryOptions(hostId));
@@ -249,19 +253,28 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const focused = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
 	const targetAgentId = focused && !installed.has(focused) ? listedAgentId(focused, agents.data?.agents) as AgentId : focused;
 	const listed = new Set(withOneOpenCode(AGENT_OPTIONS.map((agentId) => readinessAgents.get(agentId) ?? unknownAgentReadiness(agentId, agentLabel(agentId)))).map((agent) => agent.id));
-	const rows = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")))
+	const shownAgentIds = AGENT_OPTIONS.filter((agentId) => agentId === targetAgentId || (listed.has(agentId) && agentId !== otherOpenCode(targetAgentId ?? "")));
+	const orderRank = agentOrderRank(agentOrder, shownAgentIds);
+	const byReadiness = (left: AgentId, right: AgentId) => {
+		const leftAgent = readinessAgents.get(left);
+		const rightAgent = readinessAgents.get(right);
+		const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
+		if (unusedOrder !== 0) return unusedOrder;
+		const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
+			- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
+		if (authOrder !== 0) return authOrder;
+		return INSTALL_STATE_RANK[leftAgent?.installation.state ?? "unknown"]
+			- INSTALL_STATE_RANK[rightAgent?.installation.state ?? "unknown"];
+	};
+	const byAgentOrder = (left: AgentId, right: AgentId) =>
+		compareByAgentOrder(left, right, orderRank) || byReadiness(left, right);
+	const rows = shownAgentIds
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
-		.sort((left, right) => {
-			const leftAgent = readinessAgents.get(left);
-			const rightAgent = readinessAgents.get(right);
-			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
-			if (unusedOrder !== 0) return unusedOrder;
-			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
-				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
-			if (authOrder !== 0) return authOrder;
-			return INSTALL_STATE_RANK[leftAgent?.installation.state ?? "unknown"]
-				- INSTALL_STATE_RANK[rightAgent?.installation.state ?? "unknown"];
-		});
+		.sort(byAgentOrder);
+	const orderedAgentIds = [...shownAgentIds].sort(byAgentOrder);
+	const moveAgent = (agentId: AgentId, direction: -1 | 1) => {
+		void updateAgentOrder.update(moveAgentInOrder(orderedAgentIds, agentId, direction)).catch(() => undefined);
+	};
 	const updateAuthState = useCallback((agentId: AgentId, patch: Partial<AgentAuthState>) => {
 		setAuthStates((current) => ({
 			...current,
@@ -965,6 +978,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-harness-detail-ancestor", true);
 
+	const orderedIndex = selectedDetails ? orderedAgentIds.indexOf(selectedDetails.agentId) : -1;
+
 	return (
 		<>
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
@@ -1040,6 +1055,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
 							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
+						</div>
+						<div className="flex shrink-0 flex-wrap items-center gap-1 px-2">
+							<span className="text-caption text-passive">{t("settings.harness.agentOrder")}</span>
+							<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.moveAgentUp", { agent: agentLabel(selectedDetails.agentId) })} disabled={orderedIndex <= 0 || updateAgentOrder.saving} onClick={() => moveAgent(selectedDetails.agentId, -1)}><ChevronUp aria-hidden="true" /></Button>
+							<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.moveAgentDown", { agent: agentLabel(selectedDetails.agentId) })} disabled={orderedIndex < 0 || orderedIndex >= orderedAgentIds.length - 1 || updateAgentOrder.saving} onClick={() => moveAgent(selectedDetails.agentId, 1)}><ChevronDown aria-hidden="true" /></Button>
+							{agentOrder[0] === selectedDetails.agentId ? <span className="text-caption text-passive">{t("settings.harness.defaultAgent")}</span> : null}
+							{agentOrder.length > 0 ? <Button type="button" size="sm" variant="quiet" disabled={updateAgentOrder.saving} onClick={() => { void updateAgentOrder.update([]).catch(() => undefined); }}>{t("settings.harness.resetAgentOrder")}</Button> : null}
+							{updateAgentOrder.error ? <span className="text-caption text-error" role="alert">{updateAgentOrder.error}</span> : null}
 						</div>
 						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={(detailTab === "import" && !importable) || (detailTab === "connectors" && !hasOwnServers) || (detailTab === "abilities" && !hasAbilities) || (detailTab === "plugins" && !hasPlugins) ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
 							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId) })}>

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, listedAgentId, preferredAgentList, preferredAgentNeedsChecks, withOneOpenCode } from "./agent-select-options";
+import { buildRankedAgentOptions, composerAgentChoices, defaultProjectAgents, isLaunchableAgent, listedAgentId, moveAgentInOrder, preferredAgentList, preferredAgentNeedsChecks, sortedByAgentOrder, withOneOpenCode } from "./agent-select-options";
 
 type Agent = components["schemas"]["AgentReadinessSnapshot"];
 
@@ -171,6 +171,75 @@ describe("configured but unverified credentials", () => {
 			fallbackAgents: [],
 		});
 		expect(option.disabled).toBe(true);
+	});
+});
+
+describe("a saved agent order", () => {
+	it("leads the ranked options in its own order, ahead of frequency", () => {
+		const agents = [
+			agent("claude-code", "installed", "authorized", 1),
+			agent("codex", "installed", "authorized", 99),
+			agent("opencode-v2", "installed", "authorized", 0),
+		];
+
+		const options = buildRankedAgentOptions({
+			agents,
+			priorityRank,
+			agentOrder: ["opencode-v2", "codex"],
+			fallbackAgents: [],
+		});
+
+		expect(options.map((option) => option.id)).toEqual(["opencode-v2", "codex", "claude-code"]);
+	});
+
+	it("keeps unlisted agents in their automatic order after the listed ones", () => {
+		const agents = [
+			agent("claude-code", "installed", "authorized", 1),
+			agent("codex", "installed", "authorized", 99),
+			agent("opencode-v2", "installed", "authorized", 0),
+		];
+
+		const options = buildRankedAgentOptions({
+			agents,
+			priorityRank,
+			agentOrder: ["opencode-v2"],
+			fallbackAgents: [],
+		});
+
+		expect(options.map((option) => option.id)).toEqual(["opencode-v2", "codex", "claude-code"]);
+	});
+
+	it("leads the preferred list even over readiness tiers", () => {
+		expect(preferredAgentList([agent("codex"), agent("claude-code", "unknown", "unknown")], ["claude-code"])).toEqual([
+			"claude-code",
+			"codex",
+		]);
+	});
+
+	it("starts a new project's roles on the first agent in the order", () => {
+		expect(defaultProjectAgents([agent("claude-code"), agent("codex")], ["codex"]).workerAgent).toBe("codex");
+	});
+
+	it("puts a saved order first in the composer picker, but leaves Cloud in its own order", () => {
+		const agents = [agent("claude-code"), agent("codex")];
+		const reasons = { notInstalled: "Not installed", notSignedIn: "Not signed in", needsSetup: "Needs setup" };
+		expect(composerAgentChoices({ agents, cloud: false, chatAgents: [], agentOrder: ["codex"], fallbackAgents: [], reasons }).map(({ id }) => id)).toEqual(["codex", "claude-code"]);
+		expect(composerAgentChoices({ agents, cloud: true, chatAgents: [], agentOrder: ["codex"], fallbackAgents: [], reasons }).map(({ id }) => id)).toEqual(["claude-code", "codex"]);
+	});
+
+	it("sorts plain id lists by the order, then keeps the rest as they were", () => {
+		const items = [{ id: "b" }, { id: "a" }, { id: "c" }];
+		expect(sortedByAgentOrder(items, ["c", "a"]).map((item) => item.id)).toEqual(["c", "a", "b"]);
+		expect(sortedByAgentOrder(items, []).map((item) => item.id)).toEqual(["b", "a", "c"]);
+		expect(sortedByAgentOrder(items, undefined).map((item) => item.id)).toEqual(["b", "a", "c"]);
+	});
+
+	it("moves an agent one place and stays put at the edges", () => {
+		expect(moveAgentInOrder(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
+		expect(moveAgentInOrder(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
+		expect(moveAgentInOrder(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
+		expect(moveAgentInOrder(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
+		expect(moveAgentInOrder(["a", "b", "c"], "missing", 1)).toEqual(["a", "b", "c"]);
 	});
 });
 
