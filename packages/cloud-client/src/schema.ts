@@ -20264,6 +20264,17 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
+            /** @description With Accept text/event-stream only. The caller holds as many notification event streams as it may (`too_many_streams`), or the control plane holds as many as it can (`stream_capacity`). Nothing is opened. A client reads the events as JSON after its last sequence meanwhile and opens the stream again after Retry-After, not sooner. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may open a stream again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -20363,6 +20374,17 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NotificationEventPage"];
                     "text/event-stream": string;
+                };
+            };
+            /** @description With Accept text/event-stream only. The caller holds as many notification event streams as it may (`too_many_streams`), or the control plane holds as many as it can (`stream_capacity`). Nothing is opened. A client reads the events as JSON after its last sequence meanwhile and opens the stream again after Retry-After, not sooner. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may open a stream again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */

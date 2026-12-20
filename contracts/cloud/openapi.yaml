@@ -9440,6 +9440,24 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "429":
+          description: >-
+            With Accept text/event-stream only. The caller holds as many
+            notification event streams as it may (`too_many_streams`), or
+            the control plane holds as many as it can (`stream_capacity`).
+            Nothing is opened. A client reads the events as JSON after its
+            last sequence meanwhile and opens the stream again after
+            Retry-After, not sooner.
+          headers:
+            Retry-After:
+              description: Seconds until the caller may open a stream again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications/{notificationId}:
@@ -9555,6 +9573,24 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "429":
+          description: >-
+            With Accept text/event-stream only. The caller holds as many
+            notification event streams as it may (`too_many_streams`), or
+            the control plane holds as many as it can (`stream_capacity`).
+            Nothing is opened. A client reads the events as JSON after its
+            last sequence meanwhile and opens the stream again after
+            Retry-After, not sooner.
+          headers:
+            Retry-After:
+              description: Seconds until the caller may open a stream again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "501":
           description: >-
             `not_implemented`: this control plane does not offer mentions
