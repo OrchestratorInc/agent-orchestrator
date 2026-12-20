@@ -8,7 +8,7 @@ import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
-import { sessionIsActive, type WorkspaceSession } from "../../types/workspace";
+import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionFileExplorer } from "../SessionFileExplorer";
@@ -110,6 +110,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
+	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
@@ -121,7 +122,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		openView("artifacts");
 	};
 
-	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive;
+	// A card with only the bot's name says nothing: it shows once there is something to list.
+	const cardHasRows = botSessions.length > 0 || Boolean(botRoutines?.length)
+		|| Boolean(home && (sessionDeliverables(home).length > 0 || home.artifactFiles?.length));
+	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive && cardHasRows;
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
 	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
 
@@ -131,7 +135,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	return {
 		enabled: true as const,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
-		trigger: panelOpen || setupActive ? null : (
+		trigger: panelOpen || setupActive || !cardHasRows ? null : (
 			<SessionQuickDetailsTrigger isOpen={quickDetailsShown} onToggle={() => useUiStore.getState().toggleQuickDetails(uiKey, { closeInspector: true })} />
 		),
 		// For the chat's column: a docked card makes room beside it (styles.css).
@@ -143,13 +147,14 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { connectorsContainer: quickDetailsShown ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
 				inspectorOpen={panelOpen}
 				isOpen={quickDetailsShown}
 				onDismiss={closeQuickDetails}
+				onVisibleChange={setQuickDetailsCardVisible}
 				reserveSpace={canDock}
 				sessionKey={uiKey}
 				// Under the top bar, whose band the rail shares, as on a session's page.
@@ -168,10 +173,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					session={home}
 					botSessions={botSessions}
 					botRoutines={botRoutines}
-					onRoutinePaused={routines?.setPaused}
-					routinePausing={routines?.pausing}
 					onOpenSession={openSession}
-					subagentsAvailable={subagentsAvailable}
+					subagentsAvailable={false}
 				/>
 			</SessionQuickDetailsFloatingPanel>
 		),

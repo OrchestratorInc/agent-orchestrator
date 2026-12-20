@@ -1,5 +1,7 @@
-import { BOT_PIXEL_FILLS, botPixelRuns } from "../../lib/bot-characters";
+import { BOT_PIXEL_FILLS } from "../../lib/bot-characters";
 import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
+import { mascotRuns } from "../../lib/bot-poses";
+import { useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
 export type BotMascotSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -20,6 +22,9 @@ export interface BotMascotProps {
 	/** Draw the character's instrument. On by default; off draws Ruto's plain body. */
 	baton?: boolean;
 	size?: BotMascotSize;
+	sidebar?: boolean;
+	working?: boolean;
+	blinking?: boolean;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -31,18 +36,32 @@ export interface BotMascotProps {
  * Shared by every bot surface (chat header, panel, onboarding, sidebar, board),
  * so a bot looks the same everywhere.
  */
-export function BotMascot({ color, character, baton = true, size = "md", className, label }: BotMascotProps) {
+export function BotMascot({
+	color,
+	character,
+	baton = true,
+	sidebar = false,
+	working = false,
+	blinking = false,
+	size = "md",
+	className,
+	label,
+}: BotMascotProps) {
 	const look = parseBotLook(color);
 	const who = character ?? look.character;
 	const base = botColorVar(color);
 	const fills: Record<string, string> = {
 		...BOT_PIXEL_FILLS,
 		B: base,
+		C: `color-mix(in oklch, ${base} 83%, black)`,
 		H: `color-mix(in oklch, ${base} 65%, white)`,
 		D: `color-mix(in oklch, ${base} 68%, black)`,
 	};
+	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
+	const runs = mascotRuns(who, baton, pose);
 	return (
 		<svg
+			ref={ref}
 			viewBox="0 1 20 17"
 			shapeRendering="crispEdges"
 			className={cn("inline-block shrink-0", SIZE_CLASS[size], className)}
@@ -53,7 +72,7 @@ export function BotMascot({ color, character, baton = true, size = "md", classNa
 			data-bot-character={who}
 			focusable="false"
 		>
-			{botPixelRuns(who, baton).map((pixel) => (
+			{runs.map((pixel) => (
 				<rect
 					key={`${pixel.x}-${pixel.y}`}
 					x={pixel.x}

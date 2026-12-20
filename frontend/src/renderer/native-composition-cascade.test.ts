@@ -66,6 +66,19 @@ describe("native-composition transparency cascade", () => {
 		).toBe(true);
 	});
 
+	it("clears the split-panel inspector plate in the new desktop UI", () => {
+		// Interface v2 paints the open inspector's fill on `[data-settled="false"]::before`.
+		// Leaving it opaque blanks the live browser page whenever an overlay raises the shell.
+		expect(
+			clearsBackgroundFor(
+				(selector) =>
+					selector.includes('[data-slot="inspector-container"][data-settled="false"]') &&
+					selector.includes(LIVE_PAGE) &&
+					selector.endsWith("::before"),
+			),
+		).toBe(true);
+	});
+
 	it("clears the app shell root on every platform, not just Windows/Linux", () => {
 		// _shell.tsx's shell wrapper carries an opaque `bg-sidebar`. It was only
 		// ever reachable through the `.platform-windows` / `.platform-linux`

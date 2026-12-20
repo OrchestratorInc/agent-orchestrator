@@ -1,5 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
@@ -96,9 +97,10 @@ vi.mock("./BotSetup", () => ({
 			<button type="button" onClick={() => onRecord({ repos: { names: ["web"] }, done: true })}>finish setup</button>
 		</div>
 	),
-	BotSetupGreeting: () => <p data-testid="greeting" />,
+	BotSetupGreeting: ({ plain }: { plain?: boolean }) => <p data-testid="greeting" data-plain={plain ? "" : undefined} />,
 	BotSetupRecords: () => <ol data-testid="records" />,
 	BotSetupReady: () => <p data-testid="ready" />,
+	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
@@ -268,6 +270,25 @@ describe("BotChatView", () => {
 		state.bot = { ...bot, repos: [{ id: "r1", name: "web", path: "/code/web", addedAt: "2026-12-04T00:00:00Z", setup: {} }] };
 		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
+	});
+
+	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true, repos: { names: ["web"] }, done: true }));
+		state.last = { isSuccess: true, data: null };
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("ready")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
+		// Nothing stands in for its hello, so the chat shows the start until it arrives.
+		expect(lastSurface().hideStartup).toBe(false);
+	});
+
+	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
+		expect(screen.getByTestId("greeting")).not.toHaveAttribute("data-plain");
 	});
 
 	it("reopens a half-answered setup in the chat even after the chat has messages", () => {
@@ -463,6 +484,8 @@ describe("BotChatView", () => {
 		});
 
 		it("starts each bot's page afresh, so going back to a bot neither reopens its panel nor repeats an artifact open", () => {
+			// A session to list, so the overview card shows.
+			state.sessions = [worker("w1")];
 			state.bots = { b2: { ...bot, id: "b2", name: "Docs bot", homeSessionId: "home-2" } };
 			state.homes = { "home-2": { id: "home-2" } };
 			const onPanelOpenChange = vi.fn();
