@@ -867,7 +867,7 @@ function $pointOffset(point: RangeSelection["anchor"]): number | undefined {
 			const within = point.type === "element" && $isElementNode(node)
 				? node.getChildren().slice(0, point.offset).reduce((sum, child) => sum + child.getTextContent().length, 0)
 				: point.offset;
-			return offset + $textBefore(paragraph, node) + within;
+			return offset + (paragraph.is(node) ? 0 : $textBefore(paragraph, node)) + within;
 		}
 		offset += paragraph.getTextContent().length + 1;
 	}

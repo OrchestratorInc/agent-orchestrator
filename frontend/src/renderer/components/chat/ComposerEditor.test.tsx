@@ -1,6 +1,6 @@
 import { createRef } from "react";
 import { act, render, screen } from "@testing-library/react";
-import { $createRangeSelection, $getRoot, $isTextNode, $setSelection, type LexicalEditor } from "lexical";
+import { $createRangeSelection, $getRoot, $isElementNode, $isTextNode, $setSelection, type LexicalEditor } from "lexical";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
@@ -73,6 +73,24 @@ function selectRange(field: HTMLElement, from: number, to: number) {
 	});
 }
 
+function selectParagraphStart(field: HTMLElement) {
+	const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+	if (!editor) throw new Error("Expected a Lexical editor");
+	act(() => {
+		editor.update(
+			() => {
+				const paragraph = $getRoot().getFirstChild();
+				if (!$isElementNode(paragraph)) throw new Error("Expected a composer paragraph");
+				const selection = $createRangeSelection();
+				selection.anchor.set(paragraph.getKey(), 0, "element");
+				selection.focus.set(paragraph.getKey(), 0, "element");
+				$setSelection(selection);
+			},
+			{ discrete: true },
+		);
+	});
+}
+
 describe("dictation insertion", () => {
 	it("lands the finished transcript at the caret as it is when dictation ends", async () => {
 		const { ref, field } = renderEditor();
@@ -119,5 +137,15 @@ describe("dictation insertion", () => {
 			expect(lexicalEditorText(field)).toBe("He spoken world");
 			view.unmount();
 		}
+	});
+
+	it("reads an element point at a paragraph start as outside the run", async () => {
+		const { ref, field } = renderEditor();
+		act(() => ref.current?.insertReference("a.ts", "a.ts", "@x"));
+		act(() => ref.current?.dictate("spoken"));
+		selectParagraphStart(field);
+		act(() => ref.current?.dictate("spoken"));
+		act(() => ref.current?.endDictation(true));
+		expect(lexicalEditorText(field)).toBe("spoken@x ");
 	});
 });
