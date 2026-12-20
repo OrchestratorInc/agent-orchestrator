@@ -30,9 +30,9 @@ function remember<T>(map: Map<string, T>, key: string, value: T): void {
 	if (map.size > MAX_REMEMBERED) map.delete(map.keys().next().value!);
 }
 
-/** An orchestrator's page shows its chat, so its own messages raise no alert there. */
+/** An orchestrator's page shows its chat, so its own messages raise no alert there; a mention in another of its sessions does. */
 function watchedRoute(route: { hostId?: string; sessionId?: string; orchestratorId?: string }, target: MentionOpenTarget) {
-	return route.orchestratorId && route.orchestratorId === target.projectId ? { ...route, sessionId: target.sessionId } : route;
+	return target.kind === "orchestrator_message" && route.orchestratorId && route.orchestratorId === target.projectId ? { ...route, sessionId: target.sessionId } : route;
 }
 
 /**

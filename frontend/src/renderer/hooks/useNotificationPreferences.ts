@@ -27,9 +27,10 @@ export function useNotificationPreferences(enabled = true, withoutMentions = fal
 	const queryClient = useQueryClient();
 	const support = useSyncExternalStore(subscribeCloudInboxSupport, () => cloudInboxSupport(baseUrl));
 	const key = notificationPreferencesQueryKey(baseUrl, userId);
+	const readable = enabled && ready && offered && userId !== "" && (support === "supported" || (withoutMentions && support === "unknown"));
 	const query = useQuery({
 		queryKey: key,
-		enabled: enabled && ready && offered && userId !== "" && (support === "supported" || (withoutMentions && support === "unknown")),
+		enabled: readable,
 		retry: retryPreferencesRead,
 		queryFn: () => probeCloudInbox(baseUrl, () => client.getMyNotificationPreferences()),
 	});
@@ -66,6 +67,8 @@ export function useNotificationPreferences(enabled = true, withoutMentions = fal
 	return {
 		available: enabled && offered && support === "supported" && query.isSuccess,
 		preferences: query.data,
+		/** Whether this control plane is asked for them: signed in, and not known to lack them. */
+		readable,
 		isLoading: query.isLoading,
 		isError: query.isError,
 		refetch: query.refetch,

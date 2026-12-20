@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../lib/api-client";
+import { cloudInboxUnavailable } from "../lib/cloud-notifications";
 import { useCloudGate } from "./useCloudGate";
 import { useNotificationPreferences } from "./useNotificationPreferences";
 import { useOrchestratorMode } from "./useOrchestratorMode";
@@ -21,7 +22,14 @@ export function useOrchestratorNotifications() {
 	const cloud = useNotificationPreferences(v2 && cloudEnabled, true);
 	const mutation = useMutation({
 		mutationFn: async (body: Partial<OrchestratorNotifications>) => {
-			if (cloud.preferences?.orchestratorNeedsYou !== undefined) {
+			// A Cloud answer still loading, or that failed, is asked for again: only an
+			// answer says whether the Cloud keeps these switches. One that cannot be
+			// read fails the save, so the two never differ without a word.
+			const kept = cloud.preferences ?? (cloud.readable ? await cloud.refetch({ throwOnError: true }).then(({ data }) => data, (error: unknown) => {
+				if (cloudInboxUnavailable(error)) return undefined;
+				throw error;
+			}) : undefined);
+			if (kept?.orchestratorNeedsYou !== undefined) {
 				// Both switches as shown, so one the Cloud had differently catches up.
 				const { needsYou, routines } = { ...settings?.orchestratorNotifications, ...body };
 				await cloud.save({

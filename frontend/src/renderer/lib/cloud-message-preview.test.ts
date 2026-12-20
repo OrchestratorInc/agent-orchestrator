@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { assistantMessageTimes, latestBotMessagePreview } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
-import { cloudPreviewMessages } from "./cloud-message-preview";
+import { cloudPreviewMessages, missesPrompts } from "./cloud-message-preview";
 
 const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent =>
 	({ sessionId: "s", sequence, type, payload, createdAt: `2026-12-20T10:00:0${sequence}Z` });
@@ -31,5 +30,24 @@ describe("cloudPreviewMessages", () => {
 		const note = prompt(1, "g", { origin: "automation", clientMessageId: "orchestrator-greeting:1" });
 		expect(latestBotMessagePreview(cloudPreviewMessages([note], true))).toBeUndefined();
 		expect(latestBotMessagePreview(cloudPreviewMessages([note, reply(2, "g", "Hi, I'm Nova.")], true))?.text).toBe("Hi, I'm Nova.");
+	});
+
+	it("shows the reply to a pull request event, as the chat does", () => {
+		const conflict = prompt(1, "p", { origin: "automation", automation: { kind: "merge_conflict", pullRequest: { number: 7, url: "https://github.com/o/r/pull/7" } } });
+		expect(latestBotMessagePreview(cloudPreviewMessages([conflict, reply(2, "p", "Resolved the conflict.")], true))?.text).toBe("Resolved the conflict.");
+	});
+
+	it("in V2 leaves out a reply whose prompt it has not seen", () => {
+		const tail = [reply(3, "w", "internal notes")];
+		expect(missesPrompts(tail)).toBe(true);
+		expect(cloudPreviewMessages(tail, true)).toEqual([]);
+		expect(missesPrompts([prompt(1, "w"), ...tail])).toBe(false);
+		expect(latestBotMessagePreview(cloudPreviewMessages([prompt(1, "w"), ...tail], true))?.text).toBe("internal notes");
+	});
+
+	it("drops a queued message its sender deleted, and keeps one steered into the running turn", () => {
+		const ended = (reason: string) => [prompt(1, "a"), reply(2, "a", "On it."), prompt(3, "q", { text: "also this" }), event(4, "chat.turn_interrupted", { turnId: "q", reason })];
+		expect(latestBotMessagePreview(cloudPreviewMessages(ended("deleted"), true))?.text).toBe("On it.");
+		expect(latestBotMessagePreview(cloudPreviewMessages(ended("steered"), true))?.text).toBe("also this");
 	});
 });

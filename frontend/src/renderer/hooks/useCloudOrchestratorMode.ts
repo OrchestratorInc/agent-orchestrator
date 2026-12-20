@@ -1,10 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpProject } from "../lib/cloud-cp/types";
 import { useUiStore } from "../stores/ui-store";
 import { useCloudCp } from "./useCloudCp";
 import type { OrchestratorMode } from "./useOrchestratorMode";
+import { settingsQueryKey, type Settings } from "./useSettings";
 import { cloudProjectsQueryKey, useCloudProjectsQuery } from "./useWorkspaceQuery";
+
+/** Every mode change waits for the one before it, so the latest choice is the one that lands. */
+const MODE_SCOPE = { id: "cloud-orchestrator-mode" };
 
 /**
  * The Cloud projects that follow this person's switch to mode: those they made
@@ -30,7 +35,7 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 	return useMutation({
 		// One switch at a time across every mount, each on a fresh list: a switch
 		// back made while the first is still saving must be the one that lands.
-		scope: { id: "cloud-orchestrator-mode" },
+		scope: MODE_SCOPE,
 		networkMode: "always",
 		mutationFn: async (mode: OrchestratorMode) => {
 			if (!ready) return;
@@ -46,4 +51,34 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 		onError: () => showGlobalToast(t("settings.orchestratorModeCloudFailed"), undefined, "error"),
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
 	}).mutate;
+}
+
+/**
+ * Switches one Cloud project to V2 as its creator opens it there, for everyone
+ * in it. It waits its turn behind a switch made in Settings and does nothing once
+ * this desktop is back on V1. Anyone but the creator is refused, which is no
+ * failure: their own V2 only changes what they see. Any other failure shows as
+ * a toast, and the next opening tries again.
+ */
+export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: string) => Promise<void> {
+	const { t } = useTranslation();
+	const { client } = useCloudCp();
+	const queryClient = useQueryClient();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const { mutateAsync } = useMutation({
+		scope: MODE_SCOPE,
+		networkMode: "always",
+		mutationFn: async ({ orgId, projectId }: { orgId: string; projectId: string }) => {
+			if (queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return;
+			try {
+				await client.setOrchestratorMode(orgId, projectId, "v2");
+			} catch (error) {
+				if (error instanceof CloudCpError && error.code === "project_creator_required") return;
+				throw error;
+			}
+		},
+		onError: () => showGlobalToast(t("settings.orchestratorModeCloudFailed"), undefined, "error"),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
+	});
+	return (orgId, projectId) => mutateAsync({ orgId, projectId }).catch(() => undefined);
 }

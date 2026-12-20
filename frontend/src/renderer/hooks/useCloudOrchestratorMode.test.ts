@@ -24,8 +24,10 @@ vi.mock("./useCloudCp", () => ({
 	}),
 }));
 
+import { CloudCpError } from "../lib/cloud-cp/errors";
+import { settingsQueryKey } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
-import { cloudProjectsToSwitch, useSwitchMyCloudProjects } from "./useCloudOrchestratorMode";
+import { cloudProjectsToSwitch, useSwitchMyCloudProjects, useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
 
 const project = (id: string, over: Partial<CloudCpProject> = {}) => ({ id, orgId: "org", orchestratorMode: "v1", createdByUserId: "me", ...over }) as CloudCpProject;
 
@@ -66,5 +68,42 @@ describe("switching my Cloud projects", () => {
 		unmount();
 		await act(async () => cloud.release?.(new Error("refused")));
 		await vi.waitFor(() => expect(useUiStore.getState().globalToasts).toHaveLength(1));
+	});
+
+	describe("as its creator opens one in V2", () => {
+		const open = () => renderHook(() => useSwitchOpenedCloudProjectToV2(), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+		});
+		beforeEach(() => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
+
+		it("ends on V1 when the desktop goes back to V1 while the opening still saves", async () => {
+			const { result } = open();
+			act(() => void result.current("org", "mine"));
+			await vi.waitFor(() => expect(cloud.release).toBeDefined());
+			client.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+			const settings = mount();
+			act(() => settings.result.current("v1"));
+			await act(async () => cloud.release?.());
+			await vi.waitFor(() => expect(cloud.calls).toEqual(["mine:v2", "mine:v1"]));
+		});
+
+		it("does nothing once the desktop is back on V1", async () => {
+			client.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+			const { result } = open();
+			await act(() => result.current("org", "mine"));
+			expect(cloud.calls).toEqual([]);
+		});
+
+		it.each([
+			["says so when it failed, and still lets the chat open", new Error("offline"), 1],
+			["says nothing to someone who did not make the project", new CloudCpError("refused", { status: 403, code: "project_creator_required" }), 0],
+		])("%s", async (_name, error, toasts) => {
+			const { result } = open();
+			let opened: Promise<void> | undefined;
+			act(() => { opened = result.current("org", "mine"); });
+			await vi.waitFor(() => expect(cloud.release).toBeDefined());
+			await act(async () => { cloud.release?.(error); await opened; });
+			expect(useUiStore.getState().globalToasts).toHaveLength(toasts);
+		});
 	});
 });

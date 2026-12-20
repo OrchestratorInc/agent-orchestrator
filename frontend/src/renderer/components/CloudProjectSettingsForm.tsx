@@ -82,6 +82,10 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const intakeVisible = !standalone;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
+	const publish = (updated: CloudCpProject) => {
+		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
+		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
 	const save = async (values: ProjectSettingsDraft) => {
 		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
 		let updated: CloudCpProject | undefined;
@@ -90,6 +94,8 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		if (asOrchestrator && name !== savedName.current) {
 			updated = (await client.setOrchestratorIdentity(project.orgId, project.id, { name })).project;
 			savedName.current = updated.identity?.name ?? name;
+			// Shown at once: the rename stands even when the rest of the save fails.
+			publish(updated);
 		}
 		if (!asOrchestrator || Object.keys(patch).length > 0) try {
 			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
@@ -110,8 +116,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
-			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
-			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+			publish(updated);
 		}
 		return { values: editorDraft(saved.current) };
 	};

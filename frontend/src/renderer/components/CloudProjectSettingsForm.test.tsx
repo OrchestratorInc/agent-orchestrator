@@ -28,10 +28,11 @@ vi.mock("../lib/api-client", () => ({ apiClient: { GET: mocks.localGet }, apiErr
 vi.mock("./projectbots/OrchestratorReposSettings", () => ({ OrchestratorReposSettings: ({ target }: { target: { cloudOrgId: string } }) => <div data-testid="repositories">{target.cloudOrgId}</div> }));
 
 let project: CloudCpProject;
+let queryClient: QueryClient;
 
 function mount(section: "general" | "agents" | "sandbox" | "pullRequests" = "agents", onSaveState = vi.fn(), asOrchestrator = false) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} /></TooltipProvider></QueryClientProvider>);
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} /></TooltipProvider></QueryClientProvider>);
 }
 
 async function choose(label: string, choice: string) {
@@ -447,6 +448,21 @@ describe("Cloud project settings", () => {
 		expect(await screen.findByText("Vega")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("switch", { name: "Show a summary when you're back" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { digest: { enabled: true } } }));
+	});
+
+	it("shows a V2 orchestrator's new name even when the rest of the save fails", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => ({ project: { ...project, identity: { ...project.identity!, name } } }));
+		mocks.patch.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Vega");
+		await userEvent.click(screen.getByRole("switch", { name: "Show a summary when you're back" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
+		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
+		expect(mocks.identity).toHaveBeenCalledTimes(1);
 	});
 
 	it("gives a V2 orchestrator's pull request settings their own page", async () => {
