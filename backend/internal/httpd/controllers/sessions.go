@@ -2163,7 +2163,6 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 	// browser surface because the target remains available to session automation.
 	// Managed process execution uses the separately capability-protected
 	// /preview/server route.
-	var run previewserver.Status
 	previewURL := strings.TrimSpace(in.URL)
 	if previewURL == "" {
 		if entry, ok := discoverPreviewEntry(sess.Metadata.WorkspacePath); ok {
@@ -2179,11 +2178,6 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 				writePreviewResolveError(w, r, resolveErr)
 				return
 			}
-			if c.PreviewServer != nil {
-				if status := c.PreviewServer.Status(sess.ID); status.TargetKind == previewserver.TargetApp && status.URL == previewURL {
-					run = status
-				}
-			}
 		} else {
 			envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
 			return
@@ -2194,6 +2188,12 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 		if resolveErr != nil {
 			writePreviewResolveError(w, r, resolveErr)
 			return
+		}
+	}
+	var run previewserver.Status
+	if c.PreviewServer != nil {
+		if status := c.PreviewServer.Status(sess.ID); status.TargetKind == previewserver.TargetApp && status.URL == previewURL {
+			run = status
 		}
 	}
 	updated, err := c.Svc.SetPreview(r.Context(), sessionID(r), previewURL)
