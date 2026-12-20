@@ -35,7 +35,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useAncestorFlag } from "../hooks/useElementFlag";
@@ -263,7 +263,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		if (!summaries || summaries.length === 0) return undefined;
 		const byUrl = summaries.find((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url));
 		if (byUrl) return byUrl;
-		const byNumber = summaries.filter((summary) => summary.number === pr.number);
+		const prRepo = prRepositoryFromUrl(pr.url)?.toLowerCase();
+		const byNumber = summaries.filter((summary) => {
+			if (summary.number !== pr.number) return false;
+			const summaryRepo = (summary.repo || prRepositoryFromUrl(summary.htmlUrl || summary.url))?.toLowerCase();
+			return !prRepo || !summaryRepo || prRepo === summaryRepo;
+		});
 		return byNumber.length === 1 ? byNumber[0] : undefined;
 	};
 	// Re-renders when a PR with no checks reported stops counting as starting them.

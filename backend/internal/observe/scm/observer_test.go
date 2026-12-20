@@ -4554,12 +4554,11 @@ func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
 		if err := obs.Poll(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		prs := store.prs["p-1"]
-		if len(prs) != 1 {
-			t.Fatalf("stored PRs = %d, want 1", len(prs))
+		if len(store.writes) != 1 {
+			t.Fatalf("writes = %d, want 1", len(store.writes))
 		}
-		if prs[0].Title != "Fix PR row status" {
-			t.Fatalf("stored title = %q, want %q", prs[0].Title, "Fix PR row status")
+		if store.writes[0].pr.Title != "Fix PR row status" {
+			t.Fatalf("baseline title = %q, want %q", store.writes[0].pr.Title, "Fix PR row status")
 		}
 	})
 
@@ -4586,15 +4585,14 @@ func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
 			openPRs: map[string][]ports.SCMPRObservation{repoKey: {listed}},
 		}
 		obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
-		sessionRepos := []sessionRepo{{session: store.sessions[0], repo: testRepo, branch: "feat"}}
+		sessionRepos := []sessionRepo{{session: store.sessions[0], repo: testRepo, headNames: map[string]struct{}{"o/r": {}}, branch: "feat"}}
 		subjects := map[string]*subject{}
 		guards := map[string]repoGuardState{repoKey: {}}
 
 		listedPRs, _ := obs.discoverNewPRs(context.Background(), sessionRepos, subjects, guards, now, nil)
 
-		stored := store.prs["p-1"][0]
-		if stored.Title != existing.Title || stored.CI != domain.CIPassing || stored.Mergeability != domain.MergeMergeable {
-			t.Fatalf("stored PR was clobbered: %+v", stored)
+		if len(store.writes) != 0 {
+			t.Fatalf("expected no baseline write for already-stored PR, got %d", len(store.writes))
 		}
 		key := keyForTrackedPR(existing, testRepo)
 		if subjects[key] == nil || !listedPRs[key] {
