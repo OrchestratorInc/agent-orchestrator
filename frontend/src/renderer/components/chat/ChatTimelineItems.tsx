@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -1506,58 +1506,6 @@ function BubbleMenu({ text, children }: { text: string | undefined; children: Re
 	return text ? <BubbleCopyMenu text={text}>{children}</BubbleCopyMenu> : children;
 }
 
-/** How long a bot's typing bubble stays away between one task and the next. */
-const TYPING_DIP_MS = 450;
-/** How long it stays away after a message of the bot's lands: it has just said something. */
-const TYPING_SENT_MS = 700;
-/** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
-const TYPING_STEADY_MS = 1200;
-
-/**
- * Whether a bot's typing bubble is there, whatever it says (dots or a phrase).
- * It is away while the bot has nothing under way to show (`idle`), steps away
- * when a message of the bot's lands (`replies` grows), and for a beat when one
- * task ends and the next starts, as someone typing stops and starts again.
- * `gone`: a message of the bot's has landed since it was last there. It gives
- * up its room, so the message takes its place and does not push it down.
- */
-function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): { here: boolean; gone: boolean } {
-	const [dipping, setDipping] = useState(false);
-	const [replied, setReplied] = useState(false);
-	const lastTask = useRef(taskId);
-	const lastReplies = useRef(replies);
-	const steadySince = useRef(Date.now());
-	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
-	const timer = useRef<number | undefined>(undefined);
-	// Before paint: the frame the message lands in must not show the bubble under it.
-	useLayoutEffect(() => {
-		const sent = replies > lastReplies.current;
-		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
-		lastReplies.current = replies;
-		if (taskId) lastTask.current = taskId;
-		if (sent) setReplied(true);
-		// A message landing always shows; a change of task only once the bubble has been steady.
-		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
-		setDipping(true);
-		window.clearTimeout(timer.current);
-		timer.current = window.setTimeout(() => {
-			timer.current = undefined;
-			steadySince.current = Date.now();
-			setDipping(false);
-		}, sent ? TYPING_SENT_MS : TYPING_DIP_MS);
-	}, [idle, replies, taskId]);
-	useEffect(() => () => window.clearTimeout(timer.current), []);
-	useEffect(() => {
-		if (!idle) steadySince.current = Date.now();
-	}, [idle]);
-	const here = !idle && !dipping;
-	useEffect(() => {
-		if (here) setReplied(false);
-	}, [here]);
-	return { here, gone: !here && replied };
-}
-
-
 /**
  * The commands the turn ran, in order, for a bubbles chat: a command the reply
  * names shows whether it passed when the agent ran that same command.
@@ -2472,7 +2420,7 @@ const LIVE_RECONNECT_CHIP =
  * this row fades out where it is and "Worked for" opens at the top of the turn, with
  * the turn's total, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, replies = 0, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, stepStartedAt, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2487,8 +2435,6 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 */
 	step?: ConversationActivity;
 	stepStartedAt?: string;
-	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
-	replies?: number;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
@@ -2553,22 +2499,17 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
-	// What a bot's typing bubble says in a bubbles chat. With nothing to say and nothing
-	// under way (its reply is being written above, or it waits on the reader), or while
-	// it only waits on something else, the bubble is away.
+	// What a bot's working row says in a bubbles chat. With nothing under way (its reply
+	// is being written above, or it waits on the reader or on something else) the face
+	// rests; the row itself stays, one line tall, for the whole turn.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const { here: typing, gone: typingGone } = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
-	// A bot's bubbles chat says what it is doing in a bubble beside its face (the only place the face shows), and
+	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns.
-				    Once a message of the bot's lands, the message takes its place instead. */}
-				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""} hidden={typingGone || undefined}>
-					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
-				</div>
+				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={!said && (phrase === undefined || phrase === "waiting")} />
 			</div>
 		);
 	}

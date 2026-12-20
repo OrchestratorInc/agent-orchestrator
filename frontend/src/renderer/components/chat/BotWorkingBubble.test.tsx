@@ -43,12 +43,15 @@ describe("BotWorkingBubble", () => {
 		expect(screen.getByTestId("bot-working-face")).toBe(face);
 	});
 
-	it("keeps the words it left with while it is away", () => {
-		const { rerender } = render(<BotWorkingBubble face={null} phrase="thinking" />);
-		rerender(<BotWorkingBubble away face={null} />);
-		expect(screen.getByRole("status")).toHaveTextContent("Thinking");
+	it("swaps its words in place at once, on one truncated line", () => {
+		const { container, rerender } = render(<BotWorkingBubble face={null} phrase="thinking" />);
+		const words = container.querySelector(".chat-working-sweep-host")!;
+		expect(words).toHaveClass("truncate");
 		rerender(<BotWorkingBubble face={null} phrase="reading" />);
-		expect(screen.getByRole("status")).toHaveTextContent("Reading the code");
+		// The same element, so nothing fades or enters again.
+		expect(container.querySelector(".chat-working-sweep-host")).toBe(words);
+		expect(words).toHaveTextContent("Reading the code");
+		expect(container.querySelector(".chat-live-label, .bot-typing-enter")).toBeNull();
 	});
 
 	it("shows only the face, with a name for screen readers, when there is nothing to say", () => {
