@@ -619,7 +619,7 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || showPlanPill || (showPermissions && pending && agentSwitch) ? (
+				{showRightDropdown || children || showPlanPill ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
 						{showPermissions && pending && agentSwitch ? (

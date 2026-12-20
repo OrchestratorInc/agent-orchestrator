@@ -2193,6 +2193,9 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 	previousApproval := c.settings.ApprovalMode
 	c.settings = settings
 	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+		if c.approvalRev == 0 {
+			c.approvalRev = 1
+		}
 		c.approvalRev++
 		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
 			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
@@ -2352,6 +2355,9 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	if c.approvalRev == 0 {
+		c.approvalRev = 1
+	}
 	if c.settings != (domain.ConversationSettings{}) {
 		msg.Settings = ports.ChatTurnSettings{
 			Model:            c.settings.Model,
