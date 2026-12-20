@@ -644,10 +644,19 @@ html[data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"][data-state
  * covers page top bars, which set drag inline on the header (PageTopbar.tsx).
  * A control's own no-drag must come after the header in the DOM: Electron
  * builds the region in document order. */
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar) {
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header]) {
 	-webkit-app-region: drag;
 }
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
+html[data-ao-platform="darwin"] [data-artifact-fullscreen-header] {
+	min-height: var(--size-traffic-light-clearance);
+	padding-left: var(--size-titlebar-cluster-left);
+	padding-right: calc(var(--size-center-panel-inset-mac) + var(--gap-topbar-control));
+}
+html[data-ao-platform="darwin"][data-native-fullscreen] [data-artifact-fullscreen-header] {
+	min-height: 2.25rem;
+	padding-inline: var(--space-2);
+}
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
 	-webkit-app-region: no-drag;
 }
 
@@ -9771,9 +9780,14 @@ html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme=
 	--color-bg-sidebar: var(--ao-opaque-frame);
 }
 
-html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) .center-panel-surface {
+html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) :is(.center-panel-surface, [data-artifact-fullscreen]) {
 	--background: var(--ao-opaque-center);
 	--color-bg-primary: var(--ao-opaque-center);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-artifact-fullscreen] {
+	--background: var(--solid-bg-sidebar);
+	--color-bg-primary: var(--solid-bg-sidebar);
 }
 
 /* Motion: hovers are instant and nothing fades. Dialogs, backdrops, tooltips
