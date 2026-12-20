@@ -230,6 +230,7 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(h.launch).toHaveBeenCalledWith("Fix the build", {
 			clientRequestId: "cid-1",
 			replay: { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined },
+			onFallback: expect.any(Function),
 		}));
 
 		await act(async () => {
@@ -612,6 +613,28 @@ describe("NewChatPage", () => {
 		expect(outcome).not.toMatchObject({ code: "TASK_CREATE_FAILED" });
 		expect(JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toMatchObject({ clientMessageId: "cid-1" });
 		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it("retries a saved-pick fallback whose answer was lost with the fallback's request, not the refused one", async () => {
+		h.isCloudProject = true;
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
+		h.launch.mockImplementationOnce(async (_text: string, options: { replay: Record<string, unknown>; onFallback?: (fallback: { replay: Record<string, unknown>; clientRequestId: string }) => void }) => {
+			options.onFallback?.({ replay: { ...options.replay, effort: undefined }, clientRequestId: "cid-1-agent-default" });
+			throw createError("The control plane could not finish the request.", 502);
+		});
+		renderPage();
+		await act(async () => {
+			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
+		});
+		h.launch.mockReturnValue(new Promise<string>(() => undefined));
+		act(() => { void h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalledTimes(2));
+		expect(h.launch.mock.calls[1][1]).toMatchObject({
+			clientRequestId: "cid-1-agent-default",
+			replay: { agent: "codex", model: "gpt-6" },
+			uncertainRetry: true,
+		});
+		expect(h.launch.mock.calls[1][1].replay).not.toHaveProperty("effort");
 	});
 
 	it.each([
