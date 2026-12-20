@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupportedLocale } from "@/i18n/locales";
@@ -93,7 +93,7 @@ describe("language switcher on an English page", () => {
     const trigger = screen.getByRole("button", { name: "Choose a language" });
     fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
     fireEvent.click(trigger);
-    const items = await screen.findAllByRole("button", { name: /English|日本語|简体中文|Français/ });
+    const items = within(await screen.findByRole("dialog")).getAllByRole("button");
     expect(items.map((item) => item.getAttribute("lang"))).toEqual(SERVED);
 
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "简体中文" })));
