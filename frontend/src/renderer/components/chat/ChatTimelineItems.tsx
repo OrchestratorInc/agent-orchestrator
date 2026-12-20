@@ -2504,12 +2504,14 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// rests; the row itself stays, one line tall, for the whole turn.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	// A wait (a `sleep`, a poll) is nothing under way to name: the face rests and the line stays empty.
+	const resting = !said && (phrase === undefined || phrase === "waiting");
 	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={!said && (phrase === undefined || phrase === "waiting")} />
+				<BotWorkingBubble face={markOverride} label={said} phrase={resting ? undefined : phrase} resting={resting} />
 			</div>
 		);
 	}

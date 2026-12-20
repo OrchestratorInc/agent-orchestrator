@@ -5,9 +5,9 @@ import type { ConversationActivity } from "../../types/conversation";
 import { WorkingMascot } from "../bots/useMascotPose";
 import { BubbleReplies, LiveResponseStatus, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 
-const step = (id: string, summary = "Run tests") => ({
+const step = (id: string, summary = "Run tests", command?: string) => ({
 	id, kind: "activity", sequence: 1, turnId: "t1", createdAt: "2026-08-23T00:00:00Z",
-	activityKind: "command", status: "running", summary,
+	activityKind: "command", status: "running", summary, ...(command ? { detail: { command } } : {}),
 }) as unknown as ConversationActivity;
 
 function Face() {
@@ -55,5 +55,15 @@ describe("a bot's working row", () => {
 		expect(face(view.container)).toBe("paused");
 		view.rerender(live({ task: "Thinking" }));
 		expect(face(view.container)).toBe("working");
+	});
+
+	it("rests with an empty line while the bot only waits", () => {
+		const view = render(live({ task: "Thinking" }));
+		const first = row(view.container);
+		view.rerender(live({ task: "Waiting 10s", step: step("w", "Waiting 10s", "sleep 10") }));
+		expect(row(view.container)).toBe(first);
+		expect(first).toHaveAttribute("data-working", "quiet");
+		expect(first.querySelector(".bot-working-label")).toHaveTextContent("");
+		expect(face(view.container)).toBe("paused");
 	});
 });
