@@ -13,6 +13,20 @@ The short version:
 - Let CI and review feedback flow back to the worker that owns the pull request, and keep the merge decision with a person.
 - Archive finished sessions and grant agents no more access than the task needs.
 
+<Diagram label="You brief the project's orchestrator, it starts workers in their own worktrees, and each worker opens a pull request that gets checks and reviews" caption="CI failures and review comments go back to the worker that owns the pull request. A person decides when to merge.">
+	<DiagramColumn title="You">
+		<DiagramNode icon="chat" title="Task brief" detail="One outcome, a done check" primary />
+		<DiagramNode icon="dashboard" title="Project settings" parts={["Setup", "Rules", "Agents"]} />
+	</DiagramColumn>
+	<DiagramColumn title="Sessions">
+		<DiagramNode icon="layers" title="Orchestrator" detail="Plans and delegates" />
+		<DiagramNode icon="bot" title="Workers" detail="One worktree and branch each" />
+	</DiagramColumn>
+	<DiagramColumn title="Pull request">
+		<DiagramNode icon="pull-request" title="GitHub or GitLab" parts={["Checks", "Reviews", "Comments"]} />
+	</DiagramColumn>
+</Diagram>
+
 ## Set up the project once
 
 A session starts from the project's settings. Time spent there is saved on every task that follows. Open a project's row menu → **Project settings**.
@@ -106,7 +120,11 @@ Finished sessions keep their worktree, branch, and history until you clean them 
 
 Agents run with your access to the repository and your machine. Decide how much of it each role gets.
 
-- **Choose approval modes on purpose.** The modes are `default`, `accept-edits`, `auto`, and `bypass-permissions`; when none is saved, new sessions use `auto` for most agents. Use `bypass-permissions` only when you accept that tools run without their normal approval prompts. Set it per role in **Agents**, or for one session with `ao spawn --permission <mode>`.
+<Callout type="warn">
+	`bypass-permissions` lets an agent's tools run without their normal approval prompts. Use it only for a role and repository where you accept that.
+</Callout>
+
+- **Choose approval modes on purpose.** The modes are `default`, `accept-edits`, `auto`, and `bypass-permissions`; when none is saved, new sessions use `auto` for most agents. Set them per role in **Agents**, or for one session with `ao spawn --permission <mode>`.
 - **Keep secrets out of project settings.** Environment variables are stored in local project settings without encryption. Keep secret files ignored by Git and copy them into each workspace with `.worktreeinclude`. Orchestrator does not store provider tokens; agents use the sign-ins you already have.
 - **Use a temporary browser for untrusted pages.** In project settings, set **Sessions start in** to **Temporary browser** to give each session's browser a signed-out profile that is cleared when the session ends.
 - **Limit agents you run outside Orchestrator.** Give an outside agent its own token with `ao token create <name> --level read` and raise the level only as needed. See [Agent tokens and limits](/cli#agent-tokens-and-limits).
