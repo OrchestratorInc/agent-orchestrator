@@ -20528,8 +20528,8 @@ components:
           maxLength: 80
         model:
           type: string
-          description: Empty resets to the session's model.
-          pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
+          description: Empty resets to the session's model. The entire ID, including any bracketed parameters, must fit in 200 characters.
+          pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[[A-Za-z0-9._=,-]{0,200}\])?)?$'
         reasoningEffort:
           type: string
           description: Omitted alongside model, the side chat uses the model's default effort.

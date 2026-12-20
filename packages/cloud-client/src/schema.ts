@@ -9745,7 +9745,7 @@ export interface components {
         };
         SideChatUpdateInput: {
             label?: string;
-            /** @description Empty resets to the session's model. */
+            /** @description Empty resets to the session's model. The entire ID, including any bracketed parameters, must fit in 200 characters. */
             model?: string;
             /**
              * @description Omitted alongside model, the side chat uses the model's default effort.
