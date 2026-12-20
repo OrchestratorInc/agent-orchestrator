@@ -127,7 +127,10 @@ vi.mock("./worker-board-list", async () => {
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
 vi.mock("./archive/useLatestArchivedAt", () => ({ useLatestArchivedAt: () => undefined }));
-vi.mock("./frost", () => ({ useTabBarFrost: () => ({ inset: 0, frost: null }) }));
+vi.mock("./frost", () => ({
+	useTabBarFrost: () => ({ inset: 0, frost: null }),
+	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
+}));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.
 vi.mock("./largeTitle", async () => {
@@ -175,9 +178,9 @@ function choices(menu: ReactTestInstance): ReactTestInstance[] {
 function searchField(): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
 }
-/** The open search's field laying out, as it does once it has its place on the page. */
+/** The open search's spacer laying out, as it does once it has its place in the list. */
 function layOutSearch() {
-	act(() => renderer.root.findByProps({ testID: "worker-search" }).props.onLayout());
+	act(() => renderer.root.findByProps({ testID: "worker-search-spacer" }).props.onLayout());
 }
 function searchAction(): ReactTestInstance {
 	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
@@ -368,6 +371,13 @@ describe("Workers filter menu", () => {
 		expect(searchField()).toBeUndefined();
 		act(() => searchAction().props.onPress());
 		expect(searchField()!.props.autoFocus).toBe(platform === "ios");
+		// The field is pinned on the page, not in the list, so scrolling the
+		// results never takes it away; a spacer holds its place in the list.
+		const bar = renderer.root.findByProps({ testID: "worker-search" });
+		expect(Object.assign({}, ...[bar.props.style].flat(Infinity))).toMatchObject({ position: "absolute" });
+		expect(renderer.root.findByType(WorkerBoardList).findAllByProps({ testID: "worker-search" })).toHaveLength(0);
+		// Rows pass under the pinned field into a fade, not a hard edge.
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(1);
 		// The board scrolls to the field once it has its height, and only then.
 		expect(fixtures.scrollToOffset).not.toHaveBeenCalled();
 		layOutSearch();
@@ -382,6 +392,7 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
 		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
 		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 		// Opened again, it starts empty.
 		act(() => searchAction().props.onPress());

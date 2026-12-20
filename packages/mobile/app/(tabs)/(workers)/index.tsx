@@ -34,7 +34,7 @@ import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
-import { useWorkerSearch, WorkerSearchField } from "../../../lib/worker-search-bar";
+import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -366,12 +366,14 @@ export default function FleetScreen() {
 		// the one it had.
 		// Without the large title the bar is the clear glass one other pages use
 		// on iOS 26, not an opaque band over the strip.
+		// A search folds the large title, as the system's own search does, so the
+		// bar keeps one height and the pinned field one place under it.
 		navigation.setOptions({
-			headerLargeTitleEnabled: !stripShown,
-			headerTransparent: stripShown && SYSTEM_GLASS_HEADER,
-			headerTitle: stripShown && !pastStrip ? emptyTitle : undefined,
+			headerLargeTitleEnabled: !stripShown && !searchOpen,
+			headerTransparent: (stripShown || searchOpen) && SYSTEM_GLASS_HEADER,
+			headerTitle: stripShown && !pastStrip && !searchOpen ? emptyTitle : undefined,
 		});
-	}, [navigation, pastStrip, stripShown]);
+	}, [navigation, pastStrip, stripShown, searchOpen]);
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
 	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
@@ -382,13 +384,17 @@ export default function FleetScreen() {
 		// the bar once it has scrolled the bar's height short of its end.
 		...(stripShown && stripEnd > 0 ? { collapseAt: Math.max(0, stripEnd - barHeight) } : null),
 	});
+	// The open search's field is pinned at the top of the list's visible part: under
+	// the clear glass bar on iOS 26 and later, under the bar and its pinned line on
+	// Android. Its spacer rests there in the list, ahead of the freshness line.
+	const searchPinTop = Platform.OS === "ios" ? (SYSTEM_GLASS_HEADER ? headerOverlap : 0) : largeTitle.topInset;
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
+			<WorkerSearchSpacer search={search} onShown={revealSearch} />
 			{largeTitle.accessory}
-			<WorkerSearchField search={search} onShown={revealSearch} />
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter
@@ -504,8 +510,13 @@ export default function FleetScreen() {
 				}
 			/>
 
+			{/* After the list, never before it (see the board's own note on the large
+			    title), pinned where its spacer rests at the top of the list. Under the
+			    bars' edge, which on Android holds the pinned freshness line and Retry. */}
+			<WorkerSearchBackdrop search={search} top={searchPinTop} />
 			{/* Over the rows and under what floats: the bars' frost. */}
 			{largeTitle.edge}
+			<WorkerSearchField search={search} style={[styles.pinnedSearch, { top: searchPinTop }]} />
 			{tabBar.frost}
 			{unpaired ? (
 				// Settings is where pairing starts; there is nothing yet to filter
@@ -531,6 +542,7 @@ const makeStyles = (t: Theme) =>
 		// first native view, so the large title and the tab bar found no scroll
 		// view to follow and stayed expanded over the rows.
 		screen: { flex: 1 },
+		pinnedSearch: { position: "absolute", left: 0, right: 0 },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 		errorActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm, alignItems: "center" },
 	});

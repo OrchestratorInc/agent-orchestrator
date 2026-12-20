@@ -453,11 +453,25 @@ describe("archived workers", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("keeps an archived match read-only inside search results", () => {
+	// Search used to list live and archived matches together, so a finished
+	// worker read as a running one. Archived matches sit under Archive, open.
+	it("keeps an archived match read-only under Archive in search results, folded until tapped", () => {
 		let renderer!: ReactTestRenderer;
+		// The board's Archive is open; the search's own Archive still starts folded.
 		act(() => { renderer = create(board([live, archivedA], "polish")); });
-		const rows = renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[];
-		expect(rows.map((row) => row.kind)).toEqual(["header", "session", "archived"]);
+		const kinds = () => (renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[]).map((row) => row.kind);
+		const archive = () => renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive"))!;
+		expect(kinds()).toEqual(["header", "session", "archive"]);
+		// Folded, it has searched nothing, so it shows no count.
+		expect(archive().props.accessibilityLabel).toBe("Archive");
+		expect(archive().props.accessibilityState).toEqual({ expanded: false });
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive", "archived"]);
+		expect(archive().props.accessibilityLabel).toBe("Archive, 1 session");
+		expect(archive().props.accessibilityState).toEqual({ expanded: true });
+		// Folding it keeps the live matches and hides only the archived ones.
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive"]);
 		act(() => renderer.unmount());
 	});
 
@@ -573,6 +587,9 @@ describe("a machine that pages its archive", () => {
 	const archivedIds = (renderer: ReactTestRenderer) => rows(renderer).filter((row) => row.kind === "archived").map((row) => row.session!.id);
 	const archiveHeader = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive,"))!;
+	// A search's Archive before it is opened: no count, since it has searched nothing.
+	const searchArchive = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
 	const answer = async (page: { sessions: unknown[]; nextCursor: string | null }) => {
 		await act(async () => { archivePages.requests.shift()!.resolve(page); });
 	};
@@ -737,10 +754,22 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("reads every page while searching so an archived match can be found", async () => {
+	it("reads none of the archive while searching until its Archive is opened", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "archived")); });
+		act(() => { renderer.update(board([live], source(3), "archive")); });
+		expect(archivePages.requests).toHaveLength(0);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive"]);
+		act(() => renderer.unmount());
+	});
+
+	it("reads every page once a search opens its Archive, so an archived match can be found", async () => {
+		archivePages.requests.length = 0;
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([live], source(3), "archived")); });
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await answer({ sessions: [arch("a3", 3), arch("a2", 2)], nextCursor: "after-a2" });
 		expect(archivePages.requests).toEqual([expect.objectContaining({ cursor: "after-a2" })]);
@@ -755,11 +784,12 @@ describe("a machine that pages its archive", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "only-in-the-archive")); });
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
 		const retry = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Retry loading archived sessions");
 		expect(retry).toBeTruthy();
-		expect(rows(renderer).map((row) => row.kind)).toEqual(["header", "archive-status"]);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive", "archive-status"]);
 		act(() => { retry!.props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		act(() => renderer.unmount());
