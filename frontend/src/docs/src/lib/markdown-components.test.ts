@@ -152,6 +152,25 @@ describe("expandComponents", () => {
     );
   });
 
+  it("turns a multi-line <AgentColumns> into a support table", () => {
+    const input = [
+      "<AgentColumns",
+      "\tagents={[",
+      '\t\t{ id: "codex", name: "Codex", href: "/plugins/agents/codex" },',
+      '\t\t{ id: "mystery", name: "Mystery", href: "/plugins/agents" },',
+      "\t]}",
+      "/>",
+    ].join("\n");
+    expect(expandComponents(input).trim()).toBe(
+      [
+        "| Agent | Terminal UI | Chat | Reviewer |",
+        "| --- | --- | --- | --- |",
+        "| [Codex](https://docs.orchestrator.inc/plugins/agents/codex.md) (`codex`) | Supported | Supported | Supported |",
+        "| [Mystery](https://docs.orchestrator.inc/plugins/agents.md) (`mystery`) | Not supported | Not supported | Not supported |",
+      ].join("\n"),
+    );
+  });
+
   it("turns an annotated screenshot into the image and a numbered list", () => {
     const input = [
       '<Annotated src="/docs/images/desktop/board.jpg" alt="The board" width="2160" height="1350">',
