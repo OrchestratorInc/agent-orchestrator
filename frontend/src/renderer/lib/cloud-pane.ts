@@ -25,5 +25,5 @@ export function takeCloudPaneSplit(event: CloudCpClientEvent, sessionId: string,
 	if (side !== "left" && side !== "right" && side !== "top" && side !== "bottom") return;
 	requestExpiry.set(requestId, visible ? Date.now() + 30_000 - Math.max(0, age) : 0);
 	setTimeout(() => requestExpiry.delete(requestId), 60_000);
-	if (visible) return { side, requestId };
+	return visible ? { side, requestId } : undefined;
 }
