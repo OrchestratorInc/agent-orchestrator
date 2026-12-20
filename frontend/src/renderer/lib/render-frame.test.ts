@@ -411,17 +411,20 @@ describe("render page bootstrap", () => {
 	});
 
 	it("in comment mode, cuts a long selection's quote and tint at the 1200 characters a comment sends", () => {
-		const cutOf = (text: string) => {
+		const cutOf = (text: string, between = "") => {
 			const page = bootPage();
 			const first = page.page.createElement("p");
 			first.textContent = text;
 			const second = page.page.createElement("p");
 			second.textContent = "after the cut";
 			page.page.body.append(first, second);
+			first.insertAdjacentHTML("afterend", between);
 			const view = page.page.defaultView as unknown as { Range: typeof Range };
 			const measured: string[] = [];
+			let endsIn: Node | null = null;
 			view.Range.prototype.getBoundingClientRect = function (this: Range) {
 				measured.push(this.toString());
+				endsIn = this.endContainer;
 				return new DOMRect(0, 0, 10, 10);
 			};
 			page.context({ comments: { on: true, picking: true, marks: [] } });
@@ -430,10 +433,15 @@ describe("render page bootstrap", () => {
 			page.frames.splice(0).forEach((frame) => frame());
 			const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
 			delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
-			return { quote: pick?.params.text, tinted: measured.at(-1) };
+			return { quote: pick?.params.text, tinted: measured.at(-1), endsInFirst: endsIn === first.firstChild };
 		};
 		// A node ending right at the cap: neither the quote nor the box it reports reach the next one.
-		expect(cutOf("x".repeat(1200))).toEqual({ quote: "x".repeat(1200), tinted: "x".repeat(1200) });
+		expect(cutOf("x".repeat(1200))).toEqual({ quote: "x".repeat(1200), tinted: "x".repeat(1200), endsInFirst: true });
+		// The next word not fitting: the tint ends at the last character kept, not past an image after it.
+		expect(cutOf("x".repeat(1199), "<img alt=\"\"><p>Beyond</p>")).toEqual({ quote: "x".repeat(1199), tinted: "x".repeat(1199), endsInFirst: true });
+		// An emoji at the cap is kept or cut whole.
+		expect(cutOf(`${"x".repeat(1199)}\u{1F600}`).quote).toBe("x".repeat(1199));
+		expect(cutOf(`${"x".repeat(1198)}\u{1F600}`).quote).toBe(`${"x".repeat(1198)}\u{1F600}`);
 		// Spaces count once each, as the quote is sent; the tint ends where the quote does.
 		const { quote, tinted } = cutOf("a ".repeat(700));
 		expect(quote).toBe("a ".repeat(600).trim());
@@ -447,6 +455,7 @@ describe("render page bootstrap", () => {
 		page.page.body.append(paragraph);
 		const view = page.page.defaultView as unknown as { Range: typeof Range; HTMLElement: typeof HTMLElement };
 		view.Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+		view.Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 		view.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
 		page.context({ comments: { on: true, picking: true, marks: [] } });
 		const press = (type: string, x: number, extra: object = {}) => page.emitDocument(type, { isTrusted: true, button: 0, detail: 1, clientX: x, clientY: 10, target: paragraph, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn(), ...extra });
@@ -467,6 +476,22 @@ describe("render page bootstrap", () => {
 		clickAfter(1, { detail: 2 });
 		clickAfter(1, { shiftKey: true });
 		expect(picks()).toEqual(["Quarterly revenue grew", "Qu", "Qu", "Qu"]);
+		// Shift let go mid-drag waits for the release, which picks once.
+		press("mousedown", 10);
+		selectLetters();
+		page.emitDocument("keyup", { isTrusted: true, key: "Shift" });
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(4);
+		press("mouseup", 60);
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(5);
+		// A drag that selects nothing (one image to another) ends in a click on their container: it picks nothing.
+		page.page.getSelection()!.removeAllRanges();
+		press("mousedown", 10);
+		press("mouseup", 60);
+		clickOn(paragraph);
+		page.frames.splice(0).forEach((frame) => frame());
+		expect(picks()).toHaveLength(5);
 		// Only space selected: the click still picks its element.
 		const spaced = page.page.createElement("p");
 		spaced.innerHTML = "Costs <b> </b>fell";
@@ -475,6 +500,7 @@ describe("render page bootstrap", () => {
 		clickOn(spaced);
 		expect(picks().at(-1)).toBe("Costs fell");
 		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+		delete (view.Range.prototype as Partial<Range>).getClientRects;
 		delete (view.HTMLElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
 	});
 

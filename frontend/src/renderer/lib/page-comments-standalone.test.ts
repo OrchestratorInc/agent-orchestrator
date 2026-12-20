@@ -139,6 +139,11 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		expect(cloud.postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/commentPickRect" }), "*");
 		cloud.context({ comments: { on: true, picking: false, pending: "Revenue", marks: [] } });
 		expect(tinted()).toEqual(["Revenue"]);
+		// The page redraws the text under a pick: its range collapses, and the same text is found again.
+		cloud.context({ comments: { on: true, picking: false, pending: "Costs down", marks: [] } });
+		section.lastElementChild!.textContent = "Costs down";
+		cloud.context({ comments: { on: true, picking: false, pending: "Costs down", marks: [] } });
+		expect(tinted()).toEqual(["Costs down"]);
 		cloud.context({ comments: { on: true, picking: false, pending: null, marks: [] } });
 		expect(highlights.has("ao-comment-pending")).toBe(false);
 	});

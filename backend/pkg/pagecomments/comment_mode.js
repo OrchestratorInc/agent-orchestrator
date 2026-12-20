@@ -23,7 +23,7 @@ function createCommentMode(notify, zoomOf) {
     // comments on, as the page has focus.
     var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-    var picks = new Map(), pendingRange = null, selectionScheduled = false, pressAt = null;
+    var picks = new Map(), pendingRange = null, pendingQuote = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -112,7 +112,7 @@ function createCommentMode(notify, zoomOf) {
     }
     // The selected page text, cut where its whitespace-collapsed form reaches `limit` characters.
     function rangeText(range, limit) {
-      var text = "", block = null, length = 0, gap = false, cut = null, blocks = new Map();
+      var text = "", block = null, length = 0, gap = false, cut = null, last = null, blocks = new Map();
       eachPageText(range.commonAncestorContainer, function (node) {
         if (cut || !range.intersectsNode(node)) return;
         var start = node === range.startContainer ? range.startOffset : 0;
@@ -133,17 +133,21 @@ function createCommentMode(notify, zoomOf) {
             if (length) gap = true;
             continue;
           }
-          var next = length + (gap ? 2 : 1);
+          // A surrogate pair (an emoji) is kept or cut whole.
+          var units = (part.charCodeAt(i) & 0xfc00) === 0xd800 && (part.charCodeAt(i + 1) & 0xfc00) === 0xdc00 ? 2 : 1;
+          var next = length + (gap ? 1 : 0) + units;
           if (next > limit) {
             part = part.slice(0, i);
-            cut = { node: node, offset: start + i };
+            cut = last || { node: node, offset: start + i };
             break;
           }
           length = next;
           gap = false;
+          i += units - 1;
+          last = { node: node, offset: start + i + 1 };
           if (length === limit) {
             part = part.slice(0, i + 1);
-            cut = { node: node, offset: start + i + 1 };
+            cut = last;
             break;
           }
         }
@@ -191,8 +195,17 @@ function createCommentMode(notify, zoomOf) {
       picks.set(quote, target);
       if (picks.size > 50) picks.delete(picks.keys().next().value);
     }
+    // A range the page redrew under it collapses; an element it removed leaves the page.
+    function stale(target) {
+      return target.nodeType ? !target.isConnected : target.collapsed || !target.startContainer.isConnected;
+    }
     function applyPending(quote) {
+      pendingQuote = quote;
       var target = quote === null ? undefined : picks.get(quote);
+      if (target && stale(target)) {
+        picks.delete(quote);
+        target = undefined;
+      }
       if (quote !== null && !target && (target = findQuote(quote))) remember(quote, target);
       var was = picked;
       if (target && !target.nodeType) {
@@ -334,6 +347,7 @@ function createCommentMode(notify, zoomOf) {
       if (commentOn) applyPending(typeof c.pending === "string" ? c.pending : null);
       else {
         clearPending();
+        pendingQuote = null;
         picked = null;
         picks.clear();
       }
@@ -378,9 +392,17 @@ function createCommentMode(notify, zoomOf) {
       document.addEventListener(type, function (e) {
         if (!picking || !e.isTrusted) return;
         var up = type === "pointerup" || type === "mouseup";
-        if ((up || type === "pointercancel") && markLayer) markLayer.style.pointerEvents = "";
-        // A click that slips a few pixels picks its element, not a letter or two.
-        if (type === "mouseup" && pressAt && e.detail < 2 && !e.shiftKey && Math.abs(e.clientX - pressAt[0]) + Math.abs(e.clientY - pressAt[1]) < 4) clearSelection();
+        if (up || type === "pointercancel") {
+          pressing = false;
+          if (markLayer) markLayer.style.pointerEvents = "";
+        }
+        if (type === "mousedown") dragged = false;
+        if (type === "mouseup") {
+          var moved = pressAt ? Math.abs(e.clientX - pressAt[0]) + Math.abs(e.clientY - pressAt[1]) : NaN;
+          // The click ending a drag picks nothing; one that slips a few pixels picks its element, not a letter or two.
+          dragged = moved >= 4;
+          if (moved < 4 && e.detail < 2 && !e.shiftKey) clearSelection();
+        }
         if (type === "mouseup" || type === "pointercancel") pressAt = null;
         // Before the comment UI check: a drag may end on a pin.
         if (up && primary(e)) scheduleSelectionPick();
@@ -394,6 +416,7 @@ function createCommentMode(notify, zoomOf) {
           // A drag passes under the pins, which sit after <body> and would carry the selection to the page's end.
           if (markLayer) markLayer.style.pointerEvents = "none";
           if (type === "mousedown") pressAt = [e.clientX, e.clientY];
+          pressing = true;
           e.stopPropagation();
           e.stopImmediatePropagation();
         } else {
@@ -421,13 +444,16 @@ function createCommentMode(notify, zoomOf) {
       }, true);
     });
     document.addEventListener("keyup", function (e) {
-      if (picking && e.isTrusted && (e.key === "Shift" || e.key === "Meta" || e.key === "Control")) scheduleSelectionPick();
+      // Mid-drag the release reports the selection.
+      if (picking && e.isTrusted && !pressing && (e.key === "Shift" || e.key === "Meta" || e.key === "Control")) scheduleSelectionPick();
     }, true);
     document.addEventListener("click", function (e) {
       if (!picking || !e.isTrusted || commentUi(e.target)) return;
       block(e);
+      var wasDragged = dragged;
+      dragged = false;
       var selected = pageSelection();
-      if (selected && /\S/.test(rangeText(selected, 1).text)) return;
+      if (wasDragged || (selected && /\S/.test(rangeText(selected, 1).text))) return;
       var el = pickable(e.target);
       if (!el) return;
       clearPending();
@@ -454,11 +480,12 @@ function createCommentMode(notify, zoomOf) {
     var mutationTimer = null;
     if (window.MutationObserver) {
       new window.MutationObserver(function (list) {
-        if (mutationTimer !== null || !commentOn || (!marks.length && !revealId && !picked)) return;
+        if (mutationTimer !== null || !commentOn || (!marks.length && !revealId && !picked && pendingQuote === null)) return;
         for (var i = 0; i < list.length; i++) {
           if (commentUi(list[i].target)) continue;
           mutationTimer = window.setTimeout(function () {
             mutationTimer = null;
+            if (pendingQuote !== null && (!picked || stale(picked))) applyPending(pendingQuote);
             scheduleMarks();
           }, 200);
           return;
