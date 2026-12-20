@@ -416,6 +416,7 @@ export function TurnSettingsBar({
 	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
+	const showPendingPermissions = Boolean(showPermissions && pending && agentSwitch && pendingModes?.length !== 0);
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
@@ -619,10 +620,10 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || showPlanPill ? (
+				{showRightDropdown || children || showPlanPill || showPendingPermissions ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
-						{showPermissions && pending && agentSwitch ? (
+						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
 								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
