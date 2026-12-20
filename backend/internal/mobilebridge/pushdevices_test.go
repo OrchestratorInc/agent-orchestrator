@@ -244,6 +244,25 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 	}
 }
 
+func TestUpsertLegacyTokenLimits(t *testing.T) {
+	token := "ExpoPushToken[" + strings.Repeat("t", maxPushTokenBytes+1-len("ExpoPushToken[]")) + "]"
+	dev := PushDevice{InstallID: "phone", Token: token}
+	reg := loadPushFixture(t, dev)
+	rotated := strings.Replace(token, "[t", "[x", 1)
+	for _, id := range []string{"phone", "new"} {
+		if err := reg.Upsert(PushDevice{InstallID: id, Token: rotated}); !errors.Is(err, ErrPushFieldTooLong) {
+			t.Errorf("%s: expected token length error, got %v", id, err)
+		}
+	}
+	if got := reg.List(); len(got) != 1 || got[0] != dev {
+		t.Fatal("rejected token changed registry")
+	}
+	dev.Token = "malformed"
+	if err := loadPushFixture(t, dev).Upsert(dev); err == nil {
+		t.Error("accepted a malformed stored token")
+	}
+}
+
 func TestUpsertMergeChecksLegacyFieldsAgainstInstallRow(t *testing.T) {
 	legacy := PushDevice{
 		InstallID:  "legacy-old",

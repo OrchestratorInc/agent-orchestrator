@@ -58,10 +58,9 @@ type pushDevicesFile struct {
 // expoPushTokenRE matches the two Expo push-token spellings with a non-empty body.
 var expoPushTokenRE = regexp.MustCompile(`^Expo(nent)?PushToken\[[^\]]+\]$`)
 
-// ValidPushToken reports whether tok is a well-formed Expo push token. The daemon
-// rejects anything else before storing so garbage can't accumulate in the registry.
+// ValidPushToken checks the Expo token format. Upsert limits the size of new tokens.
 func ValidPushToken(tok string) bool {
-	return len(tok) <= maxPushTokenBytes && expoPushTokenRE.MatchString(tok)
+	return expoPushTokenRE.MatchString(tok)
 }
 
 // LegacyInstallIDPrefix marks an install ID the daemon synthesized rather than
@@ -182,6 +181,7 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 		dev.HostName = merged.HostName
 	}
 	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
+		(!hasToken && oversizedPushField(dev.Token, byInstall.Token, maxPushTokenBytes)) ||
 		oversizedPushField(dev.Platform, existing.Platform, maxPushPlatformBytes) ||
 		oversizedPushField(dev.DeviceName, existing.DeviceName, maxPushNameBytes) ||
 		oversizedPushField(dev.HostName, existing.HostName, maxPushNameBytes) {

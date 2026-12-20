@@ -142,7 +142,8 @@ func TestRegisterPushDeviceRejectsBadToken(t *testing.T) {
 
 func TestRegisterPushDeviceLimits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.json")
-	legacyFields := `"token":"ExpoPushToken[legacy]","deviceName":"` + strings.Repeat("d", 257) + `"`
+	legacyToken := "ExpoPushToken[" + strings.Repeat("t", 513-len("ExpoPushToken[]")) + "]"
+	legacyFields := `"token":"` + legacyToken + `","deviceName":"` + strings.Repeat("d", 257) + `"`
 	rows := []string{`{"installId":"legacy-old",` + legacyFields + `}`}
 	for i := range 63 {
 		rows = append(rows, fmt.Sprintf(`{"installId":"phone-%d"}`, i))
@@ -170,11 +171,14 @@ func TestRegisterPushDeviceLimits(t *testing.T) {
 	const refresh = `{"installId":"phone-0"}`
 	register(refresh+strings.Repeat(" ", 4097-len(refresh)), http.StatusRequestEntityTooLarge)
 	register(`{"installId":"phone-0","hostName":"`+strings.Repeat("h", 257)+`"}`, http.StatusBadRequest)
+	rotated := strings.Replace(legacyToken, "[t", "[x", 1)
+	register(`{"installId":"legacy-old","token":"`+rotated+`"}`, http.StatusBadRequest)
 	register(`{"installId":"new"}`, http.StatusConflict)
 	if got, err := os.ReadFile(path); err != nil || string(got) != fixture || len(reg.List()) != 64 {
 		t.Error("rejected registrations changed stored devices")
 	}
 
+	register(`{"installId":"legacy-old",`+legacyFields+`}`, http.StatusOK)
 	register(`{`+legacyFields+`}`, http.StatusOK)
 	register(refresh+strings.Repeat(" ", 4096-len(refresh)), http.StatusOK)
 	register(`{"installId":"phone-0","token":"ExpoPushToken[a]"}`, http.StatusOK)
