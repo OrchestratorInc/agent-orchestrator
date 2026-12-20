@@ -350,8 +350,10 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 
 	// A session that moved from here to this Cloud session supplies what Cloud
 	// did not send: its name and its approval mode.
-	// It also supplies the tracker issue and the pull requests it had here.
-	if origin, ok := s.sessionMovedTo(ctx, m.SourceSessionID); ok {
+	// It also supplies the tracker issue, the pull requests it had here and
+	// the orchestrator that started it.
+	origin, fromHere := s.sessionMovedTo(ctx, m.SourceSessionID)
+	if fromHere {
 		if m.DisplayName == "" {
 			m.DisplayName = origin.DisplayName
 		}
@@ -386,6 +388,9 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		// The session's own name outranks the title Claude Code gives its terminal.
 		DisplayName: m.DisplayName, KeepDisplayName: m.DisplayName != "", DisplayNameExplicit: m.DisplayName != "",
 	}
+	if fromHere {
+		cfg.ParentSessionID = origin.ParentSessionID
+	}
 	var warnings []string
 	incomplete := false
 	if t := in.Transcript; t != nil && movesConversation(m.Harness) {
@@ -419,6 +424,13 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		cfg.RequestedMode = domain.SessionModeTUI
 	}
 	sess, _, _, err := s.Spawn(ctx, cfg)
+	if err != nil && cfg.ParentSessionID != "" && exceedsParentPolicy(err) {
+		// An approval mode raised in AO Cloud can exceed what the orchestrator
+		// allows its workers; the session comes back without the link.
+		s.moveLog().WarnContext(ctx, "move: the orchestrator's policy refuses the approval mode; starting without it as parent", "move", in.MoveID, "err", err)
+		cfg.ParentSessionID = ""
+		sess, _, _, err = s.Spawn(ctx, cfg)
+	}
 	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(err) {
 		// An explicit Chat this computer cannot run costs nothing, so the
 		// terminal start runs under the same move.
@@ -468,7 +480,17 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if fresh, err := s.Get(ctx, sess.ID); err == nil {
 		out.Session = fresh
 	}
+	if fromHere {
+		s.tellOrchestratorsBack(ctx, origin, out.Session)
+	}
 	return out, nil
+}
+
+// exceedsParentPolicy reports a spawn refused because its approval mode is
+// above what its parent orchestrator allows.
+func exceedsParentPolicy(err error) bool {
+	var apiErr *apierr.Error
+	return errors.Is(err, sessionmanager.ErrSpawnPermissionExceedsPolicy) || (errors.As(err, &apiErr) && apiErr.Code == "SPAWN_PERMISSION_EXCEEDS_POLICY")
 }
 
 // CompleteMove marks the session as moved to AO Cloud, then archives it. A
@@ -595,12 +617,49 @@ func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord
 	if err != nil {
 		return
 	}
-	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	s.sendOrchestrators(ctx, orchestrators, movedNotice(rec.ID, d.SessionID))
+}
+
+func (s *Service) sendOrchestrators(ctx context.Context, orchestrators []domain.Session, msg string) {
 	for _, o := range orchestrators {
 		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
 			s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "orchestrator", o.ID, "err", err)
 		}
 	}
+}
+
+// movedNotice tells an orchestrator how to keep reaching a worker that moved
+// to AO Cloud, and what it cannot do there.
+func movedNotice(worker domain.SessionID, cloudSession string) string {
+	return fmt.Sprintf("Worker %[1]s moved to Orchestrator Cloud as session %[2]s and continues there. Do not respawn it. "+
+		"Keep addressing it as %[1]s: `ao send --session %[1]s` reaches it through the Orchestrator app while the app is open and signed in to Orchestrator Cloud, "+
+		"`ao session ls` lists it as in cloud, and you are told when it finishes a turn, asks a question, fails or opens a pull request. "+
+		"It cannot reach this computer's files outside its repository, keys, environment or local services, so steps that need them will fail there; give those steps to a worker on this computer.",
+		worker, cloudSession)
+}
+
+// tellOrchestratorsBack tells the live orchestrators of the session's project,
+// and of the project it moved from, which session a worker came back as.
+func (s *Service) tellOrchestratorsBack(ctx context.Context, origin domain.SessionRecord, back domain.Session) {
+	msg := fmt.Sprintf("Worker %[1]s is back on this computer as %[2]s, from Orchestrator Cloud session %[3]s. Address it as %[2]s from now on; %[1]s stays archived.",
+		origin.ID, back.ID, origin.MovedTo.SessionID)
+	var orchestrators []domain.Session
+	for _, project := range slices.Compact([]domain.ProjectID{back.ProjectID, origin.ProjectID}) {
+		found, err := s.activeOrchestrators(ctx, project)
+		if err != nil {
+			s.moveLog().WarnContext(ctx, "move: list the orchestrators to tell", "project", project, "err", err)
+			continue
+		}
+		orchestrators = append(orchestrators, found...)
+	}
+	if len(orchestrators) == 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moveNoticeTimeout)
+		defer cancel()
+		s.sendOrchestrators(ctx, orchestrators, msg)
+	}()
 }
 
 // defaultMoveSource names this computer in a moved session's note when the

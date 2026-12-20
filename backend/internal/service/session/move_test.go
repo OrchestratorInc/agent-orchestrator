@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudrelay"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
@@ -109,6 +110,13 @@ func TestCompleteMoveDoesNotWaitForTheOrchestrator(t *testing.T) {
 	case got := <-told:
 		if !strings.HasPrefix(got, "mer-1 ") || !strings.Contains(got, "mer-2") || !strings.Contains(got, "cloud-1") {
 			t.Fatalf("orchestrator message = %q", got)
+		}
+		// It says how to keep reaching the worker, and what fails there.
+		for _, want := range []string{"`ao send --session mer-2` reaches it through the Orchestrator app", "you are told when it finishes a turn",
+			"cannot reach this computer's files outside its repository, keys, environment or local services"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("orchestrator message = %q, want %q", got, want)
+			}
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the orchestrator was not told")
@@ -1190,5 +1198,146 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 	}
 	if got := st.sessions["mer-2"].MoveStarted; got != "move-b" {
 		t.Fatalf("move_started = %q, want the newer move-b kept", got)
+	}
+}
+
+// A worker moved back from AO Cloud gets the orchestrator that started it as
+// its parent again, and that orchestrator learns its new id. An approval mode
+// the orchestrator's policy refuses brings it back without the link.
+func TestImportMoveRestoresTheOrchestratorLink(t *testing.T) {
+	repo, tip := pushedBranch(t)
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("policy refuses=%v", refused), func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: repo, RepoOriginURL: "https://github.com/acme/app"}
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator}
+			st.sessions["mer-1"] = domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true, ParentSessionID: "mer-0",
+				MovedTo: &domain.SessionMove{MoveID: "m-out", OrgID: "org-1", SessionID: "cloud-7"},
+			}
+			told := make(chan string, 2)
+			spawns := 0
+			fc := &fakeCommander{sendFunc: func(id domain.SessionID, message string) error {
+				told <- string(id) + " " + message
+				return nil
+			}, spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, ParentSessionID: cfg.ParentSessionID}
+			}}
+			fc.spawnHook = func(context.Context) {
+				spawns++
+				fc.spawnErr = nil
+				if refused && spawns == 1 {
+					fc.spawnErr = fmt.Errorf("spawn: %w: requested %q exceeds %q", sessionmanager.ErrSpawnPermissionExceedsPolicy, "bypassPermissions", "auto")
+				}
+			}
+			manifest := importManifest(tip)
+			manifest.SourceSessionID = "cloud-7"
+			if _, err := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}}).ImportMove(context.Background(), MoveImportInput{
+				ProjectID: "mer", MoveID: fmt.Sprintf("m-back-%v", refused), Manifest: manifest,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if fc.spawnedCfg.ParentSessionID != map[bool]domain.SessionID{false: "mer-0", true: ""}[refused] {
+				t.Fatalf("spawned with parent %q (spawns %d)", fc.spawnedCfg.ParentSessionID, fc.spawnCalls)
+			}
+			select {
+			case got := <-told:
+				if !strings.HasPrefix(got, "mer-0 Worker mer-1 is back on this computer as mer-9") {
+					t.Fatalf("orchestrator message = %q", got)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the orchestrator was not told")
+			}
+		})
+	}
+}
+
+type relayOutbox struct {
+	relaying bool
+	queued   []cloudrelay.Message
+	seen     map[string]bool
+}
+
+func (r *relayOutbox) AppRelaying() bool { return r.relaying }
+func (r *relayOutbox) Enqueue(m cloudrelay.Message) (cloudrelay.Message, error) {
+	m.ID = fmt.Sprintf("m%d", len(r.queued)+1)
+	r.queued = append(r.queued, m)
+	return m, nil
+}
+func (r *relayOutbox) FirstUpdate(key string) bool {
+	if r.seen[key] {
+		return false
+	}
+	r.seen[key] = true
+	return true
+}
+
+func movedWorkerStore() *fakeStore {
+	st := newFakeStore()
+	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true,
+		MovedTo: &domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-1"}}
+	st.sessions["mer-3"] = domain.SessionRecord{ID: "mer-3", ProjectID: "mer", Kind: domain.KindWorker}
+	return st
+}
+
+// A message to a moved worker waits for the app only while the app relays;
+// otherwise the sender hears SESSION_MOVED with where the worker continues.
+func TestRelayToCloudQueuesOnlyWhileTheAppRelays(t *testing.T) {
+	outbox := &relayOutbox{}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: movedWorkerStore()}})
+	svc.SetCloudRelay(outbox)
+	_, err := svc.RelayToCloud(context.Background(), "mer-2", "[from mer-0] rerun the tests")
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "SESSION_MOVED" || apiErr.Details["sessionId"] != "cloud-1" || apiErr.Details["orgId"] != "org-1" || apiErr.Details["relay"] != "app_not_running" {
+		t.Fatalf("err = %#v, want SESSION_MOVED naming cloud-1 and app_not_running", err)
+	}
+	outbox.relaying = true
+	msg, err := svc.RelayToCloud(context.Background(), "mer-2", "[from mer-0] rerun the tests")
+	if err != nil || msg.CloudSessionID != "cloud-1" || msg.OrgID != "org-1" || msg.SessionID != "mer-2" || len(outbox.queued) != 1 {
+		t.Fatalf("queued %+v, err %v; want one message for cloud-1", outbox.queued, err)
+	}
+	if _, err := svc.RelayToCloud(context.Background(), "mer-3", "hi"); !errors.As(err, &apiErr) || apiErr.Code != "SESSION_NOT_MOVED" {
+		t.Fatalf("relay to a local session: err = %v, want SESSION_NOT_MOVED", err)
+	}
+}
+
+// What a moved worker's Cloud copy does reaches its project's orchestrator
+// once, and only for the Cloud session the move recorded.
+func TestRelayFromCloudTellsTheOrchestrator(t *testing.T) {
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: movedWorkerStore()}})
+	svc.SetCloudRelay(&relayOutbox{seen: map[string]bool{}})
+	ctx := context.Background()
+	var apiErr *apierr.Error
+	if _, err := svc.RelayFromCloud(ctx, CloudUpdate{SessionID: "mer-2", CloudSessionID: "cloud-other", Kind: CloudUpdateTurnEnded, Key: "t1"}); !errors.As(err, &apiErr) || apiErr.Code != "CLOUD_SESSION_MISMATCH" {
+		t.Fatalf("another Cloud session: err = %v, want CLOUD_SESSION_MISMATCH", err)
+	}
+	for _, u := range []CloudUpdate{
+		{Kind: CloudUpdateTurnEnded, Key: "t1"},
+		{Kind: CloudUpdateTurnEnded, Key: "t1"},
+		{Kind: CloudUpdatePROpened, Key: "pr", PRURL: "https://github.com/acme/app/pull/12"},
+		{Kind: CloudUpdateErrored, Key: "t2", Detail: "bash: /ao-moved/home/ops/backup.sh: No such file\n"},
+	} {
+		u.SessionID, u.CloudSessionID = "mer-2", "cloud-1"
+		if _, err := svc.RelayFromCloud(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"Worker mer-2 (in Orchestrator Cloud as session cloud-1) finished a turn.",
+		"Worker mer-2 (in Orchestrator Cloud as session cloud-1) opened a pull request: https://github.com/acme/app/pull/12",
+		"Worker mer-2 (in Orchestrator Cloud as session cloud-1) stopped with an error: bash: /ao-moved/home/ops/backup.sh: No such file Its conversation",
+	}
+	if len(fc.sentMessages) != len(want) {
+		t.Fatalf("told %d messages %q, want %d", len(fc.sentMessages), fc.sentMessages, len(want))
+	}
+	for i, got := range fc.sentMessages {
+		if fc.sent[i] != "mer-0" || !strings.HasPrefix(got, want[i]) || !strings.Contains(got, "`ao send --session mer-2`") {
+			t.Fatalf("message %d to %s = %q, want it to start %q", i, fc.sent[i], got, want[i])
+		}
+	}
+	if _, err := svc.RelayFromCloud(ctx, CloudUpdate{SessionID: "mer-2", CloudSessionID: "cloud-1", Kind: CloudUpdatePROpened, PRURL: "javascript:alert(1)"}); !errors.As(err, &apiErr) || apiErr.Code != "CLOUD_UPDATE_INVALID" {
+		t.Fatalf("a pull request without an https URL: err = %v, want CLOUD_UPDATE_INVALID", err)
 	}
 }

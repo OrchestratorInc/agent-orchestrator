@@ -677,3 +677,93 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 		t.Fatalf("request = %+v, want %+v", req, want)
 	}
 }
+
+// movedSendServer answers a send to a worker that moved to Orchestrator Cloud
+// as the daemon does: SESSION_MOVED with where it continues, then, asked to
+// relay, either the queued message or SESSION_MOVED when the app is closed.
+func movedSendServer(t *testing.T, appRelaying bool) (*httptest.Server, *[]string, *[]string) {
+	t.Helper()
+	var paths, bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/internal/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		paths, bodies = append(paths, r.URL.Path), append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		relay := strings.Contains(string(raw), `"cloudRelay":true`)
+		switch {
+		case relay && appRelaying:
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-7","message":"x","relay":{"id":"m1","sessionId":"demo-7","orgId":"org-1","cloudSessionId":"cloud-9","text":"x","queuedAt":"2026-12-18T10:00:00Z","attempts":0}}`)
+		case relay:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"SESSION_MOVED","message":"This session moved to Orchestrator Cloud as session cloud-9. The Orchestrator app is not open and signed in to Orchestrator Cloud, so the message was not relayed.","details":{"orgId":"org-1","sessionId":"cloud-9","relay":"app_not_running"}}`)
+		default:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"SESSION_MOVED","message":"This session moved to Orchestrator Cloud as session cloud-9 and continues there.","details":{"orgId":"org-1","sessionId":"cloud-9"}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &paths, &bodies
+}
+
+// An orchestrator keeps messaging a worker that moved to Orchestrator Cloud by
+// its local id: the CLI asks the daemon to queue it for the app, from the
+// orchestrator, and says where it went.
+func TestSend_MovedSessionRelaysThroughTheApp(t *testing.T) {
+	for _, steer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("steer=%v", steer), func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "demo-1")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, paths, bodies := movedSendServer(t, true)
+			writeRunFileFor(t, cfg, srv)
+			args := []string{"send", "--session", "demo-7", "--message", "rerun the tests"}
+			if steer {
+				args = append(args, "--steer")
+			}
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+			if err != nil {
+				t.Fatalf("send: %v\nstderr=%s", err, errOut)
+			}
+			first := "/api/v1/sessions/demo-7/send"
+			if steer {
+				first = "/api/v1/sessions/demo-7/conversation/steer-or-send"
+			}
+			if len(*paths) != 2 || (*paths)[0] != first || (*paths)[1] != "/api/v1/sessions/demo-7/send" {
+				t.Fatalf("paths = %v, want %s then a relay through send", *paths, first)
+			}
+			var req sendAPIRequest
+			if err := json.Unmarshal([]byte((*bodies)[1]), &req); err != nil {
+				t.Fatal(err)
+			}
+			if !req.CloudRelay || req.SenderSessionID != "demo-1" || req.Message != "[from demo-1] rerun the tests" {
+				t.Fatalf("relay request = %+v, want cloudRelay from demo-1", req)
+			}
+			if !strings.Contains(out, "demo-7 moved to Orchestrator Cloud as session cloud-9") {
+				t.Fatalf("output = %q, want where the message went", out)
+			}
+		})
+	}
+}
+
+// Without the app the message goes nowhere: the CLI fails and says how to
+// reach the Cloud session directly.
+func TestSend_MovedSessionWithoutTheAppPrintsTheCloudHint(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "demo-1")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, paths, _ := movedSendServer(t, false)
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-7", "--message", "rerun the tests")
+	if err == nil || len(*paths) != 2 {
+		t.Fatalf("err = %v, paths = %v; want a failure after one relay attempt", err, *paths)
+	}
+	for _, want := range []string{"SESSION_MOVED", "the message was not sent", "ao send --host cloud --session cloud-9", "refused while AO_TOKEN is set"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %q, want it to contain %q", err, want)
+		}
+	}
+}

@@ -1705,3 +1705,69 @@ func TestSessionList_IncludeTerminatedCountsTerminatedOrchestratorAsNotLive(t *t
 		t.Fatalf("hint for the terminated orchestrator missing:\n%s", out)
 	}
 }
+
+// A worker that moved to Orchestrator Cloud stays in the orchestrator's list
+// as in cloud, named by its Cloud session, until a session here takes its
+// branch back; `session get` says the same.
+func TestSessionList_ShowsWorkersThatMovedToCloud(t *testing.T) {
+	cfg := setConfigEnv(t)
+	session := func(id, branch, created string, terminated bool, movedTo string) string {
+		fields := map[string]any{"id": id, "projectId": "demo", "kind": "worker", "branch": branch, "activity": map[string]any{"state": "exited"},
+			"isTerminated": terminated, "status": "terminated", "createdAt": created, "prs": []any{}}
+		if movedTo != "" {
+			fields["movedTo"] = map[string]any{"orgId": "org-1", "sessionId": movedTo, "at": "2026-12-17T18:31:00Z"}
+		}
+		b, _ := json.Marshal(fields)
+		return string(b)
+	}
+	moved := session("demo-7", "feat/backup", "2026-12-17T10:00:00Z", true, "cloud-9")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/sessions" && r.URL.Query().Get("active") == "true":
+			_, _ = io.WriteString(w, `{"sessions":[`+session("demo-9", "feat/report", "2026-12-18T09:00:00Z", false, "")+`]}`)
+		case r.URL.Path == "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"sessions":[`+moved+`,`+
+				session("demo-8", "feat/report", "2026-12-17T10:00:00Z", true, "cloud-3")+`,`+
+				session("demo-old", "feat/old", "2026-12-01T10:00:00Z", true, "")+`]}`)
+		case r.URL.Path == "/api/v1/sessions/demo-7":
+			_, _ = io.WriteString(w, `{"session":`+moved+`}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "ls", "--project", "demo")
+	if err != nil {
+		t.Fatalf("session ls: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "in cloud: cloud-9") || strings.Contains(out, "cloud-3") || strings.Contains(out, "demo-old") ||
+		!strings.Contains(out, "2 terminated sessions hidden") {
+		t.Fatalf("session ls output:\n%s", out)
+	}
+	out, errOut, err = executeCLI(t, deps, "session", "ls", "--project", "demo", "--json")
+	if err != nil {
+		t.Fatalf("session ls --json: %v\nstderr=%s", err, errOut)
+	}
+	var list sessionListOutput
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, entry := range list.Data {
+		ids = append(ids, entry.ID)
+		if entry.ID == "demo-7" && (entry.MovedTo == nil || entry.MovedTo.SessionID != "cloud-9" || entry.MovedTo.OrgID != "org-1") {
+			t.Fatalf("demo-7 movedTo = %+v, want cloud-9 in org-1", entry.MovedTo)
+		}
+	}
+	if !reflect.DeepEqual(ids, []string{"demo-7", "demo-9"}) || list.Meta.HiddenTerminatedCount != 2 {
+		t.Fatalf("listed %v with %d hidden, want demo-7 and demo-9 with 2 hidden", ids, list.Meta.HiddenTerminatedCount)
+	}
+	out, errOut, err = executeCLI(t, deps, "session", "get", "demo-7")
+	if err != nil || !strings.Contains(out, "in cloud: session cloud-9") || !strings.Contains(out, "ao send --session demo-7") {
+		t.Fatalf("session get: err=%v stderr=%s out:\n%s", err, errOut, out)
+	}
+}

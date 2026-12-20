@@ -194,6 +194,7 @@ func decodeDaemonResponse(resp *http.Response, out any) error {
 var nextSteps = map[string]string{
 	"SESSION_NOT_FOUND":    "session_list lists session ids.",
 	"SESSION_TERMINATED":   "Call session_restore, then try again.",
+	"SESSION_MOVED":        "It continues in Orchestrator Cloud as the session the message names; open it there in the Orchestrator app.",
 	"PROJECT_NOT_FOUND":    "project_list lists project ids.",
 	"AGENT_NOT_FOUND":      "capabilities lists agent ids.",
 	"UNKNOWN_AGENT_ID":     "capabilities lists agent ids.",

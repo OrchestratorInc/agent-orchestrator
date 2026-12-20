@@ -514,6 +514,9 @@ func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, cl
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return "", false, nil
 	}
+	if rec.MovedTo != nil {
+		return "", true, errors.Errorf("send %s: %w", id, &domain.SessionMovedError{Move: *rec.MovedTo})
+	}
 	if m.chat == nil {
 		return "", true, errors.Errorf("send %s: %w: chat mode is not available in this build",
 			id, ports.ErrChatUnsupported)

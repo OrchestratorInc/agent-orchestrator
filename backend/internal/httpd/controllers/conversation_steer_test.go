@@ -253,6 +253,18 @@ func TestSteerOrSendRouteReturnsAtomicOutcome(t *testing.T) {
 	}
 }
 
+// A worker that moved to Orchestrator Cloud is refused by name of the Cloud
+// session it continues as, so the CLI can relay instead of reporting it gone.
+func TestSteerOrSendRouteRefusesAMovedSessionWithItsCloudSession(t *testing.T) {
+	svc := &steerStub{fakeConversationService: &fakeConversationService{},
+		atomicErr: &domain.SessionMovedError{Move: domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-9"}}}
+	status, body, failure := postSteerOrSend(t, svc, map[string]any{"text": "rerun the tests", "clientMessageId": "c-1"})
+	details, _ := body["details"].(map[string]any)
+	if status != http.StatusConflict || failure.Code != "SESSION_MOVED" || details["orgId"] != "org-1" || details["sessionId"] != "cloud-9" {
+		t.Fatalf("status=%d code=%q body=%v, want 409 SESSION_MOVED naming cloud-9", status, failure.Code, body)
+	}
+}
+
 // 202, not 200: the provider takes the guidance and acts on it at its next model
 // boundary. The body names the turn it joined so a client can attach it.
 func TestSteerRouteAcceptsGuidanceAndNamesTheTurn(t *testing.T) {

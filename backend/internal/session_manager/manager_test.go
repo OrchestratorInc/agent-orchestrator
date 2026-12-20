@@ -1775,6 +1775,29 @@ func TestSend_WithoutAttachmentSkipsWorkspaceWrite(t *testing.T) {
 	}
 }
 
+// A worker that moved to AO Cloud is refused by name of the Cloud session it
+// continues as, before anything is staged or delivered, so a sender is not
+// told only that it is terminated.
+func TestSend_RefusesAMovedSessionNamingItsCloudSession(t *testing.T) {
+	st := newFakeStore()
+	move := domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-9"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true, MovedTo: &move}
+	msg := &fakeMessenger{}
+	ws := &fakeWorkspace{}
+	m := New(Deps{Store: st, Messenger: msg, Workspace: ws})
+
+	for name, attachment := range map[string]*ports.SpawnAttachment{"text": nil, "attachment": {Ext: ".png", Data: []byte("png")}} {
+		err := m.SendWithOptions(ctx, "mer-1", "rerun the tests", attachment, ports.MessageDeliveryOptions{})
+		var moved *domain.SessionMovedError
+		if !errors.As(err, &moved) || moved.Move != move || !errors.Is(err, ErrSessionMoved) {
+			t.Fatalf("%s: err = %v, want a SessionMovedError naming cloud-9", name, err)
+		}
+	}
+	if len(msg.msgs) != 0 || len(ws.calls) != 0 {
+		t.Fatalf("delivered %v and staged %v, want neither", msg.msgs, ws.calls)
+	}
+}
+
 // A session with no WorkspacePath has nowhere safe to write an attachment:
 // StageAttachments' filepath.Join would otherwise produce a relative
 // ".ao/attachments" path, writing beneath the daemon's own working directory

@@ -445,6 +445,20 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// ErrSessionMoved refuses to run or message a session that moved to AO Cloud.
+var ErrSessionMoved = errors.New("session: moved to AO Cloud")
+
+// SessionMovedError is ErrSessionMoved naming the AO Cloud session it continues as.
+type SessionMovedError struct {
+	Move SessionMove
+}
+
+func (e *SessionMovedError) Error() string {
+	return ErrSessionMoved.Error() + " as session " + e.Move.SessionID
+}
+
+func (e *SessionMovedError) Unwrap() error { return ErrSessionMoved }
+
 // PreviewSession carries only the fields used by the frequent preview scan.
 type PreviewSession struct {
 	ID              SessionID

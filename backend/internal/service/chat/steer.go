@@ -102,6 +102,16 @@ func (s *Service) resolveSteerSender(ctx context.Context, msg ports.ChatUserMess
 	return msg
 }
 
+// refuseMoved names the AO Cloud session a moved session continues as, so a
+// steer is refused for that reason before its interface is checked.
+func (s *Service) refuseMoved(ctx context.Context, id domain.SessionID) error {
+	record, found, err := s.sessions.GetSession(ctx, id)
+	if err == nil && found && record.MovedTo != nil {
+		return &domain.SessionMovedError{Move: *record.MovedTo}
+	}
+	return nil
+}
+
 // PromoteQueuedTurnResult attributes a durable queue item to the running turn
 // that absorbed it.
 type PromoteQueuedTurnResult struct {
@@ -126,6 +136,9 @@ func (s *Service) Steer(
 ) (SteerResult, error) {
 	if strings.TrimSpace(msg.Text) == "" {
 		return SteerResult{}, ErrSteerTextRequired
+	}
+	if err := s.refuseMoved(ctx, id); err != nil {
+		return SteerResult{}, err
 	}
 	msg = s.resolveSteerSender(ctx, msg)
 	if msg.SenderSessionID != "" {
@@ -220,6 +233,9 @@ func (s *Service) SteerOrSend(
 	}
 	heard := func(bool) {}
 	if !recoverOnly {
+		if err := s.refuseMoved(ctx, id); err != nil {
+			return SteerOrSendResult{}, err
+		}
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return SteerOrSendResult{}, err

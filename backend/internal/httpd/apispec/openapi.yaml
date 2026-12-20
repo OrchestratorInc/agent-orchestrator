@@ -6028,6 +6028,120 @@ paths:
       summary: Search visible chat messages across conversations
       tags:
       - conversations
+  /api/v1/desktop/cloud-relay/claim:
+    post:
+      operationId: claimCloudRelayMessages
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudRelayClaimResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Hand the desktop app the messages waiting for sessions that moved to
+        Orchestrator Cloud, holding them for a minute
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-relay/messages/{messageId}/outcome:
+    post:
+      operationId: resolveCloudRelayMessage
+      parameters:
+      - in: path
+        name: messageId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudRelayOutcomeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudRelayView'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record whether the desktop app posted a relayed message to its Orchestrator
+        Cloud session
+      tags:
+      - sessions
+  /api/v1/desktop/cloud-relay/updates:
+    post:
+      operationId: relayCloudSessionUpdate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudRelayUpdateRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudRelayUpdateResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Tell the orchestrators of a moved session what its Orchestrator Cloud
+        copy did
+      tags:
+      - sessions
   /api/v1/desktop/cloud-suggestions/requests:
     get:
       operationId: listCloudSuggestionRequests
@@ -20183,6 +20297,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SendSessionMessageResponse'
           description: OK
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendSessionMessageResponse'
+          description: Accepted
         "400":
           content:
             application/json:
@@ -27102,6 +27222,97 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudRelayClaimResponse:
+      properties:
+        messages:
+          items:
+            $ref: '#/components/schemas/CloudRelayView'
+          type: array
+      required:
+      - messages
+      type: object
+    CloudRelayOutcomeRequest:
+      properties:
+        outcome:
+          description: delivered and refused leave the outbox; failed offers the message
+            again at the next claim, a few times.
+          enum:
+          - delivered
+          - failed
+          - refused
+          type: string
+      required:
+      - outcome
+      type: object
+    CloudRelayUpdateRequest:
+      properties:
+        cloudSessionId:
+          description: The Orchestrator Cloud session it moved to; must match the
+            move.
+          type: string
+        detail:
+          description: The error, for errored; shortened before it is shown.
+          maxLength: 2000
+          type: string
+        key:
+          description: Names the change, so the same change reported twice is told
+            once.
+          maxLength: 200
+          type: string
+        kind:
+          enum:
+          - turn_ended
+          - needs_input
+          - errored
+          - pr_opened
+          type: string
+        prUrl:
+          description: The pull request, for pr_opened.
+          maxLength: 500
+          type: string
+        sessionId:
+          description: The session on this computer that moved.
+          type: string
+      required:
+      - sessionId
+      - cloudSessionId
+      - kind
+      type: object
+    CloudRelayUpdateResponse:
+      properties:
+        told:
+          type: integer
+      required:
+      - told
+      type: object
+    CloudRelayView:
+      properties:
+        attempts:
+          type: integer
+        cloudSessionId:
+          description: The Orchestrator Cloud session it continues as.
+          type: string
+        id:
+          type: string
+        orgId:
+          type: string
+        queuedAt:
+          format: date-time
+          type: string
+        sessionId:
+          description: The session on this computer the message was sent to.
+          type: string
+        text:
+          type: string
+      required:
+      - id
+      - sessionId
+      - orgId
+      - cloudSessionId
+      - text
+      - queuedAt
+      - attempts
       type: object
     CloudSuggestionConfig:
       properties:
@@ -36319,6 +36530,12 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        cloudRelay:
+          description: When the session moved to Orchestrator Cloud, queue the message
+            for the Orchestrator app to post to its Cloud session (202) instead of
+            refusing with SESSION_MOVED. Still SESSION_MOVED when the app is not open
+            and signed in, or with an attachment.
+          type: boolean
         message:
           maxLength: 4096
           minLength: 1
@@ -36339,6 +36556,10 @@ components:
           type: string
         ok:
           type: boolean
+        relay:
+          $ref: '#/components/schemas/CloudRelayView'
+          description: Set when the message was queued for the Orchestrator app to
+            relay to the session's Orchestrator Cloud copy.
         sessionId:
           type: string
         url:

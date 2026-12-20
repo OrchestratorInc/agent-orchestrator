@@ -109,6 +109,15 @@ type sessionDTO struct {
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
 	LastTurnError string `json:"lastTurnError,omitempty"`
+	// MovedTo is the Orchestrator Cloud session a session that moved there
+	// continues as; it is archived here.
+	MovedTo *sessionMovedToDTO `json:"movedTo,omitempty"`
+}
+
+type sessionMovedToDTO struct {
+	OrgID     string    `json:"orgId"`
+	SessionID string    `json:"sessionId"`
+	At        time.Time `json:"at,omitzero"`
 }
 
 type sessionArtifactDTO struct {
@@ -268,6 +277,9 @@ type sessionListEntry struct {
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
 	LastTurnError  string `json:"lastTurnError,omitempty"`
+	// MovedTo is set on a worker that moved to Orchestrator Cloud: `ao send`
+	// to its id here reaches it there through the Orchestrator app.
+	MovedTo *sessionMovedToDTO `json:"movedTo,omitempty"`
 }
 
 type sessionListPR struct {
@@ -834,11 +846,14 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	hiddenTerminatedCount := 0
 	if !opts.includeTerminated {
-		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, parent, opts.all)
+		inactive, err := c.inactiveSessions(ctx, opts.project, parent)
 		if err != nil {
 			return err
 		}
-		hiddenTerminatedCount = terminatedCount
+		moved := movedWorkers(inactive, res.Sessions, agent)
+		terminatedCount, terminatedOrchestratorCount := countTerminated(inactive, opts.all)
+		sessions = filterAndSortSessions(append(sessions, moved...), opts.all)
+		hiddenTerminatedCount = terminatedCount - len(moved)
 		hiddenTerminatedOrchestratorCount += terminatedOrchestratorCount
 		hiddenOrchestratorCount += terminatedOrchestratorCount
 	}
@@ -923,22 +938,46 @@ func (c *commandContext) listSessionPRSummaries(ctx context.Context, sessions []
 	return out, nil
 }
 
-func (c *commandContext) countHiddenTerminated(ctx context.Context, project, parent string, includeOrchestrators bool) (int, int, error) {
+func (c *commandContext) inactiveSessions(ctx context.Context, project, parent string) ([]sessionDTO, error) {
 	params := sessionListParams(project, parent)
 	params.Set("active", "false")
 	var res sessionListResponse
 	if err := c.getJSON(ctx, apiPath("sessions", params), &res); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
+	return res.Sessions, nil
+}
+
+func countTerminated(inactive []sessionDTO, includeOrchestrators bool) (int, int) {
 	hiddenOrchestratorCount := 0
 	if !includeOrchestrators {
-		for _, sess := range res.Sessions {
+		for _, sess := range inactive {
 			if sess.Kind == "orchestrator" {
 				hiddenOrchestratorCount++
 			}
 		}
 	}
-	return len(filterAndSortSessions(res.Sessions, includeOrchestrators)), hiddenOrchestratorCount, nil
+	return len(filterAndSortSessions(inactive, includeOrchestrators)), hiddenOrchestratorCount
+}
+
+// movedWorkers are the archived workers that continue in Orchestrator Cloud,
+// listed by default so an orchestrator keeps them in view. One whose branch a
+// newer session here took up has come back, or was replaced, and stays hidden.
+func movedWorkers(inactive, active []sessionDTO, agent string) []sessionDTO {
+	var moved []sessionDTO
+	for _, sess := range inactive {
+		if sess.MovedTo == nil || sess.Kind == "orchestrator" || (agent != "" && sess.Harness != agent) {
+			continue
+		}
+		back := func(other sessionDTO) bool {
+			return other.ID != sess.ID && other.ProjectID == sess.ProjectID && sess.Branch != "" &&
+				other.Branch == sess.Branch && other.CreatedAt.After(sess.MovedTo.At)
+		}
+		if !slices.ContainsFunc(active, back) && !slices.ContainsFunc(inactive, back) {
+			moved = append(moved, sess)
+		}
+	}
+	return moved
 }
 
 func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
@@ -1400,6 +1439,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			ProvisionState: sess.ProvisionState,
 			ProvisionError: sess.ProvisionError,
 			LastTurnError:  sess.LastTurnError,
+			MovedTo:        sess.MovedTo,
 		})
 	}
 	return entries
@@ -1554,6 +1594,9 @@ func emptyDash(value string) string {
 // started reports an idle activity state, which would read as a session
 // waiting for input.
 func sessionActivityLabel(sess sessionDTO) string {
+	if sess.MovedTo != nil {
+		return "in cloud: " + sess.MovedTo.SessionID
+	}
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
@@ -1634,6 +1677,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"issue", sess.IssueID},
 		{"branch", formatBranchState(sess)},
 		{"terminated", fmt.Sprintf("%t", sess.IsTerminated)},
+		{"in cloud", movedToLabel(sess)},
 	}
 	for _, field := range fields {
 		if field[1] == "" {
@@ -1668,6 +1712,15 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		}
 	}
 	return nil
+}
+
+// movedToLabel says where a session that moved to Orchestrator Cloud
+// continues, and how to keep messaging it; "" for any other session.
+func movedToLabel(sess sessionDTO) string {
+	if sess.MovedTo == nil {
+		return ""
+	}
+	return fmt.Sprintf("session %s (`ao send --session %s` relays to it through the Orchestrator app)", sess.MovedTo.SessionID, sess.ID)
 }
 
 // formatBranchState renders the daemon's observed branch facts, for example

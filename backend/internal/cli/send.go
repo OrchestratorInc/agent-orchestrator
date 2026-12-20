@@ -37,6 +37,17 @@ type sendResult struct {
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	Wait            *sessionWaitResult      `json:"wait,omitempty"`
 	Reply           string                  `json:"reply,omitempty"`
+	// Relay is set when the session moved to Orchestrator Cloud and the
+	// Orchestrator app relays the message to it there.
+	Relay *cloudRelayDTO `json:"relay,omitempty"`
+}
+
+// cloudRelayDTO mirrors the daemon's CloudRelayView.
+type cloudRelayDTO struct {
+	ID             string `json:"id"`
+	OrgID          string `json:"orgId"`
+	CloudSessionID string `json:"cloudSessionId"`
+	QueuedAt       string `json:"queuedAt,omitempty"`
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -47,6 +58,7 @@ type sendAPIRequest struct {
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	SenderName      string `json:"senderName,omitempty"`
 	Message         string `json:"message"`
+	CloudRelay      bool   `json:"cloudRelay,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
@@ -130,6 +142,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	var before sessionResponse
 	if err := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(session), &before); err != nil {
 		return err
+	}
+	if moved := before.Session.MovedTo; moved != nil {
+		return c.relayInsteadOfWait(cmd, opts, moved.SessionID)
 	}
 	if before.Session.Activity.State == "active" && !opts.steer {
 		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
@@ -218,6 +233,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// PathEscape: session ids are already "-"/digit safe, but may later come
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
+	req := sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}
 	if !opts.steer {
 		var raw *rawResponse
 		var out any
@@ -226,8 +242,11 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 			out = raw
 		}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
+			return c.postJSON(ctx, path+"/send", req, out)
 		})
+		if _, moved := sessionMoved(err); moved {
+			return c.relayToCloud(ctx, session, req, opts.result)
+		}
 		if raw != nil && raw.body != nil {
 			var receipt struct {
 				URL string `json:"url"`
@@ -238,7 +257,71 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		}
 		return err
 	}
-	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	err := c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	if _, moved := sessionMoved(err); moved && !opts.recoverOnly {
+		return c.relayToCloud(ctx, session, req, opts.result)
+	}
+	return err
+}
+
+// sessionMoved reads where a session that moved to Orchestrator Cloud
+// continues from the daemon's SESSION_MOVED refusal.
+func sessionMoved(err error) (cloudRelayDTO, bool) {
+	var refused apiResponseError
+	if !errors.As(err, &refused) || refused.ErrorBody.Code != "SESSION_MOVED" {
+		return cloudRelayDTO{}, false
+	}
+	orgID, _ := refused.ErrorBody.Details["orgId"].(string)
+	sessionID, _ := refused.ErrorBody.Details["sessionId"].(string)
+	return cloudRelayDTO{OrgID: orgID, CloudSessionID: sessionID}, true
+}
+
+// relayToCloud sends again to a session that moved to Orchestrator Cloud,
+// asking the daemon to queue the message for the Orchestrator app, which is
+// signed in to Orchestrator Cloud and posts it to the session there. Without
+// the app it says how to reach the session directly.
+func (c *commandContext) relayToCloud(ctx context.Context, session string, req sendAPIRequest, into *sendResult) error {
+	req.CloudRelay = true
+	var res struct {
+		Relay *cloudRelayDTO `json:"relay"`
+	}
+	err := c.postJSON(ctx, "sessions/"+url.PathEscape(session)+"/send", req, &res)
+	if moved, ok := sessionMoved(err); ok {
+		cloud := moved.CloudSessionID
+		if cloud == "" {
+			cloud = "<cloud session id>"
+		}
+		return fmt.Errorf("%w; the message was not sent. Open the Orchestrator app signed in to Orchestrator Cloud and send again, or run `ao send --host cloud --session %s` (needs `ao login` or AO_API_KEY; refused while AO_TOKEN is set)", err, cloud)
+	}
+	if err != nil {
+		return err
+	}
+	if res.Relay == nil {
+		return fmt.Errorf("%s moved to Orchestrator Cloud, and this Orchestrator cannot relay messages to it; update Orchestrator, or run `ao session get %s` to see where it continues", session, session)
+	}
+	if into != nil {
+		into.Relay = res.Relay
+		return nil
+	}
+	_, err = fmt.Fprintf(c.deps.Out, "%s moved to Orchestrator Cloud as session %s. The Orchestrator app relays the message to it there; keep addressing it as %s.\n",
+		session, res.Relay.CloudSessionID, session)
+	return err
+}
+
+// relayInsteadOfWait relays a --wait message to a session that moved to
+// Orchestrator Cloud, where the wait cannot follow it.
+func (c *commandContext) relayInsteadOfWait(cmd *cobra.Command, opts sendOptions, cloudSessionID string) error {
+	if err := c.sendMessage(cmd.Context(), opts); err != nil {
+		return err
+	}
+	err := fmt.Errorf("the message was relayed to session %s in Orchestrator Cloud, but --wait cannot follow a session there; do not send it again", cloudSessionID)
+	if opts.result == nil {
+		return err
+	}
+	if writeErr := writeJSON(cmd.OutOrStdout(), opts.result); writeErr != nil {
+		return writeErr
+	}
+	return err
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string) {
