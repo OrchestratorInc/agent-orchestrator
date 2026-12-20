@@ -61,9 +61,9 @@ func (m *makerProvider) MakeDevice(_ context.Context, spec ports.DeviceSpec, own
 	if made.Platform == ports.DevicePlatformAndroid {
 		listed.Name = made.ID
 	}
-	m.fakeProvider.mu.Lock()
+	m.mu.Lock()
 	m.devices = append(m.devices, listed)
-	m.fakeProvider.mu.Unlock()
+	m.mu.Unlock()
 	return made, nil
 }
 
@@ -79,8 +79,8 @@ func (m *makerProvider) InspectMade(_ context.Context, made ports.MadeDevice) (p
 	}
 	m.mk.Lock()
 	defer m.mk.Unlock()
-	m.fakeProvider.mu.Lock()
-	defer m.fakeProvider.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, d := range m.devices {
 		if d.ID == made.ID {
 			return ports.MadeDeviceState{Present: true, Ours: !m.renamed[d.ID], Booted: d.Booted, UsedAt: m.usedAt[d.ID]}, nil
