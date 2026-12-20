@@ -63,18 +63,18 @@ func (c *Codex) LaunchEnv(home string) map[string]string {
 		return nil
 	}
 	env := map[string]string{"CODEX_HOME": home}
-	if sqliteHome := c.sqliteHome(); sqliteHome != "" {
+	if sqliteHome := CodexSQLiteHome(c.DeviceHome); sqliteHome != "" {
 		env["CODEX_SQLITE_HOME"] = sqliteHome
 	}
 	neutralize(env, codexCredentialEnv...)
 	return env
 }
 
-func (c *Codex) sqliteHome() string {
+func CodexSQLiteHome(deviceHome string) string {
 	if home := os.Getenv("CODEX_SQLITE_HOME"); home != "" {
 		return home
 	}
-	return c.DeviceHome
+	return deviceHome
 }
 
 // LoginArgv is Codex's own sign-in with a device code, so the user picks the
@@ -91,7 +91,7 @@ func (c *Codex) open(ctx context.Context, home string) (ports.CodexAccountClient
 	if home == "" {
 		home = c.DeviceHome
 	}
-	return c.Accounts.Open(ctx, ports.CodexAccountContext{Home: home, SQLiteHome: c.sqliteHome()})
+	return c.Accounts.Open(ctx, ports.CodexAccountContext{Home: home})
 }
 
 // Logout asks Codex to sign home out, revocation included.
