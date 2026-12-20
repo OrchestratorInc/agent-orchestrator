@@ -785,7 +785,7 @@ export type CloudCpEnsureChatResult = Omit<EnsureChatOrchestratorResult, "sessio
  */
 export type CloudCpCreateStandaloneAgentRequest = Omit<CloudCpCreateSessionRequest, "projectId" | "kind"> & {
 	/**
-	 * Proposed (ao-control-plane, not yet served): environment variables the
+	 * Proposed (not yet served by the control plane): environment variables the
 	 * control plane seals onto the agent's hidden project before its session
 	 * starts, validated as a project's Environment. They win over org secrets
 	 * of the same name. Send only when offering.features lists
@@ -795,7 +795,7 @@ export type CloudCpCreateStandaloneAgentRequest = Omit<CloudCpCreateSessionReque
 };
 
 /**
- * Proposed org secrets API (ao-control-plane, not yet served), offered when
+ * Proposed org secrets API (not yet served by the control plane), offered when
  * offering.features lists "org-secrets":
  * - GET /orgs/{orgId}/secrets: every member; names only, values never return.
  * - PUT /orgs/{orgId}/secrets/{name} {value}: owners and admins (else 403);
