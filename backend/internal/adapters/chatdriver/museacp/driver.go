@@ -25,6 +25,11 @@ const (
 	modeOnRequest = "onRequest"
 )
 
+// launch refuses text-only background calls (task naming): Muse has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("Muse ACP", configure)
+
 // New launches `muse acp` from the binary resolved by the Muse Code agent
 // plugin. Login, models, settings, sessions, and updates stay with the user's
 // install. A prompt sent while a turn runs waits for that turn, so a message
@@ -35,11 +40,12 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:      domain.HarnessMuse,
-		Configure:    configure,
-		SessionMode:  sessionMode,
-		HideCommand:  hiddenCommand,
-		VersionProbe: probe,
+		Harness:          domain.HarnessMuse,
+		Configure:        launch,
+		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
+		SessionMode:      sessionMode,
+		HideCommand:      hiddenCommand,
+		VersionProbe:     probe,
 		// Bypass turns the sandbox off at launch, which a running process cannot
 		// undo or take up.
 		ValidateTurnSettings: validateTurnSettings,

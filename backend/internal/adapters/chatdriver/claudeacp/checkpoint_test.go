@@ -228,6 +228,63 @@ func TestNativeCheckpointNotificationCycleBelongsToPreviousTurn(t *testing.T) {
 	}
 }
 
+func TestClaudeRemoteControlNotice(t *testing.T) {
+	for text, want := range map[string]bool{
+		"\n\n> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect.\n\n": true,
+		"\n\n> **Could not start Remote Control:** Remote Control is disabled by policy\n\n":                                                                                                      true,
+		"Remote Control connected: is that on?":  false,
+		"> **Note:** Remote Control connected":   false,
+		"> **Remote Control connected:** quoted": false,
+	} {
+		if claudeRemoteControlNotice(text) != want {
+			t.Errorf("claudeRemoteControlNotice(%q) = %v", text, !want)
+		}
+	}
+}
+
+func TestClaudeAgentNotice(t *testing.T) {
+	mcpText := "\n\n> **MCP server \"vercel\" failed to start:** Its tools are unavailable in this session. Run /mcp for the error.\n\n"
+	for _, tc := range []struct {
+		name string
+		text string
+		meta map[string]any
+		want bool
+	}{
+		{
+			name: "mcp server failed",
+			text: mcpText,
+			meta: map[string]any{"claudeCode": map[string]any{"kind": "mcpServerStatus", "server": "vercel", "status": "failed"}},
+			want: true,
+		},
+		{
+			name: "multiple mcp servers failed",
+			text: "\n\n> **2 MCP servers failed to start:** The tools of \"a\" and \"b\" are unavailable in this session.\n\n",
+			meta: map[string]any{"claudeCode": map[string]any{"kind": "mcpServerStatus", "servers": []any{"a", "b"}, "status": "failed"}},
+			want: true,
+		},
+		{
+			name: "informational notice kept",
+			text: "\n\n> **Warning:** Stop hook blocked continuation.\n\n",
+			meta: map[string]any{"claudeCode": map[string]any{"kind": "informational", "level": "warning"}},
+			want: false,
+		},
+		{
+			name: "quoted mcp text without metadata kept",
+			text: mcpText,
+			want: false,
+		},
+		{
+			name: "remote control notice without metadata",
+			text: "\n\n> **Remote Control connected:** https://claude.ai/code/session_01\n\n",
+			want: true,
+		},
+	} {
+		if got := claudeAgentNotice(tc.text, tc.meta); got != tc.want {
+			t.Errorf("%s: claudeAgentNotice() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestNativeCheckpointRejectsUnprovenAncestry(t *testing.T) {
 	source := checkpointFixture(t, []string{"A", "B"}, []string{"answer A", "answer B"})
 	evidence := checkpointEvidence(domain.NativeCheckpointObservation{PromptID: "prompt-1", Text: "answer B"})

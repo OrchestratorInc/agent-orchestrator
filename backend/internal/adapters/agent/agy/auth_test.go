@@ -17,16 +17,26 @@ type authProbeFixture struct {
 	keychainHit  bool
 	keychainErr  error
 	keychainHits int
+	// loginStatusOK is what `agy login --status` answers; statusChecks
+	// counts its runs and statusBinary records the binary it ran.
+	loginStatusOK bool
+	statusChecks  int
+	statusBinary  string
 }
 
 // install replaces the package-level probe seams for one test. Tests using it
 // must not run in parallel.
 func (f *authProbeFixture) install(t *testing.T) {
 	t.Helper()
-	prevGetenv, prevHome, prevGOOS, prevKeychain := authGetenv, authUserHomeDir, authGOOS, keychainItemExists
+	prevGetenv, prevHome, prevGOOS, prevKeychain, prevStatus := authGetenv, authUserHomeDir, authGOOS, keychainItemExists, agyLoginStatusOK
 	t.Cleanup(func() {
-		authGetenv, authUserHomeDir, authGOOS, keychainItemExists = prevGetenv, prevHome, prevGOOS, prevKeychain
+		authGetenv, authUserHomeDir, authGOOS, keychainItemExists, agyLoginStatusOK = prevGetenv, prevHome, prevGOOS, prevKeychain, prevStatus
 	})
+	agyLoginStatusOK = func(_ context.Context, binary string) bool {
+		f.statusChecks++
+		f.statusBinary = binary
+		return f.loginStatusOK
+	}
 	authGetenv = func(key string) string { return f.env[key] }
 	authUserHomeDir = func() (string, error) { return f.home, nil }
 	authGOOS = f.goos
@@ -71,6 +81,36 @@ func TestAuthStatusAuthorizedWhenGoogleSignInIsInKeychain(t *testing.T) {
 
 	if got := authStatus(t); got != ports.AgentAuthStatusAuthorized {
 		t.Fatalf("status = %q, want authorized", got)
+	}
+}
+
+// Agy 1.5.30 keeps its sign-in under the OS user's name, not "antigravity":
+// its own `agy login --status` decides, without the Keychain lookup.
+func TestAuthStatusAuthorizedWhenAgyLoginStatusSaysSignedIn(t *testing.T) {
+	f := newAuthProbeFixture(t)
+	f.loginStatusOK = true
+	f.install(t)
+
+	if got := authStatus(t); got != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status = %q, want authorized", got)
+	}
+	if f.statusChecks != 1 || f.statusBinary != "agy" || f.keychainHits != 0 {
+		t.Fatalf("status checks = %d on %q, keychain lookups = %d; want one check on the resolved agy and no lookup", f.statusChecks, f.statusBinary, f.keychainHits)
+	}
+}
+
+// A signed-out answer, or an older Agy without the command, falls back to the
+// Keychain entry, so nothing that passed before stops passing.
+func TestAuthStatusFallsBackToKeychainWhenAgyLoginStatusDoesNotConfirm(t *testing.T) {
+	f := newAuthProbeFixture(t)
+	f.keychainHit = true
+	f.install(t)
+
+	if got := authStatus(t); got != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status = %q, want authorized from the Keychain entry", got)
+	}
+	if f.statusChecks != 1 || f.keychainHits != 1 {
+		t.Fatalf("status checks = %d, keychain lookups = %d; want 1 each", f.statusChecks, f.keychainHits)
 	}
 }
 

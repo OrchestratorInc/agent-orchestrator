@@ -23,6 +23,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
@@ -36,6 +37,7 @@ import {
 	withOptimisticCloudSessionTitle,
 	withOptimisticSessionTitle,
 } from "./optimistic-session-titles";
+import { isKanbanColumn } from "@aoagents/product-ui";
 import { appI18n } from "../i18n";
 import {
 	type PRState,
@@ -59,6 +61,16 @@ import {
 
 function standaloneWorkspaceName(): string {
 	return appI18n.t("standalone.workspaceName");
+}
+
+export function standaloneWorkspace(sessions: WorkspaceSession[]): WorkspaceSummary {
+	return {
+		id: STANDALONE_WORKSPACE_ID,
+		name: standaloneWorkspaceName(),
+		kind: STANDALONE_PROJECT_KIND,
+		path: "Not attached to a project",
+		sessions,
+	};
 }
 
 function placeStandaloneWorkspaceLast(workspaces: WorkspaceSummary[]): WorkspaceSummary[] {
@@ -200,6 +212,8 @@ export function toWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		replyAt: session.replyAt ?? undefined,
+		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
@@ -248,7 +262,7 @@ function reportUnknownSessionField(field: "status" | "activity", value?: string)
 	});
 }
 
-function toLocalWorkspaceSession(
+export function toLocalWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	workspaceId: string,
 	workspaceName: string,
@@ -316,6 +330,8 @@ function toLocalWorkspaceSession(
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
+		replyAt: session.replyAt ?? undefined,
+		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
 		previewUrl: session.previewUrl,
@@ -391,15 +407,11 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 				.map((session) => toWorkspaceSession(session, project, botHomes)),
 		};
 	});
-	const standalone: WorkspaceSummary = {
-		id: STANDALONE_WORKSPACE_ID,
-		name: standaloneName,
-		kind: STANDALONE_PROJECT_KIND,
-		path: "Not attached to a project",
-		sessions: sessions
+	const standalone = standaloneWorkspace(
+		sessions
 			.filter((session) => !session.projectId)
 			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName, botHomes)),
-	};
+	);
 	// A project the user just removed stays gone while the daemon tears it down.
 	const workspaces = applyOptimisticProjectRemovals(
 		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
@@ -632,8 +644,10 @@ export const workspaceQueryOptions = {
 	refetchOnWindowFocus: refetchWhenOlderThan(10_000),
 };
 
-export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) =>
-	workspaceStatusesChecking(query.state.data) ? 300 : 15_000;
+export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) => {
+	if (workspaceStatusesChecking(query.state.data)) return 300;
+	return getEventsConnectionState() === "connected" ? 60_000 : 15_000;
+};
 
 /**
  * Drives the workspace poll from one place. Mounted once by the shell; it never
@@ -726,6 +740,12 @@ export function toCloudWorkspaceSession(
 		mode: session.interfaceMode ?? "tui",
 		branch: session.branch || undefined,
 		status: toSessionStatus(session.status, session.isTerminated),
+		// The lane and card phrase the control plane derived with the same
+		// reducer the local daemon runs. Without them (an older control plane,
+		// or a response that did not read the session's pull requests) the board
+		// places the session from its status, as before.
+		...(session.kanbanColumn && isKanbanColumn(session.kanbanColumn) ? { kanbanColumn: session.kanbanColumn } : {}),
+		...(session.displayStatus ? { displayStatus: session.displayStatus } : {}),
 		isTerminated: session.isTerminated,
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
@@ -1391,7 +1411,9 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	// renameVersion is read outside React by applyOptimisticSessionTitles.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	const data = useMemo(() => applyOptimisticSessionTitles(merged), [merged, renameVersion]);
-	return withQueryFields(local, { data });
+	// Local keeps the query's own error; a failed cloud list only counts while its items would merge in.
+	const cloudError = includeCloud && ready && orgId !== undefined ? (cloud.error ?? cloudSessions.error ?? sharedWorkspaces.error ?? null) : null;
+	return withQueryFields(local, { data, cloudError });
 }
 
 /**

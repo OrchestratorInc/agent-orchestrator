@@ -435,7 +435,7 @@ it("asks to install the GitHub App on a repository it does not reach, and moves 
 	expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Install the App on acme/other" }));
 	await waitFor(() => expect(cloud.startGitHubInstallation).toHaveBeenCalledWith("org-1", expect.anything()));
-	expect(await screen.findByText("Waiting for GitHub…")).toBeTruthy();
+	expect(await screen.findByRole("button", { name: "Waiting for GitHub", busy: true })).toBeTruthy();
 	expect(cloud.createProject).not.toHaveBeenCalled();
 	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
 	expect(daemon.postCalls).toEqual([]);

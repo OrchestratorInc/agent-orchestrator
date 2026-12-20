@@ -252,7 +252,7 @@ describe("startup harness update notice", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Show all (3)" }));
 		await userEvent.dblClick(screen.getByRole("button", { name: "Update all" }));
 		await waitFor(() => expect(started).toEqual(["cursor"]));
-		expect(screen.getByRole("button", { name: "Starting updates…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Starting updates", busy: true })).toBeDisabled();
 		expect(within(screen.getByRole("article", { name: "Codex" })).getByRole("button", { name: "Update" })).toBeDisabled();
 		await act(async () => pending.resolve({ error: { message: "Cursor update refused" } } as never));
 		await waitFor(() => expect(started).toEqual(["cursor", "codex", "claude-code"]));

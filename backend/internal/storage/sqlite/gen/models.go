@@ -183,23 +183,26 @@ type AgentSwitchFailureReceipt struct {
 }
 
 type AppSetting struct {
-	ID                   int64
-	DefaultSessionMode   domain.SessionMode
-	UpdatedAt            time.Time
-	CloudOffering        bool
-	HarnessDefaults      string
-	VersionRefresh       bool
-	ComputerUse          bool
-	SessionRetentionDays int64
-	AccountHandoff       bool
-	LimitHistory         bool
-	CommitAttribution    bool
-	SkillSharing         bool
-	BotsExperience       bool
-	Canvas               bool
-	ClaudeInChrome       string
-	ArchiveOnMerge       bool
-	OrchestratorMode     string
+	ID                                int64
+	DefaultSessionMode                domain.SessionMode
+	UpdatedAt                         time.Time
+	CloudOffering                     bool
+	HarnessDefaults                   string
+	VersionRefresh                    bool
+	ComputerUse                       bool
+	SessionRetentionDays              int64
+	AccountHandoff                    bool
+	LimitHistory                      bool
+	CommitAttribution                 bool
+	SkillSharing                      bool
+	BotsExperience                    bool
+	Canvas                            bool
+	ClaudeInChrome                    string
+	ArchiveOnMerge                    bool
+	OrchestratorMode                  string
+	NotificationsRevamp               bool
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
 }
 
 type Automation struct {
@@ -352,6 +355,7 @@ type Conversation struct {
 	AutoCompactWindow          string
 	QueueHeldTurnID            sql.NullString
 	ConfigOptionsRevision      int64
+	ReplacedApprovalMode       sql.NullString
 }
 
 type ConversationActivity struct {
@@ -585,6 +589,52 @@ type Notification struct {
 	SourceKey   string
 }
 
+type OrchestratorDigestItem struct {
+	ID          string
+	ProjectID   string
+	WakeKey     string
+	WakeID      sql.NullString
+	ReportID    string
+	FollowUpID  string
+	Text        string
+	CreatedAt   time.Time
+	DeliveredAt sql.NullTime
+	DeliveredIn string
+	Detail      string
+}
+
+type OrchestratorFollowUp struct {
+	ID                 string
+	ProjectID          string
+	Kind               string
+	TargetSessionID    string
+	DueAt              sql.NullTime
+	MatchState         string
+	Instruction        string
+	Status             string
+	CreatedBySessionID string
+	CreatedAt          time.Time
+	ClosedAt           sql.NullTime
+	FiredReportID      string
+	TargetKind         string
+	MatchEvent         string
+	FireMode           string
+	RelatedRef         string
+	Attempts           int64
+	MaxAttempts        int64
+}
+
+type OrchestratorRoutineRun struct {
+	RoutineID       string
+	ProjectID       string
+	LastRunAt       sql.NullTime
+	LastFingerprint string
+	LastResult      string
+	WorkerSessionID string
+	MissedCount     int64
+	UpdatedAt       time.Time
+}
+
 type PR struct {
 	URL                      string
 	SessionID                domain.SessionID
@@ -742,6 +792,10 @@ type Report struct {
 	UnacknowledgedAttempts int64
 	TargetSessionID        string
 	DeliveredTurnID        string
+	FilterDecision         sql.NullString
+	FilterReason           sql.NullString
+	FollowUpID             string
+	WakeKey                sql.NullString
 }
 
 type ReportOutput struct {
@@ -780,6 +834,7 @@ type Review struct {
 	ControllerGeneration   string
 	ControllerError        string
 	IsArchived             bool
+	WorkspaceCheckoutRunID string
 }
 
 type ReviewRun struct {
@@ -910,6 +965,7 @@ type Session struct {
 	OwnerName                        string
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
 }
 
 type SessionAgentAccount struct {
@@ -1031,6 +1087,12 @@ type SessionInterfaceTransitionMessage struct {
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionRead struct {
+	SessionID string
+	ReplyAt   sql.NullTime
+	ReadAt    sql.NullTime
 }
 
 type SessionSearchDeleted struct {
@@ -1251,6 +1313,12 @@ type UsageSource struct {
 
 type UsageTierRepair struct {
 	UsageSourceID int64
+}
+
+type WorkerTurn struct {
+	SessionID     string
+	TurnStartedAt sql.NullTime
+	TurnEndedAt   sql.NullTime
 }
 
 type WorkspaceRepo struct {

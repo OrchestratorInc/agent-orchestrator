@@ -334,8 +334,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				error={run.failed}
 				footer={
 					<>
-						<Button variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
-						<Button variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
+						<Button type="button" variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
+						<Button type="button" variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
 					</>
 				}
 			/>
@@ -495,8 +495,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			<div className="flex justify-end gap-2 px-1">
-				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button
+				<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
+				<Button type="button"
 					variant="primary"
 					size="sm"
 					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}

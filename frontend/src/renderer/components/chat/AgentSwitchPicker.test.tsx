@@ -398,6 +398,48 @@ describe("AgentModelPicker", () => {
 		expect(order).toEqual(["Three", "Alpha", "One", "Two"]);
 	});
 
+	it.each([
+		{
+			name: "does not split the lead model's group in a multi-vendor list",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-carbon", label: "Gemini 4 Carbon" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5" }],
+				modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google", "Anthropic"],
+			want: ["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"],
+		},
+		{
+			name: "omits the heading for a single-maker list with no lead model",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }, { id: "gemini-helium", label: "Gemini Helium" }],
+				modelId: undefined, modelLabel: "AGY", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google"],
+			want: ["Gemini 4 Hydrogen", "Gemini Helium"],
+		},
+		{
+			name: "keeps the heading when grouped models follow ungrouped models",
+			harness: "kimi",
+			current: {
+				models: [{ id: "kimi-native", label: "Kimi Native" }, { id: "moonshot/k2", label: "K2", group: "Moonshot" }],
+				modelId: undefined, modelLabel: "Kimi",
+			},
+			headings: ["Moonshot"],
+			want: ["Kimi Native", "Moonshot", "K2"],
+		},
+	])("$name", async ({ harness, current, headings, want }) => {
+		const user = userEvent.setup();
+		open(undefined, false, harness, current);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		const order = [...menu.querySelectorAll("*")]
+			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && headings.includes(node.textContent ?? "")))
+			.map((node) => node.textContent?.trim());
+		expect(order).toEqual(want);
+	});
+
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open();
@@ -815,6 +857,37 @@ describe("AgentModelPicker", () => {
 		expect(cloudModels).toHaveBeenCalledWith("org-1", "codex", expect.anything());
 		fireEvent.click(row);
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-cloud" }));
+	});
+
+	it("shows the models an Antigravity plan lacks with what they need, and never picks one", async () => {
+		cloudModels.mockResolvedValue({
+			source: "worker", cliVersion: "1.5.23",
+			models: [
+				{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+				{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false },
+			],
+			unavailableModels: ["Neon (High)", "Neon (Low)", "Carbon (High)"].map((name) => ({
+				id: `gemini-4-${name.toLowerCase().replace(/[()]/g, "").replace(" ", "-")}`, displayName: `Gemini 4 ${name}`, default: false, description: "Needs Google AI Pro or Ultra",
+			})),
+		});
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+					agentSwitch={{ projectId: "", cloudOrgId: "org-1", pending: { harness: "agy" }, onPendingChange }}
+				/>
+			</QueryClientProvider>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const locked = await screen.findByRole("menuitemradio", { name: /Gemini 4 Neon.*Needs Google AI Pro or Ultra/ });
+		expect(locked).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(locked);
+		expect(onPendingChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Carbon/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "agy", model: "gemini-4-carbon-low" }));
 	});
 
 	it("opens the Cloud harness settings from a Cloud task's gear, as a new chat in a Cloud project names no view", async () => {

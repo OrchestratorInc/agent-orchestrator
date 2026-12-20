@@ -28,6 +28,7 @@ const shellMocks = vi.hoisted(() => {
 		cloudClient: {} as Record<string, unknown>,
 		cloudReady: false,
 		cloudOrg: { org: undefined as { id: string } | undefined, isLoading: false },
+		sharedCloudLoading: false,
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
 		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
 		routeSearch: {} as Record<string, unknown>,
@@ -230,6 +231,10 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceScope: () => ({ data: undefined }),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 	useCloudSessionsQuery: () => ({ data: undefined }),
+	useSharedCloudWorkspacesQuery: () => {
+		useShellMockState();
+		return { isLoading: shellMocks.state.sharedCloudLoading };
+	},
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
@@ -280,6 +285,7 @@ vi.mock("../lib/cloud-session", () => ({
 	},
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }), useSettingsPolling: () => undefined }));
+vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useSyncPersonalSkillsToCloud", () => ({ useSyncPersonalSkillsToCloud: () => undefined }));
 
 vi.mock("../hooks/useDaemonStatus", () => ({
@@ -593,6 +599,7 @@ beforeEach(() => {
 	shellMocks.state.cloudClient = {};
 	shellMocks.state.cloudReady = false;
 	shellMocks.state.cloudOrg = { org: undefined, isLoading: false };
+	shellMocks.state.sharedCloudLoading = false;
 	shellMocks.listRemoteHosts.mockClear();
 	shellMocks.state.removeRemoteProject = undefined;
 	shellMocks.state.configureRemoteProject = undefined;
@@ -2175,12 +2182,43 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it("refuses a terminated session with the same toast as in-app ao:// links", async () => {
+	it("opens a terminated session", async () => {
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-2");
-		expect(shellMocks.navigate).not.toHaveBeenCalled();
-		expect(useUiStore.getState().globalToast?.title).toContain("sess-2");
-		expect(useUiStore.getState().globalToast?.title).toContain("terminated");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-2" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
+	it("holds a link to a shared project's session until the shared projects load", async () => {
+		const getSession = vi.fn(async () => { throw new CloudCpError("not found", { status: 404 }); });
+		shellMocks.state.cloudClient = { getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		shellMocks.state.sharedCloudLoading = true;
+		const view = await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-shared/sess-shared");
+		expect(getSession).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToast).toBeNull();
+
+		const loaded = [...workspaces, { id: "proj-shared", kind: "cloud", sessions: [{ id: "sess-shared", status: "terminated", isTerminated: true }] }] as unknown as WorkspaceSummary[];
+		shellMocks.state.workspaces = loaded;
+		shellMocks.state.workspaceQuery = { data: loaded, dataUpdatedAt: 0, isError: false, isSuccess: true };
+		shellMocks.state.sharedCloudLoading = false;
+		await act(async () => {
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		});
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-shared", sessionId: "sess-shared" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
 	it("shows the quiet not-found toast for a stale link", async () => {
