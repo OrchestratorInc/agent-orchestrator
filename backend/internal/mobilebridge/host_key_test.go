@@ -104,15 +104,43 @@ func TestASignatureCarriesAOCloudsTime(t *testing.T) {
 	}
 }
 
-// Without a readable host key the request goes unsigned, which a listing
-// without a key and an AO Cloud that takes none still accept.
-func TestAMachineWithoutAHostKeySendsTheDigestAlone(t *testing.T) {
+// Without a usable host key a request fails closed: no error-free digest-only
+// fallback, and no Authorization header left on the request.
+func TestAMachineWithoutAHostKeyFailsClosed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", nil)
-	AuthorizeHostRequest(req, nil, "digest", "")
-	if req.Header.Get("Authorization") != "Bearer digest" || req.Header.Get("X-AO-Host-Signature") != "" {
+	if err := AuthorizeHostRequest(req, nil, "digest", ""); err == nil {
+		t.Fatal("want an error when the host key is unavailable")
+	}
+	if req.Header.Get("Authorization") != "" || req.Header.Get("X-AO-Host-Signature") != "" {
 		t.Fatalf("headers = %v", req.Header)
 	}
 }
+
+// An unreadable host.key (here a directory) also fails closed, and the mock
+// transport never sees a request.
+func TestAnUnreadableHostKeySendsNothing(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(statePath), "host.key"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}, nil
+	})}
+	req := httptest.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", nil)
+	req.RequestURI = ""
+	if _, err := DoHostRequest(client, req, nil, "digest", statePath); err == nil {
+		t.Fatal("want an error")
+	}
+	if sent != 0 {
+		t.Fatalf("%d requests reached the transport", sent)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // A damaged host.key is replaced, and kept aside rather than lost.
 func TestADamagedHostKeyIsReplacedAndKeptAside(t *testing.T) {
