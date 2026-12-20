@@ -1,5 +1,6 @@
 import { isSteer, isUserQueuePrompt, type ConversationItem } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
 const asksUser = (reply: string) => /[?？][*_)\]"'”’`」』）】》〉»›]*$/.test(reply);
@@ -39,6 +40,8 @@ export const isOrchestratorMessage = (item: ConversationItem) =>
 /** A message AO wrote to open a turn for the orchestrator: a wake, a report batch or a worker's message. */
 function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	if (lead?.kind !== "message" || lead.role !== "user") return false;
+	// A new orchestrator's kickoff opens a turn whose replies are its hello, meant to show.
+	if (isOrchestratorGreetingNote(lead)) return false;
 	return isWorkerLead(lead) || (lead.origin === "automation" && !lead.authoredByUser && !lead.continuation && automationOf(lead) === null);
 }
 

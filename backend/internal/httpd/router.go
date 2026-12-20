@@ -73,7 +73,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	api.access.Check = gate.check
 	api.conversations.Root = r
 	r.Use(gate.middleware)
-	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode}
+	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
 	}

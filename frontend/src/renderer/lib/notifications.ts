@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { aoBridge } from "./bridge";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { isShownInSession } from "./notification-preferences";
 import { captureRendererEvent } from "./telemetry";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
@@ -495,8 +496,8 @@ export function keepLatestNotificationsPage(
  * reviewer tab hides the agent while the URL still names that session. The
  * caller resolves that, passing the session only while its agent pane shows.
  *
- * Only `needs_input` and `turn_finished` count: the question and the reply are
- * in front of the person. PR outcomes (`ready_to_merge`, `pr_merged`,
+ * Only what the session itself shows counts (`isShownInSession`): the question
+ * and the reply are in front of the person. PR outcomes (`ready_to_merge`, `pr_merged`,
  * `pr_closed_unmerged`) are not visible in the agent pane, so they still
  * deserve a toast even for the session in the foreground.
  */
@@ -504,7 +505,7 @@ function isWatchingSession(
 	notification: NotificationDTO,
 	visibleAgentSessionId: string | undefined,
 ): boolean {
-	if (notification.type !== "needs_input" && notification.type !== "turn_finished") return false;
+	if (!isShownInSession(notification.type)) return false;
 	if (!notification.sessionId || notification.sessionId !== visibleAgentSessionId) return false;
 	return document.visibilityState === "visible" && document.hasFocus();
 }

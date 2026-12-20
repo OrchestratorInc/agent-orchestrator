@@ -2977,6 +2977,7 @@ type backgroundTaskCall struct {
 	id           domain.SessionID
 	systemPrompt string
 	prompt       string
+	attachments  []ports.SpawnAttachment
 }
 
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -3074,8 +3075,11 @@ func (f *fakeCommander) SendWithOptions(_ context.Context, id domain.SessionID, 
 	return f.Send(context.Background(), id, message, nil)
 }
 func (f *fakeCommander) RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	return f.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+func (f *fakeCommander) RunBackgroundTaskWithAttachments(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment) (string, error) {
 	call := backgroundTaskCall{
-		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt,
+		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt, attachments: attachments,
 	}
 	f.backgroundCalls = append(f.backgroundCalls, call)
 	if f.backgroundFunc != nil {

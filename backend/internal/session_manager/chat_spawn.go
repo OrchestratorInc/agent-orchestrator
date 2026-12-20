@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // The chat-mode controller launch.
@@ -76,7 +75,7 @@ func (m *Manager) preflightChat(ctx context.Context, harness domain.AgentHarness
 }
 
 type chatBackgroundTaskRunner interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 }
 
 // ChatStart is what the launcher needs. It mirrors the terminal path's
@@ -93,14 +92,25 @@ func (m *Manager) RunBackgroundTask(
 	id domain.SessionID,
 	systemPrompt, prompt string,
 ) (string, error) {
+	return m.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+
+// RunBackgroundTaskWithAttachments is RunBackgroundTask with spawn attachments
+// forwarded as capability-gated image content blocks.
+func (m *Manager) RunBackgroundTaskWithAttachments(
+	ctx context.Context,
+	id domain.SessionID,
+	systemPrompt, prompt string,
+	attachments []ports.SpawnAttachment,
+) (string, error) {
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return "", ports.ErrChatUnsupported
 	}
-	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunBackgroundTask)
+	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, attachments, runner.RunBackgroundTask)
 }
 
-func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return "", err
@@ -108,12 +118,16 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	if rec.IsTerminated {
 		return "", errors.Errorf("session %s is terminated", id)
 	}
+	content := m.taskNamingAttachments(ctx, id, attachments)
+	if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+		return "", errors.New("background task prompt is empty")
+	}
 	// Existing background titles and suggestions use the provider's default effort.
 	rec.Metadata.Effort = ""
-	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, run)
+	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, content, run)
 }
 
-func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, content []ports.ChatContent, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
 		return "", err
@@ -160,7 +174,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 		Effort:        config.Effort,
 		Permissions:   config.Permissions,
 		SystemPrompt:  systemPrompt,
-	}, prompt)
+	}, prompt, content...)
 	if m.backgroundTaskUsage != nil {
 		if usageErr := m.backgroundTaskUsage.RecordBackgroundTask(
 			context.WithoutCancel(ctx), rec.ID, rec.Harness, workspace,
@@ -430,11 +444,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		return nil
 	}
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
-	// without it config.Load needs $HOME to find the data dir. AO_BOT_ID tells a
-	// bot's session, which has no project, so session_spawn starts the bot's
-	// worker as `ao spawn` does.
+	// without it config.Load needs $HOME to find the data dir.
 	serverEnv := make(map[string]string, 5)
-	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir, sessionenv.EnvBotID} {
+	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
@@ -545,11 +557,20 @@ func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHa
 // capability-gated interface transition; it is never re-resolved from the
 // default.
 func (m *Manager) resolveSessionMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if m.chatOnlyOrchestrator(ctx, kind) {
+		return domain.SessionModeChat
+	}
 	var defaultMode domain.SessionMode
 	if m.defaults != nil {
 		defaultMode = m.defaults.DefaultSessionMode(ctx)
 	}
 	return startSessionMode(kind, requested, defaultMode)
+}
+
+// chatOnlyOrchestrator reports a V2 orchestrator, which always runs in Chat: its wakes reach the user only
+// through the replies its chat records, so a terminal one could never tell the user anything.
+func (m *Manager) chatOnlyOrchestrator(ctx context.Context, kind domain.SessionKind) bool {
+	return kind == domain.KindOrchestrator && m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 }
 
 // startSessionMode is the precedence for a spawn's controller mode:

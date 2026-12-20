@@ -62,6 +62,7 @@ import { registerNotificationBell, useNotificationBellRing } from "../lib/notifi
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import {
 	allowsEveryNotification,
+	isShownInSession,
 	isNotificationAllowed,
 	remoteNotificationSource,
 	type NotificationPreferences,
@@ -336,6 +337,12 @@ function NotificationWorkspaceState({
 	return <>{children({ retryWorkspace, loadedRemoteSessionIds, sessionMeta, sessionsReady, terminatedIds, workspaceError: workspaceError || remoteWorkspaces.failedHostIds.length > 0 })}</>;
 }
 
+/** Whether a session's agent is in front of the person: its own surface shows and Settings does not cover it. */
+function agentOnScreen(uiSessionId: string): boolean {
+	const { settingsModal, visibleTerminalKindBySession } = useUiStore.getState();
+	return settingsModal === null && visibleTerminalKindBySession[uiSessionId] === "worker";
+}
+
 export function NotificationRuntime() {
 	const queryClient = useQueryClient();
 	// Another computer's agent starting to use this one raises its own OS notification.
@@ -395,7 +402,7 @@ export function NotificationRuntime() {
 	const getVisibleAgentSessionId = useCallback(() => {
 		const { hostId, sessionId } = routeRef.current;
 		if (!sessionId || hostId) return undefined;
-		return useUiStore.getState().visibleTerminalKindBySession[sessionId] === "worker" ? sessionId : undefined;
+		return agentOnScreen(sessionId) ? sessionId : undefined;
 	}, []);
 
 	// The transport lives as long as the shell, so it reads the latest opener.
@@ -480,9 +487,9 @@ export function NotificationRuntime() {
 					shownRemoteNotifications.current.delete(shownRemoteNotifications.current.keys().next().value!);
 				}
 				const { hostId, sessionId } = routeRef.current;
-				const watched = (notification.type === "needs_input" || notification.type === "turn_finished") && hostId === host.hostId &&
+				const watched = isShownInSession(notification.type) && hostId === host.hostId &&
 					sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-					useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId, hostId)] === "worker";
+					agentOnScreen(sessionUiKey(sessionId, hostId));
 				void aoBridge.notifications.show({
 					id,
 					title: `${host.label}: ${notification.title}`,
@@ -542,7 +549,7 @@ export function NotificationRuntime() {
 			const { hostId, sessionId } = routeRef.current;
 			const watched = notification.type === "needs_input" && !hostId && Boolean(sessionId) &&
 				sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
-				useUiStore.getState().visibleTerminalKindBySession[sessionUiKey(sessionId!)] === "worker";
+				agentOnScreen(sessionUiKey(sessionId!));
 			void aoBridge.notifications.show({
 				id,
 				title: notification.title,

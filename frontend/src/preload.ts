@@ -568,6 +568,9 @@ const api = {
 				ipcRenderer.off("window:focused", wrapped);
 			};
 		},
+		dragStart: () => ipcRenderer.send("window:dragStart"),
+		dragMove: () => ipcRenderer.send("window:dragMove"),
+		dragEnd: () => ipcRenderer.send("window:dragEnd"),
 	},
 	theme: {
 		// Propagate the app's theme preference to Electron's nativeTheme so embedded

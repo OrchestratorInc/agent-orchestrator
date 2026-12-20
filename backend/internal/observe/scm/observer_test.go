@@ -4606,3 +4606,33 @@ func TestPoll_DoesNotRereadAPRWithNoUnresolvedThreads(t *testing.T) {
 		t.Fatalf("review reads = %d, want none", provider.reviewCalls)
 	}
 }
+
+// A standalone session has no project to discover PRs in, but a PR it already
+// tracks (a preserved bot worker's, say) keeps refreshing from the repo the PR
+// records.
+func TestDiscoverSubjects_StandaloneSessionKeepsItsTrackedPRs(t *testing.T) {
+	pr := knownPR(7)
+	pr.SessionID = "s-1"
+	if pr.Provider == "" || pr.Host == "" || pr.Repo == "" {
+		t.Fatalf("fixture PR lacks its repo identity: %+v", pr)
+	}
+	store := &fakeStore{
+		sessions: []domain.SessionRecord{{ID: "s-1", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{Branch: "feat"}}},
+		projects: map[string]domain.ProjectRecord{},
+		prs:      map[domain.SessionID][]domain.PullRequest{"s-1": {pr}},
+		checks:   map[string][]domain.PullRequestCheck{},
+	}
+	obs := newTestObserver(store, &fakeProvider{}, &fakeLifecycle{}, time.Unix(0, 0).UTC())
+	subjects, _, err := obs.discoverSubjects(context.Background())
+	if err != nil {
+		t.Fatalf("discoverSubjects: %v", err)
+	}
+	if len(subjects) != 1 {
+		t.Fatalf("subjects = %d, want the standalone session's tracked PR", len(subjects))
+	}
+	for _, sub := range subjects {
+		if sub.session.ID != "s-1" || sub.known.Number != 7 {
+			t.Fatalf("subject = %+v, want PR 7 of s-1", sub)
+		}
+	}
+}

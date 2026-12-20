@@ -12,14 +12,33 @@ import (
 // OrchestratorMessageEvent is the system activity discriminator of a V2 orchestrator's message to the user.
 const OrchestratorMessageEvent = "orchestrator_message"
 
-// RecordOrchestratorMessage shows a V2 orchestrator's tell or digest in its chat: on the turn in flight, else on the latest turn.
+// orchestratorMessageTurnReader finds the turn a message came from.
+type orchestratorMessageTurnReader interface {
+	TurnByID(context.Context, string) (domain.ConversationTurn, error)
+}
+
+// RecordOrchestratorMessage shows a V2 orchestrator's tell or digest in its chat: on the turn it came from when it
+// names one, else on the turn in flight, else on the latest turn.
 func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.SessionID, msg domain.OrchestratorMessage) error {
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
 		return errors.Errorf("orchestrator message for %s: %w", id, err)
 	}
 	providerTurnID := ""
-	if controller, err := s.Controller(id); err == nil {
+	if reader, ok := s.store.(orchestratorMessageTurnReader); ok && msg.TurnID != "" {
+		// A wake's tell is written after its turn ended, when the next turn may already be running, so a
+		// failed lookup is returned rather than placing the message on that turn.
+		turn, err := reader.TurnByID(ctx, msg.TurnID)
+		if err != nil && !errors.Is(err, domain.ErrNoConversationTurn) {
+			return errors.Errorf("orchestrator message turn %s: %w", msg.TurnID, err)
+		}
+		// A named turn that is gone or in another conversation means the chat it ran in was replaced: there is
+		// no turn left to place it on, so it goes to the end of the current chat rather than being lost.
+		if err == nil && turn.ConversationID == conversation.ID {
+			providerTurnID = turn.ProviderTurnID
+		}
+	}
+	if controller, err := s.Controller(id); err == nil && providerTurnID == "" {
 		controller.mu.Lock()
 		providerTurnID = controller.pendingTurnID
 		controller.mu.Unlock()
