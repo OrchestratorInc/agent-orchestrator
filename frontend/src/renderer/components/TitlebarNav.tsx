@@ -115,7 +115,7 @@ export function TitlebarNav({
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!showBrand || leftSidebarV2) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
