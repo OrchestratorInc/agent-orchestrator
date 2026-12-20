@@ -1586,7 +1586,10 @@ func resumeLoadError(end requestEnd, err error) error {
 // deadline) and does not read as an incompatible driver.
 func initializeError(end requestEnd, err error) error {
 	if endedByContext(end, err) {
-		return errors.Errorf("ACP initialize did not respond: %w: %w", end.context, err)
+		if errors.Is(end.context, context.DeadlineExceeded) {
+			return errors.Errorf("ACP initialize did not respond: %w: %w", end.context, err)
+		}
+		return errors.Errorf("ACP initialize: %w: %w", end.context, err)
 	}
 	if isACPAuthRequired(err) {
 		return normalizeACPError("ACP initialize", err)
@@ -1672,11 +1675,14 @@ func endedByContext(end requestEnd, err error) bool {
 	text := sdkErrorText(requestErr)
 	// When the connection closes as the context ends, the SDK reports the
 	// disconnect instead, though the context had already run out.
-	if text == end.context.Error() || sdkDisconnectMessages[text] {
+	if sdkDisconnectMessages[text] {
 		return true
 	}
 	var ended endedContext
-	return errors.As(end.context, &ended) && text == ended.cause.Error()
+	if errors.As(end.context, &ended) {
+		return text == ended.cause.Error()
+	}
+	return text == end.context.Error()
 }
 
 // sdkErrorText is the "error" text the SDK puts in the data of an error it

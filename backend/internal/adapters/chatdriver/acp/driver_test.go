@@ -2877,6 +2877,14 @@ func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	}
 }
 
+func TestInitializeCancellationPreservesCauseWithoutReportingNoResponse(t *testing.T) {
+	sdk := acpsdk.NewInternalError(map[string]any{"error": context.Canceled.Error()})
+	err := initializeError(requestEnd{context: context.Canceled}, sdk)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, sdk) || strings.Contains(err.Error(), "did not respond") {
+		t.Fatalf("initializeError = %v, want cancellation and SDK error without a timeout label", err)
+	}
+}
+
 // The SDK fails a request whose context ended with data naming the context's
 // cause. A reply of the same shape carrying other text is the agent's answer,
 // even when it arrives as the deadline passes, so it is not retried as AO's
@@ -2905,6 +2913,9 @@ func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
 	caused := endOf(ctx, nil, nil)
 	if !endedByContext(caused, acpsdk.NewInternalError(map[string]any{"error": attemptLimit.Error()})) {
 		t.Fatal("the SDK's error for a context ended with a cause was not read as AO's deadline")
+	}
+	if endedByContext(caused, sdk) {
+		t.Fatal("a provider reply with generic deadline text matched a distinct context cause")
 	}
 	if !errors.Is(caused.context, context.DeadlineExceeded) || !errors.Is(caused.context, attemptLimit) {
 		t.Fatalf("endOf context = %v, want both the deadline and its cause", caused.context)
