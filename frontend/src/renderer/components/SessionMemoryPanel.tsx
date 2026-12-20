@@ -1293,7 +1293,11 @@ function GpuGraphs({ current, history }: { current: GPUSample; history: GPUSampl
 					value={current.ao}
 					values={history.map((s) => s.ao ?? 0)}
 				/>
-			) : null}
+			) : (
+				<MetricCard testId="session-gpu-ao" title={t("shell.gpuGraphAO")} value="—">
+					<p className="flex h-16 items-center text-xs text-settings-muted">{t("shell.gpuUnmeasured")}</p>
+				</MetricCard>
+			)}
 		</div>
 	);
 }

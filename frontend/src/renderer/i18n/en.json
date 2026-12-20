@@ -3606,6 +3606,7 @@
 	"shell.cpuGraphAO": "Orchestrator CPU",
 	"shell.gpuGraphMachine": "Machine GPU",
 	"shell.gpuGraphAO": "Orchestrator GPU",
+	"shell.gpuUnmeasured": "Not measured on this platform",
 	"shell.memoryRowOrchestrator": "orchestrator",
 	"shell.memoryColumnName": "Name",
 	"shell.memoryColumnType": "Type",

@@ -3054,6 +3054,7 @@
 	"shell.cpuGraphAO": "Orchestrator CPU",
 	"shell.gpuGraphMachine": "本机 GPU",
 	"shell.gpuGraphAO": "Orchestrator GPU",
+	"shell.gpuUnmeasured": "此平台无法测量",
 	"shell.memoryRowOrchestrator": "编排器",
 	"shell.memoryColumnName": "名称",
 	"shell.memoryColumnType": "类型",

@@ -4266,6 +4266,7 @@
 	"shell.cpuGraphAO": "Orchestrator の CPU",
 	"shell.gpuGraphMachine": "マシンの GPU",
 	"shell.gpuGraphAO": "Orchestrator の GPU",
+	"shell.gpuUnmeasured": "このプラットフォームでは未測定",
 	"shell.memoryRowOrchestrator": "オーケストレーター",
 	"shell.memoryColumnName": "名前",
 	"shell.memoryColumnType": "種類",

@@ -3616,6 +3616,7 @@
 	"shell.cpuGraphAO": "CPU Orchestrator",
 	"shell.gpuGraphMachine": "GPU компьютера",
 	"shell.gpuGraphAO": "GPU Orchestrator",
+	"shell.gpuUnmeasured": "На этой платформе не измеряется",
 	"shell.memoryRowOrchestrator": "оркестратор",
 	"shell.memoryColumnName": "Имя",
 	"shell.memoryColumnType": "Тип",

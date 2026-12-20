@@ -3567,6 +3567,7 @@
 	"shell.cpuGraphAO": "Orchestrator CPU'su",
 	"shell.gpuGraphMachine": "Makine GPU'su",
 	"shell.gpuGraphAO": "Orchestrator GPU'su",
+	"shell.gpuUnmeasured": "Bu platformda ölçülmüyor",
 	"shell.memoryRowOrchestrator": "orchestrator",
 	"shell.memoryColumnName": "Ad",
 	"shell.memoryColumnType": "Tür",
