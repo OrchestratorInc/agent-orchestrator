@@ -464,6 +464,34 @@ func TestAccountHandoffSkipsRetryWhenTheSessionLeftTheTarget(t *testing.T) {
 	}
 }
 
+func TestAccountHandoffSkipsRetryWhileAnotherAccountStarts(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	next, err := hh.mover.StartAccountTransition(ctx, testSession, "acct-c", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, next.Phase, domain.SessionInterfaceTransitionTargetStarting, "", "", "", hh.now())
+	if err != nil || !ok || hh.boundAccount(t) != handoffTarget {
+		t.Fatalf("start successor before binding: %v %v", ok, err)
+	}
+	hh.tick(t)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, next.TargetAccountID, hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, domain.SessionInterfaceTransitionTargetStarting, domain.SessionInterfaceTransitionCompleted, "", "", "", hh.now().Add(time.Second))
+	if err != nil || !ok {
+		t.Fatalf("commit successor: %v %v", ok, err)
+	}
+	hh.tick(t)
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" || len(hh.conv.sentMessages()) != 1 {
+		t.Fatalf("retry=%q dispatches=%d while another account starts", retry, len(hh.conv.sentMessages()))
+	}
+}
+
 func TestAccountHandoffDeferredRetrySkipsAfterTheSessionLeftTheTarget(t *testing.T) {
 	h, _ := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) { opts.HibernationEnabled = func() bool { return true } })
 	hh := handoffHarnessFor(t, h, domain.HarnessCodex)

@@ -478,6 +478,13 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, accounts Accou
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
 	defer c.sendMu.Unlock()
+	move, active, err := activeTransition(ctx, c.store, c.sessionID)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	if active && move.AccountMove() {
+		return domain.ConversationTurn{}, ports.ErrAgentAccountChanged
+	}
 	bound, err := accounts.SessionAccountID(ctx, c.sessionID, c.harness)
 	if err != nil {
 		return domain.ConversationTurn{}, err
