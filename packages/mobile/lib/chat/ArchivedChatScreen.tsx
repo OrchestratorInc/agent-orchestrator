@@ -9,6 +9,7 @@ import { rowDividerWidth } from "../divider";
 import { FreshnessLine } from "../FreshnessLine";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
+import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { canRestore } from "../sessionStatus";
 import { useApp } from "../store";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
@@ -86,8 +87,12 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const restoringRef = useRef(false);
 	const mounted = useRef(true);
 	useEffect(() => () => { mounted.current = false; }, []);
+	// One Restore at a time across the app (see restoreGate).
+	const restoreInFlight = useRestoreInFlight();
 	const restoreSession = useCallback(async () => {
 		if (restoringRef.current || offline || !restorable) return;
+		const gateKey = `archived-chat\n${currentHostId ?? ""}\n${session.id}`;
+		if (!beginRestore(gateKey)) return;
 		restoringRef.current = true;
 		setRestoring(true);
 		setRestoreError(undefined);
@@ -99,6 +104,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			haptics.error();
 			setRestoreError(userFacingError(cause, RESTORE_FAILED_COPY));
 		} finally {
+			endRestore(gateKey);
 			restoringRef.current = false;
 			if (mounted.current) setRestoring(false);
 		}
@@ -122,7 +128,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 						variant="secondary"
 						icon={workerActionSymbol("restore")}
 						loading={restoring}
-						disabled={offline}
+						disabled={offline || (restoreInFlight && !restoring)}
 						onPress={() => void restoreSession()}
 					/>
 				) : null}
