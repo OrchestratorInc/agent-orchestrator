@@ -618,8 +618,8 @@ describe("NewChatPage", () => {
 	it("retries a saved-pick fallback whose answer was lost with the fallback's request, not the refused one", async () => {
 		h.isCloudProject = true;
 		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
-		h.launch.mockImplementationOnce(async (_text: string, options: { replay: Record<string, unknown>; onFallback?: (fallback: { replay: Record<string, unknown>; clientRequestId: string }) => void }) => {
-			options.onFallback?.({ replay: { ...options.replay, effort: undefined }, clientRequestId: "cid-1-agent-default" });
+		h.launch.mockImplementationOnce(async (_text: string, options: { replay: Record<string, unknown>; onFallback?: (fallback: { replay: Record<string, unknown>; clientRequestId: string; dropped: { effort?: string } }) => void }) => {
+			options.onFallback?.({ replay: { ...options.replay, effort: undefined }, clientRequestId: "cid-1-agent-default", dropped: { effort: "high" } });
 			throw createError("The control plane could not finish the request.", 502);
 		});
 		renderPage();
@@ -633,6 +633,7 @@ describe("NewChatPage", () => {
 			clientRequestId: "cid-1-agent-default",
 			replay: { agent: "codex", model: "gpt-6" },
 			uncertainRetry: true,
+			droppedPicks: { effort: "high" },
 		});
 		expect(h.launch.mock.calls[1][1].replay).not.toHaveProperty("effort");
 	});

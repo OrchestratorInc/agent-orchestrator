@@ -231,10 +231,15 @@ export type TaskLaunchOptions = {
 	/** A retry of a send whose response was lost; it repeats the request exactly, with no fallback. */
 	uncertainRetry?: boolean;
 	/** Receives the replay and request id of a saved-pick fallback before it is sent, so a retry repeats it. */
-	onFallback?: (fallback: { replay: LaunchReplay; clientRequestId: string }) => void;
+	onFallback?: (fallback: { replay: LaunchReplay; clientRequestId: string; dropped: DroppedPicks }) => void;
+	/** The picks a saved fallback dropped, when this send repeats that fallback. */
+	droppedPicks?: DroppedPicks;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
 };
+
+/** The saved model and effort a fallback left out of the request. */
+export type DroppedPicks = { model?: string; effort?: string };
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = {
@@ -1375,7 +1380,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, uncertainRetry, onFallback, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, uncertainRetry, onFallback, droppedPicks, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
@@ -1468,8 +1473,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 			};
 			let sessionId: string;
-			let droppedModel: string | undefined;
-			let droppedEffort: string | undefined;
+			let droppedModel = droppedPicks?.model;
+			let droppedEffort = droppedPicks?.effort;
 			try {
 				sessionId = await createChecked(createRequest);
 			} catch (err) {
@@ -1486,7 +1491,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(droppedEffort !== undefined ? { effort: undefined } : {}),
 				};
 				const fallbackRequestId = `${createRequest.clientRequestId}-agent-default`.slice(-128);
-				if (replay) onFallback?.({ replay: { ...replay, ...drops }, clientRequestId: fallbackRequestId });
+				if (replay) onFallback?.({ replay: { ...replay, ...drops }, clientRequestId: fallbackRequestId, dropped: { model: droppedModel, effort: droppedEffort } });
 				sessionId = await createChecked({ ...createRequest, ...drops, clientRequestId: fallbackRequestId });
 				const agent = selectedAgentLabel || selectedAgent || "";
 				useUiStore.getState().showGlobalToast(

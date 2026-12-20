@@ -48,7 +48,7 @@ import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
-import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
+import { useTaskLaunch, type DroppedPicks, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
@@ -479,13 +479,17 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, projectId: target.projectId, replay, settings });
+			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, dropped: saved?.dropped, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, {
 				clientRequestId: saved?.clientRequestId ?? clientMessageId,
 				replay,
 				uncertainRetry: live.retry || undefined,
-				onFallback: (fallback) => writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, settings, ...fallback }),
+				droppedPicks: saved?.dropped,
+				onFallback: (fallback) => {
+					if (live.detached || readPendingLaunches()[hostKey]?.clientMessageId !== clientMessageId) return;
+					writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, settings, ...fallback });
+				},
 				attachments,
 			});
 			live.inFlight = true;
@@ -873,7 +877,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	);
 }
 
-type PendingLaunch = { clientMessageId: string; clientRequestId?: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings };
+type PendingLaunch = { clientMessageId: string; clientRequestId?: string; dropped?: DroppedPicks; projectId: string; replay: LaunchReplay; settings: LaunchSettings };
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
 
 function readPendingLaunches(): Record<string, PendingLaunch> {
