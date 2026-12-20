@@ -261,17 +261,8 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
 			fp = postEval.fingerprint
 		}
-		reason := sanitizeTriggerError(err)
-		if paused := c.noteTriggerFailure(id, eval.triggerKey, reason, resetGen); paused != nil {
+		if paused := c.recordTriggerFailure(id, eval.triggerKey, fp, sanitizeTriggerError(err), resetGen); paused != nil {
 			c.logger.Warn("auto-review: paused after repeated failed starts", "session_id", id, "failures", paused.count, "err", err)
-			c.recordDecision(id, fp, pausedDecision(paused, c.clock()))
-		} else {
-			c.recordDecision(id, fp, Decision{
-				Code:        "trigger_failed",
-				Reason:      "Automatic review failed to start: " + reason,
-				IsError:     true,
-				EvaluatedAt: c.clock(),
-			})
 		}
 		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
@@ -416,9 +407,11 @@ func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *trig
 	return &copied
 }
 
-// noteTriggerFailure counts a failed start and returns the pause it caused, or
-// nil while retries remain. A failed probe pauses again at once.
-func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string, resetGen uint64) *triggerStreak {
+// recordTriggerFailure counts a failed start and publishes its decision in one
+// step, and returns the pause it caused, or nil while retries remain. A failed
+// probe pauses again at once. A failure from a start that was in flight when
+// the streak was reset is dropped, so it cannot restore a cleared decision.
+func (c *Coordinator) recordTriggerFailure(id domain.SessionID, key, fp, reason string, resetGen uint64) *triggerStreak {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.resets[id] != resetGen {
@@ -427,6 +420,9 @@ func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string
 	if c.failures == nil {
 		c.failures = make(map[domain.SessionID]*triggerStreak)
 	}
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
 	streak := c.failures[id]
 	if streak == nil || streak.key != key {
 		streak = &triggerStreak{key: key}
@@ -434,12 +430,18 @@ func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string
 	}
 	streak.count++
 	streak.reason = reason
-	if streak.count < triggerFailureLimit {
-		return nil
+	now := c.clock()
+	decision := Decision{Code: "trigger_failed", Reason: "Automatic review failed to start: " + reason, IsError: true, EvaluatedAt: now}
+	var paused *triggerStreak
+	if streak.count >= triggerFailureLimit {
+		streak.pausedAt = now
+		copied := *streak
+		paused = &copied
+		decision = pausedDecision(paused, now)
 	}
-	streak.pausedAt = c.clock()
-	copied := *streak
-	return &copied
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: decision, fingerprint: fp, generation: c.generation}
+	return paused
 }
 
 // ResetTriggerFailures ends a session's failed-start streak and its paused
