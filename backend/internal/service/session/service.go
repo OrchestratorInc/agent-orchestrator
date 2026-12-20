@@ -1009,14 +1009,20 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	projectID := f.projectID
 	apiErr := toSpawnAPIError(err)
 	errorKind, errorCode := telemetrymeta.ErrorKindAndCode(apiErr)
+	trace := f.facts.trace.Facts()
+	harness, defaulted := f.harness, false
+	if harness == "" && trace.Harness != "" {
+		harness, defaulted = trace.Harness, true
+	}
 	payload := map[string]any{
 		"component":         "session_service",
 		"operation":         "spawn_session",
 		"kind":              telemetrymeta.SessionKind(f.kind, f.projectID),
-		"harness":           string(f.harness),
+		"harness":           string(harness),
+		"harness_defaulted": defaulted,
 		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
 		"error_kind":        errorKind,
-		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(f.harness), errorKind, errorCode),
+		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(harness), errorKind, errorCode),
 	}
 	if durationMs >= 0 {
 		payload["duration_ms"] = durationMs
@@ -1030,7 +1036,6 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if f.facts.surface != "" {
 		payload["surface"] = string(f.facts.surface)
 	}
-	trace := f.facts.trace.Facts()
 	addSpawnLaunchProps(payload, trace, f.mode)
 	payload["failed_step"], payload["cause"] = sessionmanager.ClassifySpawnFailure(err, trace)
 	// A start cancelled on purpose (the client left, the session was killed

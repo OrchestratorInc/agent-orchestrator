@@ -419,6 +419,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"mode":              {},
 		"async":             {},
 		"model":             {},
+		"harness_defaulted": {},
 	},
 	// A start cancelled on purpose; same props as spawn_failed.
 	"ao.sessions.spawn_cancelled": {
@@ -443,6 +444,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"mode":              {},
 		"async":             {},
 		"model":             {},
+		"harness_defaulted": {},
 	},
 	"ao.session.relaunch_failed": {
 		"cause_type":  {},
