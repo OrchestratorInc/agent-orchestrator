@@ -1,4 +1,5 @@
 /** Dictation preferences that belong to this install rather than to a model. */
+import { appI18n } from "../i18n";
 
 const keys = {
 	streaming: "ao.dictation.streaming",
@@ -51,9 +52,9 @@ export function dictationLanguagePreference(): string | null {
 	return read(keys.language);
 }
 
-/** The language the person speaks, for choosing a model. Defaults to the app's. */
+/** The language the person speaks, for choosing a model. Defaults to the app's configured locale. */
 export function dictationLanguage(): string {
-	return dictationLanguagePreference() || (typeof navigator === "undefined" ? "en" : navigator.language || "en");
+	return dictationLanguagePreference() || appI18n.language || (typeof navigator === "undefined" ? "en" : navigator.language || "en");
 }
 
 export function setDictationLanguage(language: string | null) {

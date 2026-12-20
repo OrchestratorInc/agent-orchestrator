@@ -119,6 +119,23 @@ it("offers download and exploration but no native option on Windows/Linux", asyn
 	expect(api.explore).toHaveBeenCalledWith("dictation");
 	expect(start).not.toHaveBeenCalled();
 });
+it("preselects an engine that can run when the recommended one cannot", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			selected: "",
+			models: [
+				{ ...model, available: false, unavailableReason: "Needs glibc 2.28 or later" },
+				{ ...native, id: "handy-computer/parakeet-tdt-0.6b-v3-gguf", available: true, installed: false, downloadBytes: 600000000 },
+			],
+		},
+	});
+	render(<Harness />);
+	await userEvent.click(screen.getByText("Dictate"));
+	expect(await screen.findByRole("button", { name: "Use more accurate model" })).toHaveAttribute("aria-current", "true");
+	expect(screen.getByRole("button", { name: "Use recommended model" })).not.toHaveAttribute("aria-current");
+});
+
 it("does not start dictation when the chooser is closed while a selection is still pending", async () => {
 	api.GET.mockResolvedValue({ data: { ...installed, selected: model.id } });
 	let reply!: (value: { data: typeof installed }) => void;

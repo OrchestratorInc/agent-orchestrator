@@ -8,7 +8,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
-import { dictationMode } from "../../lib/dictation-preferences";
+import { useDictationHold } from "./useDictationHold";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
@@ -810,15 +810,8 @@ export const ChatComposer = memo(function ChatComposer({
 		return () => window.clearTimeout(timer);
 	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
-	// Hold mode records only while the mic button is pressed. A press that ends
-	// before the model is ready stops as soon as listening starts.
-	const holdToTalk = dictationMode() === "hold";
-	const holdStop = useRef(false);
-	useEffect(() => {
-		if (!holdStop.current || !dictating) return;
-		holdStop.current = false;
-		dictation.toggle();
-	}, [dictating, dictation]);
+	// Hold mode records only while the mic button is pressed.
+	const hold = useDictationHold(dictation);
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
 	const detachDictation = dictation.detach;
@@ -2162,6 +2155,8 @@ export const ChatComposer = memo(function ChatComposer({
 	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
 		// Changing Lexical's editability can publish the optimistic visual clear.
 		if (optimisticSend && !snapshot.text && !textRef.current) return;
+		// The undo notice belongs to the completed run only while it is the latest change.
+		setDictationUndo(0);
 		// Editing a recalled message makes it the draft; until then the saved draft stands.
 		if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
 		const previousText = textRef.current;
@@ -4011,36 +4006,28 @@ export const ChatComposer = memo(function ChatComposer({
 											// Keep focus in the editor, where the words appear.
 											onMouseDown={(event) => event.preventDefault()}
 											onPointerDown={
-												holdToTalk && !dictating
+												hold.enabled && !dictating && !downloadingModel
 													? (event) => {
 															event.preventDefault();
+															// The release may come outside the button; the capture keeps it here.
+															event.currentTarget.setPointerCapture(event.pointerId);
+															if (!hold.press()) return;
+															setDictationUndo(0);
 															editor.current?.focus();
-															holdStop.current = false;
 															void dictationUpgrade.requestStart(dictation.toggle);
 														}
 													: undefined
 											}
-											onPointerUp={
-												holdToTalk
-													? () => {
-															if (dictating) dictation.toggle();
-															else holdStop.current = true;
-														}
-													: undefined
-											}
-											onPointerCancel={
-												holdToTalk
-													? () => {
-															if (dictating) dictation.toggle();
-															else holdStop.current = true;
-														}
-													: undefined
-											}
+											onPointerUp={hold.enabled ? () => hold.release() : undefined}
+											onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+											onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
 											onClick={(event) => {
-												// In hold mode a pointer press is handled above; a keyboard activation still toggles.
-												if (holdToTalk && event.detail !== 0) return;
 												// A download blocks dictation; Settings has its percentage and Cancel.
 												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
+												// In hold mode a pointer press is handled above; a keyboard activation still toggles.
+												if (hold.enabled && event.detail !== 0) return;
+												hold.reset();
+												setDictationUndo(0);
 												editor.current?.focus();
 												if (dictating) dictation.toggle();
 												else void dictationUpgrade.requestStart(dictation.toggle);

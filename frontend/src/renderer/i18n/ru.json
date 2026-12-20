@@ -8177,5 +8177,7 @@
 	"chat.dictation.added": "Dictation added.",
 	"chat.dictation.undo": "Undo",
 	"sideChat.dictate": "Dictate",
-	"sideChat.stopDictation": "Stop dictation"
+	"sideChat.stopDictation": "Stop dictation",
+	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
+	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models."
 }

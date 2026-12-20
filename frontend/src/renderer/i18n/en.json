@@ -93,6 +93,8 @@
 	"dictation.microphoneDescription": "Which input records your voice.",
 	"dictation.systemMicrophone": "System default",
 	"dictation.microphoneN": "Microphone {{number}}",
+	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
+	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.stopAfterSilence": "Stop after silence",
 	"dictation.stopAfterSilenceDescription": "Finish the recording after this much quiet.",
 	"dictation.off": "Off",

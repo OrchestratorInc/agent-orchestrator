@@ -1068,7 +1068,7 @@ const EditorBridge = forwardRef<
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
 	/** The dictated letters, after an empty anchor node. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 
@@ -1412,9 +1412,14 @@ const EditorBridge = forwardRef<
 					// The words keep their distance from what is already on either side.
 					const shown = `${$needsWordSpace(around.before, body) ? " " : ""}${body}${$needsWordSpace(body, around.after) ? " " : ""}`;
 					const letters = Array.from(shown);
+					run.text = body;
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
-					if (!last) return;
+					if (!last) {
+						// The draft was replaced under the run: its words no longer have a place.
+						run.lost = true;
+						return;
+					}
 					const keys: NodeKey[] = [];
 					letters.forEach((letter, index) => {
 						let node = nodes[index];
@@ -1428,7 +1433,6 @@ const EditorBridge = forwardRef<
 						keys.push(node.getKey());
 					});
 					for (const extra of nodes.slice(letters.length)) extra.remove();
-					run.text = body;
 					run.keys = keys;
 					if (follow) last.selectEnd();
 				}, continuing ? { discrete: true, tag: HISTORY_MERGE_TAG } : { discrete: true });
@@ -1448,7 +1452,7 @@ const EditorBridge = forwardRef<
 					const selection = $getSelection();
 					// The words go where the caret is now, unless it is still in the run.
 					const moved = $isRangeSelection(selection) && !$caretInDictation(run);
-					if (run.text && $isRangeSelection(selection) && (moved || !anchor)) {
+					if (run.text && anchor && $isRangeSelection(selection) && moved && !run.lost) {
 						const before = $textBeforeCaret(selection);
 						const after = $textAfterCaret(selection);
 						selection.insertText(

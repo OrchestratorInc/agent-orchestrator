@@ -243,12 +243,10 @@ export function useDictationUpgrade(ownerKey?: string) {
 		setOpen(false);
 	};
 	// What Enter would pick: macOS speech when it is there (no download), else the
-	// model that matches the app's language, else the smallest recommended one.
+	// first engine that can actually run here, language-matched first.
 	const preferred = options.native
 		? nativeModel
-		: english && options.models[englishModel]?.available
-			? englishModel
-			: recommendedModel;
+		: ([english ? englishModel : "", recommendedModel, accurateModel].find((id) => id && options.models[id]?.available) ?? "");
 	return {
 		requestStart,
 		dialog: (
@@ -357,6 +355,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 									}
 									action={t("dictation.upgrade.useAccurate")}
 									disabled={busy || !options.models[accurateModel].available}
+									preselected={preferred === accurateModel}
 									onClick={() => void choose(accurateModel)}
 								/>
 							)}

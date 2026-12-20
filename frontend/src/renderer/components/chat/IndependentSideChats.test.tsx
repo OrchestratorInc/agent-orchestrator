@@ -90,7 +90,7 @@ function renderSideComposer(
 
 describe("side composer dictation", () => {
 	it("streams dictated words into the side chat composer", async () => {
-		useUiStore.setState({ dictation: true });
+		useUiStore.setState({ developerMode: true, dictation: true });
 		const { field } = renderSideComposer();
 		await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
 		act(() => {

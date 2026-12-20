@@ -1,7 +1,7 @@
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { Input } from "../ui/input";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/api-client";
 import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-client";
@@ -117,25 +117,41 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	}, []);
 	const busy = pending || Boolean(status.data?.installing) || Boolean(status.data?.recording) || test.phase !== "idle";
 	const selected = status.data?.selected;
+	// A test that is still checking the microphone must not start one after Settings closes,
+	// and a second request must not race the first.
+	const testRequest = useRef(0);
+	const checkingMic = useRef(false);
+	useEffect(() => () => {
+		testRequest.current += 1;
+	}, []);
 	const installed = (status.data?.models ?? []).filter(
 		(model) => model.installed && (model.id !== "native-macos" || nativeDictationAvailable()),
 	);
 	const languages = [...new Set((status.data?.models ?? []).flatMap((model) => model.languages ?? []))].sort();
 	const compute = status.data?.compute === "mlx" ? t("dictation.computeMlx") : t("dictation.computeCpu");
 	const startTest = async () => {
+		if (checkingMic.current) return;
+		checkingMic.current = true;
+		const request = ++testRequest.current;
 		setError(undefined);
-		const input = await checkDictationInput({ context: true });
-		if (!input.ok) {
-			setError(input.message);
-			return;
+		try {
+			const input = await checkDictationInput({ context: true });
+			if (testRequest.current !== request) return;
+			if (!input.ok) {
+				setError(input.message);
+				return;
+			}
+			const mic = await probeMicrophone(microphone === "default" ? undefined : microphone);
+			if (testRequest.current !== request) return;
+			if (!mic.ok) {
+				setError(mic.message);
+				return;
+			}
+			setTranscript("");
+			test.toggle();
+		} finally {
+			checkingMic.current = false;
 		}
-		const mic = await probeMicrophone(microphone === "default" ? undefined : microphone);
-		if (!mic.ok) {
-			setError(mic.message);
-			return;
-		}
-		setTranscript("");
-		test.toggle();
 	};
 	return (
 		<SettingsSection title={t("settings.dictation")} titleHidden={titleHidden} sectionId="dictation" grouped>
@@ -201,13 +217,19 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
 						<SelectItem value="toggle">{t("dictation.modeToggle")}</SelectItem>
 						<SelectItem value="hold">{t("dictation.modeHold")}</SelectItem>
-						<SelectItem value="auto">{t("dictation.modeAuto")}</SelectItem>
+						<SelectItem value="auto" disabled={selected === "native-macos"}>
+							{t("dictation.modeAuto")}
+						</SelectItem>
 					</SelectContent>
 				</Select>
 			</SettingsRow>
-			<SettingsRow label={t("dictation.microphone")} description={t("dictation.microphoneDescription")}>
+			<SettingsRow
+				label={t("dictation.microphone")}
+				description={selected === "native-macos" ? t("dictation.microphoneNative") : t("dictation.microphoneDescription")}
+			>
 				<Select
 					value={microphone}
+					disabled={busy || selected === "native-macos"}
 					onValueChange={(id) => {
 						setMicrophone(id);
 						setDictationMicrophone(id === "default" ? null : id);
@@ -226,9 +248,13 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					</SelectContent>
 				</Select>
 			</SettingsRow>
-			<SettingsRow label={t("dictation.stopAfterSilence")} description={t("dictation.stopAfterSilenceDescription")}>
+			<SettingsRow
+				label={t("dictation.stopAfterSilence")}
+				description={selected === "native-macos" ? t("dictation.stopAfterSilenceNative") : t("dictation.stopAfterSilenceDescription")}
+			>
 				<Select
 					value={String(silence)}
+					disabled={busy || selected === "native-macos"}
 					onValueChange={(value) => {
 						const next = Number(value);
 						setSilence(next);

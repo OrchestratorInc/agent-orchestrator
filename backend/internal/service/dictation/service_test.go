@@ -184,9 +184,11 @@ func TestPlatformSupportExplainsLimits(t *testing.T) {
 		reason    string
 	}{
 		{"macos14-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}, true, ""},
-		{"macos11-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 11}, false, "Needs macOS 12 or later"},
+		{"macos11-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 11}, true, ""},
+		{"macos10-arm64", hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 10}, false, "Needs macOS 11 or later"},
 		{"linux-glibc-2.35", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 35}, true, ""},
-		{"linux-glibc-2.27", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}, false, "Needs glibc 2.28 or later"},
+		{"linux-glibc-2.27", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}, true, ""},
+		{"linux-glibc-2.26", hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 26}, false, "Needs glibc 2.27 or later"},
 		{"linux-musl", hostEnv{goos: "linux", goarch: "amd64", musl: true}, false, "Needs glibc Linux (musl is not supported)"},
 		{"unsupported-arch", hostEnv{goos: "freebsd", goarch: "amd64"}, false, "Local speech models are not supported on this platform"},
 	}
@@ -212,10 +214,10 @@ func TestPlatformSupportExplainsLimits(t *testing.T) {
 func TestStatusReportsPlatformAndUnload(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
-	s.host = hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 27}
+	s.host = hostEnv{goos: "linux", goarch: "amd64", glibcMajor: 2, glibcMinor: 26}
 	status := statusForTest(t, s)
 	if status.Platform != "linux" || status.Arch != "amd64" || status.Supported ||
-		status.PlatformReason != "Needs glibc 2.28 or later" || status.Compute != "cpu" || status.Loaded {
+		status.PlatformReason != "Needs glibc 2.27 or later" || status.Compute != "cpu" || status.Loaded {
 		t.Fatalf("unexpected platform status: %+v", status)
 	}
 	cancelled := false

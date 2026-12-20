@@ -19,6 +19,7 @@ import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { useDictation } from "./useDictation";
+import { useDictationHold } from "./useDictationHold";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
@@ -125,13 +126,16 @@ export function SideComposer({
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
-	const dictationEnabled = useUiStore((state) => state.dictation);
+	const dictationEnabled = useUiStore((state) => state.developerMode && state.dictation);
 	const dictationUpgrade = useDictationUpgrade(side.id);
 	const dictation = useDictation({
+		// The composer is reused when the active side changes: end the run with its side.
+		ownerKey: side.id,
 		onText: (text) => editor.current?.dictate(text),
 		onEnd: (keep) => editor.current?.endDictation(keep),
 	});
 	const dictating = dictation.phase !== "idle";
+	const hold = useDictationHold(dictation);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
 		if (!sending) {
@@ -177,6 +181,7 @@ export function SideComposer({
 		ready &&
 		!sending &&
 		!deliveryPending &&
+		!dictating &&
 		Boolean(draft.text.trim() || files.length || draft.attachments.length || draft.references.length);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
@@ -299,6 +304,8 @@ export function SideComposer({
 							return chosen?.value;
 						}}
 						onEnter={(next, event) => {
+							// The final wording is not in yet; the send waits for it.
+							if (dictating) return true;
 							if (event.shiftKey) return false;
 							if (compactHandled.current) {
 								compactHandled.current = false;
@@ -391,7 +398,23 @@ export function SideComposer({
 								disabled={!dictating && (!ready || sending)}
 								// Keep focus in the editor, where the words appear.
 								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => {
+								onPointerDown={
+									hold.enabled && !dictating
+										? (event) => {
+												event.preventDefault();
+												event.currentTarget.setPointerCapture(event.pointerId);
+												if (!hold.press()) return;
+												editor.current?.focus();
+												void dictationUpgrade.requestStart(dictation.toggle);
+											}
+										: undefined
+								}
+								onPointerUp={hold.enabled ? () => hold.release() : undefined}
+								onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+								onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
+								onClick={(event) => {
+									if (hold.enabled && event.detail !== 0) return;
+									hold.reset();
 									editor.current?.focus();
 									if (dictating) dictation.toggle();
 									else void dictationUpgrade.requestStart(dictation.toggle);

@@ -82,6 +82,15 @@ describe("dictation insertion", () => {
 		expect(lexicalEditorText(field)).toBe("世界こんにちは");
 	});
 
+	it("inserts nothing when a draft replacement removed the run", async () => {
+		const { ref, field } = renderEditor();
+		await typeInLexicalEditor(field, "Draft");
+		act(() => ref.current?.dictate("hello"));
+		act(() => ref.current?.setText(""));
+		act(() => ref.current?.endDictation(true));
+		expect(lexicalEditorText(field)).toBe("");
+	});
+
 	it("undoes a whole dictated run in one step", async () => {
 		const { ref, field } = renderEditor();
 		await typeInLexicalEditor(field, "Keep");
