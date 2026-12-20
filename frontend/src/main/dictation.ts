@@ -108,12 +108,19 @@ export function registerDictationIpc(
 		if (process.platform !== "darwin" || !isAllowedSender(event.sender)) return false;
 		const sender = event.sender;
 		const runId = typeof run === "number" && Number.isSafeInteger(run) ? run : 0;
+		const tinyAsrModelPath =
+			typeof options === "object" && options !== null && typeof (options as { tinyAsrModelPath?: unknown }).tinyAsrModelPath === "string"
+				&& (options as { tinyAsrModelPath: string }).tinyAsrModelPath.length > 0
+				&& (options as { tinyAsrModelPath: string }).tinyAsrModelPath.length <= 4096
+				&& !/[\0\r\n]/.test((options as { tinyAsrModelPath: string }).tinyAsrModelPath)
+				? (options as { tinyAsrModelPath: string }).tinyAsrModelPath
+				: undefined;
 		const previous = helper;
 		// Another surface's dictation ends here; tell it, since the helper it was
 		// listening to goes quiet. Within one renderer the new owner ends the old one.
 		if (previous && owner && owner !== sender && !owner.isDestroyed())
 			owner.send("dictation:event", { type: "superseded", run: ownerRun } satisfies DictationMessage);
-		const child = spawn(helperPath, dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(helperPath, tinyAsrModelPath ? ["--tinyasr", tinyAsrModelPath] : dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"] });
 		helper = child;
 		owner = sender;
 		ownerRun = runId;

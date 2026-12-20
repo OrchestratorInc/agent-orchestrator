@@ -159,6 +159,175 @@ final class Dictation {
 	}
 }
 
+final class TinyASRDictation {
+	private let engine = AVAudioEngine()
+	private let packDir: String
+	private let decodeQueue = DispatchQueue(label: "ao.tinyasr.decode")
+	private var models: OpaquePointer?
+	private var session: OpaquePointer?
+	private var committed: [String] = []
+	private var partial = ""
+	private var lastEmitted = ""
+	private var stopping = false
+	private var listening = false
+
+	init(packDir: String) {
+		self.packDir = packDir
+	}
+
+	func load() -> String? {
+		let modelPath = packDir + "/model.tzf"
+		let vadPath = packDir + "/../silero_vad.onnx"
+		var error = [CChar](repeating: 0, count: 512)
+		let loaded = modelPath.withCString { model in
+			vadPath.withCString { vad in
+				error.withUnsafeMutableBufferPointer { tinyasr_load_file(model, vad, $0.baseAddress, $0.count) }
+			}
+		}
+		guard let loaded else {
+			let reason = String(cString: error)
+			return "TinyASR model failed to load: \(reason.isEmpty ? "unknown error" : reason)"
+		}
+		let paraPath = packDir + "/../tinypar.tpar"
+		if FileManager.default.fileExists(atPath: paraPath) {
+			var paraError = [CChar](repeating: 0, count: 512)
+			_ = paraPath.withCString { para in
+				paraError.withUnsafeMutableBufferPointer { tinyasr_set_para_file(loaded, para, $0.baseAddress, $0.count) }
+			}
+		}
+		let threads = Self.performanceCores()
+		if threads > 1 { tinyasr_set_threads(loaded, threads) }
+		models = loaded
+		return nil
+	}
+
+	private static func performanceCores() -> UInt32 {
+		var count: Int32 = 0
+		var size = MemoryLayout<Int32>.size
+		guard sysctlbyname("hw.perflevel0.physicalcpu", &count, &size, nil, 0) == 0, count > 0 else { return 1 }
+		return UInt32(min(count, 8))
+	}
+
+	func start() {
+		guard let models else { fail("TinyASR model is not loaded.") }
+		guard let session = tinyasr_session_new(models, nil, nil, nil, 4, 0) else {
+			fail("TinyASR could not start a recognition session.")
+		}
+		self.session = session
+		let input = engine.inputNode
+		let format = input.outputFormat(forBus: 0)
+		guard format.sampleRate > 0, format.channelCount > 0 else { fail("No microphone found.") }
+		let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+		guard let converter = AVAudioConverter(from: format, to: target) else { fail("Could not start the microphone.") }
+		input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+			guard let self else { return }
+			var fed = false
+			var convertError: NSError?
+			let capacity = AVAudioFrameCount(max(1, Double(buffer.frameLength) * 16000 / format.sampleRate)) + 1
+			guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+			converter.convert(to: out, error: &convertError) { _, status in
+				if fed {
+					status.pointee = .endOfStream
+					return nil
+				}
+				fed = true
+				status.pointee = .haveData
+				return buffer
+			}
+			guard convertError == nil, let channel = out.floatChannelData?.pointee, out.frameLength > 0 else { return }
+			let samples = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+			self.decodeQueue.async { [weak self] in
+				guard let self, let session = self.session else { return }
+				if let json = tinyasr_session_push(session, samples, samples.count) {
+					self.apply(eventsJSON: String(cString: json))
+				}
+			}
+		}
+		let sink = AVAudioSinkNode { _, frameCount, audio in
+			let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audio))
+			guard frameCount > 0, let samples = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+			emit(["type": "levels", "values": [level(samples, count: Int(frameCount))]])
+			return noErr
+		}
+		engine.attach(sink)
+		engine.connect(input, to: sink, format: format)
+		engine.prepare()
+		do { try engine.start() } catch { fail("Could not start the microphone.") }
+		listening = true
+		emit(["type": "listening"])
+	}
+
+	func stop() {
+		guard !stopping else { return }
+		stopping = true
+		guard listening else {
+			finish(["type": "end", "text": ""], code: 0)
+		}
+		emit(["type": "finishing"])
+		engine.stop()
+		engine.inputNode.removeTap(onBus: 0)
+		decodeQueue.async { [weak self] in
+			guard let self else {
+				finish(["type": "end", "text": ""], code: 0)
+			}
+			if let session, let json = tinyasr_session_finish(session) {
+				self.apply(eventsJSON: String(cString: json), emitPreview: false)
+			}
+			var text = Self.joined(self.committed)
+			if text.isEmpty { text = self.partial }
+			if text.isEmpty { text = self.lastEmitted }
+			finish(["type": "end", "text": text], code: 0)
+		}
+	}
+
+	private func apply(eventsJSON: String, emitPreview: Bool = true) {
+		guard let data = eventsJSON.data(using: .utf8),
+			let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+		else { return }
+		var changed = false
+		for event in raw {
+			switch event["type"] as? String {
+			case "commit":
+				committed.append(contentsOf: Self.wordTexts(event["words"]))
+				changed = true
+			case "replace":
+				committed = Self.wordTexts(event["words"])
+				changed = true
+			case "partial":
+				partial = Self.joined(committed + Self.wordTexts(event["open"]) + Self.wordTexts(event["tail"]))
+				changed = true
+			default:
+				break
+			}
+		}
+		guard changed, emitPreview else { return }
+		let text = partial.isEmpty ? Self.joined(committed) : partial
+		if text != lastEmitted {
+			lastEmitted = text
+			emit(["type": "text", "text": text])
+		}
+	}
+
+	private static func wordTexts(_ value: Any?) -> [String] {
+		guard let pieces = value as? [[String: Any]] else { return [] }
+		return pieces.compactMap { $0["text"] as? String }
+	}
+
+	private static func joined(_ words: [String]) -> String {
+		var text = ""
+		for word in words {
+			if word == "\n" || word == "\n\n" {
+				text += word
+			} else if text.isEmpty || text.hasSuffix("\n") {
+				text += word
+			} else {
+				text += " " + word
+			}
+		}
+		return text.trimmingCharacters(in: .whitespacesAndNewlines)
+	}
+}
+
 // macOS asks the responsible process (the app or terminal that launched AO)
 // for speech and microphone access, and kills the helper when that process
 // has no usage strings. Relaunch once so the helper is responsible for itself
@@ -203,7 +372,35 @@ func requestAccess(_ completion: @escaping (String?) -> Void) {
 	}
 }
 
-if CommandLine.arguments.contains("--authorize") {
+let tinyasrCheckIndex = CommandLine.arguments.firstIndex(of: "--tinyasr-check")
+let tinyasrIndex = CommandLine.arguments.firstIndex(of: "--tinyasr")
+
+if let checkIndex = tinyasrCheckIndex, checkIndex + 1 < CommandLine.arguments.count {
+	let tiny = TinyASRDictation(packDir: CommandLine.arguments[checkIndex + 1])
+	if let message = tiny.load() {
+		finish(["type": "error", "message": message], code: 1)
+	}
+	finish(["type": "ready"], code: 0)
+} else if let tinyIndex = tinyasrIndex, tinyIndex + 1 < CommandLine.arguments.count {
+	let tiny = TinyASRDictation(packDir: CommandLine.arguments[tinyIndex + 1])
+	Thread.detachNewThread {
+		while let line = readLine() {
+			if line == "cancel" { exit(0) }
+			if line == "stop" { break }
+		}
+		DispatchQueue.main.async { tiny.stop() }
+	}
+	if let message = tiny.load() {
+		fail(message)
+	}
+	AVCaptureDevice.requestAccess(for: .audio) { granted in
+		if granted {
+			DispatchQueue.main.async { tiny.start() }
+		} else {
+			fail("Allow Microphone access for Orchestrator in System Settings > Privacy & Security.")
+		}
+	}
+} else if CommandLine.arguments.contains("--authorize") {
 	requestAccess { message in
 		var event: [String: Any] = ["type": "authorization", "granted": message == nil]
 		if let message { event["message"] = message }
