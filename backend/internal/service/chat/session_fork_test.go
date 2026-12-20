@@ -257,16 +257,24 @@ func TestLastAssistantAPIMessageID(t *testing.T) {
 // then: the ones named in messages of that turn and the turns before it.
 func TestAttachmentsUpToTurnLeavesOutLaterOnes(t *testing.T) {
 	rows := ConversationRows{
-		Turns: []domain.ConversationTurn{{ID: "t1"}, {ID: "t2"}, {ID: "t3"}},
+		Turns: []domain.ConversationTurn{
+			{ID: "t1"},
+			{ID: "t2", ProviderInputText: "Read .ao/attachments/attachment-updates-1.md for the full text"},
+			{ID: "t3", ProviderInputText: "Read .ao/attachments/attachment-updates-3.md for the full text"},
+		},
 		Messages: []domain.ConversationMessage{
 			{TurnID: "t1", Text: "look at .ao/attachments/image-aaa.png please"},
 			{TurnID: "t2", Text: "and this", DeliveryContentJSON: `[{"type":"image","path":".ao/attachments/attachment-bbb.pdf"}]`},
 			{TurnID: "t2", Text: "no attachment here"},
 			{TurnID: "t3", Text: "later: .ao/attachments/image-ccc.png"},
 		},
+		Activities: []domain.ConversationActivity{
+			{TurnID: "t2", Kind: domain.ActivityKindSystem, Detail: []byte(`{"event":"steer","text":"full","providerInputText":"Read .ao/attachments/attachment-updates-2.md"}`)},
+			{TurnID: "t3", Kind: domain.ActivityKindSystem, Detail: []byte(`{"event":"steer","text":"full","providerInputText":"Read .ao/attachments/attachment-updates-4.md"}`)},
+		},
 	}
 	got := attachmentsUpToTurn(rows, "t2")
-	want := []string{"attachment-bbb.pdf", "image-aaa.png"}
+	want := []string{"attachment-bbb.pdf", "attachment-updates-1.md", "attachment-updates-2.md", "image-aaa.png"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("attachments = %v, want %v", got, want)
 	}
