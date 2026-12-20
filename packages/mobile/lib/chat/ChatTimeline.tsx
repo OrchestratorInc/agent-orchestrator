@@ -55,6 +55,9 @@ import { workingElapsedLabel } from "./conversationChrome";
 import { activityStepLabel, groupSimilarActivities, isFailedCall, nonzeroExit, repeatableLabel, runMark, stepFiles, stepInProgress, summarizeSubgroup, type StepFile, type StepLabel } from "../../../shared/chat/activity-summary";
 import { runGlyph, stepGlyph, stepTargetIsCode } from "./stepGlyph";
 import { summarizeAOActions } from "./aoActions";
+import { liveStepText } from "../../../shared/chat/activity-summary";
+import { newLiveStepMemory, pickLiveStep, waitsOnReader, type LiveStep, type LiveStepMemory } from "./liveStep";
+import { ShimmerText } from "./ShimmerText";
 import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
@@ -1248,6 +1251,11 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	const items = settledTurnItems(turnError
 		? group.items.filter((item) => !(item.kind === "activity" && errorActivityDuplicatesTurn(item, turnError)))
 		: group.items, lifecycle);
+	// The live row: the running turn's last stretch names its step in progress
+	// beside the loader, and that step leaves its run until it has had its moment.
+	const liveTurn = !startup && group.turn?.state === "running" && group.endsTurn !== false;
+	const blocked = waitsOnReader(items);
+	const live = useLiveStep(items, liveTurn, blocked);
 	// Only the prompt being edited gets an element, so every other row keeps its memo.
 	const editorFor = (item: ConversationItem) => editDraft && item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId === editDraft.turnId
 		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
@@ -1291,10 +1299,15 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// Settled: the same row becomes "Worked for", folding the work away and
 	// leaving the notices and the final reply in view.
 	const roomStyle = roomStyleFor(drawsRoomItem([partition.prompt, partition.settled ? [] : partition.work, partition.notices, partition.final]));
+	const showsLive = liveTurn && !partition.settled;
+	const work = showsLive && (live.step || live.waiting.size) ? partition.work.filter((item) => item.id !== live.step?.id && !live.waiting.has(item.id)) : partition.work;
+	const tail = partition.work[partition.work.length - 1];
+	const writing = tail?.kind === "message" && tail.role === "assistant";
 	return <View style={roomStyle}>
 		{renderRows(partition.prompt)}
-		<TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />
-		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(partition.work)}
+		{showsLive ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
+		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
+		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
 		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}
 	</View>;
 });
@@ -2128,6 +2141,104 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 	</Pressable>;
 }
 
+/** The step the live row names, remembered per turn; re-reads itself when a held step's time is out. */
+function useLiveStep(items: readonly ConversationItem[], live: boolean, blocked: boolean): LiveStep {
+	const memory = useRef<LiveStepMemory>(newLiveStepMemory());
+	const [, setTick] = useState(0);
+	const result = pickLiveStep(items, { live, blocked }, memory.current, Date.now());
+	const holding = result.holdUntil !== undefined ? result.step?.id : undefined;
+	const holdUntil = result.holdUntil;
+	useEffect(() => {
+		if (!holding || holdUntil === undefined) return;
+		const timer = setTimeout(() => setTick((tick) => tick + 1), Math.max(0, holdUntil - Date.now()) + 20);
+		return () => clearTimeout(timer);
+	}, [holding, holdUntil]);
+	return result;
+}
+
+function liveStepHasDetail(step: ConversationActivity): boolean {
+	const detail = step.detail ?? {};
+	if (step.activityKind === "mcp_tool") return detail.arguments !== undefined || detail.input !== undefined || detail.result !== undefined || Boolean(detail.error || detail.progress);
+	if (step.activityKind === "file_change") return fileChanges(detail.files).some((file) => file.patch) || Boolean(detail.patchOutput);
+	return commandHasBody(step);
+}
+
+/** What the live row opens onto: the step's command and output, or its arguments and answer. */
+function LiveStepDetail({ step }: { step: ConversationActivity }) {
+	const styles = useThemedStyles(makeStyles);
+	const detail = step.detail ?? {};
+	if (step.activityKind === "mcp_tool") {
+		return <View style={styles.commandBody}>
+			{detail.arguments !== undefined || detail.input !== undefined ? <JsonPayload label="Arguments" value={detail.arguments ?? detail.input} /> : null}
+			{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}
+			{detail.progress ? <CodeOutput value={detail.progress} /> : null}
+		</View>;
+	}
+	if (step.activityKind === "file_change") {
+		const files = fileChanges(detail.files);
+		return <View style={styles.commandBody}>
+			{files.length === 1 && files[0]!.patch ? <PatchBlock patch={files[0]!.patch} truncated={files[0]!.patchTruncated} /> : files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live />)}
+			{detail.patchOutput && !files.some((file) => file.patch) ? <PatchBlock patch={detail.patchOutput} truncated={detail.patchOutputTruncated} /> : null}
+		</View>;
+	}
+	return <CommandBody activity={step} />;
+}
+
+/**
+ * The live edge of a running turn, at its end where the reader is already
+ * looking: the lattice, what the agent is doing ("Reading ChatTimeline.tsx",
+ * shimmering while it is under way), and one time beside it, the step's own while
+ * a step runs and the turn's otherwise. Between steps it says "Thinking"; while the
+ * turn waits on the reader, or writes its reply, the timer stands alone. When the
+ * turn settles this row goes and "Worked for" heads the turn, as on the desktop.
+ */
+function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
+	turn: ConversationTurn;
+	step?: ConversationActivity;
+	stepStartedAt?: string;
+	blocked: boolean;
+	/** The agent is writing its reply, which shows above as it streams. */
+	writing: boolean;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
+	const [nowMs, setNowMs] = useState(() => Date.now());
+	useEffect(() => {
+		setNowMs(Date.now());
+		const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+		return () => clearInterval(timer);
+	}, []);
+	// Per step: the row stays one line until the reader opens it, and the next step starts closed.
+	const [openStep, setOpenStep] = useState<string | undefined>(undefined);
+	// A finished step stays a moment before it moves up. It says what it did ("Read
+	// a.ts"), and the shimmer that means "under way" stops.
+	const settledStep = Boolean(step && !stepInProgress(step));
+	const label = step ? liveStepText(step) : blocked || writing ? undefined : "Thinking";
+	const time = workingElapsedLabel(step ? stepStartedAt ?? turn.startedAt ?? turn.requestedAt : turn.startedAt ?? turn.requestedAt, nowMs);
+	const expandable = Boolean(step && liveStepHasDetail(step));
+	const open = expandable && openStep === step?.id;
+	return <View>
+		<Pressable
+			accessibilityRole={expandable ? "button" : undefined}
+			accessibilityState={expandable ? { expanded: open } : undefined}
+			accessibilityLabel={[label ?? "Working", time ? `for ${time}` : undefined].filter(Boolean).join(" ")}
+			disabled={!expandable}
+			onPress={() => setOpenStep(open ? undefined : step?.id)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.liveRow, pressed && feedback.pressed]}
+		>
+			{/* The desktop's lattice; it holds still under Reduce Motion, where the ticking time still reads as in progress. */}
+			<LatticeLoader color={t.textTertiary} />
+			{label ? <ShimmerText text={label} style={styles.liveLabel} color={t.textTertiary} highlight={t.textPrimary} active={!settledStep} /> : null}
+			{label && time ? <Text style={styles.liveTime}>·</Text> : null}
+			{time ? <Text style={styles.liveTime}>{time}</Text> : null}
+			{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+		</Pressable>
+		{open && step ? <View style={styles.activityDetail}><LiveStepDetail step={step} /></View> : null}
+	</View>;
+}
+
 function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string }) {
 	const styles = useThemedStyles(makeStyles);
 	// The deliverables a completed turn made show as tiles; every other changed
@@ -2552,6 +2663,10 @@ const makeStyles = (t: Theme) => {
 		turnTime: { fontFamily: "DMSans_400Regular", paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		// Full width with a rule under it, matching the desktop's Working / Worked
 		// rows and the setup checklist header, so the line holds through the handoff.
+		// The live row: no divider, since it sits at the turn's open end and moves down with it.
+		liveRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
+		liveLabel: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		liveTime: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"] },
 		statusRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderDefault },
 		// Even-width digits, so the ticking timer doesn't shift as it counts.
 		turnTimer: { fontVariant: ["tabular-nums"] },
