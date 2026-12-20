@@ -491,3 +491,61 @@ func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
 		t.Fatalf("afterCompleted = %+v, want already_completed with Continued=false", afterCompleted)
 	}
 }
+
+func TestSwitchAndContinuePreservesExplicitPermissionOverStaleModeCatalog(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	conv.cfgMu.Lock()
+	conv.options = append(conv.options, ports.ChatConfigOption{
+		ID:       "mode",
+		Category: "mode",
+		Name:     "Mode",
+		Type:     ports.ChatConfigOptionSelect,
+		Current:  ports.ChatConfigOptionValue{Select: "bypassPermissions"},
+		Choices: []ports.ChatConfigOptionChoice{
+			{Value: "default", Name: "Default"},
+			{Value: "auto", Name: "Auto"},
+			{Value: "bypassPermissions", Name: "Bypass"},
+		},
+	})
+	conv.cfgMu.Unlock()
+	h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *store.Store) chatsvc.Store { return st }, domain.HarnessClaudeCode)
+	ctx := context.Background()
+
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model:        "sonnet",
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "permission test", ClientMessageID: "perm-1", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "perm-auto",
+		Model:          "opus",
+		PermissionMode: domain.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("SwitchAndContinue: %v", err)
+	}
+	if res.Settings.Model != "opus" || res.Settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings = %+v, want Model=opus ApprovalMode=auto", res.Settings)
+	}
+	opts, err := conv.ListConfigOptions(ctx)
+	if err != nil {
+		t.Fatalf("ListConfigOptions: %v", err)
+	}
+	for _, opt := range opts {
+		if opt.ID == "mode" && opt.Current.Select != "auto" {
+			t.Fatalf("mode config option = %q, want auto", opt.Current.Select)
+		}
+	}
+}

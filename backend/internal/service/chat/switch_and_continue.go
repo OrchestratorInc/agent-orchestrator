@@ -304,35 +304,62 @@ func (s *Service) switchModelAndContinueSameAgent(
 
 	if pendingProviderTurnID != "" {
 		if controller.awaitTurnAcknowledged(ctx, pendingProviderTurnID) {
-			if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
-				if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
-					controller.sendMu.Lock()
-					stillPending := controller.pendingTurnID == pendingProviderTurnID
-					if stillPending {
-						latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-						if listErr != nil {
-							controller.sendMu.Unlock()
-							return SwitchAndContinueResult{}, listErr
-						}
-						if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-							controller.sendMu.Unlock()
-							return SwitchAndContinueResult{}, recErr
-						}
-					}
-					controller.sendMu.Unlock()
-				} else {
-					return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
+			controller.sendMu.Lock()
+			stillPendingBeforeInterrupt := controller.pendingTurnID == pendingProviderTurnID
+			pendingInteraction, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
+			controller.sendMu.Unlock()
+			if pendingErr != nil {
+				return SwitchAndContinueResult{}, pendingErr
+			}
+			if pendingInteraction {
+				return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
+					Kind:   domain.ProviderSwitchRefusalPendingInteraction,
+					Detail: "answer the pending approval or question before switching models",
 				}
-			} else if doneCh != nil {
-				select {
-				case <-doneCh:
-				case <-ctx.Done():
-					return SwitchAndContinueResult{}, ctx.Err()
+			}
+			if stillPendingBeforeInterrupt {
+				if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
+					if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
+						controller.sendMu.Lock()
+						stillPending := controller.pendingTurnID == pendingProviderTurnID
+						if stillPending {
+							latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
+							if listErr != nil {
+								controller.sendMu.Unlock()
+								return SwitchAndContinueResult{}, listErr
+							}
+							if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
+								controller.sendMu.Unlock()
+								return SwitchAndContinueResult{}, recErr
+							}
+						}
+						controller.sendMu.Unlock()
+					} else {
+						return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
+					}
+				} else if doneCh != nil {
+					select {
+					case <-doneCh:
+					case <-ctx.Done():
+						return SwitchAndContinueResult{}, ctx.Err()
+					}
 				}
 			}
 		}
 	} else if len(visibleRunning) > 0 {
 		controller.sendMu.Lock()
+		pendingInteraction, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
+		if pendingErr != nil {
+			controller.sendMu.Unlock()
+			return SwitchAndContinueResult{}, pendingErr
+		}
+		if pendingInteraction {
+			controller.sendMu.Unlock()
+			return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
+				Kind:   domain.ProviderSwitchRefusalPendingInteraction,
+				Detail: "answer the pending approval or question before switching models",
+			}
+		}
 		if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, "", visibleRunning); recErr != nil {
 			controller.sendMu.Unlock()
 			return SwitchAndContinueResult{}, recErr
@@ -545,6 +572,7 @@ func (s *Service) applySameAgentSwitchSettings(
 	var opts []ports.ChatConfigOption
 	modelOptionSpecified := false
 	effortOptionSpecified := false
+	modeOptionSpecified := false
 	if configurer, ok := controller.conv.(ports.ChatConfigOptionController); ok {
 		listed, listErr := configurer.ListConfigOptions(ctx)
 		if listErr == nil {
@@ -558,6 +586,9 @@ func (s *Service) applySameAgentSwitchSettings(
 					}
 					if opt.Category == "thought_level" || opt.ID == "thought_level" || opt.ID == "reasoning_effort" {
 						effortOptionSpecified = true
+					}
+					if opt.ID == "mode" {
+						modeOptionSpecified = true
 					}
 					break
 				}
@@ -618,6 +649,46 @@ func (s *Service) applySameAgentSwitchSettings(
 				if effortChanged {
 					opts = effortOpts
 					updated = effortUpdated
+					if len(effortOpts) > 0 {
+						listed = effortOpts
+					}
+				}
+			}
+			// Keep an explicit permission mode from being overwritten by the
+			// provider catalog echoed during model or effort updates.
+			if !modeOptionSpecified && req.PermissionMode != "" {
+				for _, opt := range permissionConfigOptions(record.Harness, listed) {
+					if opt.ID != "mode" || opt.Type != ports.ChatConfigOptionSelect {
+						continue
+					}
+					for _, choice := range opt.Choices {
+						if choice.PermissionMode != req.PermissionMode || choice.UnavailableReason != "" {
+							continue
+						}
+						if opt.Current.Select != choice.Value {
+							modeOpts, modeErr := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: choice.Value})
+							if modeErr != nil {
+								return domain.ConversationSettings{}, nil, modeErr
+							}
+							if len(modeOpts) > 0 {
+								opts = modeOpts
+								listed = modeOpts
+							}
+						}
+						break
+					}
+					break
+				}
+				current := controller.Settings()
+				if current.ApprovalMode != req.PermissionMode {
+					current.ApprovalMode = req.PermissionMode
+					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current)
+					if restoreErr != nil {
+						return domain.ConversationSettings{}, nil, restoreErr
+					}
+					updated = restored
+				} else {
+					updated = current
 				}
 			}
 			if len(opts) == 0 {

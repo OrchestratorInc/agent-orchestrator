@@ -337,6 +337,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const chosenSwitchRef = useRef(chosenSwitch);
+	chosenSwitchRef.current = chosenSwitch;
 	const [sentSwitch, setSentSwitch] = useState<{
 		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
 		state?: components["schemas"]["ProviderSwitchState"];
@@ -903,6 +905,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const liveModel = settingsLoading || !targetChatControllerReady || controllerTransitioning ? undefined
 		: providerOptions.find((option) => option.category === "model" || option.id === "model")?.currentValue ?? snapshot?.settings?.model;
 	const [runningBaseline, setRunningBaseline] = useState<{ turnId: string; modelId?: string; effort?: string }>();
+	const currentModelOption = useMemo(
+		() => offeredConfigOptions?.find((option) => option.category === "model" || option.id === "model"),
+		[offeredConfigOptions],
+	);
+	const currentEffortOption = useMemo(
+		() => offeredConfigOptions?.find((option) => option.category === "thought_level" || option.id === "thought_level" || option.id === "reasoning_effort"),
+		[offeredConfigOptions],
+	);
 	useEffect(() => {
 		if (!runningTurn) {
 			setRunningBaseline(undefined);
@@ -911,7 +921,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
 		const fallbackEffort = runningTurn.reasoningEffort !== undefined
 			? runningTurn.reasoningEffort
-			: !settingsLoading ? (snapshot?.settings?.reasoningEffort ?? "") : undefined;
+			: !settingsLoading ? (currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort) : undefined;
 		setRunningBaseline((current) => {
 			if (current?.turnId === runningTurn.id) {
 				const nextModel = runningTurn.model || current.modelId;
@@ -923,15 +933,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			}
 			return { turnId: runningTurn.id, modelId: fallbackModelId, effort: fallbackEffort };
 		});
-	}, [liveModel, runningTurn, settingsLoading, snapshot?.settings?.model, snapshot?.settings?.reasoningEffort]);
-	const currentModelOption = useMemo(
-		() => offeredConfigOptions?.find((option) => option.category === "model" || option.id === "model"),
-		[offeredConfigOptions],
-	);
-	const currentEffortOption = useMemo(
-		() => offeredConfigOptions?.find((option) => option.category === "thought_level" || option.id === "thought_level" || option.id === "reasoning_effort"),
-		[offeredConfigOptions],
-	);
+	}, [currentEffortOption?.currentValue, liveModel, runningTurn, settingsLoading, snapshot?.settings?.model, snapshot?.settings?.reasoningEffort]);
 	const activeModelId = runningTurn?.model || runningBaseline?.modelId;
 	const activeEffort = runningTurn?.reasoningEffort !== undefined
 		? runningTurn.reasoningEffort
@@ -1014,8 +1016,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				ultracode: submittedSwitch.ultracode,
 				autoCompactWindow: submittedSwitch.autoCompactWindow,
 			}).then(() => {
-				ultracode.onChange(Boolean(submittedSwitch.ultracode));
-				setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
+				if (chosenSwitchRef.current === submittedSwitch) {
+					ultracode.onChange(Boolean(submittedSwitch.ultracode));
+					setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
+				}
 			}).catch(() => {});
 			return;
 		}
