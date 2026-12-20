@@ -262,12 +262,10 @@ func TestInterruptPreservingQueueHoldsQueueOnFailedTurn(t *testing.T) {
 		Err:            errors.New("provider failure"),
 	})
 
-	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["active work"] == domain.TurnStateFailed
 	})
-	if got := turnStateByText(t, snapshot)["human follow-up"]; got != domain.TurnStateQueued {
-		t.Fatalf("human follow-up state = %q, want queued", got)
-	}
+	assertTurnStaysQueued(t, h, "human follow-up")
 	if got := conv.sendCallCount(); got != 1 {
 		t.Fatalf("dispatched turns = %d, want 1", got)
 	}
