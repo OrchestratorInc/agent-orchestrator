@@ -28968,6 +28968,9 @@ components:
             output that move with it.
           format: int64
           type: integer
+        imagesOmitted:
+          description: Older embedded images replaced to fit the upload limits.
+          type: integer
         sidecarUnavailable:
           description: The sidecar folder is over AO Cloud's limits, so the transcript
             moves without it.
@@ -28993,6 +28996,9 @@ components:
       properties:
         agentSessionId:
           type: string
+        imagesOmitted:
+          description: Older embedded images replaced to fit the upload limits.
+          type: integer
         sidecarGzip:
           description: The transcript's sidecar folder (subagent transcripts, saved
             tool output) as a gzipped tar, base64-encoded, paths replaced the same

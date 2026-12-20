@@ -524,15 +524,17 @@ describe("moveSession", () => {
 
 		it("is not uploaded again when a retry resends the first Cloud request", async () => {
 			const calls: string[] = [];
+			const trimmed = { ...replies, "/api/v1/sessions/{sessionId}/move/transcript": ok({ agentSessionId: "aid-1", transcriptGzip: btoa("gz"), imagesOmitted: 2 }) };
 			const uploadTranscript = vi.fn(async () => {});
 			const cloudRequest: MoveDeps["cloudRequest"] = {};
 			const cp = cloud(async () => { throw new CloudCpError("busy", { status: 503 }); });
-			await expect(moveSession({ sessionId: "app-1", moveId: "m-7", target }, { source: fakeDaemon(replies, calls), cloud: cp, cloudRequest, uploadTranscript }))
+			await expect(moveSession({ sessionId: "app-1", moveId: "m-7", target }, { source: fakeDaemon(trimmed, calls), cloud: cp, cloudRequest, uploadTranscript }))
 				.rejects.toMatchObject({ step: "import" });
 			cp.createSession.mockImplementation(async () => ({ session: { id: "cloud-9" } }));
-			const result = await moveSession({ sessionId: "app-1", moveId: "m-7", target }, { source: fakeDaemon(replies, calls), cloud: cp, cloudRequest, uploadTranscript });
+			const result = await moveSession({ sessionId: "app-1", moveId: "m-7", target }, { source: fakeDaemon(trimmed, calls), cloud: cp, cloudRequest, uploadTranscript });
 			expect(uploadTranscript).toHaveBeenCalledTimes(1);
 			expect(result.conversation).toBe("transcript");
+			expect(result.warnings).toEqual([{ kind: "images", reason: "too_large" }]);
 			expect(cp.createSession.mock.calls[1][1]).toEqual(cp.createSession.mock.calls[0][1]);
 		});
 	});

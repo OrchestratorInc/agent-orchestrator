@@ -63,11 +63,30 @@ func WriteCodexRolloutForCloud(ctx context.Context, w io.Writer, opts CodexOptio
 	if err != nil {
 		return "", err
 	}
-	data, err := readCodexRollout(path, maxBytes)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	meta, err := codexSessionMeta(data)
+	defer func() { _ = f.Close() }()
+	var r io.Reader = f
+	if strings.HasSuffix(path, ".zst") {
+		zr, err := zstd.NewReader(r)
+		if err != nil {
+			return "", err
+		}
+		defer zr.Close()
+		r = zr
+	}
+	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
+	br := bufio.NewReader(limited)
+	line, err := br.ReadBytes('\n')
+	if limited.N == 0 {
+		return "", ErrTooLarge
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	meta, err := codexSessionMeta(line)
 	if err != nil {
 		return "", err
 	}
@@ -78,7 +97,11 @@ func WriteCodexRolloutForCloud(ctx context.Context, w io.Writer, opts CodexOptio
 	if err != nil {
 		return "", err
 	}
-	if _, err := rewriteJSONLines(w, bytes.NewReader(data), paths); err != nil {
+	_, err = rewriteJSONLines(w, io.MultiReader(bytes.NewReader(line), br), paths)
+	if limited.N == 0 {
+		return "", ErrTooLarge
+	}
+	if err != nil {
 		return "", err
 	}
 	return id, nil
@@ -283,30 +306,4 @@ func findCodexRollout(ctx context.Context, home, id string) (string, error) {
 		return plain, nil
 	}
 	return compressed, nil
-}
-
-// readCodexRollout reads a rollout, decompressing a .zst one, up to maxBytes.
-func readCodexRollout(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	var r io.Reader = bufio.NewReader(f)
-	if strings.HasSuffix(path, ".zst") {
-		zr, err := zstd.NewReader(r)
-		if err != nil {
-			return nil, err
-		}
-		defer zr.Close()
-		r = zr
-	}
-	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, errors.Errorf("%w: over %d bytes", ErrTooLarge, maxBytes)
-	}
-	return data, nil
 }

@@ -228,6 +228,7 @@ export interface UnsettledMove {
 	moveId: string;
 	orgId: string;
 	request: CloudSessionRequest;
+	imagesOmitted?: number;
 	/** The createSession idempotency key; the move id when absent. */
 	key?: string;
 	pushed?: MovePushed;

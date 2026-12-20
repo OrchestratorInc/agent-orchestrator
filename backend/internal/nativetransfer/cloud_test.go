@@ -206,3 +206,38 @@ func TestExtractClaudeSidecarRefusesUnsafeEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestFitCloudImagesChecksRewrittenSizeAndKeepsSource(t *testing.T) {
+	image := `{"type":"image","source":{"type":"base64","data":"` + strings.Repeat("QUJD", 100) + `"}}`
+	raw := `{"message":{"content":[` + image + `,{"type":"text","text":"keep this"}]}}` + "\n"
+	f, err := os.CreateTemp(t.TempDir(), "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err = f.WriteString(raw); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	pack := func(write func(io.Writer) error) error { out.Reset(); return write(&out) }
+	for _, limit := range []int64{int64(len(raw)), int64(len(raw) - 1), 1} {
+		n, err := FitCloudImages(t.Context(), f, limit, pack)
+		switch {
+		case limit == 1:
+			if !errors.Is(err, ErrTooLarge) {
+				t.Fatalf("over limit: %v", err)
+			}
+		case limit == int64(len(raw)):
+			if err != nil || n != 0 || out.String() != raw {
+				t.Fatalf("changed a transcript that fits: %d, %v", n, err)
+			}
+		default:
+			if err != nil || n != 1 || out.String() != strings.Replace(raw, image, `{"type":"text","text":"[Image omitted during move]"}`, 1) {
+				t.Fatalf("trimmed: %d, %v, %s", n, err, out.String())
+			}
+		}
+	}
+	if got, err := os.ReadFile(f.Name()); err != nil || string(got) != raw {
+		t.Fatalf("source changed: %v", err)
+	}
+}

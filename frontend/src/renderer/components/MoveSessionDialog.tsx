@@ -93,9 +93,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	// The move can run: nothing in the way, so the footer offers it.
 	const ready = step !== undefined || (!loading && !access && !unavailable);
 	const projectName = project?.displayName ?? newProject?.request.displayName ?? "";
-	const summaryKey = project
-		? carriesTranscript ? "move.summaryExisting" : "move.summaryExistingNote"
-		: carriesTranscript ? "move.summaryNew" : "move.summaryNewNote";
+	const hasConversation = result ? result.conversation === "transcript" : carriesTranscript;
+	const trimmed = result ? result.warnings?.some((warning) => warning.kind === "images") : transcript?.imagesOmitted;
+	const summaryKey = !hasConversation
+		? project ? "move.summaryExistingNote" : "move.summaryNewNote"
+		: trimmed
+			? project ? "move.summaryExistingTrimmed" : "move.summaryNewTrimmed"
+			: project ? "move.summaryExisting" : "move.summaryNew";
 	const summary = (
 		<span data-testid="move-summary">
 			<Trans t={t} i18nKey={summaryKey} values={{ project: projectName }} components={{ project: <span className="font-medium text-settings-label" /> }} />

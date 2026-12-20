@@ -10,9 +10,11 @@ export function MoveWarnings({ warnings }: { warnings?: MoveWarning[] }) {
 		<ul role="alert" className="space-y-1 text-sm text-warning">
 			{warnings.map((warning) => (
 				<li key={warning.kind}>
-					{warning.kind === "interface"
-						? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-						: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
+					{warning.kind === "images"
+						? t("move.warnImages")
+						: warning.kind === "interface"
+							? t("move.warnInterface", { agent: agentLabel(warning.reason) })
+							: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
 				</li>
 			))}
 		</ul>
