@@ -74,27 +74,18 @@ func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
 
 // A failed switch joins the target failure first, then any failure to restore the source.
 func targetFailureIs(err, sentinel error) bool {
-	for err != nil {
-		if err == sentinel {
-			return true
-		}
-		if match, ok := err.(interface{ Is(error) bool }); ok && match.Is(sentinel) {
-			return true
-		}
-		switch e := err.(type) {
-		case interface{ Unwrap() []error }:
-			errs := e.Unwrap()
-			if len(errs) == 0 {
-				return false
-			}
-			err = errs[0]
-		case interface{ Unwrap() error }:
-			err = e.Unwrap()
-		default:
-			return false
-		}
+	return errors.Is(targetFailure(err), sentinel)
+}
+
+func targetFailure(err error) error {
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return err
 	}
-	return false
+	if errs := joined.Unwrap(); len(errs) > 0 {
+		return targetFailure(errs[0])
+	}
+	return nil
 }
 
 type providerSwitchActivityDetail struct {
