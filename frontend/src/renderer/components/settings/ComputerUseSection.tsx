@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { PRIVACY_PANES, type PrivacyGuideAppearance, type PrivacyGuideTarget, type PrivacyPane } from "../../../main/privacy-guide";
-import { computerUseRunsElsewhereQueryKey } from "../../hooks/useComputerUseRunsElsewhere";
+import { computerUseRunsElsewhereQueryKey, computerUseStatusQueryKey } from "../../hooks/useComputerUseRunsElsewhere";
 import { useSettings, useUpdateComputerUse } from "../../hooks/useSettings";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -21,7 +21,7 @@ import { SettingsSection } from "./SettingsSection";
 type ComputerUseStatus = components["schemas"]["ComputerUseStatus"];
 type PermissionState = components["schemas"]["ComputerUsePermissions"]["accessibility"];
 
-export const computerUseStatusQueryKey = ["computer-use", "status"] as const;
+export { computerUseStatusQueryKey };
 const appPrivacyQueryKey = ["computer-use", "app-privacy"] as const;
 const installJobQueryKey = ["system-install", "cua-driver"] as const;
 const JOB_POLL_MS = 1_500;
@@ -78,7 +78,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 		() => aoBridge.remotes.onLendChanged(() => {
 			lendGen.current += 1;
 			void queryClient.invalidateQueries({ queryKey: computerUseStatusQueryKey });
-			void queryClient.invalidateQueries({ queryKey: computerUseRunsElsewhereQueryKey });
+			void queryClient.invalidateQueries({ queryKey: computerUseRunsElsewhereQueryKey, refetchType: "none" });
 		}),
 		[queryClient],
 	);

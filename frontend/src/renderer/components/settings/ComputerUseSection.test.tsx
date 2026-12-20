@@ -662,4 +662,79 @@ describe("Other computers", () => {
 		});
 		expect(await screen.findByText("Computer use runs on Studio Mac. Change it on Studio Mac.")).toBeInTheDocument();
 	});
+
+	it("invalidates cached full status when lending changes while Settings is closed without fetching until reopened", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined = "Mac A";
+		let fullCalls = 0;
+		let summaryCalls = 0;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) {
+					summaryCalls += 1;
+					return { data: { ...notInstalled, runsOn }, error: undefined };
+				}
+				fullCalls += 1;
+				return { data: { ...installed, runsOn }, error: undefined };
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
+		const view = render(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+				<ComputerUseSection />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByText("Computer use runs on Mac A. Change it on Mac A.")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+		expect(fullCalls).toBe(1);
+		const summaryCallsAfterMount = summaryCalls;
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Computer use runs on Mac A. Change it on Mac A.")).toBeNull();
+
+		runsOn = "Mac B";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac B"));
+		expect(summaryCalls).toBe(summaryCallsAfterMount + 1);
+		expect(fullCalls).toBe(1);
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+				<ComputerUseSection />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText("Computer use runs on Mac B. Change it on Mac B.")).toBeInTheDocument();
+		expect(fullCalls).toBe(2);
+
+		runsOn = "Mac C";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		expect(await screen.findByText("Computer use runs on Mac C. Change it on Mac C.")).toBeInTheDocument();
+		await waitFor(() => expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac C"));
+		expect(fullCalls).toBe(3);
+		expect(summaryCalls).toBe(summaryCallsAfterMount + 2);
+	});
 });
