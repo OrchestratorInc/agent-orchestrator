@@ -610,7 +610,20 @@ func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID stri
 			},
 		})
 		if err != nil {
-			continue
+			switch {
+			case isACPMethodNotFound(err):
+				// The agent cannot switch models at all; keep what was probed.
+				if len(byModel) == 0 {
+					return nil, nil
+				}
+				return byModel, nil
+			case ctx.Err() != nil:
+				return nil, ctx.Err()
+			case agentAnsweredRequest(err):
+				continue
+			default:
+				return nil, err
+			}
 		}
 		record(value, normalizeConfigOptions(resp.ConfigOptions))
 	}

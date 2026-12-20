@@ -1483,7 +1483,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;
-			const keptEffort = requestedEffort ?? (effortBlockedForLaunch ? rememberedConfigForSelectedAgent?.effort : undefined);
+			const rememberedEffort = rememberedConfigForSelectedAgent?.effort;
+			const keptEffort = requestedEffort ?? (effortBlockedForLaunch && rememberedEffort && effortOptions.includes(rememberedEffort) ? rememberedEffort : undefined);
 			return {
 				model: selectedModel && keepModel ? requestedModel ?? "" : "",
 				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
