@@ -4806,10 +4806,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	margin-top: 0;
 }
 
-[data-bubble-stack] > [data-turn-live-row]:has(> * > .bot-typing-presence[hidden]) {
-	display: none;
-}
-
 /* The user's bubble breaks its lines evenly, so the longest one is not far past
    the rest and the bubble (shrunk to it, chatBubble.ts) sits close round its
    text. A reply wraps plainly throughout: balanced only once it stopped
@@ -4903,25 +4899,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* The typing row opens from nothing: it grows to its line's height as it fades
-   and scales in from its top left, so the chat above makes room for it rather
-   than jumping. It plays each time the row comes back between replies (it
-   returns from display: none). Nothing is clipped while it grows: its face and
-   words fade and scale in whole as the room opens under them. */
-.bot-typing-enter {
-	interpolate-size: allow-keywords;
-	transform-origin: 0 0;
-	animation: bot-typing-in var(--duration-moderate) var(--ease-out) both;
-}
-
-@keyframes bot-typing-in {
-	from {
-		height: 0;
-		opacity: 0;
-		transform: scale(0.96);
-	}
-}
-
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
    will sit, from the corner nearest its sender: the bot's top left, the
    user's top right. It does not rise: the view's own glide to the end (shared
@@ -4944,20 +4921,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* The typing bubble steps away and comes back where it stands, keeping its room. */
-.bot-typing-presence {
-	transform-origin: 0 100%;
-	transition:
-		opacity 180ms var(--ease-out),
-		transform 180ms var(--ease-out);
-}
-
-.bot-typing-presence[data-away] {
-	opacity: 0;
-	transform: scale(0.9);
-	pointer-events: none;
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -4966,17 +4929,12 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.bot-typing-enter,
 	.chat-reply-enter {
 		animation: none;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.bot-typing-presence {
-		transition: none;
-	}
-
 	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}

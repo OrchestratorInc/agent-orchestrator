@@ -1,9 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepoCheck as BotRepoCheck, RepoPlan as BotRepoPlan, RepoSetupInput as BotRepoSetupInput, RepoSetupProgress as BotRepoSetupProgress, RepoSetupResult as BotRepoSetupResult } from "../../hooks/useRepoSetup";
 
-const { plans, apply, openExternal, state } = vi.hoisted(() => ({
+const { checkRepo, plans, apply, openExternal, state } = vi.hoisted(() => ({
+	checkRepo: vi.fn(),
 	plans: vi.fn(),
 	apply: vi.fn(),
 	openExternal: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("../../hooks/useRepoSetup", () => ({
 		return { data: enabled ? state.plan : undefined, isError: false, error: null, isFetching: false };
 	},
 	applyRepoSetup: apply,
+	checkRepo,
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),
@@ -25,7 +27,8 @@ vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { openExternal } } }));
 
 type Apply = (input: BotRepoSetupInput, onProgress: (progress: BotRepoSetupProgress) => void) => Promise<BotRepoSetupResult>;
 
-import { BotRepoSetupQueue } from "./BotRepoSetup";
+import type { BotView } from "./bot-ops";
+import { BotRepoSetupQueue, useBotRepoAdd } from "./BotRepoSetup";
 
 const notGit = (path: string, name: string, owners = ["me", "acme"]): BotRepoCheck => ({
 	path,
@@ -56,6 +59,21 @@ const pushed = (path: string, name: string, repository: string): BotRepoSetupRes
 		{ id: "pushed", detail: "main" },
 	],
 	check: { path, name, ready: true },
+});
+
+it("saves nothing when an add is cancelled during the folder's check", async () => {
+	let checked = (_check: BotRepoCheck) => {};
+	checkRepo.mockReturnValue(new Promise<BotRepoCheck>((resolve) => { checked = resolve; }));
+	const save = vi.fn();
+	const { result } = renderHook(() => useBotRepoAdd({ repos: [] } as unknown as BotView, save));
+	const controller = new AbortController();
+	await act(async () => {
+		const adding = result.current.add("/srv/api", controller.signal);
+		controller.abort();
+		checked({ path: "/srv/api", name: "api", ready: true });
+		await adding;
+	});
+	expect(save).not.toHaveBeenCalled();
 });
 
 describe("BotRepoSetupQueue", () => {
@@ -115,6 +133,7 @@ describe("BotRepoSetupQueue", () => {
 		expect(apply).toHaveBeenCalledWith(
 			{ path: "/src/scratch", option: "create_github", owner: "me", name: "proto", private: true, gitignore: false, pushSecrets: false },
 			expect.any(Function),
+			undefined,
 		);
 		expect(onReady).not.toHaveBeenCalled();
 	});
@@ -228,7 +247,7 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.click(within(review).getByRole("checkbox", { name: "Push these files anyway" }));
 		expect(create).toBeEnabled();
 		await userEvent.click(create);
-		expect(apply).toHaveBeenCalledWith(expect.objectContaining({ pushSecrets: true }), expect.any(Function));
+		expect(apply).toHaveBeenCalledWith(expect.objectContaining({ pushSecrets: true }), expect.any(Function), undefined);
 	});
 
 	it("warns that a public repo shows the secrets to anyone, and points at the .gitignore when it's unticked", async () => {

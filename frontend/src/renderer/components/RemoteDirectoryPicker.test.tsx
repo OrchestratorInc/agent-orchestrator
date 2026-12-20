@@ -36,3 +36,11 @@ it("never calls a disconnected host or selects cached folders", async () => {
 	expect(get).not.toHaveBeenCalled();
 	expect(onChoose).not.toHaveBeenCalled();
 });
+
+it("opens the host's home folder for a default under ~", async () => {
+	const get = vi.fn(async () => ({ data: { path: "/home/you", parent: "/home", entries: [], truncated: false } }));
+	gets.set("host-a", get);
+	render(<QueryClientProvider client={new QueryClient()}><RemoteDirectoryPicker hostId="host-a" hostLabel="Host A" connected initialPath="~/ao/projects" onChoose={vi.fn()} onClose={vi.fn()} /></QueryClientProvider>);
+	await waitFor(() => expect(get).toHaveBeenCalledWith("/api/v1/fs/dirs", { params: { query: {} } }));
+	expect(await screen.findByText("/home/you")).toBeInTheDocument();
+});

@@ -318,7 +318,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 			}
 			controller.sendMu.Lock()
 			if controller.endSwitchContinuePause() {
-				if drainErr := controller.drainLocked(context.WithoutCancel(ctx), true); drainErr != nil {
+				replayCtx, cancelReplay := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+				drainErr := controller.drainLocked(replayCtx, true)
+				cancelReplay()
+				if drainErr != nil {
 					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
 				}
 			}
@@ -424,7 +427,10 @@ func (s *Service) switchModelAndContinueSameAgent(
 	defer func() {
 		if !lockedEndPause {
 			if controller.endSwitchContinuePause() {
-				if drainErr := controller.drainLocked(context.WithoutCancel(ctx), true); drainErr != nil {
+				replayCtx, cancelReplay := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+				drainErr := controller.drainLocked(replayCtx, true)
+				cancelReplay()
+				if drainErr != nil {
 					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
 				}
 			}
@@ -786,7 +792,7 @@ func (s *Service) syncSelectConfigOption(
 }
 
 func (s *Service) countQueuedTurns(ctx context.Context, conversationID string) int {
-	queued, err := s.store.ListQueuedBatch(ctx, conversationID, 1000)
+	queued, err := s.store.ListQueuedBatch(ctx, conversationID, 0)
 	if err != nil {
 		return 0
 	}
