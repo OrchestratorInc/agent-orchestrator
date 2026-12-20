@@ -767,7 +767,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	const queryClient = useQueryClient();
-	const refreshSignins = useCallback(() => void queryClient.invalidateQueries({ queryKey: ["cloud-browser-signins"] }), [queryClient]);
+	const refreshSignins = useCallback(() => {
+		const queryKey = ["cloud-browser-signins"];
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+	}, [queryClient]);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const [cloudBrowserPending, setCloudBrowserPending] = useState(false);
 	const cloudBrowserRun = useRef(0);
