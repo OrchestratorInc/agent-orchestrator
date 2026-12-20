@@ -961,4 +961,107 @@ describe("applyLiveChatDelta", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("preserves overlays for pending initial reads at the session cap and re-reads if >16 simultaneous initial reads force eviction", async () => {
+		const resolvers = new Map<string, Array<(value: unknown) => void>>();
+		const enqueueDeferred = (sessionId: string) => new Promise((resolve) => {
+			const list = resolvers.get(sessionId) ?? [];
+			list.push(resolve);
+			resolvers.set(sessionId, list);
+		});
+		const resolveNext = (sessionId: string, value: unknown) => {
+			const next = resolvers.get(sessionId)?.shift();
+			if (!next) throw new Error(`no pending fetch for ${sessionId}`);
+			next(value);
+		};
+		const sessionFromCall = (opts: { params?: { path?: { sessionId?: string } } }) => opts.params?.path?.sessionId ?? "";
+		const pendingWire = (sessionId: string, extra: Partial<Record<string, unknown>> = {}) => wire({
+			conversationId: `c-${sessionId}`,
+			sessionId,
+			latestSequence: 1,
+			oldestSequence: 1,
+			turns: [wireTurn("t1", "running")],
+			messages: [wireMessage("m1", "t1", 1, "hi")],
+			...extra,
+		});
+
+		getMock.mockImplementation((_path: string, opts: { params?: { path?: { sessionId?: string } } }) =>
+			enqueueDeferred(sessionFromCall(opts)));
+
+		try {
+			const pendingFetch = client.fetchInfiniteQuery(conversationQueryOptions("pending-1"));
+			expect(applyLiveChatDelta(client, {
+				sessionId: "pending-1", conversationId: "c-pending-1", branchId: "b1", turnId: "t1", messageId: "a-pending-1",
+				sequence: 2, revision: 0, delta: "Pending first", streaming: true, createdAt: "2026-12-20T00:00:00Z",
+			})).toBe(false);
+
+			for (let i = 2; i <= 17; i += 1) {
+				applyLiveChatDelta(client, {
+					sessionId: `bg-${i}`, conversationId: `c-bg-${i}`, branchId: "b1", turnId: "t1", messageId: `a-bg-${i}`,
+					sequence: 2, revision: 0, delta: `bg-chunk-${i}`, streaming: true, createdAt: "2026-12-20T00:00:00Z",
+				});
+			}
+
+			resolveNext("pending-1", pendingWire("pending-1"));
+			const landedPending = await pendingFetch;
+			expect(landedPending.pages[0].items.map((item) => item.id)).toEqual(["m1", "a-pending-1"]);
+			expect(landedPending.pages[0].items[1]).toMatchObject({ id: "a-pending-1", revision: 0, text: "Pending first", streaming: true });
+			expect(getMock).toHaveBeenCalledTimes(1);
+
+			const evictedBgFetch = client.fetchInfiniteQuery(conversationQueryOptions("bg-2"));
+			resolveNext("bg-2", pendingWire("bg-2"));
+			const evictedBg = await evictedBgFetch;
+			expect(evictedBg.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+
+			client.clear();
+			clearLiveChatDeltas(client);
+			getMock.mockClear();
+			resolvers.clear();
+
+			const simultaneousFetches = new Map<string, Promise<InfiniteData<ConversationSnapshot>>>();
+			for (let i = 1; i <= 17; i += 1) {
+				const sid = `sim-${i}`;
+				simultaneousFetches.set(sid, client.fetchInfiniteQuery(conversationQueryOptions(sid)));
+			}
+			for (let i = 1; i <= 17; i += 1) {
+				const sid = `sim-${i}`;
+				applyLiveChatDelta(client, {
+					sessionId: sid, conversationId: `c-${sid}`, branchId: "b1", turnId: "t1", messageId: `a-${sid}`,
+					sequence: 2, revision: 0, delta: `sim-chunk-${i}`, streaming: true, createdAt: "2026-12-20T00:00:01Z",
+				});
+			}
+
+			resolveNext("sim-1", pendingWire("sim-1"));
+			await vi.waitFor(() => {
+				expect(resolvers.get("sim-1")?.length).toBe(1);
+			});
+			resolveNext("sim-1", pendingWire("sim-1", {
+				latestSequence: 2,
+				messages: [
+					wireMessage("m1", "t1", 1, "hi"),
+					{ kind: "message", id: "a-sim-1", turnId: "t1", sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "sim-chunk-1", streaming: true, createdAt: "2026-12-20T00:00:01Z" },
+				],
+			}));
+			const recoveredSim1 = await simultaneousFetches.get("sim-1")!;
+			expect(recoveredSim1.pages[0].items.map((item) => item.id)).toEqual(["m1", "a-sim-1"]);
+			expect(recoveredSim1.pages[0].items[1]).toMatchObject({ id: "a-sim-1", revision: 0, text: "sim-chunk-1", streaming: true });
+
+			for (let i = 2; i <= 17; i += 1) {
+				const sid = `sim-${i}`;
+				resolveNext(sid, pendingWire(sid));
+			}
+			const keptSim17 = await simultaneousFetches.get("sim-17")!;
+			expect(keptSim17.pages[0].items.map((item) => item.id)).toEqual(["m1", "a-sim-17"]);
+			expect(keptSim17.pages[0].items[1]).toMatchObject({ id: "a-sim-17", revision: 0, text: "sim-chunk-17", streaming: true });
+			await Promise.all(simultaneousFetches.values());
+		} finally {
+			for (const list of resolvers.values()) {
+				while (list.length > 0) {
+					list.shift()?.(pendingWire("cleanup"));
+				}
+			}
+			client.clear();
+			clearLiveChatDeltas(client);
+		}
+	});
 });
