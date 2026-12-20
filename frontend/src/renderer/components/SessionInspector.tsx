@@ -2737,15 +2737,22 @@ function idleThresholdFollowUpDelayMs(
 	evaluatedAt: string | undefined,
 	attempt: number,
 	nowMs: number,
+	evaluatedAtObservedMs?: number,
 ): number {
 	if (attempt > 0) return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 	const lastActivityMs = lastActivityAt ? Date.parse(lastActivityAt) : Number.NaN;
 	const evaluatedAtMs = evaluatedAt ? Date.parse(evaluatedAt) : Number.NaN;
 	if (Number.isFinite(lastActivityMs)) {
-		const referenceMs = Number.isFinite(evaluatedAtMs) ? evaluatedAtMs : nowMs;
+		const hasEvaluatedAt = Number.isFinite(evaluatedAtMs);
+		const referenceMs = hasEvaluatedAt ? evaluatedAtMs : nowMs;
 		const elapsedMs = referenceMs - lastActivityMs;
 		if (elapsedMs >= 0 && elapsedMs < AUTO_REVIEW_IDLE_THRESHOLD_MS) {
-			return AUTO_REVIEW_IDLE_THRESHOLD_MS - elapsedMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+			const baseDelayMs = AUTO_REVIEW_IDLE_THRESHOLD_MS - elapsedMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+			const clientElapsedMs =
+				hasEvaluatedAt && evaluatedAtObservedMs !== undefined && Number.isFinite(evaluatedAtObservedMs)
+					? Math.max(0, nowMs - evaluatedAtObservedMs)
+					: 0;
+			return Math.max(0, baseDelayMs - clientElapsedMs);
 		}
 		return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 	}
@@ -3011,22 +3018,36 @@ function LocalReviewsSection({
 	const autoReviewDecisionEvaluatedAt = reviewsQuery.data?.autoReviewDecision?.evaluatedAt ?? "";
 	const lastActivityAt = session.activity?.lastActivityAt ?? "";
 	const idleThresholdFollowUp = useRef({ key: "", attempts: 0 });
+	const idleThresholdObserved = useRef<{ key: string; observedAtMs: number | undefined }>({
+		key: "",
+		observedAtMs: undefined,
+	});
 	useEffect(() => {
 		if (!reviewsEnabled || !autoReviewEnabled || autoReviewDecisionCode !== "idle_threshold_not_met") {
 			idleThresholdFollowUp.current = { key: "", attempts: 0 };
+			idleThresholdObserved.current = { key: "", observedAtMs: undefined };
 			return;
 		}
 		if (reviewsQuery.isFetching) return;
+		const nowMs = Date.now();
 		const key = `${reviewerOwnerKey}\n${lastActivityAt}`;
 		if (idleThresholdFollowUp.current.key !== key) {
 			idleThresholdFollowUp.current = { key, attempts: 0 };
+		}
+		const observedKey = autoReviewDecisionEvaluatedAt ? `${reviewerOwnerKey}\n${autoReviewDecisionEvaluatedAt}` : "";
+		if (idleThresholdObserved.current.key !== observedKey) {
+			idleThresholdObserved.current = {
+				key: observedKey,
+				observedAtMs: observedKey ? nowMs : undefined,
+			};
 		}
 		if (idleThresholdFollowUp.current.attempts >= AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS) return;
 		const delayMs = idleThresholdFollowUpDelayMs(
 			lastActivityAt,
 			autoReviewDecisionEvaluatedAt,
 			idleThresholdFollowUp.current.attempts,
-			Date.now(),
+			nowMs,
+			idleThresholdObserved.current.observedAtMs,
 		);
 		const timer = window.setTimeout(() => {
 			idleThresholdFollowUp.current.attempts += 1;

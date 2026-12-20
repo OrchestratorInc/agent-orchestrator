@@ -27,6 +27,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { CloudCpPullRequestSummary } from "../lib/cloud-cp/types";
 import { settingsQueryKey } from "../hooks/useSettings";
+import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { sessionWorkspaceFilesQueryKey } from "../hooks/useSessionWorkspaceFiles";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -6696,6 +6697,90 @@ describe("SessionInspector summary reviews", () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(reviewFetchCount).toBe(8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not extend the idle_threshold_not_met follow-up deadline when a refetch returns the same evaluatedAt", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const prUrl = "https://example.com/pr/3";
+    const daemonClockOffsetMs = -40_000;
+    const idleLastActivityMs = Date.now() + daemonClockOffsetMs - 15_000;
+    const cachedEvaluatedAt = new Date(idleLastActivityMs + 15_000).toISOString();
+    let reviewFetchCount = 0;
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-1" })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        const daemonNowMs = Date.now() + daemonClockOffsetMs;
+        const autoReviewDecision =
+          daemonNowMs - idleLastActivityMs < 60_000
+            ? {
+                code: "idle_threshold_not_met",
+                reason: "Waiting for idle threshold before starting review",
+                isError: false,
+                evaluatedAt: cachedEvaluatedAt,
+              }
+            : {
+                code: "already_approved",
+                reason: "Current commit is already approved",
+                isError: false,
+                evaluatedAt: new Date(daemonNowMs).toISOString(),
+              };
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision,
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const baseSession: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+      activity: { state: "idle", lastActivityAt: new Date(idleLastActivityMs).toISOString() },
+    };
+    const { queryClient } = renderWithQuery(<SessionInspector session={baseSession} />);
+    try {
+      await user.click(screen.getByRole("tab", { name: "Reviews" }));
+      expect(await screen.findByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      await queryClient.invalidateQueries({ queryKey: sessionReviewsQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      expect(screen.getByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+      expect(reviewFetchCount).toBe(2);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      await waitFor(() => expect(reviewFetchCount).toBe(3));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(3);
     } finally {
       vi.useRealTimers();
     }
