@@ -1482,7 +1482,6 @@ func (c *conversation) finishPrompt(
 		} else {
 			state = domain.TurnStateFailed
 			turnErr = normalizeACPError("ACP session/prompt", err)
-			recordACPFailure(c.harness, "session_prompt", turnErr)
 			if c.promptErrorFailure != nil && !errors.Is(turnErr, ports.ErrChatAuthRequired) && !errors.Is(turnErr, ports.ErrChatPromptStalled) {
 				if failure := c.promptErrorFailure(err, answered); failure != nil {
 					turnErr = failure
@@ -1527,6 +1526,9 @@ func (c *conversation) finishPrompt(
 				TotalsKnown: true,
 			}})
 		}
+	}
+	if state == domain.TurnStateFailed {
+		recordACPFailure(c.harness, "session_prompt", turnErr)
 	}
 	c.mu.Lock()
 	emptyTurn := c.emptyTurnNotice != "" && !c.turnHadOutput && !isCompaction &&
