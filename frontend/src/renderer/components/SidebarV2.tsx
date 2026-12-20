@@ -119,6 +119,7 @@ import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } fr
 import {
 	ContextMenu,
 	ContextMenuContent,
+	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -1443,6 +1444,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								activeProjectId={selection.activeProjectId}
 								activeSessionId={selection.activeSessionId}
 								avatars={projectAvatars}
+								onOpenSettings={selection.goSettings}
 								projects={projectWorkspaces}
 							/>
 						) : null}
@@ -2745,12 +2747,14 @@ function OrchestratorsSection({
 	avatars,
 	activeProjectId,
 	activeSessionId,
+	onOpenSettings,
 }: {
 	projects: readonly WorkspaceSummary[];
 	avatars: ReadonlyMap<string, string>;
 	/** The project in the route, the one the shell is about to record as the last project. */
 	activeProjectId?: string;
 	activeSessionId?: string;
+	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
 }) {
 	const { t } = useTranslation();
 	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
@@ -2764,17 +2768,13 @@ function OrchestratorsSection({
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const [openOnMount, setOpenOnMount] = useState<string | null>(null);
-	// In Orchestrator V2 every project is its orchestrator, so the list is all
-	// of them from the start; nothing needs adding before it shows.
 	const v2 = useOrchestratorMode() === "v2";
 	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 	const listed = useMemo(() => {
-		const added = v2
-			? projects.filter(isProjectBotWorkspace)
-			: projectIds.flatMap((id) => {
-				const project = byId.get(id);
-				return project ? [project] : [];
-			});
+		const added = projectIds.flatMap((id) => {
+			const project = byId.get(id);
+			return project ? [project] : [];
+		});
 		if (sort === "manual") return applyOrder(added, (project) => project.id, orchestratorOrder, "end");
 		if (sort === "name") return [...added].sort((a, b) => a.name.localeCompare(b.name));
 		// Newest message first; one that was never started keeps its place at the end.
@@ -2783,7 +2783,7 @@ function OrchestratorsSection({
 			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
 		};
 		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, orchestratorOrder, projectIds, projects, sort, v2]);
+	}, [byId, orchestratorOrder, projectIds, sort]);
 	const listedIds = useMemo(() => listed.map((project) => project.id), [listed]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
@@ -2870,20 +2870,6 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{/* V2: the + makes a new orchestrator (the sidebar's New orchestrator
-				    flow answers the request); there is no project to pick or make. */}
-				{v2 ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button aria-label={t("projectBots.create.title")} className={SECTION_HEADER_BUTTON_CLASS} data-ao-target="add-project" onClick={() => requestCreateProject()} size="none" type="button" variant="quiet">
-								<Plus aria-hidden="true" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("projectBots.create.title")}</TooltipContent>
-					</Tooltip>
-				) : (
-				/* New project leads; projects without a listed orchestrator follow.
-				   Its + is the onboarding highlight's add-project target. */
 				<DropdownMenu>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -2895,35 +2881,39 @@ function OrchestratorsSection({
 						</TooltipTrigger>
 						<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
 					</Tooltip>
-					{/* Keeps its icons: the avatars name each project, and New project's
-					    folder lines up with them. */}
 					<DropdownMenuContent align="end" className="menu-keeps-icons max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
-						<DropdownMenuItem data-testid="add-orchestrator-new-project" onSelect={() => requestCreateProject()}>
-							<FolderPlus aria-hidden="true" className="size-icon-md" />
-							<span className="min-w-0 flex-1 truncate">{t("shell.newProject")}</span>
+						<DropdownMenuItem data-testid={v2 ? "add-orchestrator-new-orchestrator" : "add-orchestrator-new-project"} onSelect={() => requestCreateProject()}>
+							{v2 ? <Plus aria-hidden="true" className="size-icon-md" /> : <FolderPlus aria-hidden="true" className="size-icon-md" />}
+							<span className="min-w-0 flex-1 truncate">{v2 ? t("projectBots.create.title") : t("shell.newProject")}</span>
 						</DropdownMenuItem>
 						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
-						{addable.map((project) => (
-							<DropdownMenuItem
-								key={project.id}
-								onSelect={() => {
-									addOrchestrator(project.id, projectIds);
-									setOpenOnMount(project.id);
-								}}
-							>
-								<ProjectIcon
-									avatarUrl={avatars.get(projectAvatarKey(project))}
-									className="size-icon-md"
-									expanded={false}
-									name={project.name}
-									seed={project.path || project.id}
-								/>
-								<span className="min-w-0 flex-1 truncate">{project.name}</span>
-							</DropdownMenuItem>
-						))}
+						{addable.map((project) => {
+							const bot = v2 && isProjectBotWorkspace(project) ? project.identity : undefined;
+							return (
+								<DropdownMenuItem
+									key={project.id}
+									onSelect={() => {
+										addOrchestrator(project.id, projectIds);
+										setOpenOnMount(project.id);
+									}}
+								>
+									{bot ? (
+										<BotMascot color={bot.color} size="xs" />
+									) : (
+										<ProjectIcon
+											avatarUrl={avatars.get(projectAvatarKey(project))}
+											className="size-icon-md"
+											expanded={false}
+											name={project.name}
+											seed={project.path || project.id}
+										/>
+									)}
+									<span className="min-w-0 flex-1 truncate">{bot?.name ?? project.name}</span>
+								</DropdownMenuItem>
+							);
+						})}
 					</DropdownMenuContent>
 				</DropdownMenu>
-				)}
 				{/* How the orchestrator rows look and the order they sit in. */}
 				<DropdownMenu>
 					<Tooltip>
@@ -2997,6 +2987,7 @@ function OrchestratorsSection({
 									key={project.id}
 									listIsDragging={listDragging}
 									onOpened={handleRowOpened}
+									onOpenSettings={onOpenSettings}
 									onRemove={handleRowRemove}
 									openOnMount={openOnMount === project.id}
 									project={project}
@@ -3184,6 +3175,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	activeSessionId,
 	openOnMount,
 	onOpened,
+	onOpenSettings,
 	onRemove,
 	consumeDragClick,
 	listIsDragging,
@@ -3195,6 +3187,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	activeSessionId?: string;
 	openOnMount: boolean;
 	onOpened: (projectId: string) => void;
+	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
 	onRemove: (projectId: string) => void;
 	consumeDragClick: (id: string) => boolean;
 	listIsDragging: boolean;
@@ -3215,6 +3208,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 			detailed={detailed}
 			listIsDragging={listIsDragging}
 			onOpened={onOpened}
+			onOpenSettings={onOpenSettings}
 			onRemove={onRemove}
 			openOnMount={openOnMount}
 			project={project}
@@ -3231,6 +3225,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	activeSessionId,
 	openOnMount,
 	onOpened,
+	onOpenSettings,
 	onRemove,
 	consumeDragClick,
 	listIsDragging = false,
@@ -3243,6 +3238,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	activeSessionId?: string;
 	openOnMount: boolean;
 	onOpened: (projectId: string) => void;
+	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
 	onRemove: (projectId: string) => void;
 	consumeDragClick?: (id: string) => boolean;
 	listIsDragging?: boolean;
@@ -3286,11 +3282,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			: indicator
 				? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 				: t("activity.idle");
-	// Hovering previews the orchestrator and its workers, as a session row
-	// previews its session; never with the row menu open.
 	const [menuOpen, setMenuOpen] = useState(false);
+	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
-	const preview = useSessionPreviewHover(Boolean(menuOpen || dragging));
+	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
 	const setPreviewRow = preview.rowRef;
 	const setSortableNode = reorder?.setNodeRef;
 	const rowNodeRef = useCallback(
@@ -3302,135 +3297,156 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		<HoverCard closeDelay={0} onOpenChange={(open) => !open && preview.hide()} open={preview.open} openDelay={0}>
-			<HoverCardTrigger asChild>
-				{/* The whole row is the highlight's host, so the pointer on its menu
-				    button keeps the row lit like the pointer on the row itself. */}
-				<div
-					className={cn(
-						NAV_ROW_HIGHLIGHT_HOST_CLASS,
-						"group/orch-row flex items-center rounded-lg",
-						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
-						active ? "text-foreground" : "text-muted-foreground",
-						reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
-					)}
-					data-dragging={reorder?.isDragging ? "true" : undefined}
-					data-orchestrator-density={detailed ? "detailed" : "compact"}
-					data-orchestrator-row={project.id}
-					data-preview-open={preview.open ? "" : undefined}
-					ref={rowNodeRef}
-					// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-					style={reorder ? sortableRowStyle(reorder) : undefined}
-					{...preview.triggerProps}
-				>
-					<NavRowHighlight active={active} disabled={dragging} />
-					<Pressable
-						{...(reorder?.attributes ?? {})}
-						aria-current={active ? "page" : undefined}
-						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
-						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
-						className={cn(
-							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-							detailed ? "pl-2.5" : "pl-1.5",
-							reorder?.isDragging && "!cursor-grabbing",
-						)}
-						data-orchestrator-open=""
-						data-telemetry-id="sidebar.orchestrator_row"
-						{...(reorder?.listeners ?? {})}
-						onClick={() => {
-							if (consumeDragClick?.(project.id)) return;
-							preview.hide();
-							open();
-						}}
-						ref={reorder?.setActivatorNodeRef}
-						type="button"
-					>
-						{v2Bot ? (
-							<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={v2Bot.color} size={detailed ? "md" : "sm"} className="relative z-[1]" />
-						) : (
-							<ProjectIcon
-								avatarUrl={avatarUrl}
-								className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
-								expanded={false}
-								name={project.name}
-								seed={project.path || project.id}
-							/>
-						)}
-						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{v2Bot?.name ?? project.name}</span>
-							{detailed ? (
-								<span className="truncate text-caption text-passive" data-orchestrator-detail="">
-									{activity}
-								</span>
-							) : null}
-						</span>
-					</Pressable>
-					{/* The top right, on the name's line: a spinner while it works, its
-					    mark when it needs something, otherwise the time of its last
-					    message. Hovered, the row menu takes this place. */}
-					<span
-						className={cn(
-							"pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1",
-							!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
-						)}
-						data-orchestrator-meta=""
-					>
-						{busy ? (
-							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
-						) : orchestrator && indicator ? (
-							<SessionStatusDot indicator={indicator} session={orchestrator} />
-						) : orchestrator ? (
-							<>
-								<SessionMessageAge inline session={orchestrator} />
-								<UnreadDot session={orchestrator} />
-							</>
-						) : null}
-					</span>
-					{/* V2 lists every orchestrator, so there is no list to take one off. */}
-					{v2Bot ? null : (
-					<DropdownMenu
-						onOpenChange={(open) => {
-							setMenuOpen(open);
-							if (open) preview.hide();
-						}}
-					>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-label={t(v2Bot ? "shell.orchestratorActions" : "shell.projectActions", { name: project.name })}
+		<ContextMenu
+			onOpenChange={(open) => {
+				setContextMenuOpen(open);
+				if (open) preview.hide();
+			}}
+		>
+			<HoverCard closeDelay={0} onOpenChange={(open) => !open && preview.hide()} open={preview.open} openDelay={0}>
+				<ContextMenuTrigger asChild>
+					<HoverCardTrigger asChild>
+						{/* The whole row is the highlight's host, so the pointer on its menu
+						    button keeps the row lit like the pointer on the row itself. */}
+						<div
+							className={cn(
+								NAV_ROW_HIGHLIGHT_HOST_CLASS,
+								"group/orch-row flex items-center rounded-lg",
+								detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+								active ? "text-foreground" : "text-muted-foreground",
+								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
+							)}
+							data-dragging={reorder?.isDragging ? "true" : undefined}
+							data-orchestrator-density={detailed ? "detailed" : "compact"}
+							data-orchestrator-row={project.id}
+							data-preview-open={preview.open ? "" : undefined}
+							ref={rowNodeRef}
+							// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
+							style={reorder ? sortableRowStyle(reorder) : undefined}
+							{...preview.triggerProps}
+						>
+							<NavRowHighlight active={active} disabled={dragging} />
+							<Pressable
+								{...(reorder?.attributes ?? {})}
+								aria-current={active ? "page" : undefined}
+								aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${v2Bot?.name ?? project.name}`}
+								// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
 								className={cn(
-									"absolute right-1 top-1 z-[1] size-6 opacity-0",
-									!dragging && "group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
-									ROW_ACTION_BUTTON_CLASS,
+									"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+									detailed ? "pl-2.5" : "pl-1.5",
+									reorder?.isDragging && "!cursor-grabbing",
 								)}
-								data-orchestrator-menu=""
-								size="none"
+								data-orchestrator-open=""
+								data-telemetry-id="sidebar.orchestrator_row"
+								{...(reorder?.listeners ?? {})}
+								onClick={() => {
+									if (consumeDragClick?.(project.id)) return;
+									preview.hide();
+									open();
+								}}
+								ref={reorder?.setActivatorNodeRef}
 								type="button"
-								variant="quiet"
 							>
-								<MoreHorizontal aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end" className="min-w-40">
-							<DropdownMenuItem onSelect={() => onRemove(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-					)}
-				</div>
-			</HoverCardTrigger>
-			{preview.open ? (
-				<HoverCardContent
-					align="start"
-					animation={preview.animation}
-					className="w-72 p-0"
-					collisionPadding={8}
-					side="right"
-					sideOffset={12}
-					{...preview.contentProps}
-				>
-					<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} orchestrator={orchestrator} project={project} />
-				</HoverCardContent>
+								{v2Bot ? (
+									<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={v2Bot.color} size={detailed ? "md" : "sm"} className="relative z-[1]" />
+								) : (
+									<ProjectIcon
+										avatarUrl={avatarUrl}
+										className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
+										expanded={false}
+										name={project.name}
+										seed={project.path || project.id}
+									/>
+								)}
+								<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+									<span className="truncate">{v2Bot?.name ?? project.name}</span>
+									{detailed ? (
+										<span className="truncate text-caption text-passive" data-orchestrator-detail="">
+											{activity}
+										</span>
+									) : null}
+								</span>
+							</Pressable>
+							{/* The top right, on the name's line: a spinner while it works, its
+							    mark when it needs something, otherwise the time of its last
+							    message. Hovered, the row menu takes this place. */}
+							<span
+								className={cn(
+									"pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1",
+									!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
+								)}
+								data-orchestrator-meta=""
+							>
+								{busy ? (
+									<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
+								) : orchestrator && indicator ? (
+									<SessionStatusDot indicator={indicator} session={orchestrator} />
+								) : orchestrator ? (
+									<>
+										<SessionMessageAge inline session={orchestrator} />
+										<UnreadDot session={orchestrator} />
+									</>
+								) : null}
+							</span>
+							<DropdownMenu
+								onOpenChange={(open) => {
+									setMenuOpen(open);
+									if (open) preview.hide();
+								}}
+							>
+								<DropdownMenuTrigger asChild>
+									<Button
+										aria-label={t(v2Bot ? "shell.orchestratorActions" : "shell.projectActions", { name: v2Bot?.name ?? project.name })}
+										className={cn(
+											"absolute right-1 top-1 z-[1] size-6 opacity-0",
+											!dragging && "group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+											ROW_ACTION_BUTTON_CLASS,
+										)}
+										data-orchestrator-menu=""
+										size="none"
+										type="button"
+										variant="quiet"
+									>
+										<MoreHorizontal aria-hidden="true" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end" className="min-w-40">
+									{!project.standaloneAgent ? (
+										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId)}>
+											{t(v2Bot ? "shell.orchestratorSettings" : "shell.projectSettings")}
+										</DropdownMenuItem>
+									) : null}
+									<DropdownMenuItem onSelect={() => onRemove(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</div>
+					</HoverCardTrigger>
+				</ContextMenuTrigger>
+				{preview.open ? (
+					<HoverCardContent
+						align="start"
+						animation={preview.animation}
+						className="w-72 p-0"
+						collisionPadding={8}
+						side="right"
+						sideOffset={12}
+						{...preview.contentProps}
+					>
+						<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} orchestrator={orchestrator} project={project} />
+					</HoverCardContent>
+				) : null}
+			</HoverCard>
+			{contextMenuOpen ? (
+				<ContextMenuContent className="min-w-40">
+					{!project.standaloneAgent ? (
+						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId)}>
+							{t(v2Bot ? "shell.orchestratorSettings" : "shell.projectSettings")}
+						</ContextMenuItem>
+					) : null}
+					<ContextMenuItem onSelect={() => onRemove(project.id)}>{t("shell.removeFromList")}</ContextMenuItem>
+				</ContextMenuContent>
 			) : null}
-		</HoverCard>
+		</ContextMenu>
 	);
 });
 

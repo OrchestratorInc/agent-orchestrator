@@ -768,21 +768,20 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
 	});
 
-	it("lists every orchestrator at once in Orchestrator V2, and its + makes a new orchestrator, not a project", async () => {
+	it("respects the orchestrator list in Orchestrator V2, lets + create or add one, and removes rows via context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
 		const nova: WorkspaceSummary = { ...workspace, identity };
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		settingsState.orchestratorMode = "v2";
 		try {
 			renderSidebar({ workspaces: [nova, other, adhoc] });
 			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
-			// Nothing to add first: both orchestrators are listed, with no starter row.
 			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
-			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeInTheDocument();
+			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
 			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
-			// Every orchestrator is listed, so a row has no "Remove from list".
-			expect(section.querySelector("[data-orchestrator-menu]")).toBeNull();
+			expect(section.querySelector("[data-orchestrator-menu]")).toBeInTheDocument();
 
 			await user.click(within(section).getByRole("button", { name: "Orchestrator options" }));
 			expect(await screen.findByRole("menuitemradio", { name: "Detailed" })).toBeInTheDocument();
@@ -790,10 +789,20 @@ describe("Sessions view menu (group by, density)", () => {
 			await user.keyboard("{Escape}");
 
 			const before = useUiStore.getState().createProjectNonce;
-			await user.click(within(section).getByRole("button", { name: "New orchestrator" }));
+			await user.click(within(section).getByRole("button", { name: "Add orchestrator" }));
+			const menu = document.querySelector<HTMLElement>("[data-add-orchestrator-menu]")!;
+			const items = within(menu).getAllByRole("menuitem");
+			expect(items[0]).toHaveTextContent("New orchestrator");
+			expect(items[1]).toHaveTextContent("Alpha");
+			await user.click(screen.getByTestId("add-orchestrator-new-orchestrator"));
 			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
-			expect(within(section).queryByText("New project")).toBeNull();
 			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+
+			await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
+			expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
+			await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+			expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual([]);
+			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();
 		} finally {
 			settingsState.orchestratorMode = "v1";
 		}

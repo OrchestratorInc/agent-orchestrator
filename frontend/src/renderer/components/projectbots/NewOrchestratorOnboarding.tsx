@@ -10,6 +10,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
+import { recentOrchestratorProjectIds, useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useUiStore } from "../../stores/ui-store";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
@@ -231,6 +232,7 @@ export function NewOrchestratorOnboarding() {
 			// so it opens on the orchestrator, not on an empty chat still starting.
 			// A start that fails still opens it: the chat page says why and offers Retry.
 			if (!cloud) await startChat(projectId).catch(() => undefined);
+			useSidebarViewStore.getState().addOrchestrator(projectId, recentOrchestratorProjectIds(projects));
 			close();
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch (err) {
@@ -238,7 +240,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, projects, shownName, startChat, t]);
 
 	if (step === "repos") {
 		return (
