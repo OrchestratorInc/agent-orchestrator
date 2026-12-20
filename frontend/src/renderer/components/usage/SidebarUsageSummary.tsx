@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useAgentAccounts, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
+import { agentAccountsQueryKeyFor, fetchAgentAccounts, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { aoBridge } from "../../lib/bridge";
 import { groupAccounts, usedPercent } from "../../lib/usage-limits";
@@ -32,23 +32,50 @@ function QuotaRow({ name, source, windows = [], checked }: Reading) {
 	</div>;
 }
 
+export function subscriptions(sources: { label: string; accounts: AgentAccount[] }[]) {
+	const rows = new Map<string, { account: AgentAccount; label: string }>();
+	for (const [index, source] of sources.entries()) {
+		for (const group of groupAccounts(source.accounts)) {
+			for (const account of group.accounts) {
+				if (!account.signedIn && !account.limits) continue;
+				const key = JSON.stringify([account.provider, account.email
+					? [account.email.toLowerCase(), account.orgId || account.orgName, account.plan]
+					: [index, account.id]]);
+				const previous = rows.get(key)?.account.limits;
+				if (previous?.windows?.length && (!account.limits?.windows?.length ||
+					Date.parse(previous.fetchedAt) >= Date.parse(account.limits.fetchedAt))) continue;
+				rows.set(key, { account, label: source.label });
+			}
+		}
+	}
+	return Array.from(rows.values());
+}
+
 export function SidebarUsageSummary({ hosts }: { hosts: readonly Pick<RemoteHost, "hostId" | "label" | "status">[] }) {
-	const [host, select] = useState("");
+	const [host, select] = useState("all");
 	const selected = hosts.find(h => h.hostId === host);
 	const online = !selected || selected.status === "connected";
-	const accounts = useAgentAccounts(online, selected?.hostId);
+	const sources = selected ? [selected] : [
+		{ hostId: undefined, label: "PC" },
+		...(host === "all" ? hosts.filter(h => h.status === "connected") : []),
+	];
+	const accounts = useQueries({ queries: sources.map(({ hostId }) => ({
+		queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId),
+		refetchInterval: 60_000, enabled: online,
+	})) });
 	const extra = useQuery({
 		queryKey: ["desktop-subscription-usage"], queryFn: () => aoBridge.remotes.localUsage(),
 		enabled: !selected && !!aoBridge.remotes?.localUsage, staleTime: 60000, refetchInterval: 60000, retry: false,
 	});
-	const groups = groupAccounts(online ? accounts.data ?? [] : []);
+	const readings = subscriptions(sources.map(({ label }, i) => ({ label, accounts: online ? accounts[i].data ?? [] : [] })));
 	const local = selected ? undefined : extra.data;
 	const muse = local?.muse;
 	const month = new Date().toLocaleDateString(undefined, { month: "long" });
 	return <section className="subscription-summary" aria-label="Subscription usage">
 		<div className="subscription-header">
 			<strong>Usage</strong>
-			{hosts.length > 0 && <select aria-label="Usage host" value={selected?.hostId ?? ""} onChange={e => select(e.target.value)}>
+			{hosts.length > 0 && <select aria-label="Usage host" value={selected?.hostId ?? (host === "all" ? "all" : "")} onChange={e => select(e.target.value)}>
+				<option value="all">All hosts</option>
 				<option value="">PC</option>
 				{hosts.map(h => <option value={h.hostId} key={h.hostId}>{h.label}</option>)}
 			</select>}
@@ -56,10 +83,10 @@ export function SidebarUsageSummary({ hosts }: { hosts: readonly Pick<RemoteHost
 		<div className="subscription-grid subscription-labels"><span>% used</span><span>5h</span><span>Week</span></div>
 		{(["claude", "codex"] as const).map(provider => {
 			const name = provider === "claude" ? "Claude" : "Codex";
-			const rows = groups.find(g => g.provider === provider)?.accounts.filter(a => a.signedIn || a.limits) ?? [];
+			const rows = readings.filter(row => row.account.provider === provider);
 			if (!rows.length) return <QuotaRow name={name} key={name} source={online ? "No provider reading" : "Host offline"} />;
-			return rows.map((a, i) => <QuotaRow key={a.id} name={rows.length > 1 ? name + " " + (i + 1) : name}
-				source={[a.email, a.orgName, a.default && "Default"].filter(Boolean).join(" · ") || name}
+			return rows.map(({ account: a, label }, i) => <QuotaRow key={provider + i} name={rows.length > 1 ? name + " " + (i + 1) : name}
+				source={[label, a.email, a.orgName, a.default && "Default"].filter(Boolean).join(" · ")}
 				windows={a.limits?.windows} checked={a.limits?.fetchedAt} />);
 		})}
 		<QuotaRow name="Gemini" windows={local?.gemini} source={selected ? "Available on PC" : "Antigravity · Gemini models"} checked={local?.checked} />

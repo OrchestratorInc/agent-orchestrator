@@ -180,7 +180,9 @@ Hover over a reading for the account, last check and reset time when available.
 An asterisk marks readings older than 15 minutes. A dash means no current
 reading is available. The usage host picker is independent of the chat target.
 
-Claude and Codex use the selected host's account readings. On the PC, Gemini
+All hosts shows Claude and Codex readings from connected hosts by default.
+Matching email, organization and plan use the latest reading. Filter by
+machine to see its own logins. On the PC, Gemini
 uses the Gemini Models group from the signed-in Antigravity CLI (agy 1.5.22+
 with usage --json). The Windows pilot looks in the worker configuration
 directory under bin/agy.exe and then in the local app data agy/bin directory.
