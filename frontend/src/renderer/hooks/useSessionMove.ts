@@ -133,11 +133,12 @@ export function useSessionMove(session: WorkspaceSession) {
 		},
 	});
 	// What the move would push now, or why it cannot move.
+	const transcriptLimits = { maxTranscriptBytes: offering.maxTranscriptBytes, maxTranscriptUploadBytes: offering.maxTranscriptUploadBytes };
 	const preview = useQuery({
-		queryKey: ["move-preview", sourceHost, session.id],
+		queryKey: ["move-preview", sourceHost, session.id, transcriptLimits],
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/preview", {
-				params: { path: { sessionId: session.id } },
+				params: { path: { sessionId: session.id }, query: transcriptLimits },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not read the session's changes");
 			return data;
@@ -289,6 +290,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							moveId, orgId: target.orgId, request, key, pushed, imagesOmitted: cloudRequest.imagesOmitted, projectId: createdProject.current, accountId: userId,
 						});
 					},
+					transcriptLimits,
 					transcriptUnavailable: offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) ? transcript?.unavailable ?? "empty" : "cloud_unsupported",
 					...(carriesTranscript
 						? {

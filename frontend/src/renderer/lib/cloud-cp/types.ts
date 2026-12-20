@@ -73,6 +73,8 @@ export interface CloudCpOffering {
 	features: string[];
 	/** The largest file one attachment may be, sent with the attachments feature. */
 	maxAttachmentBytes?: number;
+	maxTranscriptBytes?: number;
+	maxTranscriptUploadBytes?: number;
 	/**
 	 * The org holds the coder capability (WorkOS metadata capabilities=coder):
 	 * it may connect its own Coder deployment, and its Coder sessions are not
@@ -2267,6 +2269,8 @@ export interface CloudCpMoveExportResponse {
 		pullRequests?: string[];
 	};
 	handoffNote: string;
+	transcriptOmitted?: string;
+	transcriptBase64?: Blob;
 	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
 	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
 }

@@ -17,6 +17,24 @@ beforeEach(() => {
 	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
 });
 
+it("streams only a completed move export and cancels the fetch when its window closes the stream", async () => {
+	let signal: AbortSignal | null | undefined;
+	const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+		signal = init?.signal;
+		return new Response(new ReadableStream({ start(controller) { signal?.addEventListener("abort", () => controller.close()); } }));
+	}).mockResolvedValueOnce(new Response("{}", { status: 202, headers: { "retry-after": "5" } }));
+	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+	const sender = { id: 1, once: vi.fn(), send: vi.fn(), isDestroyed: () => false };
+	const path = "/api/cloud/v1/orgs/o/sessions/s/move/export";
+	expect(await proxy.request({ ...base, path }, { sender })).toMatchObject({ status: 202, headers: { "retry-after": "5" }, body: "{}" });
+	const result = await proxy.request({ ...base, path: path + "/example?maxTranscriptBytes=268435456", method: "GET" }, { sender });
+	expect(result.streamId).toBeTruthy();
+	proxy.closeStream({ id: 2 }, result.streamId);
+	expect(signal?.aborted).toBe(false);
+	proxy.closeStream(sender, result.streamId);
+	expect(signal?.aborted).toBe(true);
+});
+
 // Session attachments are bytes both ways, which the text channel cannot carry.
 describe("cloud control-plane binary requests", () => {
 	it("sends the bytes with the main process's token and returns the response bytes", async () => {
@@ -64,6 +82,16 @@ describe("cloud control-plane binary requests", () => {
 			message: "The file is larger than 32 MiB, the most the app sends to Orchestrator Cloud at once.",
 		});
 		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("allows a larger transcript PUT but keeps its sidecar at the attachment limit", async () => {
+		const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+		const baseUrl = base.baseUrl + "/example/";
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl: async () => baseUrl, fetchImpl });
+		const path = "/api/cloud/v1/orgs/o/transcript-imports/sample";
+		const body = new Uint8Array(MAX_CLOUD_CP_BINARY_BYTES + 1);
+		expect((await proxy.requestBinary({ baseUrl, method: "PUT", path: path + "?harness=codex", body })).status).toBe(204);
+		expect((await proxy.requestBinary({ baseUrl, method: "PUT", path: path + "/sidecar", body })).status).toBe(413);
 	});
 
 	// A fetch that answers only when its signal aborts, as a stalled upload does.

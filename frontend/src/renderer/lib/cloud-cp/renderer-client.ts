@@ -7,34 +7,63 @@ import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cl
 import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
 import { openCloudUpgrade } from "../cloud-upgrade";
 import { raceAbort } from "./transport";
+import type { CloudCpProxyRequestInit, CloudCpProxyResponse, CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 
-type CloudCpBridgeRequest = (init: {
-	baseUrl: string;
-	path: string;
-	method: string;
-	headers?: Record<string, string>;
-	body?: string;
-}) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
+interface RequestBridge {
+	request(init: CloudCpProxyRequestInit): Promise<CloudCpProxyResponse>;
+	onStreamEvent(id: string, listener: (event: CloudCpStreamEvent) => void): () => void;
+	closeStream(id: string): void;
+}
+
+function exportStream(bridge: RequestBridge, id: string, signal?: AbortSignal | null) {
+	const encoder = new TextEncoder();
+	let cleanup: () => void;
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			const abort = () => {
+				cleanup();
+				controller.error(signal?.reason);
+			};
+			const off = bridge.onStreamEvent(id, (event) => {
+				if (event.type === "chunk") {
+					controller.enqueue(encoder.encode(event.data));
+					return;
+				}
+				cleanup();
+				if (event.type === "end") controller.close();
+				else controller.error(new Error(event.message));
+			});
+			cleanup = () => {
+				off();
+				signal?.removeEventListener("abort", abort);
+				bridge.closeStream(id);
+			};
+			signal?.addEventListener("abort", abort, { once: true });
+			if (signal?.aborted) abort();
+		},
+		cancel() { cleanup(); },
+	});
+}
 
 const API_PREFIX = "/api/cloud/v1";
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const MAIN_PROCESS_TOKEN = "delegated-to-main-process";
 
-function bridgeRequest(): CloudCpBridgeRequest | undefined {
+function requestBridge(): RequestBridge | undefined {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const w = window as any;
-	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
+	return w.aoBridge?.cloudCp?.request ? w.aoBridge.cloudCp : w.ao?.cloudCp;
 }
 
 export const cloudCpFetch: typeof fetch = async (input, init) => {
-	const request = bridgeRequest();
-	if (request === undefined) return window.fetch(input, init);
+	const bridge = requestBridge();
+	if (!bridge?.request) return window.fetch(input, init);
 	const url = new URL(input instanceof Request ? input.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
 	// An aborted caller sends nothing, as with fetch.
 	if (init?.signal?.aborted) throw init.signal.reason;
-	const pending = request({
+	const pending = bridge.request({
 		baseUrl: url.origin + mount,
 		path: url.pathname.slice(mount.length) + url.search,
 		method: init?.method ?? "GET",
@@ -43,8 +72,13 @@ export const cloudCpFetch: typeof fetch = async (input, init) => {
 	});
 	// The main process finishes the request regardless; the caller stops
 	// waiting when its signal fires, as with fetch.
-	const result = init?.signal ? await raceAbort(pending, init.signal) : await pending;
-	const body = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+	const result = init?.signal ? await raceAbort(pending, init.signal).catch((error) => {
+		if (init.signal?.aborted) void pending.then((reply) => {
+			if (reply.streamId) bridge.closeStream(reply.streamId);
+		}, () => {});
+		throw error;
+	}) : await pending;
+	const body = result.streamId ? exportStream(bridge, result.streamId, init?.signal) : NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
 	return new Response(body, { status: result.status, headers: result.headers });
 };
 

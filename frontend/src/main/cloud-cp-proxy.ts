@@ -25,6 +25,7 @@ import {
 	CLOUD_CP_BINARY_TOO_LARGE,
 	DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS,
 	MAX_CLOUD_CP_BINARY_BYTES,
+	MAX_TRANSCRIPT_UPLOAD_BYTES,
 	MAX_CLOUD_CP_BINARY_TIMEOUT_MS,
 } from "../shared/cloud-binary";
 
@@ -73,6 +74,7 @@ export interface CloudCpProxyRequestInit {
 }
 
 export interface CloudCpProxyResponse {
+	streamId?: string;
 	status: number;
 	headers: Record<string, string>;
 	body: string;
@@ -127,7 +129,7 @@ export interface CloudCpStreamSender {
 
 export interface CloudCpProxy {
 	/** internal is for the main process only: renderer requests never carry it. */
-	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
+	request(init: unknown, internal?: { hostTokens?: true; signal?: AbortSignal; sender?: CloudCpStreamSender }): Promise<CloudCpProxyResponse>;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
 	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
@@ -449,10 +451,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse> {
+	async function request(init: unknown, internal?: { hostTokens?: true; signal?: AbortSignal; sender?: CloudCpStreamSender }): Promise<CloudCpProxyResponse> {
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
+		const sender = !redact && /^\/api\/cloud\/v1\/orgs\/[^/]+\/sessions\/[^/]+\/move\/export(?:\/[^/]+)?$/.test(valid.path.split("?")[0]) ? internal?.sender : undefined;
+		const controller = sender ? new AbortController() : undefined;
 		// A public route is read signed out too, and never carries the token.
 		const publicRead = isPublicRead(url, valid.method);
 		const token = publicRead ? undefined : await getCloudAccessToken(getDataDir());
@@ -463,12 +467,21 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			method: valid.method.toUpperCase(),
 			headers: buildHeaders(valid.headers, token ?? undefined),
 			body: valid.body,
-			signal: internal?.signal,
+			signal: internal?.signal ?? controller?.signal,
 		});
 		const headers: Record<string, string> = {};
 		response.headers.forEach((value, key) => {
 			headers[key] = value;
 		});
+		if (sender && controller && response.status === 200 && response.body) {
+			const ids = trackSender(sender);
+			if (sender.isDestroyed() || ids.size >= MAX_STREAMS_PER_WEBCONTENTS) {
+				await response.body.cancel();
+				throw streamError(429, "The window is closed or has too many open cloud streams.");
+			}
+			const { streamId } = startStream(sender, ids, controller, response.body);
+			return { status: response.status, headers, body: "", streamId };
+		}
 		let body: string;
 		try {
 			body = await response.text();
@@ -512,9 +525,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
 		// Over the channel's limit is a refusal with a message the person can
 		// read, not a request.
-		if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
+		const apiPath = new URL(url).pathname.slice(new URL(valid.baseUrl).pathname.replace(/\/+$/, "").length);
+		const uploadLimit = valid.method.toUpperCase() === "PUT" && /^\/api\/cloud\/v1\/orgs\/[^/]+\/transcript-imports\/[^/]+$/.test(apiPath)
+			? MAX_TRANSCRIPT_UPLOAD_BYTES : MAX_CLOUD_CP_BINARY_BYTES;
+		if (valid.body !== undefined && valid.body.byteLength > uploadLimit) {
 			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
+				`The file is larger than ${uploadLimit / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
 		}
 		// Work started for one account is never sent with another's token: the
 		// token and the account it belongs to are read together.
@@ -593,6 +609,10 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			throw streamError(response.status, "The event stream response has no body.");
 		}
 
+		return startStream(sender, ids, controller, response.body);
+	}
+
+	function startStream(sender: CloudCpStreamSender, ids: Set<string>, controller: AbortController, body: ReadableStream<Uint8Array>) {
 		const streamId = randomUUID();
 		const stream: ActiveStream = {
 			controller,
@@ -602,7 +622,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		};
 		streams.set(streamId, stream);
 		ids.add(streamId);
-		const body = response.body;
 		// Start pumping on the next macrotask: the invoke reply for openStream is
 		// dispatched from the handler's promise chain (microtasks), so deferring
 		// guarantees the renderer learns the streamId — and subscribes — before
@@ -626,7 +645,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
 	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl });
-	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
+	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (event, init: unknown) => proxy.request(init, { sender: event.sender }));
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
 		proxy.cancelBinary(event.sender, requestId);

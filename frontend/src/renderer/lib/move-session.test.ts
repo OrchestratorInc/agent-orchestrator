@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CloudCpError } from "./cloud-cp";
+import { CloudCpError, createCloudCpClient } from "./cloud-cp";
 import { cloudReasoningEffort, MOVE_EXPORT_BUDGET_MS, MOVE_EXPORT_TIMED_OUT, MOVE_IN_PROGRESS, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereDeps, type MoveNewProject } from "./move-session";
 
 type Reply = { data?: unknown; error?: unknown; response?: { status: number } };
@@ -427,6 +427,34 @@ describe("moveSession", () => {
 			expect(cp.createSession.mock.calls[0][1]).toMatchObject({ transcriptImportId: "m-5", prompt: exported.handoffNote });
 		});
 
+		it("separates a streamed sidecar across chunks and refuses an incomplete transfer", async () => {
+			const transcriptLimits = { maxTranscriptBytes: 256 << 20, maxTranscriptUploadBytes: 128 << 20 };
+			for (const truncated of [false, true]) {
+				const response = new Response(new ReadableStream({
+					start(controller) {
+						controller.enqueue(Uint8Array.of(1, 2));
+						controller.enqueue(Uint8Array.of(3, 4));
+						if (!truncated) controller.enqueue(Uint8Array.of(5));
+						controller.close();
+					},
+				}), { headers: {
+					"Content-Type": "application/octet-stream", "X-AO-Agent-Session-ID": "example%2F1",
+					"X-AO-Transcript-Bytes": "3", "X-AO-Sidecar-Bytes": "2",
+				} });
+				const source = fakeDaemon({ ...replies, "/api/v1/sessions/{sessionId}/move/transcript": { data: response.body, response } }, []);
+				const uploadTranscript = vi.fn(async () => {});
+				const uploadTranscriptSidecar = vi.fn(async () => {});
+				const result = await moveSession({ sessionId: "app-1", moveId: "m-5", target }, { source, cloud: cloud(), transcriptLimits, uploadTranscript, uploadTranscriptSidecar });
+				if (truncated) {
+					expect(result.conversation).toBe("note");
+					expect(uploadTranscript).not.toHaveBeenCalled();
+				} else {
+					expect(uploadTranscript).toHaveBeenCalledWith("m-5", "claude-code", "example/1", Uint8Array.of(1, 2, 3));
+					expect(uploadTranscriptSidecar).toHaveBeenCalledWith("m-5", Uint8Array.of(4, 5));
+				}
+			}
+		});
+
 		it("uploads the sidecar folder after the transcript, and moves the transcript when that fails", async () => {
 			const withSidecar = { ...replies, "/api/v1/sessions/{sessionId}/move/transcript": ok({ agentSessionId: "aid-1", transcriptGzip: btoa("gz"), sidecarGzip: btoa("tar") }) };
 			const order: string[] = [];
@@ -633,6 +661,27 @@ describe("moveSessionHere", () => {
 		});
 		expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-1");
 		expect(cp.restartSessionAgent).not.toHaveBeenCalled();
+	});
+
+	it("streams a large conversation into the import with metadata on either side of the gzip", async () => {
+		const transcript = { sidecarGzip: "YQ==", transcriptGzip: "A".repeat(1024 * 1024) + "YQ==", projectDir: "/sample", agentSessionId: "sample" };
+		const wire = JSON.stringify({ manifest: cloudExport.manifest, transcript, handoffNote: "moved" });
+		const split = wire.indexOf("transcriptGzip") + 4;
+		const client = createCloudCpClient({
+			baseUrl: "https://cloud.example.test", getToken: async () => "token",
+			fetchImpl: async () => new Response(new ReadableStream({
+				start(controller) {
+					for (const chunk of [wire.slice(0, split), wire.slice(split, 65536), wire.slice(65536)]) controller.enqueue(new TextEncoder().encode(chunk));
+					controller.close();
+				},
+			})),
+		});
+		const result = await client.exportSessionMove("org", "sample");
+		const cp = cloudFake({ exportSessionMove: async () => result });
+		const local = daemon(ok({ session: { id: "local-9" } }));
+		await moveSessionHere(input, { daemon: local, cloud: cp });
+		const init = (local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1];
+		expect(JSON.parse(await init.bodySerializer(init.body).text())).toMatchObject({ transcript, handoffNote: "moved" });
 	});
 
 	it("brings back a session that moved into a project it connected through the GitHub App, with no GitHub token", async () => {
@@ -933,6 +982,13 @@ describe("moveSessionHere", () => {
 		const cp = cloudFake({ exportSessionMove: async () => ({ ...cloudExport, transcript: undefined }) });
 		const result = await moveSessionHere({ ...input, expectTranscript: true }, { daemon: daemon(ok({ session: { id: "local-9" } })), cloud: cp });
 		expect(result).toMatchObject({ sessionId: "local-9", conversation: "note", keptInCloud: true });
+		expect(cp.deleteSession).not.toHaveBeenCalled();
+	});
+
+	it("keeps the Cloud copy when the export reports an omitted conversation without a preview", async () => {
+		const cp = cloudFake({ exportSessionMove: async () => ({ ...cloudExport, transcript: undefined, transcriptOmitted: "too_large" }) });
+		const result = await moveSessionHere(input, { daemon: daemon(ok({ session: { id: "local-9" } })), cloud: cp });
+		expect(result.keptInCloud).toBe(true);
 		expect(cp.deleteSession).not.toHaveBeenCalled();
 	});
 

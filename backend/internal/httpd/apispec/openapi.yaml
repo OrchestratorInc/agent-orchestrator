@@ -17649,6 +17649,26 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Advertised uncompressed conversation limit in bytes. Defaults
+          to 64 MiB and never exceeds 256 MiB.
+        in: query
+        name: maxTranscriptBytes
+        schema:
+          description: Advertised uncompressed conversation limit in bytes. Defaults
+            to 64 MiB and never exceeds 256 MiB.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Advertised gzip upload limit in bytes. Defaults to 32 MiB and
+          never exceeds 128 MiB.
+        in: query
+        name: maxTranscriptUploadBytes
+        schema:
+          description: Advertised gzip upload limit in bytes. Defaults to 32 MiB and
+            never exceeds 128 MiB.
+          format: int64
+          minimum: 1
+          type: integer
       responses:
         "200":
           content:
@@ -17688,12 +17708,35 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Advertised uncompressed conversation limit in bytes. Defaults
+          to 64 MiB and never exceeds 256 MiB.
+        in: query
+        name: maxTranscriptBytes
+        schema:
+          description: Advertised uncompressed conversation limit in bytes. Defaults
+            to 64 MiB and never exceeds 256 MiB.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Advertised gzip upload limit in bytes. Defaults to 32 MiB and
+          never exceeds 128 MiB.
+        in: query
+        name: maxTranscriptUploadBytes
+        schema:
+          description: Advertised gzip upload limit in bytes. Defaults to 32 MiB and
+            never exceeds 128 MiB.
+          format: int64
+          minimum: 1
+          type: integer
       responses:
         "200":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ControllersMoveTranscriptResponse'
+            application/octet-stream:
+              schema:
+                type: string
           description: OK
         "404":
           content:
@@ -17720,7 +17763,10 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read a stopped session's agent conversation, with its paths replaced
-        for AO Cloud, so the move resumes it there
+        for AO Cloud, so the move resumes it there. Accept application/octet-stream
+        for transcript gzip followed by optional sidecar gzip. X-AO-Transcript-Bytes
+        and X-AO-Sidecar-Bytes give their lengths. X-AO-Agent-Session-ID is URL-escaped.
+        X-AO-Images-Omitted and X-AO-Sidecar-Omitted report omissions
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/owner:

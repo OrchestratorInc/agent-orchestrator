@@ -1,3 +1,6 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { components } from "../../api/schema";
+import { MAX_CLOUD_CP_BINARY_BYTES, MAX_TRANSCRIPT_UPLOAD_BYTES } from "../../shared/cloud-binary";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
@@ -204,6 +207,7 @@ export interface MoveDeps {
 	 */
 	cloudRequest?: MoveCloudRequest;
 	transcriptUnavailable?: string;
+	transcriptLimits?: { maxTranscriptBytes?: number; maxTranscriptUploadBytes?: number };
 	/**
 	 * Called with the Cloud request just before each create, so the caller can
 	 * keep it past a quit: a relaunch then finishes this move under the same
@@ -447,6 +451,45 @@ export function localHarness(cloud: string): string {
 	return cloud === "opencode" ? "opencode-v2" : cloud;
 }
 
+async function readTranscriptStream(response: Response) {
+	const { headers, body } = response;
+	const agentSessionId = decodeURIComponent(headers.get("X-AO-Agent-Session-ID") ?? "");
+	const size = Number(headers.get("X-AO-Transcript-Bytes"));
+	const sidecarSize = Number(headers.get("X-AO-Sidecar-Bytes"));
+	const invalid = () => new AoError("MOVE_TRANSCRIPT_INVALID", "This computer returned an incomplete conversation.");
+	if (!body || !agentSessionId || !Number.isSafeInteger(size) || size <= 0 || size > MAX_TRANSCRIPT_UPLOAD_BYTES ||
+		!Number.isSafeInteger(sidecarSize) || sidecarSize < 0 || sidecarSize > MAX_CLOUD_CP_BINARY_BYTES) {
+		await body?.cancel();
+		throw invalid();
+	}
+	const transcriptGzip = new Uint8Array(size);
+	const sidecarGzip = sidecarSize ? new Uint8Array(sidecarSize) : undefined;
+	const reader = body.getReader();
+	let offset = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (offset + value.length > size + sidecarSize) {
+				await reader.cancel();
+				throw invalid();
+			}
+			const first = Math.min(value.length, Math.max(0, size - offset));
+			if (first) transcriptGzip.set(value.subarray(0, first), offset);
+			if (first < value.length) sidecarGzip?.set(value.subarray(first), offset + first - size);
+			offset += value.length;
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	if (offset !== size + sidecarSize) throw invalid();
+	return {
+		agentSessionId, transcriptGzip, sidecarGzip,
+		imagesOmitted: Number(headers.get("X-AO-Images-Omitted")) || undefined,
+		sidecarOmitted: headers.get("X-AO-Sidecar-Omitted"),
+	};
+}
+
 /**
  * Uploads the stopped agent's conversation for the Cloud session to resume
  * and returns the id createSession names it by. A conversation that cannot
@@ -463,14 +506,30 @@ async function carryTranscript(
 	if (!deps.uploadTranscript) return { warnings: [] };
 	let transcript;
 	try {
-		const answer = await deps.source.GET("/api/v1/sessions/{sessionId}/move/transcript", path);
+		const limits = deps.transcriptLimits;
+		const route = "/api/v1/sessions/{sessionId}/move/transcript";
+		const answer = limits?.maxTranscriptBytes || limits?.maxTranscriptUploadBytes
+			? await deps.source.GET(route, { params: { ...path.params, query: limits }, headers: { Accept: "application/octet-stream" }, parseAs: "stream" })
+			: await deps.source.GET(route, path);
 		if (!answer.data) return { failure: apiErrorCode(answer.error) ?? "export_failed", warnings: [{ kind: "transcript", reason: apiErrorMessage(answer.error, "This computer could not read the conversation.") }] };
-		transcript = answer.data;
-	} catch {
+		if (answer.response?.headers?.get("content-type") === "application/octet-stream") {
+			transcript = await readTranscriptStream(answer.response);
+		} else {
+			const json: components["schemas"]["ControllersMoveTranscriptResponse"] = answer.data instanceof ReadableStream ? await answer.response.json() : answer.data;
+			transcript = {
+				agentSessionId: json.agentSessionId,
+				transcriptGzip: base64ToBytes(json.transcriptGzip),
+				sidecarGzip: json.sidecarGzip ? base64ToBytes(json.sidecarGzip) : undefined,
+				imagesOmitted: json.imagesOmitted,
+				sidecarOmitted: json.sidecarOmitted,
+			};
+		}
+	} catch (error) {
+		if (error instanceof AoError) return { failure: "export_failed", warnings: [{ kind: "transcript", reason: error.message }] };
 		return { failure: "daemon_unreachable", warnings: [{ kind: "transcript", reason: "This computer's Orchestrator did not answer." }] };
 	}
 	try {
-		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, base64ToBytes(transcript.transcriptGzip));
+		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, transcript.transcriptGzip);
 	} catch (error) {
 		return { failure: "upload_failed", warnings: [{ kind: "transcript", reason: apiErrorMessage(error, "The upload failed.") }] };
 	}
@@ -479,7 +538,7 @@ async function carryTranscript(
 		warnings.push({ kind: "sidecar", reason: transcript.sidecarOmitted === "too_large" ? "It is over Orchestrator Cloud's upload limit." : "This computer could not read it." });
 	} else if (transcript.sidecarGzip && deps.uploadTranscriptSidecar) {
 		try {
-			await deps.uploadTranscriptSidecar(importId, base64ToBytes(transcript.sidecarGzip));
+			await deps.uploadTranscriptSidecar(importId, transcript.sidecarGzip);
 		} catch (error) {
 			warnings.push({ kind: "sidecar", reason: apiErrorMessage(error, "The upload failed.") });
 		}
@@ -698,7 +757,15 @@ export async function moveSessionHere(
 	// runs it in the terminal when its agent has no Chat here, and says so.
 	const mode = cloudInterface === "chat" ? "chat" : cloudInterface === "terminal" ? "tui" : undefined;
 	deps.onImport?.(projectId);
+	const base64 = exported.transcriptBase64;
 	const importing = deps.daemon.POST("/api/v1/sessions/move/import", {
+		...(base64 ? {
+			bodySerializer: ({ transcript, ...rest }: components["schemas"]["MoveImportRequest"]) => new Blob([
+				JSON.stringify(rest).slice(0, -1), ',"transcript":',
+				JSON.stringify({ ...transcript, transcriptGzip: undefined }).slice(0, -1),
+				',"transcriptGzip":"', base64, '"}}',
+			], { type: "application/json" }),
+		} : {}),
 		body: {
 			projectId,
 			moveId: input.moveId,
@@ -753,7 +820,7 @@ export async function moveSessionHere(
 	} as const;
 	// The Cloud session holds the only full copy of a conversation that did not
 	// all move here, or that Cloud's preview listed and its export left out.
-	const conversationMissing = Boolean(input.expectTranscript && !exported.transcript);
+	const conversationMissing = Boolean((input.expectTranscript || exported.transcriptOmitted) && !exported.transcript);
 	if (imported.data.conversationIncomplete || conversationMissing) return { ...moved, keptInCloud: true };
 
 	deps.onStep?.("complete");

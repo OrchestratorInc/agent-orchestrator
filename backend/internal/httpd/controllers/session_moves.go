@@ -3,6 +3,8 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -14,9 +16,9 @@ import (
 
 // SessionMover moves sessions between this machine and AO Cloud.
 type SessionMover interface {
-	PreviewMove(ctx context.Context, id domain.SessionID) (sessionsvc.MovePreview, error)
+	PreviewMove(ctx context.Context, id domain.SessionID, limits sessionsvc.MoveTranscriptLimits) (sessionsvc.MovePreview, error)
 	ExportMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveExportInput) (sessionsvc.MoveExport, error)
-	MoveTranscript(ctx context.Context, id domain.SessionID) (sessionsvc.MoveTranscript, error)
+	MoveTranscript(ctx context.Context, id domain.SessionID, limits sessionsvc.MoveTranscriptLimits) (sessionsvc.MoveTranscript, error)
 	ImportMove(ctx context.Context, in sessionsvc.MoveImportInput) (sessionsvc.MoveImportOutcome, error)
 	MoveTargets(ctx context.Context, repoKey, branch string) ([]sessionsvc.MoveTarget, error)
 	CompleteMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error)
@@ -48,12 +50,19 @@ func (c *SessionMovesController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/move/abandon", c.abandon)
 }
 
+func moveTranscriptLimits(r *http.Request) sessionsvc.MoveTranscriptLimits {
+	q := r.URL.Query()
+	raw, _ := strconv.ParseInt(q.Get("maxTranscriptBytes"), 10, 64)
+	upload, _ := strconv.ParseInt(q.Get("maxTranscriptUploadBytes"), 10, 64)
+	return sessionsvc.MoveTranscriptLimits{MaxBytes: raw, MaxUploadBytes: upload}
+}
+
 func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/preview")
 		return
 	}
-	out, err := c.Svc.PreviewMove(r.Context(), sessionID(r))
+	out, err := c.Svc.PreviewMove(r.Context(), sessionID(r), moveTranscriptLimits(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -73,9 +82,24 @@ func (c *SessionMovesController) transcript(w http.ResponseWriter, r *http.Reque
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/transcript")
 		return
 	}
-	out, err := c.Svc.MoveTranscript(r.Context(), sessionID(r))
+	out, err := c.Svc.MoveTranscript(r.Context(), sessionID(r), moveTranscriptLimits(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
+		return
+	}
+	if r.Header.Get("Accept") == "application/octet-stream" {
+		h := w.Header()
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Length", strconv.Itoa(len(out.Gzip)+len(out.SidecarGzip)))
+		h.Set("X-AO-Agent-Session-ID", url.PathEscape(out.AgentSessionID))
+		h.Set("X-AO-Transcript-Bytes", strconv.Itoa(len(out.Gzip)))
+		h.Set("X-AO-Sidecar-Bytes", strconv.Itoa(len(out.SidecarGzip)))
+		h.Set("X-AO-Images-Omitted", strconv.Itoa(out.ImagesOmitted))
+		h.Set("X-AO-Sidecar-Omitted", out.SidecarOmitted)
+		h.Add("Access-Control-Expose-Headers", "X-AO-Agent-Session-ID, X-AO-Transcript-Bytes, X-AO-Sidecar-Bytes, X-AO-Images-Omitted, X-AO-Sidecar-Omitted")
+		if _, err := w.Write(out.Gzip); err == nil && len(out.SidecarGzip) > 0 {
+			_, _ = w.Write(out.SidecarGzip)
+		}
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MoveTranscriptResponse{ImagesOmitted: out.ImagesOmitted, AgentSessionID: out.AgentSessionID, TranscriptGzip: out.Gzip, SidecarGzip: out.SidecarGzip, SidecarOmitted: out.SidecarOmitted})
@@ -145,6 +169,10 @@ func (c *SessionMovesController) targets(w http.ResponseWriter, r *http.Request)
 func (c *SessionMovesController) importMove(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/move/import")
+		return
+	}
+	if r.ContentLength > maxMoveImportBodyBytes {
+		writeInvalidJSON(w, r)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxMoveImportBodyBytes)

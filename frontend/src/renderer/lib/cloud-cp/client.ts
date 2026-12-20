@@ -7,6 +7,7 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
+import { MAX_TRANSCRIPT_BYTES } from "../../../shared/cloud-binary";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
@@ -218,7 +219,6 @@ import type { CloudCpCreditLedger,
 	CloudCpUpdateProjectRequest,
 	CloudCpUpdateSessionPreferencesRequest,
 	CloudCpMovePreviewResponse,
-	CloudCpMoveExportResponse,
 	CloudCpMoveExportResult,
 	CloudCpMoveExportRunning,
 } from "./types";
@@ -1103,9 +1103,12 @@ export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 /** A move export's answer: the move, or (202) the export still running with when to ask again. */
 async function moveExportResult(answer: Promise<Response>): Promise<CloudCpMoveExportResult> {
 	const response = await answer;
-	const body = (await response.json()) as CloudCpMoveExportResponse | Omit<CloudCpMoveExportRunning, "retryAfterMs">;
-	if (response.status !== 202) return body as CloudCpMoveExportResponse;
-	return { ...(body as Omit<CloudCpMoveExportRunning, "retryAfterMs">), status: "running", retryAfterMs: retryAfterMs(response.headers.get("retry-after")) };
+	if (response.status !== 202 && response.body) {
+		const { readMoveExport } = await import("./move-export");
+		return readMoveExport(response.body);
+	}
+	const body = await response.json() as Omit<CloudCpMoveExportRunning, "retryAfterMs">;
+	return { ...body, status: "running", retryAfterMs: retryAfterMs(response.headers.get("retry-after")) };
 }
 
 /** A Retry-After header (seconds, or an HTTP date) as milliseconds from `now`. */
@@ -1474,9 +1477,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, maxTranscriptBytes: MAX_TRANSCRIPT_BYTES }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
-			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { signal: o?.signal })),
+			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { maxTranscriptBytes: MAX_TRANSCRIPT_BYTES }, signal: o?.signal })),
 		searchChats: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>

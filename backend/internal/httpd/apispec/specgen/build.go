@@ -143,6 +143,9 @@ func Build() ([]byte, error) {
 			}
 			oc.AddRespStructure(resp.body, opts...)
 		}
+		if op.binaryAlternative {
+			oc.AddRespStructure("", openapi.WithHTTPStatus(http.StatusOK), openapi.WithContentType("application/octet-stream"))
+		}
 		if err := r.AddOperation(oc); err != nil {
 			return nil, fmt.Errorf("add operation %s %s: %w", op.method, op.path, err)
 		}
@@ -1132,9 +1135,10 @@ type operation struct {
 	rawReqBody                string // content type of a required raw-bytes body, in place of reqBody
 	// optionalReqBody declares the body without marking it required, for the
 	// handlers that accept an empty body as a meaningful default.
-	optionalReqBody bool
-	resps           []respUnit
-	contentTypes    map[int]string // optional non-JSON response content types by status
+	optionalReqBody   bool
+	resps             []respUnit
+	binaryAlternative bool
+	contentTypes      map[int]string // optional non-JSON response content types by status
 }
 
 func operations() []operation {
@@ -6057,7 +6061,7 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/preview", id: "previewSessionMove", tag: "sessions",
 			summary:    "List what a move to AO Cloud would push, or why it cannot move",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.MoveTranscriptQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MovePreviewResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
@@ -6080,8 +6084,9 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/transcript", id: "getSessionMoveTranscript", tag: "sessions",
-			summary:    "Read a stopped session's agent conversation, with its paths replaced for AO Cloud, so the move resumes it there",
-			pathParams: []any{controllers.SessionIDParam{}},
+			binaryAlternative: true,
+			summary:           "Read a stopped session's agent conversation, with its paths replaced for AO Cloud, so the move resumes it there. Accept application/octet-stream for transcript gzip followed by optional sidecar gzip. X-AO-Transcript-Bytes and X-AO-Sidecar-Bytes give their lengths. X-AO-Agent-Session-ID is URL-escaped. X-AO-Images-Omitted and X-AO-Sidecar-Omitted report omissions",
+			pathParams:        []any{controllers.SessionIDParam{}, controllers.MoveTranscriptQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MoveTranscriptResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},

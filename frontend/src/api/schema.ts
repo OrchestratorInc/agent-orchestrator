@@ -5883,7 +5883,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a stopped session's agent conversation, with its paths replaced for AO Cloud, so the move resumes it there */
+        /** Read a stopped session's agent conversation, with its paths replaced for AO Cloud, so the move resumes it there. Accept application/octet-stream for transcript gzip followed by optional sidecar gzip. X-AO-Transcript-Bytes and X-AO-Sidecar-Bytes give their lengths. X-AO-Agent-Session-ID is URL-escaped. X-AO-Images-Omitted and X-AO-Sidecar-Omitted report omissions */
         get: operations["getSessionMoveTranscript"];
         put?: never;
         post?: never;
@@ -36914,7 +36914,12 @@ export interface operations {
     };
     previewSessionMove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Advertised uncompressed conversation limit in bytes. Defaults to 64 MiB and never exceeds 256 MiB. */
+                maxTranscriptBytes?: number;
+                /** @description Advertised gzip upload limit in bytes. Defaults to 32 MiB and never exceeds 128 MiB. */
+                maxTranscriptUploadBytes?: number;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -36964,7 +36969,12 @@ export interface operations {
     };
     getSessionMoveTranscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Advertised uncompressed conversation limit in bytes. Defaults to 64 MiB and never exceeds 256 MiB. */
+                maxTranscriptBytes?: number;
+                /** @description Advertised gzip upload limit in bytes. Defaults to 32 MiB and never exceeds 128 MiB. */
+                maxTranscriptUploadBytes?: number;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -36981,6 +36991,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControllersMoveTranscriptResponse"];
+                    "application/octet-stream": string;
                 };
             };
             /** @description Not Found */

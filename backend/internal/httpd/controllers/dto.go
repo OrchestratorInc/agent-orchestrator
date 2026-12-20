@@ -5969,6 +5969,12 @@ type MoveImportTranscript struct {
 	SidecarGzip    []byte `json:"sidecarGzip,omitempty" description:"The transcript's sidecar folder as a gzipped tar, base64-encoded."`
 }
 
+// MoveTranscriptQuery carries the destination’s advertised conversation limits.
+type MoveTranscriptQuery struct {
+	MaxTranscriptBytes       int64 `query:"maxTranscriptBytes,omitempty" minimum:"1" description:"Advertised uncompressed conversation limit in bytes. Defaults to 64 MiB and never exceeds 256 MiB."`
+	MaxTranscriptUploadBytes int64 `query:"maxTranscriptUploadBytes,omitempty" minimum:"1" description:"Advertised gzip upload limit in bytes. Defaults to 32 MiB and never exceeds 128 MiB."`
+}
+
 // MoveTargetsQuery names the repository and branch a session from
 // Orchestrator Cloud would move into.
 type MoveTargetsQuery struct {
