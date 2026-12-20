@@ -490,6 +490,15 @@ describe("moveSession", () => {
 			const cloudRequest = { current: { projectId: "cloud-proj" } as never, createUnsettled: true };
 			const settled = await moveSession({ sessionId: "app-1", moveId: "m-31", target, artifacts: { files: 3, bytes: 30 } }, { source: fakeDaemon(counted, []), cloud: cloud(), cloudRequest });
 			expect(settled.warnings).toEqual([{ kind: "artifacts", files: 3, bytes: 30 }]);
+
+			// Try again after a create that got no answer does not export again, so it keeps that export's count.
+			const lost = cloud();
+			lost.createSession.mockRejectedValue(new Error("offline"));
+			const retried = {};
+			const deps = { source: fakeDaemon(counted, []), cloudRequest: retried };
+			const input = { sessionId: "app-1", moveId: "m-32", target, artifacts: { files: 0, bytes: 0 } };
+			await expect(moveSession(input, { ...deps, cloud: lost })).rejects.toMatchObject({ followUp: "settle" });
+			expect((await moveSession(input, { ...deps, cloud: cloud() })).warnings).toEqual([{ kind: "artifacts", files: 4, bytes: 40 }]);
 		});
 
 		it("moves the handoff note alone when the upload fails", async () => {

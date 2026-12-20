@@ -35,8 +35,12 @@ func TestReceiveTransferSaysTheArtifactsStayed(t *testing.T) {
 	if err != nil || !slices.Contains(warnings, "Its artifact files (3) stayed on MacBook A. Open them there from the archived session.") {
 		t.Fatalf("receive = %v, warnings %q", err, warnings)
 	}
-	if note := transferResumeNote(transfer, ""); !strings.Contains(note, "Its artifact files (3) stayed on MacBook A and cannot be opened here.") {
-		t.Fatalf("resume note:\n%s", note)
+	orchestrator := transfer
+	orchestrator.Kind = domain.KindOrchestrator
+	for _, note := range []string{transferResumeNote(transfer, ""), transferResumeNote(orchestrator, ""), minimalTransferNote(rec, transfer)} {
+		if !strings.Contains(note, "Its artifact files (3) stayed on MacBook A and cannot be opened here.") {
+			t.Fatalf("note does not say the artifacts stayed:\n%s", note)
+		}
 	}
 }
 

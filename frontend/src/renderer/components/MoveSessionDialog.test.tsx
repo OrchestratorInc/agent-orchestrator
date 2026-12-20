@@ -537,7 +537,7 @@ it("says before and after the move that the artifact files stay here", async () 
 	const user = userEvent.setup();
 	expect(await screen.findByText("12 artifact files (5.0 MB) stay on this computer. They aren't available in the cloud.")).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
-	expect(await screen.findByText("12 artifact files (5.0 MB) stayed on this computer, with the archived session.")).toBeTruthy();
+	expect(await screen.findByText("12 artifact files (5.0 MB) stayed on this computer.")).toBeTruthy();
 	// The dialog stays until the user has read it.
 	expect(navigate).not.toHaveBeenCalled();
 	await user.click(screen.getByRole("button", { name: /^Open in / }));

@@ -76,7 +76,7 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		}
 	}
 	if t.HandoffNote == "" {
-		t.HandoffNote = minimalTransferNote(rec, t.Source.Label)
+		t.HandoffNote = minimalTransferNote(rec, t)
 	}
 	prs, err := s.ListPRs(ctx, id)
 	if err != nil {
@@ -90,10 +90,19 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	return t, nil
 }
 
-func minimalTransferNote(rec domain.SessionRecord, source string) string {
+// artifactsStayedNote tells the moved agent which files it no longer has, with
+// a space before it; empty when there are none.
+func artifactsStayedNote(t domain.SessionTransfer) string {
+	if t.Artifacts == nil || t.Artifacts.Files == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Its artifact files (%d) stayed on %s and cannot be opened here.", t.Artifacts.Files, t.Source.Label)
+}
+
+func minimalTransferNote(rec domain.SessionRecord, t domain.SessionTransfer) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This AO session moved here from %s. Its earlier conversation could not be resumed, so this is what is known.\n", source)
-	fmt.Fprintf(&b, "Git branch: %s. The branch and uncommitted changes came with it; check the workspace before continuing.\n", rec.Metadata.Branch)
+	fmt.Fprintf(&b, "This AO session moved here from %s. Its earlier conversation could not be resumed, so this is what is known.\n", t.Source.Label)
+	fmt.Fprintf(&b, "Git branch: %s. The branch and uncommitted changes came with it; check the workspace before continuing.%s\n", rec.Metadata.Branch, artifactsStayedNote(t))
 	if task := strings.TrimSpace(rec.Metadata.Prompt); task != "" {
 		fmt.Fprintf(&b, "\nOriginal task:\n%s\n", task)
 	}
@@ -203,7 +212,7 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 // orchestrator is this project's live orchestrator, empty when it has none.
 func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID) string {
 	if t.Kind == domain.KindOrchestrator {
-		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached. Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label)
+		return fmt.Sprintf("This orchestrator just moved to another computer from %s, with the whole project. File paths in this conversation were updated to this computer's worktree. Its workers are moving here too, and a message gives each one's new session ID as it arrives. Sessions on %s can no longer be reached.%s Reply with one line saying you are ready, then wait for the user.", t.Source.Label, t.Source.Label, artifactsStayedNote(t))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "This session just moved to another computer from %s.", t.Source.Label)
@@ -213,9 +222,7 @@ func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID)
 		b.WriteString(" and your uncommitted changes")
 	}
 	b.WriteString(" came with it; check `git status` before relying on earlier output.")
-	if t.Artifacts != nil && t.Artifacts.Files > 0 {
-		fmt.Fprintf(&b, " Its artifact files (%d) stayed on %s and cannot be opened here.", t.Artifacts.Files, t.Source.Label)
-	}
+	b.WriteString(artifactsStayedNote(t))
 	if len(t.PullRequests) > 0 {
 		fmt.Fprintf(&b, " This session now owns %s.", strings.Join(t.PullRequests, ", "))
 	}

@@ -110,7 +110,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -287,9 +287,9 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
-					onCreate: ({ request, key, pushed }) => {
+					onCreate: ({ request, key, pushed, artifacts }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, projectId: createdProject.current, accountId: userId,
 						});
 					},
 					...(carriesTranscript
@@ -315,7 +315,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
