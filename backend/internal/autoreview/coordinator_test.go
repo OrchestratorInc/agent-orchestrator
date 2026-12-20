@@ -430,6 +430,11 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+1 {
 		t.Fatalf("after cooldown: result %+v, calls %d, want one probe then paused", res, trigger.calls)
 	}
+	// Changing the model the reviewer inherits from the worker allows a fresh try.
+	store.project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5.5"}}
+	if sweep(); trigger.calls != triggerFailureLimit+2 {
+		t.Fatalf("after inherited model change: calls %d, want a fresh attempt", trigger.calls)
+	}
 	// A new head gets a fresh streak, and a success clears it.
 	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
 	trigger.err = nil
