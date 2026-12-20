@@ -279,10 +279,11 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
 			byAgent := agentSpawn(cfg)
-			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg), agent: byAgent}
+			requested := requestedSpawnMode(cfg.RequestedMode, harness)
+			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg.Kind, requested), agent: byAgent}
 			var pause *domain.AutoSpawnPause
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
-			if pause != nil && implicitChat(cfg, key.mode) && chatFallbackCode(pause.ErrorCode) {
+			if pause != nil && implicitChat(cfg.Kind, requested, key.mode) && chatFallbackCode(pause.ErrorCode) {
 				// The manager falls back to Terminal for this failure, so the start
 				// runs, uncounted, instead of being refused by the Chat pause.
 				pause = nil
@@ -362,19 +363,28 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 
 // autoSpawnMode is the mode the start will run in, so a Chat launch that keeps
 // failing never pauses the same agent's Terminal starts.
-func (s *Service) autoSpawnMode(ctx context.Context, cfg ports.SpawnConfig) domain.SessionMode {
+func (s *Service) autoSpawnMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
 	if resolver, ok := s.manager.(interface {
 		ResolveSessionMode(context.Context, domain.SessionKind, domain.SessionMode) domain.SessionMode
 	}); ok {
-		return resolver.ResolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+		return resolver.ResolveSessionMode(ctx, kind, requested)
 	}
-	return domain.NormalizeSessionMode(cfg.RequestedMode)
+	return domain.NormalizeSessionMode(requested)
+}
+
+// requestedSpawnMode applies Spawn's override for a Chat-only harness, which
+// runs in Chat unless Terminal was asked for (Spawn refuses that).
+func requestedSpawnMode(requested domain.SessionMode, harness domain.AgentHarness) domain.SessionMode {
+	if harness.ChatOnly() && requested != domain.SessionModeTUI {
+		return domain.SessionModeChat
+	}
+	return requested
 }
 
 // implicitChat reports a start that runs in Chat only because Chat is the
 // default. V2 orchestrators always run in Chat, so they are left out.
-func implicitChat(cfg ports.SpawnConfig, mode domain.SessionMode) bool {
-	return mode == domain.SessionModeChat && !cfg.RequestedMode.Valid() && cfg.Kind != domain.KindOrchestrator
+func implicitChat(kind domain.SessionKind, requested, mode domain.SessionMode) bool {
+	return mode == domain.SessionModeChat && !requested.Valid() && kind != domain.KindOrchestrator
 }
 
 // chatFallbackCode lists the Chat failures after which a start that did not ask

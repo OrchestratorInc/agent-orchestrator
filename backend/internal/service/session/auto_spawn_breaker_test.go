@@ -740,3 +740,24 @@ func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
 		t.Fatalf("explicit Chat start after the fallback = %v, want still paused", err)
 	}
 }
+
+func TestChatOnlyHarnessPauseEndsOnAManualChatSuccess(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	intake, manual := intakeStart, manualStart
+	intake.Harness, manual.Harness = domain.HarnessDockerAgent, domain.HarnessDockerAgent
+	manual.RequestedMode = domain.SessionModeChat
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intake)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intake); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after three failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manual); err != nil {
+		t.Fatalf("manual Chat start = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intake); err != nil {
+		t.Fatalf("intake after a manual Chat success = %v, want the pause ended", err)
+	}
+}
