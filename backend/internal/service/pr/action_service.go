@@ -294,10 +294,6 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if err != nil {
 		return MergeResult{}, err
 	}
-	// From here a refusal means the PR moved on since AO last looked (a new
-	// head, a conflicting change on its base, a queue). The card still offers
-	// the merge that just failed, so ask the observer for a look now rather
-	// than at its next poll.
 	refuse := func(err error) (MergeResult, error) {
 		s.requestRefresh(tracked.URL)
 		return MergeResult{}, err
@@ -359,6 +355,7 @@ func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest,
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMHeadChanged):
+			s.requestRefresh(tracked.URL)
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		default:
 			return MergeResult{}, mapMutationError("add pull request to merge queue", err)
@@ -443,8 +440,6 @@ func (s *ActionService) recordQueue(ctx context.Context, prURL string, entry *do
 	s.requestRefresh(prURL)
 }
 
-// requestRefresh asks the observer for a sooner look at prURL, when one is
-// wired.
 func (s *ActionService) requestRefresh(prURL string) {
 	if s.refresher != nil {
 		s.refresher.RequestReviewRefresh(prURL)

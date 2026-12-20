@@ -585,10 +585,11 @@ func TestActionServiceResolveComments_NothingToResolve(t *testing.T) {
 // stored row learn nothing new and ask for nothing.
 func TestActionServiceMerge_RefusalAfterFreshReadRequestsRefresh(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		setup   func(*domain.PullRequest, *fakeSCMAction)
-		want    error
-		refresh bool
+		name       string
+		enqueueErr error
+		setup      func(*domain.PullRequest, *fakeSCMAction)
+		want       error
+		refresh    bool
 	}{
 		{name: "conflict landed on the base", want: ErrPRPreconditions, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
 			scm.observation.Mergeability = ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}
@@ -605,6 +606,9 @@ func TestActionServiceMerge_RefusalAfterFreshReadRequestsRefresh(t *testing.T) {
 		{name: "provider refuses a moved head", want: ErrPRHeadChanged, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
 			scm.mergeErr = ports.ErrSCMHeadChanged
 		}},
+		{name: "queue refuses a moved head", want: ErrPRHeadChanged, refresh: true, enqueueErr: ports.ErrSCMHeadChanged, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.observation.PR.MergeQueueRequired = true
+		}},
 		{name: "stored row is a draft", want: ErrPRNotMergeable, setup: func(pr *domain.PullRequest, _ *fakeSCMAction) {
 			pr.Draft = true
 		}},
@@ -616,7 +620,7 @@ func TestActionServiceMerge_RefusalAfterFreshReadRequestsRefresh(t *testing.T) {
 			pr, scm := mergeableActionFixture()
 			tc.setup(&pr, scm)
 			refresher := &fakeRefresher{}
-			svc := NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm, Refresher: refresher})
+			svc := NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm, Queuer: &fakeQueuer{enqueueErr: tc.enqueueErr}, Refresher: refresher})
 			_, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
