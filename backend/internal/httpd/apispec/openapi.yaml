@@ -40282,7 +40282,6 @@ components:
         requestedOutput:
           enum:
           - artifact
-          - onboarding
           type: string
         senderSessionId:
           type: string
