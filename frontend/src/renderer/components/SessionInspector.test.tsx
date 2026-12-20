@@ -6899,6 +6899,134 @@ describe("SessionInspector summary reviews", () => {
     }
   });
 
+  it("queues a fresh reviews fetch after an in-flight initial GET when SCM heads advance", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const prUrl = "https://example.com/pr/3";
+    const evaluatedAt = new Date(Date.now()).toISOString();
+    const completedForA = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "up_to_date", "sha-A"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "already_approved",
+        reason: "Current commit is already approved",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const unreviewedForB = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "needs_review", "sha-B"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "not_idle",
+        reason: "Waiting for worker to become idle",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const scmFor = (headSha: string) => ({
+      prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha })],
+      linkedPrs: [],
+    });
+
+    let resolveInitialSess1!: (value: { data: typeof completedForA }) => void;
+    const initialSess1Promise = new Promise<{ data: typeof completedForA }>((resolve) => {
+      resolveInitialSess1 = resolve;
+    });
+    let resolveInitialSess2!: (value: { data: typeof completedForA }) => void;
+    const initialSess2Promise = new Promise<{ data: typeof completedForA }>((resolve) => {
+      resolveInitialSess2 = resolve;
+    });
+    const fetchCounts = { "sess-1": 0, "sess-2": 0 };
+
+    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { sessionId?: string } } }) => {
+      const sessionId = options?.params?.path?.sessionId as "sess-1" | "sess-2" | undefined;
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return { data: scmFor("sha-A") };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        if (sessionId === "sess-1") {
+          fetchCounts["sess-1"] += 1;
+          return fetchCounts["sess-1"] === 1 ? initialSess1Promise : { data: unreviewedForB };
+        }
+        if (sessionId === "sess-2") {
+          fetchCounts["sess-2"] += 1;
+          return fetchCounts["sess-2"] === 1 ? initialSess2Promise : { data: completedForA };
+        }
+      }
+      return { data: {} };
+    });
+
+    const freshClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 10_000 }, mutations: { retry: false } },
+    });
+    freshClient.setQueryData(sessionScmSummaryQueryKey("sess-1"), scmFor("sha-A"));
+
+    const activeWorker = (id: string): WorkspaceSession => ({
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      id,
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-A" },
+      activity: { state: "active", lastActivityAt: evaluatedAt },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={freshClient}>
+        <TooltipProvider>
+          <SessionInspector session={activeWorker("sess-1")} view="reviews" />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() => expect(fetchCounts["sess-1"]).toBe(1));
+
+      await act(async () => {
+        freshClient.setQueryData(sessionScmSummaryQueryKey("sess-1"), scmFor("sha-B"));
+      });
+      expect(fetchCounts["sess-1"]).toBe(1);
+
+      await act(async () => {
+        resolveInitialSess1({ data: completedForA });
+        await initialSess1Promise;
+      });
+      await waitFor(() => expect(fetchCounts["sess-1"]).toBe(2));
+      expect(await screen.findByText("Waiting for worker to become idle")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-1"]).toBe(2);
+
+      freshClient.setQueryData(sessionScmSummaryQueryKey("sess-2"), scmFor("sha-A"));
+      rerender(
+        <QueryClientProvider client={freshClient}>
+          <TooltipProvider>
+            <SessionInspector session={activeWorker("sess-2")} view="reviews" />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(fetchCounts["sess-2"]).toBe(1));
+      await act(async () => {
+        freshClient.setQueryData(sessionScmSummaryQueryKey("sess-2"), scmFor("sha-B"));
+      });
+      await act(async () => {
+        resolveInitialSess2({ data: completedForA });
+        await initialSess2Promise;
+      });
+      await waitFor(() => expect(fetchCounts["sess-2"]).toBe(2));
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-2"]).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),

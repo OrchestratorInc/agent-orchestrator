@@ -3029,6 +3029,7 @@ function LocalReviewsSection({
 		scmPrHeads,
 	});
 	const reconciledReviewHeads = useRef("");
+	const pendingReviewRefresh = useRef(false);
 	const refetchReviews = reviewsQuery.refetch;
 	useEffect(() => {
 		const prev = reviewRefreshBaseline.current;
@@ -3040,8 +3041,15 @@ function LocalReviewsSection({
 			sessionKey: sessionReviewKey,
 			scmPrHeads: nextScmPrHeads,
 		};
-		if (ownerChanged) reconciledReviewHeads.current = "";
-		if (!reviewsEnabled) return;
+		if (ownerChanged) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+		}
+		if (!reviewsEnabled) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+			return;
+		}
 		const sessionChanged = !ownerChanged && prev.enabled && prev.sessionKey !== sessionReviewKey;
 		const scmHeadsChanged =
 			!ownerChanged &&
@@ -3051,6 +3059,11 @@ function LocalReviewsSection({
 			prev.scmPrHeads !== scmPrHeads;
 		const reconcileKey = scmPrHeads ? `${reviewerOwnerKey}\n${scmPrHeads}` : "";
 		if (sessionChanged || scmHeadsChanged) {
+			pendingReviewRefresh.current = true;
+		}
+		if (reviewsQuery.isFetching) return;
+		if (pendingReviewRefresh.current) {
+			pendingReviewRefresh.current = false;
 			if (reconcileKey) reconciledReviewHeads.current = reconcileKey;
 			void refetchReviews();
 			return;
@@ -3058,7 +3071,6 @@ function LocalReviewsSection({
 		if (
 			!reconcileKey ||
 			reconciledReviewHeads.current === reconcileKey ||
-			reviewsQuery.isFetching ||
 			!reviewsQuery.data ||
 			!scmSummary.data
 		) {
