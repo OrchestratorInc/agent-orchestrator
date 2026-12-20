@@ -56,3 +56,41 @@ func TestFreebuffSchemaRepairAddsMissingHarness(t *testing.T) {
 		}
 	}
 }
+
+// Down runs without a transaction. If it stops after the schema rewrite, the
+// version stays applied with Freebuff already gone; a retried Down must finish
+// instead of rejecting that restored constraint.
+func TestFreebuffMigrationDownResumesAfterInterruptedRewrite(t *testing.T) {
+	const baseline int64 = 20261219200000000
+	db := openMigratedDatabaseCopy(t, baseline)
+	var before string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	upTo(t, db, freebuffMigrationVersion)
+	mustExec(t, db, `PRAGMA writable_schema = ON`)
+	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''freebuff'', ', '') WHERE type = 'table' AND name = 'sessions'`)
+	mustExec(t, db, `PRAGMA writable_schema = RESET`)
+	downTo(t, db, baseline)
+	var after string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&after); err != nil || after != before {
+		t.Fatalf("resumed down left schema %q, %v; want the prior schema", after, err)
+	}
+}
+
+// Freebuff sessions would violate the restored CHECK, so Down still refuses
+// while any exist.
+func TestFreebuffMigrationDownRefusesFreebuffSessions(t *testing.T) {
+	const baseline int64 = 20261219200000000
+	db := openMigratedDatabaseCopy(t, baseline)
+	upTo(t, db, freebuffMigrationVersion)
+	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('fb-project', '/tmp/fb-project', CURRENT_TIMESTAMP)`)
+	mustExec(t, db, `INSERT INTO sessions (id, project_id, num, harness, created_at, updated_at, activity_last_at) VALUES ('fb-session', 'fb-project', 1, 'freebuff', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	if err := downToErr(db, baseline); err == nil {
+		t.Fatal("down removed Freebuff from the constraint while a Freebuff session exists")
+	}
+	var sql string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&sql); err != nil || !strings.Contains(sql, "'freebuff'") {
+		t.Fatalf("refused down changed the schema: %q, %v", sql, err)
+	}
+}

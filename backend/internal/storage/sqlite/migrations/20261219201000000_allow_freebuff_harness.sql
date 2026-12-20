@@ -40,6 +40,9 @@ DROP TABLE freebuff_schema_guard;
 -- Refuse a rollback if Freebuff rows would violate the restored CHECK or the
 -- constraint no longer has the shape this migration knows how to reverse.
 -- Freebuff need not precede fake immediately: later harnesses may follow it.
+-- NO TRANSACTION means a stop after the rewrite leaves this version applied
+-- with Freebuff already removed, so that restored shape is accepted too and a
+-- retried Down finishes instead of needing a manual repair.
 -- +goose StatementBegin
 CREATE TEMP TABLE IF NOT EXISTS freebuff_schema_guard (valid INTEGER NOT NULL CHECK (valid = 1));
 -- +goose StatementEnd
@@ -48,7 +51,7 @@ INSERT INTO freebuff_schema_guard (valid)
 SELECT CASE WHEN EXISTS (SELECT 1 FROM sessions WHERE harness = 'freebuff')
     OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'
         AND sql LIKE '%CHECK (harness IN (%' AND sql LIKE '%''fake''))%'
-        AND instr(sql, '''freebuff'', ') > 0)
+        AND (instr(sql, '''freebuff'', ') > 0 OR instr(sql, '''freebuff''') = 0))
     THEN 0 ELSE 1 END;
 -- +goose StatementEnd
 -- +goose StatementBegin
