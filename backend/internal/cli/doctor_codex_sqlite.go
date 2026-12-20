@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // register sqlite driver for Codex database integrity checks
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 )
