@@ -38,7 +38,7 @@ func createsPR(command string) bool {
 	if err != nil {
 		// A provider may leave an unmatched opening quote around a command.
 		// In that case trust only a create at the very start.
-		return len(command) > 0 && (command[0] == '\'' || command[0] == '"') && prCreatingCommand.MatchString(command[1:])
+		return command != "" && (command[0] == '\'' || command[0] == '"') && prCreatingCommand.MatchString(command[1:])
 	}
 	found := false
 	syntax.Walk(file, func(n syntax.Node) bool {
