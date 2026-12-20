@@ -24915,6 +24915,18 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuMeasured:
+          description: False where the platform reports no per-process GPU utilization.
+          type: boolean
+        gpuMemoryBytes:
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares across everything AO
+            runs.
+          format: double
+          minimum: 0
+          type: number
         own:
           $ref: '#/components/schemas/SessionMemoryResponse'
         processCount:
@@ -24932,6 +24944,9 @@ components:
       - processCount
       - cpuPercent
       - cpuMeasured
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     ApproveConnectorProposalRequest:
       properties:
@@ -36435,6 +36450,19 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuMeasured:
+          description: False where the platform reports no per-process GPU utilization.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory attributed to this process where reported.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: GPU utilization share where measured; unmeasured reads as zero
+            with gpuMeasured false.
+          format: double
+          minimum: 0
+          type: number
         pid:
           type: integer
         ppid:
@@ -36448,6 +36476,9 @@ components:
       - rssBytes
       - cpuPercent
       - command
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     SessionMemoryResponse:
       properties:
@@ -36456,6 +36487,18 @@ components:
         cpuPercent:
           description: Share of one core the whole tree used since the previous sample;
             zero on the first.
+          format: double
+          minimum: 0
+          type: number
+        gpuMeasured:
+          description: False where the platform reports no per-process GPU utilization.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory summed over measured processes in the tree.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares in the tree.
           format: double
           minimum: 0
           type: number
@@ -36480,6 +36523,9 @@ components:
       - rssBytes
       - processCount
       - cpuPercent
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       - sampledAt
       - processes
       type: object
@@ -39104,6 +39150,23 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuName:
+          description: Device name where the platform reports one.
+          type: string
+        gpuPercent:
+          format: double
+          minimum: 0
+          type: number
+        gpuSupported:
+          description: False where no machine-wide GPU reading is available on this
+            platform.
+          type: boolean
+        gpuTotalBytes:
+          minimum: 0
+          type: integer
+        gpuUsedBytes:
+          minimum: 0
+          type: integer
         load1:
           format: double
           type: number
@@ -39140,6 +39203,10 @@ components:
       - load1
       - cpuPercent
       - cpuMeasured
+      - gpuSupported
+      - gpuPercent
+      - gpuUsedBytes
+      - gpuTotalBytes
       - pressureRaw
       - pressureSource
       type: object

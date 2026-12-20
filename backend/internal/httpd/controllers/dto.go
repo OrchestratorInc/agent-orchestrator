@@ -2775,17 +2775,24 @@ type SessionMemoryProcessResponse struct {
 	RSSBytes   uint64  `json:"rssBytes" minimum:"0"`
 	CPUPercent float64 `json:"cpuPercent" minimum:"0" description:"Share of one core used since the previous sample; zero on the first."`
 	Command    string  `json:"command"`
+	// GPUPercent is this process's GPU share where the platform measures it.
+	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"GPU utilization share where measured; unmeasured reads as zero with gpuMeasured false."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0" description:"Device memory attributed to this process where reported."`
 }
 
 // SessionMemoryResponse is the resident memory of one live session's process
 // tree at sampledAt. Sessions without a live runtime are absent, never zero.
 type SessionMemoryResponse struct {
-	SessionID    domain.SessionID               `json:"sessionId"`
-	RSSBytes     uint64                         `json:"rssBytes" minimum:"0" description:"Resident set size summed over the runtime process tree."`
-	ProcessCount int                            `json:"processCount" minimum:"0"`
-	CPUPercent   float64                        `json:"cpuPercent" minimum:"0" description:"Share of one core the whole tree used since the previous sample; zero on the first."`
-	SampledAt    time.Time                      `json:"sampledAt"`
-	Processes    []SessionMemoryProcessResponse `json:"processes"`
+	SessionID      domain.SessionID               `json:"sessionId"`
+	RSSBytes       uint64                         `json:"rssBytes" minimum:"0" description:"Resident set size summed over the runtime process tree."`
+	ProcessCount   int                            `json:"processCount" minimum:"0"`
+	CPUPercent     float64                        `json:"cpuPercent" minimum:"0" description:"Share of one core the whole tree used since the previous sample; zero on the first."`
+	GPUPercent     float64                        `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares in the tree."`
+	GPUMeasured    bool                           `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMemoryBytes uint64                         `json:"gpuMemoryBytes" minimum:"0" description:"Device memory summed over measured processes in the tree."`
+	SampledAt      time.Time                      `json:"sampledAt"`
+	Processes      []SessionMemoryProcessResponse `json:"processes"`
 	// Activity is what the agent has been doing, from its tool hooks. Absent
 	// for harnesses that emit none (the process tree is all there is).
 	Activity *SessionActivityResponse `json:"activity,omitempty"`
@@ -2821,10 +2828,13 @@ type ListSessionMemoryResponse struct {
 // AppMemoryResponse is everything AO runs at sample time, with AO's own
 // daemon and shell broken out so the panel can pin them as their own row.
 type AppMemoryResponse struct {
-	RSSBytes     uint64  `json:"rssBytes" minimum:"0"`
-	ProcessCount int     `json:"processCount" minimum:"0"`
-	CPUPercent   float64 `json:"cpuPercent" minimum:"0"`
-	CPUMeasured  bool    `json:"cpuMeasured" description:"False when there was no earlier sample to measure against: cpuPercent is unknown, not zero."`
+	RSSBytes       uint64  `json:"rssBytes" minimum:"0"`
+	ProcessCount   int     `json:"processCount" minimum:"0"`
+	CPUPercent     float64 `json:"cpuPercent" minimum:"0"`
+	CPUMeasured    bool    `json:"cpuMeasured" description:"False when there was no earlier sample to measure against: cpuPercent is unknown, not zero."`
+	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares across everything AO runs."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0"`
 	// Own is the daemon and desktop shell alone, without any session.
 	Own *SessionMemoryResponse `json:"own,omitempty"`
 	// Reviewers is memory held by live reviewer panes, named separately from
@@ -2864,6 +2874,15 @@ type SystemMemoryResponse struct {
 	// CPUMeasured is false when there was no earlier sample to measure
 	// against: cpuPercent is unknown, not zero.
 	CPUMeasured bool `json:"cpuMeasured"`
+	// GPUSupported reports a machine-wide GPU reading on this platform.
+	GPUSupported bool `json:"gpuSupported" description:"False where no machine-wide GPU reading is available on this platform."`
+	// GPUPercent is the GPU's busy share at sample time, 0..100.
+	GPUPercent float64 `json:"gpuPercent" minimum:"0"`
+	// GPUUsedBytes and GPUTotalBytes are device memory where reported;
+	// a zero total means unknown, not a deviceless machine.
+	GPUUsedBytes  uint64 `json:"gpuUsedBytes" minimum:"0"`
+	GPUTotalBytes uint64 `json:"gpuTotalBytes" minimum:"0"`
+	GPUName       string `json:"gpuName,omitempty" description:"Device name where the platform reports one."`
 	// PressureRaw is the kernel's memory-pressure figure: PSI "some avg10"
 	// (percent of the last ten seconds a task stalled on memory) on Linux,
 	// macOS's own kernel pressure level (1/2/4) on macOS, or 100 minus the

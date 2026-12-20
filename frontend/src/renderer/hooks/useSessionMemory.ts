@@ -41,7 +41,10 @@ export async function fetchSessionMemory(projectId?: string): Promise<SessionMem
 	if (error) throw error;
 	const reading = { sessions: data?.sessions ?? [], system: data?.system, app: data?.app, fetchedAt: new Date().toISOString() };
 	// Machine and AO figures are the same for every project; record them once.
-	if (!projectId) recordCPU(reading);
+	if (!projectId) {
+		recordCPU(reading);
+		recordGPU(reading);
+	}
 	return reading;
 }
 
@@ -214,6 +217,34 @@ function subscribeCPUHistory(listener: () => void) {
 
 export function useCPUHistory(): CPUSample[] {
 	return useSyncExternalStore(subscribeCPUHistory, () => cpuHistory.samples);
+}
+
+/** One point of the GPU graph: the device's busy share and AO's measured share of it. */
+export type GPUSample = { host: number; ao?: number };
+
+export function gpuSampleOf(system?: SystemMemoryReading, app?: AppMemoryReading): GPUSample | undefined {
+	if (!system?.gpuSupported) return undefined;
+	return { host: system.gpuPercent, ao: app?.gpuMeasured ? app.gpuPercent : undefined };
+}
+
+const gpuHistory = { samples: [] as GPUSample[], listeners: new Set<() => void>() };
+
+function recordGPU(reading: SessionMemoryResponse) {
+	const sample = gpuSampleOf(reading.system, reading.app);
+	if (!sample) return;
+	gpuHistory.samples = [...gpuHistory.samples, sample].slice(-sampleHistoryLength);
+	for (const listener of gpuHistory.listeners) listener();
+}
+
+function subscribeGPUHistory(listener: () => void) {
+	gpuHistory.listeners.add(listener);
+	return () => {
+		gpuHistory.listeners.delete(listener);
+	};
+}
+
+export function useGPUHistory(): GPUSample[] {
+	return useSyncExternalStore(subscribeGPUHistory, () => gpuHistory.samples);
 }
 
 /** Bytes as the monitor shows them everywhere: 10 MB steps, GB above a thousand. */

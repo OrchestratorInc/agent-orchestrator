@@ -134,7 +134,16 @@ export function stableResourceOrder<T extends { id: string; rssBytes: number }>(
 }
 
 /** One process as the memory sample reports it. */
-export type ResourceProcess = { pid: number; ppid: number; rssBytes: number; cpuPercent: number; command: string };
+export type ResourceProcess = {
+	pid: number;
+	ppid: number;
+	rssBytes: number;
+	cpuPercent: number;
+	command: string;
+	gpuPercent?: number;
+	gpuMeasured?: boolean;
+	gpuMemoryBytes?: number;
+};
 
 /**
  * What kind of process, nothing more: "git", "go", "claude". AO's own hosts
@@ -154,7 +163,17 @@ export function processKind(command: string): string {
  * One row of the process list: a program and the plumbing folded into it.
  * Rows add up to the session.
  */
-export type ProcessRow = { kind: string; pid: number; category: ProcessCategory; commands: string[]; bytes: number; cpu: number };
+export type ProcessRow = {
+	kind: string;
+	pid: number;
+	category: ProcessCategory;
+	commands: string[];
+	bytes: number;
+	cpu: number;
+	gpu: number;
+	gpuMeasured: boolean;
+	gpuBytes: number;
+};
 
 /**
  * Where a process comes from: AO's own host, the agent (harness) itself, a
@@ -165,7 +184,16 @@ export type ProcessCategory = "ao" | "app" | "agent" | "mcp" | "command";
 
 /** The tail of small rows, summed into one so the list still adds up; rows is
  * the tail itself, for whoever asks to see it. */
-export type ProcessOther = { count: number; bytes: number; cpu: number; commands: string[]; rows: ProcessRow[] };
+export type ProcessOther = {
+	count: number;
+	bytes: number;
+	cpu: number;
+	gpu: number;
+	gpuMeasured: boolean;
+	gpuBytes: number;
+	commands: string[];
+	rows: ProcessRow[];
+};
 
 const processListMaxRows = 10;
 
@@ -283,11 +311,17 @@ export function processList(processes: ResourceProcess[], { own = false }: { own
 		const own = owner(p);
 		let row = rows.get(own.pid);
 		if (!row) {
-			row = { kind: processKind(own.command), pid: own.pid, category: categories.get(own.pid) ?? "command", commands: [own.command], bytes: 0, cpu: 0 };
+			row = {
+				kind: processKind(own.command), pid: own.pid, category: categories.get(own.pid) ?? "command", commands: [own.command],
+				bytes: 0, cpu: 0, gpu: 0, gpuMeasured: false, gpuBytes: 0,
+			};
 			rows.set(own.pid, row);
 		}
 		row.bytes += p.rssBytes;
 		row.cpu += p.cpuPercent;
+		if (p.gpuMeasured) row.gpuMeasured = true;
+		row.gpu += p.gpuMeasured ? (p.gpuPercent ?? 0) : 0;
+		row.gpuBytes += p.gpuMemoryBytes ?? 0;
 		if (own !== p) row.commands.push(p.command);
 	}
 	const sorted = [...rows.values()].sort((a, b) => b.bytes - a.bytes);
@@ -301,6 +335,9 @@ export function processList(processes: ResourceProcess[], { own = false }: { own
 			count: tail.length,
 			bytes: tail.reduce((sum, row) => sum + row.bytes, 0),
 			cpu: tail.reduce((sum, row) => sum + row.cpu, 0),
+			gpu: tail.reduce((sum, row) => sum + row.gpu, 0),
+			gpuMeasured: tail.some((row) => row.gpuMeasured),
+			gpuBytes: tail.reduce((sum, row) => sum + row.gpuBytes, 0),
 			commands: tail.flatMap((row) => row.commands),
 			rows: tail,
 		},

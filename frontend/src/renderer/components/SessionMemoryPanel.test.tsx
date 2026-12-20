@@ -71,10 +71,15 @@ function reading(
 	sessionId: string,
 	rssBytes: number,
 	processCount: number,
-	processes: { pid: number; ppid: number; rssBytes: number; cpuPercent: number; command: string }[] = [],
+	processes: { pid: number; ppid: number; rssBytes: number; cpuPercent: number; command: string; gpuPercent?: number; gpuMeasured?: boolean; gpuMemoryBytes?: number }[] = [],
 	cpuPercent = 0,
+	gpu: { gpuPercent?: number; gpuMeasured?: boolean; gpuMemoryBytes?: number } = {},
 ) {
-	return { sessionId, rssBytes, processCount, cpuPercent, sampledAt: "2026-09-18T00:00:00Z", processes };
+	return {
+		sessionId, rssBytes, processCount, cpuPercent, sampledAt: "2026-09-18T00:00:00Z",
+		processes: processes.map((p) => ({ gpuPercent: 0, gpuMeasured: false, gpuMemoryBytes: 0, ...p })),
+		gpuPercent: gpu.gpuPercent ?? 0, gpuMeasured: gpu.gpuMeasured ?? false, gpuMemoryBytes: gpu.gpuMemoryBytes ?? 0,
+	};
 }
 
 /** A 32 GB host with the given amount free and PSI stall percentage. `load1`
@@ -90,6 +95,10 @@ function host(availableGiB: number, pressureRaw = 0, cpuPercent = 0, load1 = 0.5
 		swapBytesPerSec: 0,
 		cpuCount: 8,
 		load1,
+		gpuSupported: false,
+		gpuPercent: 0,
+		gpuUsedBytes: 0,
+		gpuTotalBytes: 0,
 		pressureRaw,
 		pressureSource: "psi",
 	};
@@ -105,6 +114,9 @@ function appReading(availableGiB: number, pressureRaw = 0, aoGiB = 2, hostCPUPer
 				processCount: 20,
 				cpuPercent: aoCPUPercent,
 				cpuMeasured: true,
+				gpuPercent: 0,
+				gpuMeasured: false,
+				gpuMemoryBytes: 0,
 				own: reading("ao", 300 * 1024 ** 2, 3, [{ pid: 7, ppid: 1, rssBytes: 300 * 1024 ** 2, cpuPercent: 1, command: "ao daemon" }]),
 			},
 			system: host(availableGiB, pressureRaw, hostCPUPercent, load1),
@@ -196,7 +208,7 @@ describe("AppMemoryIndicator", () => {
 		renderButton();
 		await userEvent.click(screen.getByTestId("app-memory-indicator"));
 		const table = await screen.findByTestId("session-memory-table");
-		expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Type", "PID", "CPU", "Memory", "Share"]);
+		expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Type", "PID", "CPU", "GPU", "Memory", "Share"]);
 		// A session is not a process: no PID, and the line under its title says what is under it.
 		expect(within(within(table).getAllByTestId("session-memory-row")[0]).getByTestId("session-memory-process-count")).toHaveTextContent("2 processes");
 		// The memory card is the bar and its key, nothing else.
@@ -394,7 +406,7 @@ describe("AppMemoryIndicator", () => {
 		// Sorting only moves session rows: with one, an arrow would do nothing.
 		expect(within(table).getAllByTestId("session-memory-row")).toHaveLength(1);
 		expect(within(table).queryAllByTestId("session-memory-sort")).toHaveLength(0);
-		expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Type", "PID", "CPU", "Memory", "Share"]);
+		expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Type", "PID", "CPU", "GPU", "Memory", "Share"]);
 	});
 
 	it("sorts sessions by memory or CPU, either way round, from the column headers", async () => {
@@ -409,7 +421,7 @@ describe("AppMemoryIndicator", () => {
 		await userEvent.click(screen.getByTestId("app-memory-indicator"));
 		const table = await screen.findByTestId("session-memory-table");
 		const order = () => within(table).getAllByTestId("session-memory-row").map((row) => (row.textContent?.includes("big worker") ? "big" : "small"));
-		const [cpu, memory] = within(table).getAllByTestId("session-memory-sort");
+		const [cpu, , memory] = within(table).getAllByTestId("session-memory-sort");
 		expect(memory.closest("th")).toHaveAttribute("aria-sort", "descending");
 		expect(order()).toEqual(["big", "small"]);
 
@@ -474,7 +486,7 @@ describe("AppMemoryIndicator", () => {
 		const table = await screen.findByTestId("session-memory-table");
 		const order = () => within(table).getAllByTestId("session-memory-row").map((row) => (row.textContent?.includes("big worker") ? "big" : "small"));
 		// Memory order puts the small session last; reversed, first.
-		await userEvent.click(within(table).getAllByTestId("session-memory-sort")[1]);
+		await userEvent.click(within(table).getAllByTestId("session-memory-sort")[2]);
 		expect(order()).toEqual(["small", "big"]);
 		// Both idle at 0% CPU: name order, A to Z, both ways round.
 		const cpu = within(table).getAllByTestId("session-memory-sort")[0];
@@ -668,5 +680,45 @@ describe("AppMemoryIndicator", () => {
 		const rows = within(await screen.findByTestId("session-memory-table")).getAllByTestId("session-memory-row");
 		expect(within(rows[0]).getByTestId("session-memory-status")).toHaveTextContent("idle · 2h");
 		expect(screen.queryByText("Recent")).not.toBeInTheDocument();
+	});
+});
+
+describe("GPU column and section", () => {
+	it("shows GPU next to CPU in the table, the graphs and the copied report", async () => {
+		const big = reading(
+			"s-big",
+			2_254_857_830,
+			9,
+			[{ pid: 111, ppid: 1, rssBytes: 1_800_000_000, cpuPercent: 80.4, command: "claude", gpuPercent: 30, gpuMeasured: true, gpuMemoryBytes: 500_000_000 }],
+			82,
+			{ gpuPercent: 30, gpuMeasured: true, gpuMemoryBytes: 500_000_000 },
+		);
+		memoryQueryMock.mockReturnValue({
+			isError: false,
+			data: new Map([
+				["s-big", big],
+				["s-small", reading("s-small", 641_728_512, 5)],
+			]),
+		});
+		const base = appReading(20);
+		appMemoryMock.mockReturnValue({
+			...base,
+			data: {
+				...base.data,
+				system: { ...base.data.system, gpuSupported: true, gpuPercent: 44, gpuUsedBytes: 2 * GIB, gpuTotalBytes: 8 * GIB, gpuName: "Test GPU" },
+				app: { ...base.data.app, gpuPercent: 5, gpuMeasured: true, gpuMemoryBytes: 100_000_000 },
+			},
+		});
+		renderButton();
+		await userEvent.click(screen.getByTestId("app-memory-indicator"));
+		await screen.findByTestId("session-memory-table");
+		expect(screen.getByRole("columnheader", { name: "GPU" })).toBeInTheDocument();
+		expect(screen.getByTestId("session-gpu-graph")).toBeInTheDocument();
+		expect(screen.getByTestId("session-gpu-machine")).toBeInTheDocument();
+		expect(screen.getAllByText("30%").length).toBeGreaterThan(0);
+		await userEvent.click(screen.getByRole("button", { name: "Copy report" }));
+		const report = clipboardMock.mock.calls[0][0] as string;
+		expect(report).toContain("GPU      44%");
+		expect(report).toContain("GPU 30%");
 	});
 });

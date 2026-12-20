@@ -489,3 +489,64 @@ func TestSystemMemoryCoalescesConcurrentReads(t *testing.T) {
 		t.Fatalf("host read %d times for %d concurrent callers; want one shared read", got, callers)
 	}
 }
+
+func TestListMemoryAttachesGPUReadings(t *testing.T) {
+	recs := []domain.SessionRecord{
+		{ID: "s-a", Metadata: domain.SessionMetadata{RuntimeHandleID: "a"}},
+	}
+	var snapshots int
+	reader := NewMemoryReader(MemoryReaderDeps{
+		Store:   memStore{recs: recs},
+		Runtime: memRuntime{roots: map[string][]int{"a": {200}}},
+		Snapshot: func(context.Context) (*procmem.Table, error) {
+			snapshots++
+			return procmem.Parse(psTable)
+		},
+		Now:      func() time.Time { return time.Unix(1000, 0) },
+		CacheTTL: 2 * time.Second,
+		ReadGPU: func(context.Context) procmem.GPUSample {
+			return procmem.GPUSample{
+				Supported:   true,
+				UtilPercent: 61,
+				UsedBytes:   700 * 1024 * 1024,
+				TotalBytes:  8000 * 1024 * 1024,
+				PerProcess: map[int]procmem.ProcessGPU{
+					300: {UtilPercent: 40, UtilMeasured: true, MemoryBytes: 100 * 1024 * 1024},
+				},
+			}
+		},
+	})
+	items, err := reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want s-a", items)
+	}
+	item := items[0]
+	if !item.GPUMeasured || item.GPUPercent != 40 || item.GPUMemoryBytes != 100*1024*1024 {
+		t.Fatalf("gpu = measured=%v percent=%v bytes=%d", item.GPUMeasured, item.GPUPercent, item.GPUMemoryBytes)
+	}
+	found := false
+	for _, p := range item.Processes {
+		if p.PID == 300 {
+			found = true
+			if !p.GPUMeasured || p.GPUPercent != 40 {
+				t.Fatalf("process gpu = %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("process 300 missing from reading")
+	}
+	reader.ReadSystem = func() (procmem.System, error) {
+		return procmem.System{TotalBytes: 1000, AvailableBytes: 400, CPUCount: 4, PressureSource: "available_pct"}, nil
+	}
+	system, err := reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !system.GPUSupported || system.GPUPercent != 61 || system.GPUUsedBytes != 700*1024*1024 || system.GPUTotalBytes != 8000*1024*1024 {
+		t.Fatalf("system gpu = %+v", system)
+	}
+}

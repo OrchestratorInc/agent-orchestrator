@@ -1,0 +1,95 @@
+package procmem
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestParseIOAcceleratorStats(t *testing.T) {
+	out := `"PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=5165400064,"Device Utilization %"=82,"In use system memory"=808894464}
+"PerformanceStatistics" = {"Device Utilization %"=12,"In use system memory"=1024}`
+	util, used, ok := parseIOAccelerator(out)
+	if !ok || util != 82 {
+		t.Fatalf("util = %v ok=%v, want busiest accelerator 82", util, ok)
+	}
+	if used != 808894464+1024 {
+		t.Fatalf("used = %d, want summed in-use memory", used)
+	}
+	if _, _, ok := parseIOAccelerator("nothing here"); ok {
+		t.Fatal("missing stats read as supported")
+	}
+}
+
+func TestParseNvidiaGPU(t *testing.T) {
+	util, used, total, name, ok := parseNvidiaGPU("42, 4096, 24576, NVIDIA GeForce RTX 4090\n")
+	if !ok || util != 42 || used != 4096*1024*1024 || total != 24576*1024*1024 || name != "NVIDIA GeForce RTX 4090" {
+		t.Fatalf("got util=%v used=%d total=%d name=%q ok=%v", util, used, total, name, ok)
+	}
+	if _, _, _, _, ok := parseNvidiaGPU("N/A, N/A, N/A, N/A\n"); ok {
+		t.Fatal("N/A row read as a GPU")
+	}
+}
+
+func TestParseNvidiaComputeApps(t *testing.T) {
+	got := parseNvidiaComputeApps("pid, used_memory [MiB]\n1234, 512\n5678, 256\n")
+	if got[1234] != 512*1024*1024 || got[5678] != 256*1024*1024 || len(got) != 2 {
+		t.Fatalf("apps = %v", got)
+	}
+}
+
+func TestParseNvidiaPmon(t *testing.T) {
+	table := "# gpu pid type sm mem enc dec jpg ofa\n" +
+		"# Idx # C G/M            %   %   %   %   %   %\n" +
+		"    0   1234  C    55    10    0    0    0    0\n" +
+		"    0   5678  C     -     -    -    -    -    -\n"
+	got := parseNvidiaPmon(table)
+	if got[1234] != 55 {
+		t.Fatalf("pmon = %v, want 1234 at 55", got)
+	}
+	if _, present := got[5678]; present {
+		t.Fatalf("dash row read as measured: %v", got)
+	}
+	csv := "idx, pid, type, sm, mem, enc, dec, jpg, ofa\n0, 99, C, 12, 3, 0, 0, 0, 0\n"
+	if got := parseNvidiaPmon(csv); got[99] != 12 {
+		t.Fatalf("csv pmon = %v, want 99 at 12", got)
+	}
+}
+
+func TestCollectNvidiaWithoutSmiIsUnsupported(t *testing.T) {
+	sample := collectNvidia(context.Background(), func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("ran")
+	}, func(string) (string, error) { return "", errors.New("no nvidia-smi") })
+	if sample.Supported {
+		t.Fatal("missing nvidia-smi read as supported")
+	}
+}
+
+func TestCollectNvidiaMergesPerProcessReadings(t *testing.T) {
+	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) > 0 && args[0] == "--query-gpu=utilization.gpu,memory.used,memory.total,name":
+			return []byte("42, 4096, 24576, NVIDIA GeForce RTX 4090\n"), nil
+		case len(args) > 0 && args[0] == "--query-compute-apps=pid,used_memory":
+			return []byte("1234, 512\n"), nil
+		case len(args) > 0 && args[0] == "pmon":
+			return []byte("    0   1234  C    55    10    0    0    0    0\n"), nil
+		}
+		return nil, errors.New("unexpected command " + strings.Join(args, " "))
+	}
+	lookPath := func(name string) (string, error) {
+		if name == "nvidia-smi" {
+			return "/usr/bin/nvidia-smi", nil
+		}
+		return "", errors.New("not found")
+	}
+	sample := collectNvidia(context.Background(), run, lookPath)
+	if !sample.Supported || sample.UtilPercent != 42 || sample.UsedBytes != 4096*1024*1024 || sample.TotalBytes != 24576*1024*1024 || sample.Name != "NVIDIA GeForce RTX 4090" {
+		t.Fatalf("sample = %+v", sample)
+	}
+	entry := sample.PerProcess[1234]
+	if !entry.UtilMeasured || entry.UtilPercent != 55 || entry.MemoryBytes != 512*1024*1024 {
+		t.Fatalf("per-process = %+v", entry)
+	}
+}

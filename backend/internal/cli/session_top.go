@@ -21,10 +21,13 @@ type sessionTopOptions struct {
 
 // sessionMemoryDTO mirrors controllers.SessionMemoryResponse.
 type sessionMemoryDTO struct {
-	SessionID    string    `json:"sessionId"`
-	RSSBytes     uint64    `json:"rssBytes"`
-	ProcessCount int       `json:"processCount"`
-	SampledAt    time.Time `json:"sampledAt"`
+	SessionID      string    `json:"sessionId"`
+	RSSBytes       uint64    `json:"rssBytes"`
+	ProcessCount   int       `json:"processCount"`
+	SampledAt      time.Time `json:"sampledAt"`
+	GPUPercent     float64   `json:"gpuPercent"`
+	GPUMeasured    bool      `json:"gpuMeasured"`
+	GPUMemoryBytes uint64    `json:"gpuMemoryBytes"`
 }
 
 type sessionMemoryListResponse struct {
@@ -40,6 +43,9 @@ type sessionTopEntry struct {
 	// "we don't know".
 	RSSBytes     *uint64 `json:"rssBytes"`
 	ProcessCount *int    `json:"processCount"`
+	GPUPercent     *float64 `json:"gpuPercent,omitempty"`
+	GPUMeasured    *bool    `json:"gpuMeasured,omitempty"`
+	GPUMemoryBytes *uint64  `json:"gpuMemoryBytes,omitempty"`
 }
 
 type sessionTopOutput struct {
@@ -96,6 +102,8 @@ func (c *commandContext) topSessions(ctx context.Context, cmd *cobra.Command, op
 		if reading, ok := bySession[sess.ID]; ok {
 			rss, procs := reading.RSSBytes, reading.ProcessCount
 			entry.RSSBytes, entry.ProcessCount = &rss, &procs
+			gpuPercent, gpuMeasured, gpuMemory := reading.GPUPercent, reading.GPUMeasured, reading.GPUMemoryBytes
+			entry.GPUPercent, entry.GPUMeasured, entry.GPUMemoryBytes = &gpuPercent, &gpuMeasured, &gpuMemory
 			total += rss
 		}
 		entries = append(entries, entry)
@@ -125,7 +133,7 @@ func writeSessionTop(cmd *cobra.Command, entries []sessionTopEntry, total uint64
 		return err
 	}
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "SESSION\tSTATE\tRSS\tPROCS\tIDLE"); err != nil {
+	if _, err := fmt.Fprintln(table, "SESSION\tSTATE\tRSS\tGPU\tPROCS\tIDLE"); err != nil {
 		return err
 	}
 	for _, e := range entries {
@@ -134,17 +142,23 @@ func writeSessionTop(cmd *cobra.Command, entries []sessionTopEntry, total uint64
 			rss = formatBytes(*e.RSSBytes)
 			procs = fmt.Sprint(*e.ProcessCount)
 		}
+		gpu := "-"
+		if e.GPUMeasured != nil && *e.GPUMeasured && e.GPUPercent != nil {
+			gpu = fmt.Sprintf("%.0f%%", *e.GPUPercent)
+		} else if e.GPUMemoryBytes != nil && *e.GPUMemoryBytes > 0 {
+			gpu = formatBytes(*e.GPUMemoryBytes)
+		}
 		// Activity carries the raw enum; "working" is only the derived
 		// status, so comparing against it gave active sessions an idle time.
 		idle := "-"
 		if e.Activity.State != string(domain.ActivityActive) {
 			idle = sessionAge(now, e.Activity.LastActivityAt)
 		}
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", e.ID, emptyDash(e.Activity.State), rss, procs, idle); err != nil {
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", e.ID, emptyDash(e.Activity.State), rss, gpu, procs, idle); err != nil {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(table, "TOTAL\t\t%s\t\t\n", formatBytes(total)); err != nil {
+	if _, err := fmt.Fprintf(table, "TOTAL\t\t%s\t\t\t\n", formatBytes(total)); err != nil {
 		return err
 	}
 	return table.Flush()

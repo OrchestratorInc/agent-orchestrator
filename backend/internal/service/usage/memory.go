@@ -46,6 +46,8 @@ type MemoryReaderDeps struct {
 	// CacheTTL bounds how often the process table is re-read while several
 	// clients poll. Zero disables caching.
 	CacheTTL time.Duration
+	// ReadGPU samples one machine GPU reading; nil uses procmem's collector.
+	ReadGPU func(context.Context) procmem.GPUSample
 }
 
 // MemoryReader samples resident memory for every live session's runtime.
@@ -65,6 +67,10 @@ type MemoryReader struct {
 	// cachedSystem is the last SystemMemory answer, reused within CacheTTL.
 	cachedSystem   domain.SystemMemory
 	cachedSystemAt time.Time
+	// cachedGPU is the last GPU sample, reused within CacheTTL: one poll
+	// asks for it from the list, system and app readings alike.
+	cachedGPU   procmem.GPUSample
+	cachedGPUAt time.Time
 	// systemFlight lets callers that miss the cache together share one host
 	// read. Two reads milliseconds apart would each move the swap and CPU
 	// baseline, and the second would report a rate over almost no time.
@@ -80,6 +86,9 @@ func NewMemoryReader(deps MemoryReaderDeps) *MemoryReader {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.ReadGPU == nil {
+		deps.ReadGPU = func(ctx context.Context) procmem.GPUSample { return procmem.CollectGPU(ctx, nil) }
 	}
 	return &MemoryReader{deps: deps, ReadSystem: procmem.ReadSystem, ReadPressure: procmem.ReadPressure}
 }
@@ -108,6 +117,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 		return nil, err
 	}
 	sampledAt := r.deps.Now()
+	gpu := r.gpuSample(ctx)
 	out := make([]domain.SessionMemory, 0, len(recs))
 	for _, rec := range recs {
 		if rec.IsTerminated {
@@ -121,26 +131,75 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 		if len(tree.Processes) == 0 {
 			continue
 		}
-		reading := treeReading(tree, prev, elapsed)
+		reading := treeReading(tree, prev, elapsed, gpu.PerProcess)
 		reading.SessionID, reading.SampledAt = rec.ID, sampledAt
 		out = append(out, reading)
 	}
 	return out, nil
 }
 
+func (r *MemoryReader) gpuSample(ctx context.Context) procmem.GPUSample {
+	if r.deps.ReadGPU == nil {
+		return procmem.GPUSample{}
+	}
+	now := r.deps.Now()
+	r.mu.Lock()
+	if r.deps.CacheTTL > 0 && !r.cachedGPUAt.IsZero() && now.Sub(r.cachedGPUAt) < r.deps.CacheTTL {
+		sample := r.cachedGPU
+		r.mu.Unlock()
+		return sample
+	}
+	r.mu.Unlock()
+	sample := r.deps.ReadGPU(ctx)
+	r.mu.Lock()
+	r.cachedGPU, r.cachedGPUAt = sample, now
+	r.mu.Unlock()
+	return sample
+}
+
 // treeReading costs one process tree against the previous snapshot.
-func treeReading(tree procmem.Tree, prev *procmem.Table, elapsed float64) domain.SessionMemory {
+func treeReading(tree procmem.Tree, prev *procmem.Table, elapsed float64, gpu map[int]procmem.ProcessGPU) domain.SessionMemory {
 	procs := make([]domain.SessionMemoryProcess, 0, len(tree.Processes))
+	var gpuPercent float64
+	var gpuMemory uint64
+	gpuMeasured := false
 	for _, p := range tree.Processes {
-		procs = append(procs, domain.SessionMemoryProcess{
+		entry := domain.SessionMemoryProcess{
 			PID: p.PID, PPID: p.PPID, RSSBytes: p.RSSBytes, Command: p.Command,
 			CPUPercent: procmem.CPUPercent([]procmem.Process{p}, prev, elapsed),
-		})
+		}
+		if sample, ok := gpu[p.PID]; ok {
+			entry.GPUPercent = sample.UtilPercent
+			entry.GPUMeasured = sample.UtilMeasured
+			entry.GPUMemoryBytes = sample.MemoryBytes
+			if sample.UtilMeasured {
+				gpuPercent += sample.UtilPercent
+				gpuMeasured = true
+			}
+			gpuMemory += sample.MemoryBytes
+		}
+		procs = append(procs, entry)
 	}
 	return domain.SessionMemory{
 		RSSBytes: tree.RSSBytes, ProcessCount: len(procs),
 		CPUPercent: procmem.CPUPercent(tree.Processes, prev, elapsed), Processes: procs,
+		GPUPercent: gpuPercent, GPUMeasured: gpuMeasured, GPUMemoryBytes: gpuMemory,
 	}
+}
+
+func gpuTotals(processes []procmem.Process, gpu map[int]procmem.ProcessGPU) (percent float64, measured bool, memory uint64) {
+	for _, p := range processes {
+		sample, ok := gpu[p.PID]
+		if !ok {
+			continue
+		}
+		if sample.UtilMeasured {
+			percent += sample.UtilPercent
+			measured = true
+		}
+		memory += sample.MemoryBytes
+	}
+	return percent, measured, memory
 }
 
 // Pressure is the machine's memory-pressure verdict alone, for the board's
@@ -204,6 +263,13 @@ func (r *MemoryReader) readSystemMemory(ctx context.Context) (domain.SystemMemor
 		CPUCount: sys.CPUCount, Load1: sys.Load1,
 		PressureRaw: sys.PressureRaw, PressureSource: sys.PressureSource,
 	}
+	if gpu := r.gpuSample(ctx); gpu.Supported {
+		out.GPUSupported = true
+		out.GPUPercent = gpu.UtilPercent
+		out.GPUUsedBytes = gpu.UsedBytes
+		out.GPUTotalBytes = gpu.TotalBytes
+		out.GPUName = gpu.Name
+	}
 	if gap := now.Sub(lastAt).Seconds(); !lastAt.IsZero() && gap > 0 && sys.SwapPages >= last.SwapPages {
 		out.SwapBytesPerSec = float64(sys.SwapPages-last.SwapPages) * float64(sys.SwapPageBytes) / gap
 	}
@@ -246,6 +312,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 	if err != nil {
 		return domain.AppMemory{}, err
 	}
+	gpu := r.gpuSample(ctx)
 	var own []int
 	if r.deps.AppRootPIDs != nil {
 		own = append(own, r.deps.AppRootPIDs()...)
@@ -284,7 +351,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 			for _, p := range reviewerTree.Processes {
 				inReviewer[p.PID] = true
 			}
-			reading := treeReading(reviewerTree, prev, elapsed)
+			reading := treeReading(reviewerTree, prev, elapsed, gpu.PerProcess)
 			reading.SampledAt = r.deps.Now()
 			reviewers = append(reviewers, domain.ReviewerMemory{
 				ReviewID: h.ReviewID, SessionID: h.SessionID, Harness: h.Harness, Memory: reading,
@@ -308,11 +375,13 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 		ownOnly.CPUSeconds += p.CPUSeconds
 		ownOnly.Processes = append(ownOnly.Processes, p)
 	}
-	ownReading := treeReading(ownOnly, prev, elapsed)
+	ownReading := treeReading(ownOnly, prev, elapsed, gpu.PerProcess)
 	ownReading.SampledAt = r.deps.Now()
+	gpuPercent, gpuMeasured, gpuMemory := gpuTotals(tree.Processes, gpu.PerProcess)
 	return domain.AppMemory{
 		RSSBytes: tree.RSSBytes, ProcessCount: len(tree.Processes),
 		CPUPercent: procmem.CPUPercent(tree.Processes, prev, elapsed), CPUMeasured: prev != nil && elapsed > 0,
+		GPUPercent: gpuPercent, GPUMeasured: gpuMeasured, GPUMemoryBytes: gpuMemory,
 		Own: ownReading, Reviewers: reviewers,
 	}, nil
 }

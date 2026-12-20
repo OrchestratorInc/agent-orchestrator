@@ -342,12 +342,13 @@ func (c *UsageController) listMemory(w http.ResponseWriter, r *http.Request) {
 			TotalBytes: sys.TotalBytes, AvailableBytes: sys.AvailableBytes,
 			SwapTotalBytes: sys.SwapTotalBytes, SwapUsedBytes: sys.SwapUsedBytes, SwapBytesPerSec: sys.SwapBytesPerSec,
 			CPUCount: sys.CPUCount, Load1: sys.Load1, CPUPercent: sys.CPUPercent, CPUMeasured: sys.CPUMeasured,
+			GPUSupported: sys.GPUSupported, GPUPercent: sys.GPUPercent, GPUUsedBytes: sys.GPUUsedBytes, GPUTotalBytes: sys.GPUTotalBytes, GPUName: sys.GPUName,
 			PressureRaw: sys.PressureRaw, PressureSource: sys.PressureSource,
 		}
 	}
 	var app *AppMemoryResponse
 	if a, appErr := c.Memory.AppMemory(r.Context()); appErr == nil {
-		app = &AppMemoryResponse{RSSBytes: a.RSSBytes, ProcessCount: a.ProcessCount, CPUPercent: a.CPUPercent, CPUMeasured: a.CPUMeasured}
+		app = &AppMemoryResponse{RSSBytes: a.RSSBytes, ProcessCount: a.ProcessCount, CPUPercent: a.CPUPercent, CPUMeasured: a.CPUMeasured, GPUPercent: a.GPUPercent, GPUMeasured: a.GPUMeasured, GPUMemoryBytes: a.GPUMemoryBytes}
 		if a.Own.ProcessCount > 0 {
 			own := sessionMemoryResponse(a.Own)
 			app.Own = &own
@@ -416,10 +417,11 @@ func stepResponse(step domain.SessionStep) SessionStepResponse {
 func sessionMemoryResponse(item domain.SessionMemory) SessionMemoryResponse {
 	procs := make([]SessionMemoryProcessResponse, 0, len(item.Processes))
 	for _, p := range item.Processes {
-		procs = append(procs, SessionMemoryProcessResponse{PID: p.PID, PPID: p.PPID, RSSBytes: p.RSSBytes, CPUPercent: p.CPUPercent, Command: p.Command})
+		procs = append(procs, SessionMemoryProcessResponse{PID: p.PID, PPID: p.PPID, RSSBytes: p.RSSBytes, CPUPercent: p.CPUPercent, Command: p.Command, GPUPercent: p.GPUPercent, GPUMeasured: p.GPUMeasured, GPUMemoryBytes: p.GPUMemoryBytes})
 	}
 	return SessionMemoryResponse{
 		SessionID: item.SessionID, RSSBytes: item.RSSBytes, ProcessCount: item.ProcessCount, CPUPercent: item.CPUPercent,
+		GPUPercent: item.GPUPercent, GPUMeasured: item.GPUMeasured, GPUMemoryBytes: item.GPUMemoryBytes,
 		SampledAt: item.SampledAt, Processes: procs,
 	}
 }
