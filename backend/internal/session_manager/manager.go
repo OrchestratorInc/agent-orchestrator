@@ -8603,6 +8603,9 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
 	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
+	if errors.Is(accountErr, ports.ErrCodexSQLiteHome) {
+		return nil, accountErr
+	}
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values
 	// already folded in and validated, and never looked up again here: the

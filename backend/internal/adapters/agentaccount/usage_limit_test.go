@@ -97,15 +97,15 @@ func TestCodexLimitsIncomplete(t *testing.T) {
 
 type limitsAccountFactory struct {
 	ports.CodexAccountClientFactory
-	client     *limitsAccountClient
-	home       string
-	sqliteHome string
-	opens      int
-	err        error
+	client        *limitsAccountClient
+	home          string
+	privateSQLite bool
+	opens         int
+	err           error
 }
 
 func (f *limitsAccountFactory) Open(_ context.Context, account ports.CodexAccountContext) (ports.CodexAccountClient, error) {
-	f.home, f.sqliteHome = account.Home, account.SQLiteHome
+	f.home, f.privateSQLite = account.Home, account.PrivateSQLite
 	f.opens++
 	return f.client, f.err
 }
@@ -277,13 +277,13 @@ func TestCodexReadAccount(t *testing.T) {
 	if !reflect.DeepEqual(*probe.Limits, limits) || len(limits.Windows) != 3 || limits.Windows[0].UsedPercent != 0 || limits.Windows[1].UsedPercent != 100 || limits.Activity == nil {
 		t.Fatalf("limits = %+v, standalone = %+v", probe.Limits, limits)
 	}
-	if factory.home != "/device" || factory.sqliteHome != "" || factory.opens != 3 || client.closes != 3 || client.reads != 2 || client.capacities != 3 || client.usages != 2 {
+	if factory.home != "/device" || factory.privateSQLite || factory.opens != 3 || client.closes != 3 || client.reads != 2 || client.capacities != 3 || client.usages != 2 {
 		t.Fatalf("factory = %+v, client = %+v", factory, client)
 	}
 	client.account.WorkspaceID, client.account.WorkspaceName = "ws-2", "Workspace two"
 	other := reader.ReadAccount(ctx, "/account")
-	if factory.sqliteHome == "" || factory.sqliteHome != cli.LaunchEnv("/account")["CODEX_SQLITE_HOME"] {
-		t.Fatalf("probe SQLite directory %q differs from session", factory.sqliteHome)
+	if !factory.privateSQLite {
+		t.Fatal("saved account probe did not request private SQLite storage")
 	}
 	if factory.home != "/account" || other.Identity.Email != identity.Email || other.Identity.OrgID != "ws-2" || other.Identity.OrgName != "Workspace two" {
 		t.Fatalf("workspace identity = %+v, home = %q", other.Identity, factory.home)

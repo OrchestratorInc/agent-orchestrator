@@ -22,6 +22,7 @@ type transitionAccounts struct {
 	bound           map[domain.SessionID]string
 	homes           map[string]string
 	validateErrs    []error // consumed one per ValidateAccount call
+	launchErr       error
 	bindErr         error
 	launchOverrides []string
 	onLaunchWith    func() // runs as SessionLaunchEnvWith resolves, outside the lock
@@ -50,7 +51,7 @@ func (a *transitionAccounts) env(accountID string) map[string]string {
 func (a *transitionAccounts) SessionLaunchEnv(_ context.Context, id domain.SessionID, _ domain.AgentHarness) (map[string]string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.env(a.bound[id]), nil
+	return a.env(a.bound[id]), a.launchErr
 }
 
 func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, accountID string) (map[string]string, error) {
@@ -593,6 +594,19 @@ func TestAccountTransitionRecoveryKeepsACommittedTarget(t *testing.T) {
 	}
 	if accounts.boundTo("session-1") != "acct-b" {
 		t.Fatal("recovery moved the binding")
+	}
+}
+
+func TestLaunchStopsOnUnsafeCodexSQLiteHome(t *testing.T) {
+	manager, _, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	accounts.launchErr = errors.Join(ports.ErrCodexSQLiteHome, ports.ErrAgentAccountUnshared)
+	env, _, err := manager.launchRuntimeEnvForHarness("session-1", "project", "", nil, domain.HarnessCodex)
+	if env != nil || !errors.Is(err, ports.ErrCodexSQLiteHome) {
+		t.Fatalf("unsafe launch returned env %v, error %v", env, err)
+	}
+	accounts.launchErr = ports.ErrAgentAccountUnshared
+	if _, _, err := manager.launchRuntimeEnvForHarness("session-1", "project", "", nil, domain.HarnessCodex); err != nil {
+		t.Fatalf("ordinary link warning blocked launch: %v", err)
 	}
 }
 

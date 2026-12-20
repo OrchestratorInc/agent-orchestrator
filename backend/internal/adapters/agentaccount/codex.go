@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -40,20 +41,7 @@ var codexPrivate = map[string]bool{
 // fresh home; they guard shared state, so a local copy gives way to the link.
 var codexReplaceable = map[string]bool{"mcp-oauth-locks": true}
 
-const codexSQLiteDir = ".ao-sqlite"
-
 var codexSQLiteFile = regexp.MustCompile(`(?i)\.sqlite([.-]|$)`)
-
-func checkCodexSQLiteDir(home string) error {
-	info, err := os.Lstat(filepath.Join(home, codexSQLiteDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.Errorf("%w: Codex SQLite directory must be private to the account", ports.ErrAgentAccountUnshared)
-	}
-	return nil
-}
 
 // codexCredentialEnv are variables that make Codex use something other than
 // the home's own login.
@@ -79,7 +67,7 @@ func (c *Codex) LaunchEnv(home string) map[string]string {
 	if home == "" {
 		return nil
 	}
-	env := map[string]string{"CODEX_HOME": home, "CODEX_SQLITE_HOME": filepath.Join(home, codexSQLiteDir)}
+	env := map[string]string{"CODEX_HOME": home, "CODEX_SQLITE_HOME": filepath.Join(home, codexagent.AccountSQLiteDir)}
 	neutralize(env, codexCredentialEnv...)
 	return env
 }
@@ -105,11 +93,8 @@ func (c *Codex) LoginArgv(ctx context.Context) ([]string, error) {
 func (c *Codex) open(ctx context.Context, home string) (ports.CodexAccountClient, error) {
 	account := ports.CodexAccountContext{Home: c.DeviceHome}
 	if home != "" {
-		if err := checkCodexSQLiteDir(home); err != nil {
-			return nil, err
-		}
 		account.Home = home
-		account.SQLiteHome = filepath.Join(home, codexSQLiteDir)
+		account.PrivateSQLite = true
 	}
 	return c.Accounts.Open(ctx, account)
 }
@@ -294,7 +279,7 @@ func (c *Codex) Prepare(home string) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	if err := checkCodexSQLiteDir(home); err != nil {
+	if err := codexagent.CheckAccountSQLiteDir(home); err != nil {
 		return err
 	}
 	names := map[string]bool{}
@@ -316,7 +301,7 @@ func (c *Codex) Prepare(home string) error {
 	pruneDangling(home, c.DeviceHome, names)
 	var errs []error
 	for name, file := range names {
-		if codexPrivate[name] || strings.EqualFold(name, codexSQLiteDir) || strings.EqualFold(name, "sqlite") || codexSQLiteFile.MatchString(name) {
+		if codexPrivate[name] || strings.EqualFold(name, codexagent.AccountSQLiteDir) || strings.EqualFold(name, "sqlite") || codexSQLiteFile.MatchString(name) {
 			continue
 		}
 		errs = append(errs, linkShared(home, c.DeviceHome, name, file, codexReplaceable[name]))

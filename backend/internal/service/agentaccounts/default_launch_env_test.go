@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -93,5 +94,25 @@ func TestCustomCodexModelProviderStartsOnSignedOutDefault(t *testing.T) {
 	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderCodex)
 	if err := svc.BindSession(ctx, "litellm", domain.HarnessCodex, ""); err != nil || store.bindings["litellm"] != device {
 		t.Fatalf("bind with a custom provider = %q, %v; want %q", store.bindings["litellm"], err, device)
+	}
+}
+
+func TestCodexLinkedSQLiteHomeRefusesDiscoveryAndSessionLaunch(t *testing.T) {
+	device, home := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", device)
+	if err := os.Symlink(device, filepath.Join(home, ".ao-sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	store := &memStore{
+		accounts: []domain.AgentAccount{{ID: "saved", Provider: domain.AgentAccountProviderCodex, Home: home}},
+		defaults: map[domain.AgentAccountProvider]string{domain.AgentAccountProviderCodex: "saved"},
+		bindings: map[domain.SessionID]string{"s": "saved"},
+	}
+	svc := New(store, []ports.AgentAccountProviderCLI{&agentaccount.Codex{DeviceHome: device}}, t.TempDir(), nil, nil)
+	if env, err := svc.DefaultLaunchEnv(t.Context(), domain.HarnessCodex); !errors.Is(err, ports.ErrCodexSQLiteHome) || env != nil {
+		t.Fatalf("discovery returned env %v, error %v", env, err)
+	}
+	if env, err := svc.SessionLaunchEnv(t.Context(), "s", domain.HarnessCodex); !errors.Is(err, ports.ErrCodexSQLiteHome) || env != nil {
+		t.Fatalf("session returned env %v, error %v", env, err)
 	}
 }

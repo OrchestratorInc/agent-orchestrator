@@ -1026,6 +1026,11 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	if err != nil {
 		return nil, err
 	}
+	if p == domain.AgentAccountProviderCodex && !account.Device() {
+		if err := codexagent.CheckAccountSQLiteDir(account.Home); err != nil {
+			return nil, err
+		}
+	}
 	return s.accountLaunchEnv(s.providers[p], account)
 }
 
@@ -1925,9 +1930,10 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		if account.Device() {
 			continue
 		}
-		// ponytail: a later link failure is only logged here, as this path cannot
-		// refuse the launch; binding and moves already refused it.
 		if err := s.prepare(provider, account.Home); err != nil {
+			if errors.Is(err, ports.ErrCodexSQLiteHome) {
+				return nil, err
+			}
 			errs = append(errs, err)
 		}
 		accountEnv, err := s.accountLaunchEnv(provider, account)
