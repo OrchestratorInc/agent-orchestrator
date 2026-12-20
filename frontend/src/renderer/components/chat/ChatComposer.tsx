@@ -818,6 +818,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const dictating = dictation.phase !== "idle";
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
 	const detachDictation = dictation.detach;
@@ -4017,7 +4018,8 @@ export const ChatComposer = memo(function ChatComposer({
 															event.preventDefault();
 															// The release may come outside the button; the capture keeps it here.
 															event.currentTarget.setPointerCapture(event.pointerId);
-															if (!hold.press()) return;
+															holdStartedHere.current = hold.press();
+															if (!holdStartedHere.current) return;
 															setDictationUndo(0);
 															editor.current?.focus();
 															void dictationUpgrade.requestStart(dictation.toggle);
@@ -4030,8 +4032,12 @@ export const ChatComposer = memo(function ChatComposer({
 											onClick={(event) => {
 												// A download blocks dictation; Settings has its percentage and Cancel.
 												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
-												// In hold mode a pointer press is handled above; a keyboard activation still toggles.
-												if (hold.enabled && event.detail !== 0) return;
+												// In hold mode a pointer press is handled above, but only when it started the run:
+												// a click that stops a keyboard-started recording still falls through.
+												if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+													holdStartedHere.current = false;
+													return;
+												}
 												hold.reset();
 												setDictationUndo(0);
 												editor.current?.focus();

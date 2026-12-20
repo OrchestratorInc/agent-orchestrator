@@ -6,6 +6,7 @@ import { emptySideChatDraft } from "./sideChatDraft";
 import { placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
 import type { DictationEvent } from "../../../shared/dictation";
 import { useUiStore } from "../../stores/ui-store";
+import { setDictationStreaming } from "../../lib/dictation-preferences";
 
 const dictation = vi.hoisted(() => ({
 	listeners: new Set<(event: DictationEvent) => void>(),
@@ -108,6 +109,51 @@ describe("side composer dictation", () => {
 			for (const listener of dictation.listeners) listener({ type: "end", text: "Hello there." });
 		});
 		expect(field).toHaveTextContent("Hello there.");
+	});
+
+	it("restores the destination side's draft when switching sides mid-dictation", async () => {
+		setDictationStreaming(false);
+		const previous = useUiStore.getState();
+		useUiStore.setState({ developerMode: true, dictation: true });
+		try {
+			const composer = (id: string) => (
+				<SideComposer
+					draft={emptySideChatDraft()}
+					onChange={vi.fn()}
+					onSend={vi.fn()}
+					onInterrupt={vi.fn()}
+					onAttach={vi.fn()}
+					files={[]}
+					onRemoveFile={vi.fn()}
+					ready
+					running={false}
+					sending={false}
+					models={[]}
+					skills={[]}
+					side={{ ...side, id }}
+					onSettings={vi.fn()}
+					onRemoveReference={vi.fn()}
+					onRemoveAllReferences={vi.fn()}
+					focusKey={0}
+				/>
+			);
+			const view = render(composer("side-a"));
+			const field = screen.getByLabelText("Side chat question") as HTMLElement;
+			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			act(() => {
+				for (const listener of dictation.listeners) listener({ type: "listening" });
+			});
+			act(() => {
+				for (const listener of dictation.listeners) listener({ type: "text", text: "from side a" });
+			});
+			// With streaming off the words are buffered, then flushed by the side switch's cleanup.
+			expect(field).not.toHaveTextContent("from side a");
+			view.rerender(composer("side-b"));
+			await waitFor(() => expect(field).not.toHaveTextContent("from side a"));
+		} finally {
+			setDictationStreaming(true);
+			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
 	});
 });
 

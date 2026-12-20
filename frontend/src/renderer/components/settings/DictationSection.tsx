@@ -141,7 +141,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				setError(input.message);
 				return;
 			}
-			const mic = await probeMicrophone(microphone === "default" ? undefined : microphone);
+			// Native dictation records through the system input; the saved device is for downloaded models.
+			const mic = await probeMicrophone(selected === "native-macos" || microphone === "default" ? undefined : microphone);
 			if (testRequest.current !== request) return;
 			if (!mic.ok) {
 				setError(mic.message);

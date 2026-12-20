@@ -136,6 +136,7 @@ export function SideComposer({
 	});
 	const dictating = dictation.phase !== "idle";
 	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
 		if (!sending) {
@@ -173,7 +174,8 @@ export function SideComposer({
 		if (editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
 		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
-	}, [draft.text]);
+		// The composer is reused across sides: two equal drafts still need the destination's text.
+	}, [draft.text, side.id]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
@@ -403,7 +405,8 @@ export function SideComposer({
 										? (event) => {
 												event.preventDefault();
 												event.currentTarget.setPointerCapture(event.pointerId);
-												if (!hold.press()) return;
+												holdStartedHere.current = hold.press();
+												if (!holdStartedHere.current) return;
 												editor.current?.focus();
 												void dictationUpgrade.requestStart(dictation.toggle);
 											}
@@ -413,7 +416,12 @@ export function SideComposer({
 								onPointerCancel={hold.enabled ? () => hold.release() : undefined}
 								onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
 								onClick={(event) => {
-									if (hold.enabled && event.detail !== 0) return;
+									// Only a pointer press that started the run is handled above; a click that
+									// stops a keyboard-started recording still falls through.
+									if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+										holdStartedHere.current = false;
+										return;
+									}
 									hold.reset();
 									editor.current?.focus();
 									if (dictating) dictation.toggle();
