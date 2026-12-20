@@ -1653,7 +1653,7 @@ export function applyLiveChatDelta(queryClient: QueryClient, delta: LiveChatDelt
 				liveDeltaOrigin.set(written.pages[0], origin);
 			}
 			if (shouldInvalidate) {
-				query?.setState({ isInvalidated: true });
+				query?.invalidate();
 			}
 		});
 	}

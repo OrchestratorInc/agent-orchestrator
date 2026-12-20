@@ -740,6 +740,88 @@ describe("applyLiveChatDelta", () => {
 		}
 	});
 
+	it("notifies an in-flight refreshLocalConversationOnce when a skipped delta invalidates a newly closed chat", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[message("m1", "t1", 1), tool("a1", "t1", 2), message("r1", "t1", 3), message("m2", "t2", 4)],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 4, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive, older], pageParams: [undefined, 1] });
+		await client.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+		const waitDone = () => new Promise<void>((resolve) => {
+			if (!isLocalConversationRefreshing(client, "s1")) {
+				resolve();
+				return;
+			}
+			const stop = subscribeLocalConversationRefresh(client, () => {
+				if (!isLocalConversationRefreshing(client, "s1")) {
+					stop();
+					resolve();
+				}
+			});
+		});
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		let unsub: (() => void) | undefined = observer.subscribe(() => {});
+		let resolveRefresh!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((done) => { resolveRefresh = done; }));
+		try {
+			refreshLocalConversationOnce(client, "s1");
+			unsub();
+			unsub = undefined;
+			expect(client.getQueryCache().find({ queryKey: key, exact: true })?.getObserversCount()).toBe(0);
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 6, revision: 0, delta: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			await client.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			const firstDone = waitDone();
+			resolveRefresh(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 4,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [wireMessage("m2", "t2", 4)],
+			}));
+			await firstDone;
+
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);
+
+			const reopenObserver = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+			unsub = reopenObserver.subscribe(() => {});
+			getMock.mockResolvedValueOnce(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [wireMessage("m2", "t2", 4)],
+				activities: [{ kind: "activity", id: "a2", turnId: "t2", sequence: 5, revision: 1, activityKind: "command", status: "completed", summary: "a2", createdAt: "" }],
+			}));
+			refreshLocalConversationOnce(client, "s1");
+			await waitDone();
+
+			expect(getMock).toHaveBeenCalledTimes(2);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2"]);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 0,
+				text: "Hello",
+				streaming: true,
+			});
+		} finally {
+			unsub?.();
+			clearLiveChatDeltas(client);
+		}
+	});
+
 	it("expires unattended session overlays after the TTL with zero idle timers remaining and caps retained sessions globally", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
