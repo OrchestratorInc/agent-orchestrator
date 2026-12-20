@@ -19,9 +19,9 @@ type AwakeSettings struct {
 // AwakeSession records a scoped wake request and its lifetime.
 type AwakeSession struct {
 	ID        string     `json:"id"`
-	Scope     string     `json:"scope" enum:"ao"`
+	Scope     string     `json:"scope" enum:"ao,session"`
 	Label     string     `json:"label"`
-	Mode      string     `json:"mode" enum:"indefinite"`
+	Mode      string     `json:"mode" enum:"indefinite,duration,until,app,download"`
 	CreatedAt time.Time  `json:"createdAt"`
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
 	EndReason string     `json:"endReason"`
@@ -58,7 +58,10 @@ type AwakeState struct {
 
 // StartAwakeRequest describes a new scoped wake request.
 type StartAwakeRequest struct {
-	Scope     string `json:"scope" enum:"ao"`
-	Mode      string `json:"mode" enum:"indefinite"`
-	LidClosed bool   `json:"lidClosed"`
+	Scope           string `json:"scope" enum:"ao"`
+	SessionID       string `json:"sessionId,omitempty"`
+	Mode            string `json:"mode" enum:"indefinite"`
+	DurationSeconds int    `json:"durationSeconds,omitempty"`
+	BoundID         string `json:"boundId,omitempty"`
+	LidClosed       bool   `json:"lidClosed"`
 }

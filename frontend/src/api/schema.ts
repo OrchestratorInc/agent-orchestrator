@@ -8510,9 +8510,9 @@ export interface components {
             label: string;
             lidClosed: boolean;
             /** @enum {string} */
-            mode: "indefinite";
+            mode: "indefinite" | "duration" | "until" | "app" | "download";
             /** @enum {string} */
-            scope: "ao";
+            scope: "ao" | "session";
         };
         AwakeSettings: {
             stopBatteryPercent: number;
@@ -13705,11 +13705,14 @@ export interface components {
             secret?: string;
         };
         StartAwakeRequest: {
+            boundId?: string;
+            durationSeconds?: number;
             lidClosed: boolean;
             /** @enum {string} */
             mode: "indefinite";
             /** @enum {string} */
             scope: "ao";
+            sessionId?: string;
         };
         StartCodexAccountSwitchRequest: {
             /** @deprecated */

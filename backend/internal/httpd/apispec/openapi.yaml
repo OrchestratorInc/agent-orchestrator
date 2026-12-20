@@ -25608,10 +25608,15 @@ components:
         mode:
           enum:
           - indefinite
+          - duration
+          - until
+          - app
+          - download
           type: string
         scope:
           enum:
           - ao
+          - session
           type: string
       required:
       - id
@@ -38792,6 +38797,10 @@ components:
       type: object
     StartAwakeRequest:
       properties:
+        boundId:
+          type: string
+        durationSeconds:
+          type: integer
         lidClosed:
           type: boolean
         mode:
@@ -38801,6 +38810,8 @@ components:
         scope:
           enum:
           - ao
+          type: string
+        sessionId:
           type: string
       required:
       - scope
