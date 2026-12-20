@@ -365,6 +365,8 @@ export type UiState = {
 	/** Experimental: connect to AO daemons on other machines. Default off. */
 	remoteHosts: boolean;
 	autoUpdateRemoteHosts: boolean;
+	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
+	syncHarnessUpdates: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
 	/** Voice dictation in the chat composer and Settings. Only takes effect in Developer mode. Default off. */
@@ -505,6 +507,7 @@ export type UiState = {
 	setDeveloperMode: (enabled: boolean) => void;
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
+	setSyncHarnessUpdates: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
@@ -653,6 +656,7 @@ const sidebarStorageKey = "ao.sidebar.open";
 const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
+const syncHarnessUpdatesStorageKey = "ao.syncHarnessUpdates";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
@@ -896,6 +900,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	developerMode: initialDeveloperModeValue,
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
+	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) === "true",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
@@ -1057,6 +1062,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setAutoUpdateRemoteHosts: (autoUpdateRemoteHosts) => {
 		getLocalStorage()?.setItem(autoUpdateRemoteHostsStorageKey, String(autoUpdateRemoteHosts));
 		set({ autoUpdateRemoteHosts });
+	},
+	setSyncHarnessUpdates: (syncHarnessUpdates) => {
+		try {
+			getLocalStorage()?.setItem(syncHarnessUpdatesStorageKey, String(syncHarnessUpdates));
+		} catch {
+			// Best effort: the choice still applies for this run.
+		}
+		set({ syncHarnessUpdates });
 	},
 	setDiagnostics: (diagnostics) => {
 		getLocalStorage()?.setItem(diagnosticsStorageKey, String(diagnostics));

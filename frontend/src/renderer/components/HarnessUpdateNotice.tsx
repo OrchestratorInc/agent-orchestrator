@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useAgentAuthPlans } from "../hooks/useAgentAuth";
 import { cacheAgentReadiness, ensureAgentReadiness, useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { CLOUD_HARNESS_HOST, CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions, type CloudHarnessDetails } from "../hooks/useCloudHarnessVersions";
-import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, installRequestPending, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, updateAdvisoryQueryKey, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
+import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, installRequestPending, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, syncHarnessUpdateToHosts, updateAdvisoryQueryKey, type HarnessSyncResult, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
 import { publishHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { useLiveBrowserViewportRect, type ViewportRect } from "../hooks/useLiveBrowserViewportRect";
 import { useCenterPanelBox } from "../hooks/useCenterPanelBox";
@@ -62,6 +62,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const [updateAllSummary, setUpdateAllSummary] = useState<string | null>(null);
 	// AO Cloud saves a release without a job, so its success shows here instead of the sidebar.
 	const [updated, setUpdated] = useState<ReadonlyMap<AgentId, string>>(new Map());
+	// What the sync did on each saved remote host, per harness, until dismissed.
+	const [syncResults, setSyncResults] = useState<ReadonlyMap<AgentId, HarnessSyncResult[]>>(new Map());
+	// Only the latest sync per harness may fill its card; an earlier one that answers late is ignored.
+	const syncGenerations = useRef(new Map<AgentId, number>());
 	// Keeps a refused start explained after a refresh stops reporting the newer release.
 	const startedUpdates = useRef(new Map<AgentId, AgentUpdateAdvisory>(
 		[...refusedHarnessStarts].map(([agentId, refusal]) => [agentId, refusal.advisory])));
@@ -153,7 +157,15 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			}
 			if (result.advisory) startedUpdates.current.set(agentId, result.advisory);
 			if (result.error) setErrors((current) => ({ ...current, [agentId]: result.error }));
-			if (!result.job || isActiveInstallJob(result.job)) return undefined;
+			if (!result.job) return undefined;
+			if (useUiStore.getState().syncHarnessUpdates) {
+				const generation = (syncGenerations.current.get(agentId) ?? 0) + 1;
+				syncGenerations.current.set(agentId, generation);
+				void syncHarnessUpdateToHosts(queryClient, agentId).then((results) => {
+					if (results.length > 0 && syncGenerations.current.get(agentId) === generation) setSyncResults((current) => new Map(current).set(agentId, results));
+				});
+			}
+			if (isActiveInstallJob(result.job)) return undefined;
 			// A job refused before it ran never reaches the sidebar, so the card explains it.
 			if (isFailedInstallJob(result.job)) setErrors((current) => ({ ...current, [agentId]: result.job?.error || t("settings.harness.updateFailed") }));
 			refreshAfterJob(agentId);
@@ -281,7 +293,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		return usage || recent || agentLabel(left.agentId).localeCompare(agentLabel(right.agentId)) || left.agentId.localeCompare(right.agentId);
 	});
 	const updatedCards = [...updated].filter(([agentId]) => !updates.some((update) => update.agentId === agentId));
-	if (updates.length === 0 && updatedCards.length === 0) return null;
+	if (updates.length === 0 && updatedCards.length === 0 && syncResults.size === 0) return null;
 	const dismiss = (...keys: string[]) => {
 		setDismissed((current) => {
 			const next = new Set([...current, ...keys].slice(-100));
@@ -418,6 +430,23 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		title={t("settings.harness.updatedCardTitle", { agent: agentLabel(agentId) })}>
 		<p className="mt-2 text-caption text-muted-foreground">{t("settings.harness.updatedTo", { version: friendlyVersion(version, i18n.resolvedLanguage ?? i18n.language) })}</p>
 	</SwipeCard>);
+	const syncItems = [...syncResults].map(([agentId, results]) => <SwipeCard key={`sync:${agentId}`} variant="card" label={agentLabel(agentId)} role="status"
+		onDismiss={() => setSyncResults((current) => {
+			const next = new Map(current);
+			next.delete(agentId);
+			return next;
+		})}
+		dismissLabel={t("settings.harness.dismissAgentUpdate", { agent: agentLabel(agentId) })}
+		icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
+		title={t("settings.harness.sync.title", { agent: agentLabel(agentId) })}>
+		<ul tabIndex={0} aria-label={t("settings.harness.sync.title", { agent: agentLabel(agentId) })} className="mt-2 max-h-[min(280px,calc(100dvh-240px))] space-y-0.5 overflow-y-auto overscroll-contain">
+			{results.map((result) => <li key={result.hostId} className={cn("break-words text-caption", result.outcome === "skipped" && result.reason !== "not_installed" && result.reason !== "current" ? "text-warning" : "text-muted-foreground")}>
+				{result.outcome === "started"
+					? t("settings.harness.sync.started", { host: result.label, version: versionLabel(result.version) })
+					: t(`settings.harness.sync.${result.reason}`, { host: result.label, detail: result.detail ?? "" })}
+			</li>)}
+		</ul>
+	</SwipeCard>);
 	const stackTitle = t("settings.harness.updateStackTitle", { count: updates.length });
 	const dismissAll = () => dismiss(...updates.flatMap((update) => update.keys));
 	// Portaled to the end of <body>: Electron applies window drag regions in DOM
@@ -456,6 +485,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			</div>
 		</SwipeCard> : updates.map((update) => updateItem(update, "card"))}
 		{updatedItems}
+		{syncItems}
 		</div>
 	</NoticeFrame>, document.body);
 });

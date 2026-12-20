@@ -549,6 +549,7 @@ export const aoBridge: AoBridge =
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
 			setLend: async () => { throw new Error("remote hosts need the desktop app"); },
 			startMove: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },

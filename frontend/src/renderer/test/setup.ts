@@ -644,6 +644,7 @@ if (typeof window !== "undefined") {
 			hostUpdate: async () => null,
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
+			logHarnessSync: async () => undefined,
 			computerName: async () => "Test computer",
 			setLend: async () => undefined,
 			startMove: async () => ({ ok: false, status: 501, body: {} }),
