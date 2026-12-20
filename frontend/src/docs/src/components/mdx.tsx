@@ -3,13 +3,13 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Children, cloneElement, isValidElement, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
-import { AppleMark, ArrowRight, Bot, ChevronDown, CircleAlert, Download, Info, Play, SquareTerminal, TriangleAlert } from "./icons";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, Download, Info, Play, SquareTerminal, TriangleAlert } from "./icons";
 import { LocalizedCodeBlock } from "./code-block";
 import { Diagram, DiagramColumn, DiagramNode } from "./diagram";
 import { Annotated, Mark } from "./annotated";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
-import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
+import { InstallDownloads } from "./install-downloads";
 import { Actions, AgentColumns, FeatureCard, FeatureGrid, Flow, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, Showcase, ShowcaseItem, TerminalArt } from "./landing";
 
 function textOf(node: ReactNode): string {
@@ -263,102 +263,6 @@ export function PlatformSupport({
         <PlatformCell platform="windows" status={windows} />
       </div>
       {note && <p className="mt-3 text-[13px] text-muted-foreground">{note}</p>}
-    </div>
-  );
-}
-
-// The desktop builds grouped by operating system, as on the landing site's
-// download page: the OS logo and name, then each download as a whole-row link.
-// Windows and Linux logos are devicon 2.18.0 (MIT): windows11-original, and
-// linux-original rendered to PNG.
-type DownloadRow = { name: string; detail: string; asset: string; context: string };
-
-const DOWNLOAD_DETAILS: Record<string, string> = {
-  "macOS Apple silicon": "M1 and later",
-  "macOS Intel": "Intel Macs",
-  "Windows x64": "Installs for your user by default",
-  AppImage: "Portable, runs on most distributions",
-  "Debian / Ubuntu": "Package for apt",
-  "Fedora / RHEL": "Package for dnf",
-};
-
-function downloadRows(prefix: string, perFile: boolean): DownloadRow[] {
-  return DESKTOP_DOWNLOADS.filter(({ platform }) => platform.startsWith(prefix)).flatMap(({ platform, assets }) =>
-    perFile
-      ? assets.map(([label, asset]) => ({ name: label, detail: DOWNLOAD_DETAILS[label] ?? "", asset, context: `${label}, ${platform}` }))
-      : [{ name: platform.slice(prefix.length), detail: DOWNLOAD_DETAILS[platform] ?? "", asset: assets[0]![1], context: `${assets[0]![0]}, ${platform}` }],
-  );
-}
-
-/** Files besides each build's main download, such as the macOS zips. */
-function extraFiles(prefix: string) {
-  return DESKTOP_DOWNLOADS.filter(({ platform }) => platform.startsWith(prefix)).flatMap(({ platform, assets }) =>
-    assets.slice(1).map(([label, asset]) => ({ name: platform.slice(prefix.length), label, asset, context: `${label}, ${platform}` })),
-  );
-}
-
-const DOWNLOAD_GROUPS = [
-  { name: "macOS", logo: <AppleMark />, rows: downloadRows("macOS ", false), extras: extraFiles("macOS ") },
-  {
-    name: "Windows",
-    // eslint-disable-next-line @next/next/no-img-element
-    logo: <img src="/docs/logos/windows.svg" alt="" width={20} height={20} />,
-    rows: downloadRows("Windows ", false),
-    extras: extraFiles("Windows "),
-  },
-  {
-    name: "Linux",
-    // eslint-disable-next-line @next/next/no-img-element
-    logo: <img src="/docs/logos/linux.png" alt="" width={24} height={24} />,
-    rows: downloadRows("Linux ", true),
-    extras: [],
-  },
-];
-
-function fileType(asset: string): string {
-  return asset.slice(asset.lastIndexOf("."));
-}
-
-export function InstallDownloads() {
-  return (
-    <div role="group" aria-label="Download the latest Orchestrator desktop release" className="docs-downloads not-prose">
-      {DOWNLOAD_GROUPS.map(({ name, logo, rows, extras }) => (
-        <section key={name} className="docs-download-group" aria-label={name}>
-          <div className="docs-download-os">
-            <span className="docs-download-logo">{logo}</span>
-            {name}
-          </div>
-          <div>
-            <ul className="docs-download-rows">
-              {rows.map((row) => (
-                <li key={row.asset}>
-                  <a href={downloadUrl(row.asset)} aria-label={`Download ${row.context}`} className="docs-download-row">
-                    <span className="docs-download-build">
-                      <span className="docs-download-name">{row.name}</span>
-                      {row.detail && <span className="docs-download-detail">{row.detail}</span>}
-                    </span>
-                    <span className="docs-download-ext">{fileType(row.asset)}</span>
-                    <Download className="docs-download-icon" />
-                  </a>
-                </li>
-              ))}
-            </ul>
-            {extras.length > 0 && (
-              <p className="docs-download-extras">
-                Also as {fileType(extras[0]!.asset)}:{" "}
-                {extras.map((extra, index) => (
-                  <span key={extra.asset}>
-                    {index > 0 && " · "}
-                    <a href={downloadUrl(extra.asset)} aria-label={`Download ${extra.context}`}>
-                      {extra.name}
-                    </a>
-                  </span>
-                ))}
-              </p>
-            )}
-          </div>
-        </section>
-      ))}
     </div>
   );
 }
