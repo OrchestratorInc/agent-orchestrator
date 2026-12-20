@@ -135,6 +135,8 @@ export function SideComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const compactHandled = useRef(false);
 	const [highlighted, setHighlighted] = useState(0);
+	const highlightedRef = useRef(0);
+	const previousTriggerRef = useRef<ComposerTrigger | undefined>(undefined);
 	const [dismissed, setDismissed] = useState<string>();
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	const commands = useMemo(
@@ -271,14 +273,22 @@ export function SideComposer({
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
 							onChange(next.text);
+							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
 							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
 							setDismissed(undefined);
+							highlightedRef.current = 0;
 							setHighlighted(0);
 						}}
 						onComplete={(next, key) => {
-							const matches = rank(next.trigger);
-							const chosen = matches[Math.min(highlighted, matches.length - 1)];
+							const liveTrigger = next.trigger;
+							const matches = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
+							const same =
+								previousTriggerRef.current?.key === liveTrigger?.key &&
+								previousTriggerRef.current?.end === liveTrigger?.end &&
+								previousTriggerRef.current?.query === liveTrigger?.query &&
+								previousTriggerRef.current?.kind === liveTrigger?.kind;
+							const chosen = matches[same ? Math.min(highlightedRef.current, matches.length - 1) : 0];
 							if (onCompact && chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
 								compactHandled.current = true;
 								onCompact();
@@ -313,8 +323,16 @@ export function SideComposer({
 						onCompositionChange={() => {}}
 						onKeyDown={(event) => {
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+								const liveTrigger = editor.current?.getSnapshot().trigger;
+								const liveSuggestions = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
 								event.preventDefault();
-								setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
+								const next = moveHighlight(
+									Math.min(highlightedRef.current, Math.max(0, liveSuggestions.length - 1)),
+									event.key === "ArrowDown" ? 1 : -1,
+									liveSuggestions.length,
+								);
+								highlightedRef.current = next;
+								setHighlighted(next);
 							}
 						}}
 						onPaste={(event) => {

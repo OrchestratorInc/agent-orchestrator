@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
-import { placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
+import { lexicalEditorText, placeLexicalCaretAtEnd, typeAndPressInLexicalEditor, typeInLexicalEditor } from "../../test/lexical";
 
 const side = {
 	id: "side-1",
@@ -113,6 +113,19 @@ describe("side composer slash menu", () => {
 		fireEvent.keyDown(field, { key:"Enter" });
 		await waitFor(() => expect(field).toHaveTextContent("/btw"));
 		expect(onSend).not.toHaveBeenCalled(); expect(onFocusSide).not.toHaveBeenCalled();
+	});
+
+	it("resets the highlighted row when typing filters the open slash menu before Tab", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), {}, true, [
+			{ name: "build", displayName: "build", source: "repo" },
+			{ name: "review", displayName: "review", source: "repo" },
+		]);
+		await typeInLexicalEditor(field, "/");
+		fireEvent.keyDown(field, { key: "ArrowDown" });
+		expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+
+		await typeAndPressInLexicalEditor(field, "b", "Tab");
+		expect(lexicalEditorText(field)).toBe("/btw ");
 	});
 
 	it("shows ordered references in a removable compact summary", async () => {
