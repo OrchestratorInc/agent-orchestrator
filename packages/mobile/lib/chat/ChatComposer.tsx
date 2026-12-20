@@ -17,6 +17,7 @@ import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast
 import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
+import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
@@ -604,6 +605,9 @@ function Composer({
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
 	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
+	// Whether the chat's machine is down as of the latest render, read by submit:
+	// a send deferred until the field blurs (settle) can run after it went down.
+	const latestMachineDown = useRef(false);
 	// Claude Code's Ultracode, switched on over the effort slider: each message asks for it.
 	const ultracodeOn = useRef<() => boolean>(() => false);
 	// Sets the conversation's Ultracode once a switch lands.
@@ -613,7 +617,7 @@ function Composer({
 	const receiving = useRef({ harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) });
 	receiving.current = { harness: snapshot.harness, switchTo: otherAgents?.pending?.harness, switchUltracode: Boolean(otherAgents?.pending?.ultracode) };
 	const submit = useCallback(async (intent: ComposerDeliveryIntent = "send", from: "button" | "keyboard" = "button") => {
-		if (!canSubmit) return;
+		if (!canSubmit || latestMachineDown.current) return;
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
@@ -983,12 +987,31 @@ function Composer({
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
+	latestMachineDown.current = machineDown;
 	const machineReconnecting = machineState?.kind === "reconnecting";
-	// The placeholder is hidden behind a draft, so a change is also said aloud.
+	// The placeholder is hidden behind a draft, so a change is also said aloud,
+	// but only to someone in the chat: it stays mounted under a page opened over
+	// it. A change made while covered is said on coming back; one already said is not.
 	const machineText = machineState?.text;
+	const announcedMachineText = useRef<string | undefined>(undefined);
 	useEffect(() => {
+		if (!chatFocused || machineText === announcedMachineText.current) return;
+		announcedMachineText.current = machineText;
 		if (machineText) AccessibilityInfo?.announceForAccessibility?.(machineText);
-	}, [machineText]);
+	}, [chatFocused, machineText]);
+	// A request card takes the pill's place, placeholder and Retry with it, so
+	// over the card the machine's state is one line of its own.
+	const machineNote = requestShown && machineState ? (
+		<View style={styles.machineNote} testID="composer-machine-note">
+			<FreshnessDot tone={machineState.kind === "unreachable" ? "danger" : machineState.kind === "reconnecting" ? "warning" : "muted"} />
+			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
+			{machineState.kind === "unreachable" && onRetryMachine ? (
+				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
+					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>Retry</Text>
+				</Pressable>
+			) : null}
+		</View>
+	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
@@ -1292,6 +1315,7 @@ function Composer({
 				truncated={suggestion.kind === "files" ? (loadedFiles?.truncated ?? filePathsTruncated) : undefined}
 				onSelect={selectSuggestion}
 			/> : null}
+			{machineNote}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
 			{/* The pill's height, for the PR list floating over it while it is up; the
@@ -1332,7 +1356,10 @@ function Composer({
 						    is this frame's instead, and the field, whole lines tall at its
 						    cap, scrolls inside its own edges. A tap on the frame still lands
 						    in the field, as a tap on its padding did. */}
-						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
+						{/* A draft over a down machine dims: it stays editable, but it won't
+						    send until the machine is back. Empty, the placeholder says why,
+						    and dimming it would leave that unreadable. */}
+						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField, machineDown && hasDraft && styles.inactive]}>
 						<ComposerField
 							ref={inputRef}
 							// Its caret and handles step aside for the slider and the picker.
@@ -1521,6 +1548,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
 	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },
+	machineNote: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: space.lg },
+	machineNoteText: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
+	machineNoteRetry: { ...type.footnote, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.red },
 	restoreText: { fontFamily: "DMSans_600SemiBold", flex: 1, minWidth: 0, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	// The context meter's chip: the bar carries the reading, the label names it.
 	contextTrack: { width: 34, height: 4, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },

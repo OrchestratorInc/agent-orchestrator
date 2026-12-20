@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
@@ -22,7 +22,8 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
-vi.mock("expo-router", () => ({ useIsFocused: () => true }));
+const focus = vi.hoisted(() => ({ chat: true }));
+vi.mock("expo-router", () => ({ useIsFocused: () => focus.chat }));
 // The full-screen editor opens over the window, outside what these tests draw.
 vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
 vi.mock("expo-secure-store", () => ({}));
@@ -61,11 +62,15 @@ const props = (turnState: "running" | "completed") => ({
 	onSend: vi.fn(async () => "send-id"), onSteer: vi.fn(), onAcknowledgeSend: vi.fn(async () => {}), onInterrupt: vi.fn(async () => {}),
 } as unknown as ComponentProps<typeof ChatComposer>);
 let renderer: ReactTestRenderer;
-afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); });
+afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); focus.chat = true; });
 
 const field = () => renderer.root.findByProps({ accessibilityLabel: "Message the agent" });
 const roundButton = (label: string) => renderer.root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === label);
 const down = { kind: "unreachable", text: "Can't reach Studio · updated 3m ago" } as const;
+const reconnecting = { kind: "reconnecting", text: "Reconnecting to Studio…" } as const;
+// The frame the field sits in: a Pressable that only focuses the field.
+const fieldFrame = () => renderer.root.find((node) => (node.type as unknown) === "Pressable" && node.props.accessible === false && node.findAll((child) => child.props.accessibilityLabel === "Message the agent").length > 0);
+const dimmed = () => (fieldFrame().props.style as unknown[]).flat().some((style) => Boolean(style) && (style as { opacity?: number }).opacity !== undefined);
 
 // The Cloud composer's waking shimmer, reused: the app is getting the machine
 // back, and a message sent now goes when it answers.
@@ -117,4 +122,85 @@ it("announces each change of state", async () => {
 	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machineState={{ kind: "reconnecting", text: "Reconnecting to Studio…" }} onRetryMachine={vi.fn()} />); });
 	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
 	expect(announce.mock.calls.map(([text]) => text)).toEqual(["Reconnecting to Studio…", down.text]);
+});
+
+// A draft over a down machine looks as stuck as it is; empty, the placeholder
+// carries the state and stays readable.
+it("dims a draft while the machine is down, and only then", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machineState={{ kind: "offline", text: "You're offline" }} onRetryMachine={vi.fn()} />); });
+	expect(dimmed()).toBe(false);
+	await act(async () => { field().props.onChangeText("hello"); });
+	expect(dimmed()).toBe(true);
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={reconnecting} onRetryMachine={vi.fn()} />); });
+	expect(dimmed()).toBe(false);
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={null} onRetryMachine={vi.fn()} />); });
+	expect(dimmed()).toBe(false);
+});
+
+// The chat stays mounted under a page opened over it; that page's reader
+// shouldn't hear the chat's machine. Coming back says what changed meanwhile.
+it("announces only while the chat is in front", async () => {
+	focus.chat = false;
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machineState={reconnecting} onRetryMachine={vi.fn()} />); });
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	expect(announce).not.toHaveBeenCalled();
+	focus.chat = true;
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	expect(announce.mock.calls.map(([text]) => text)).toEqual([down.text]);
+	focus.chat = false;
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	focus.chat = true;
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	expect(announce).toHaveBeenCalledOnce();
+});
+
+// On iOS a send from a focused field waits for the blur (useSettledField). The
+// machine can go down in that wait, and the message then stays a draft.
+describe("a send waiting for the field to settle", () => {
+	const focusedField = { createNodeMock: () => ({ isFocused: () => true, blur: vi.fn(), focus: vi.fn() }) };
+	const sendThenBlur = async (after: typeof down | typeof reconnecting) => {
+		const base = props("completed");
+		await act(async () => { renderer = create(<ChatComposer {...base} machineState={reconnecting} onRetryMachine={vi.fn()} />, focusedField); });
+		await act(async () => { field().props.onChangeText("hello"); });
+		await act(async () => { roundButton("Send message")[0].props.onPress(); });
+		expect(base.onSend).not.toHaveBeenCalled();
+		await act(async () => { renderer.update(<ChatComposer {...base} machineState={after} onRetryMachine={vi.fn()} />); });
+		await act(async () => { field().props.onBlur(); });
+		return base.onSend;
+	};
+
+	it("goes when the machine is still coming back", async () => {
+		expect(await sendThenBlur(reconnecting)).toHaveBeenCalledOnce();
+	});
+
+	it("stays a draft when the machine went down meanwhile", async () => {
+		expect(await sendThenBlur(down)).not.toHaveBeenCalled();
+		expect(field().props.value).toBe("hello");
+	});
+});
+
+// A request card takes the pill's place, and with it the placeholder and Retry.
+describe("over a request card", () => {
+	const approval = { kind: "approval", title: "Run the tests?", pages: [] } as never;
+	const note = () => renderer.root.findAll((node) => node.props.testID === "composer-machine-note" && (node.type as unknown) === "View");
+
+	it("keeps the machine's state and Retry", async () => {
+		const onRetryMachine = vi.fn();
+		await act(async () => { renderer = create(<ChatComposer {...props("completed")} request={approval} machineState={down} onRetryMachine={onRetryMachine} />); });
+		expect(renderer.root.findAllByType("RequestCard" as never)).toHaveLength(1);
+		expect(note()).toHaveLength(1);
+		expect(note()[0].findAllByType("Text" as never).map((node) => node.props.children)).toEqual([down.text, "Retry"]);
+		const retry = roundButton("Retry connection");
+		expect(retry).toHaveLength(1);
+		await act(async () => { retry[0].props.onPress(); });
+		expect(onRetryMachine).toHaveBeenCalledOnce();
+	});
+
+	it("has nothing to retry while reconnecting, and nothing to say when live", async () => {
+		await act(async () => { renderer = create(<ChatComposer {...props("completed")} request={approval} machineState={reconnecting} onRetryMachine={vi.fn()} />); });
+		expect(note()).toHaveLength(1);
+		expect(roundButton("Retry connection")).toHaveLength(0);
+		await act(async () => { renderer.update(<ChatComposer {...props("completed")} request={approval} machineState={null} onRetryMachine={vi.fn()} />); });
+		expect(note()).toHaveLength(0);
+	});
 });
