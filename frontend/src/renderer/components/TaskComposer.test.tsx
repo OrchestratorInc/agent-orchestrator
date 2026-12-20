@@ -5416,3 +5416,53 @@ describe("useTaskLaunch compute refusals", () => {
 		expect(task.errorAction?.label).toBe("Top up");
 	});
 });
+
+describe("useTaskLaunch untouched effort defaults across model and project switches", () => {
+	it("does not shadow a project's default effort after visiting a model without effort support", async () => {
+		h.post.mockResolvedValue({ data: {} });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-with-effort", label: "Model With Effort", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-no-effort", label: "Model Without Effort", efforts: [] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-no-effort") {
+				return { data: { status: "ok", project: { id: "proj-no-effort", config: { worker: { agent: "codex", agentConfig: { model: "model-no-effort" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-high", config: { worker: { agent: "codex", agentConfig: { model: "model-with-effort", effort: "high" } } } } } };
+		});
+
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			task = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.effort.value).toBe("high"));
+
+		view.rerender(<Wrap><Launcher projectId="proj-no-effort" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-no-effort"));
+		expect(task.effort.value).toBe("");
+
+		view.rerender(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+
+		act(() => task.model.onModelChange("model-no-effort"));
+		expect(task.effort.value).toBe("");
+		expect(task.showEffort).toBe(false);
+
+		act(() => task.model.onModelChange("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+		expect(task.showEffort).toBe(true);
+	});
+});

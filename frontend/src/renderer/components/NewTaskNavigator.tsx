@@ -53,7 +53,12 @@ export function NewTaskNavigator() {
 	const cloudOffering = useCloudOffering();
 
 	useEffect(() => {
-		if (!newTaskRequest || newTaskRequest.nonce === lastNonce.current) return;
+		if (!newTaskRequest) {
+			clearTimeout(waiting.current?.timer);
+			waiting.current = null;
+			return;
+		}
+		if (newTaskRequest.nonce === lastNonce.current) return;
 		const { projectId, hostId, report } = newTaskRequest;
 		const cloudProject = hostId ? undefined : cloudProjects?.find((project) => project.id === projectId);
 		// A request for a project the lists can't place yet waits for them, so it
@@ -89,7 +94,8 @@ export function NewTaskNavigator() {
 			setDialog((current) => current.open ? current : { open: true, projectId, hostId });
 			return;
 		}
-		useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
+		const onNewChat = Boolean(router.matchRoute({ to: "/new" }));
+		if (onNewChat) useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
 		void navigate({
 			to: "/new",
 			search: {
@@ -97,8 +103,7 @@ export function NewTaskNavigator() {
 				host: hostId,
 				report,
 			},
-			// A new task from the new chat page replaces it rather than stacking history.
-			replace: Boolean(router.matchRoute({ to: "/new" })),
+			replace: onNewChat,
 		});
 	}, [classifying, cloudOffering, cloudProjects, router, navigate, newTaskRequest, queryClient, sharedWorkspaces, waitExpired]);
 

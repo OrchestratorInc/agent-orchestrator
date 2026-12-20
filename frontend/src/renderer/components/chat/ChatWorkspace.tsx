@@ -877,6 +877,20 @@ type ChatWorkspaceActivation =
 	| { key: string; state: "active" }
 	| { key: string; state: "failed"; reason: "obsolete" | "storage" };
 
+const pendingAttachmentPurgeScopes = new Map<string, string>();
+
+function resolveChatWorkspaceActivation(
+	draftScope: ChatDraftScope,
+	scopeKey: string,
+	arbitrate: boolean,
+): ChatWorkspaceActivation {
+	if (!arbitrate) return { key: scopeKey, state: "active" };
+	const result = activateChatDraftScope(draftScope);
+	if (!result.ok) return { key: scopeKey, state: "failed", reason: result.reason };
+	if (result.replaced) pendingAttachmentPurgeScopes.set(scopeKey, draftScope.sessionId);
+	return { key: scopeKey, state: "active" };
+}
+
 function OfflineRemoteTerminal() {
 	const { t } = useTranslation();
 	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">{t("remote.hostOffline")}</div>;
@@ -891,39 +905,33 @@ function OfflineRemoteTerminal() {
  */
 export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const { snapshot, session, draftOwner, uiSessionId = draftOwner?.sessionId ?? snapshot.sessionId } = props;
+	const draftSessionId = draftOwner?.sessionId ?? uiSessionId;
+	const draftIncarnation = draftOwner?.incarnation ?? session?.createdAt ?? uiSessionId;
 	const draftScope = useMemo<ChatDraftScope>(
-		() => draftOwner ?? ({
-			sessionId: uiSessionId,
-			// Live surfaces carry the daemon-created session timestamp. Snapshot-only
-			// fixtures retain the legacy logical scope for deterministic previews.
-			incarnation: session?.createdAt ?? uiSessionId,
-		}),
-		[draftOwner, session?.createdAt, uiSessionId],
+		() => ({ sessionId: draftSessionId, incarnation: draftIncarnation }),
+		[draftIncarnation, draftSessionId],
 	);
 	const scopeKey = chatDraftScopeKey(draftScope);
-	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
+	const arbitrate = Boolean(session?.createdAt || draftOwner);
 	const [activationAttempt, setActivationAttempt] = useState(0);
 	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
-	useLayoutEffect(() => {
-		// Snapshot-only previews have no daemon session incarnation to arbitrate.
-		// Their legacy logical scope remains isolated to fixture/demo surfaces.
-		if (!session?.createdAt && !draftOwner) {
-			setActivation({ key: scopeKey, state: "active" });
-			return;
-		}
-		const result = activateChatDraftScope(draftScope);
-		if (!result.ok) {
-			setActivation({ key: scopeKey, state: "failed", reason: result.reason });
-			return;
-		}
-		if (result.replaced) purgeFileAttachmentsForSession(draftScope.sessionId);
-		setActivation({ key: scopeKey, state: "active" });
-	}, [activationAttempt, draftOwner, draftScope, scopeKey, session?.createdAt]);
+	const activation = useMemo(() => {
+		void activationAttempt;
+		return resolveChatWorkspaceActivation(draftScope, scopeKey, arbitrate);
+	}, [activationAttempt, arbitrate, draftScope, scopeKey]);
 
-	const obsolete = activation?.key === scopeKey && activation.state === "failed" && activation.reason === "obsolete";
-	if (activation?.key !== scopeKey || obsolete) {
+	useLayoutEffect(() => {
+		const sessionIdToPurge = pendingAttachmentPurgeScopes.get(scopeKey);
+		if (sessionIdToPurge !== undefined) {
+			pendingAttachmentPurgeScopes.delete(scopeKey);
+			purgeFileAttachmentsForSession(sessionIdToPurge);
+		}
+	}, [activation, scopeKey]);
+
+	const obsolete = activation.state === "failed" && activation.reason === "obsolete";
+	if (obsolete) {
 		return (
 			<section
 				aria-label="Chat"
@@ -931,13 +939,11 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 				data-session-mode={snapshot.mode}
 				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
 			>
-				{obsolete ? (
-					<div className="max-w-lg rounded-lg border border-border bg-card p-4">
-						<p className="text-xs text-foreground" role="alert">
-							This Chat view belongs to an older session incarnation. Reopen the current session to continue.
-						</p>
-					</div>
-				) : null}
+				<div className="max-w-lg rounded-lg border border-border bg-card p-4">
+					<p className="text-xs text-foreground" role="alert">
+						This Chat view belongs to an older session incarnation. Reopen the current session to continue.
+					</p>
+				</div>
 			</section>
 		);
 	}
@@ -2501,8 +2507,6 @@ function ChatWorkspaceContent({
 	const composerBoxRef = useRef<HTMLDivElement>(null);
 	const wasConversationEmpty = useRef(conversationEmpty);
 	const [welcomeLeaving, setWelcomeLeaving] = useState(false);
-	// The open welcome stack's height, so wrapped sample prompts get their room too.
-	const [welcomeRoom, setWelcomeRoom] = useState(0);
 	const composerCenteredTopRef = useRef<number | null>(null);
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
@@ -2933,7 +2937,7 @@ function ChatWorkspaceContent({
 							ref={composerDockRef}
 							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
-							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
+							style={conversationEmpty ? { paddingTop: "max(6.5rem, var(--welcome-room, 0px))" } : undefined}
 						>
 							<div
 								data-empty={conversationEmpty || undefined}
@@ -2981,7 +2985,6 @@ function ChatWorkspaceContent({
 											kind={welcomeKind}
 											unavailable={newWorkDisabled || pendingInPlaceStart}
 											onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
-											onRoom={setWelcomeRoom}
 										/>
 									) : null}
 									{welcomeLeaving ? (
@@ -10264,7 +10267,7 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void }) {
 	const promptSet = kind === "chat" ? undefined : WELCOME_PROMPTS[kind];
 	const showPrompts = promptsAllowed && promptSet !== undefined;
 	const promptsOpen = showPrompts && promptsWanted;
@@ -10282,19 +10285,22 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 	// stack's full room is known from the first frame even when a restored draft
 	// keeps the prompts hidden, and it never changes as typing hides or shows them.
 	// The composer keeps that room above it, so it stays put.
+	const stackRef = useRef<HTMLDivElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const leadRef = useRef<HTMLDivElement>(null);
 	const ghostRef = useRef<HTMLUListElement>(null);
-	const [promptsHeight, setPromptsHeight] = useState(0);
 	useLayoutEffect(() => {
 		const heading = headingRef.current;
 		const ghost = ghostRef.current;
 		const leadBox = leadRef.current;
+		const stack = stackRef.current;
+		const dock = stack?.closest<HTMLElement>(".cursor-chat-composer-dock") ?? null;
 		if (!heading) return;
 		const measure = () => {
 			const ghostHeight = ghost?.offsetHeight ?? 0;
-			setPromptsHeight(ghostHeight);
-			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
+			const room = (leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight;
+			stack?.style.setProperty("--welcome-prompts-height", `${ghostHeight}px`);
+			dock?.style.setProperty("--welcome-room", `${room}px`);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
@@ -10303,8 +10309,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		if (leadBox) observer.observe(leadBox);
 		return () => {
 			observer.disconnect();
+			dock?.style.removeProperty("--welcome-room");
 		};
-	}, [hasLead, onRoom, showPrompts]);
+	}, [hasLead, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => (promptSet?.prompts ?? []).map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
@@ -10323,7 +10330,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		</li>
 	));
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
+		<div ref={stackRef} className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
 			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
@@ -10340,7 +10347,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 			>
 				{heading}
 			</Heading>
-			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
+			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? "var(--welcome-prompts-height, 0px)" : 0 }} />
 			{showPrompts ? (
 				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
 					{chips()}
@@ -10351,11 +10358,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 					<motion.div
 						key="welcome-prompts"
 						className="pointer-events-auto absolute inset-x-0 bottom-0"
-						initial={{ opacity: 0, y: promptsHeight }}
+						initial={{ opacity: 0, y: "100%" }}
 						// Rise with the heading, on the heading's curve, fading in a little behind it.
 						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.slow, delay: 0.06, ease: EASE_OUT } } }}
 						// Sink with the heading; the fade finishes before they reach the composer.
-						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
+						exit={{ opacity: 0, y: "100%", transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
 						<ul aria-label={promptSet ? t(promptSet.label) : undefined} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}

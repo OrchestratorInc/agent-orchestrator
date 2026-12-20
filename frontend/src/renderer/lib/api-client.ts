@@ -89,6 +89,10 @@ export function setApiBaseUrl(nextBaseUrl: string | null): void {
 	baseUrlListeners.forEach((listener) => listener());
 }
 
+export function getApiDaemonStatus(): DaemonStatus {
+	return daemonStatus;
+}
+
 // The renderer records every supervisor status here so API requests made while
 // no daemon URL is trusted can return the actual startup failure, not a generic
 // availability message.
