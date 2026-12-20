@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "內建功能"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "功能"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "選擇語言"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "複製此章節的連結"
 
-msgid "Copy Markdown"
-msgstr "複製 Markdown"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "複製頁面"
 
 msgid "Docs"
 msgstr "文件"
 
+msgctxt "header"
+msgid "Download"
+msgstr "下載"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "編輯此頁"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "入門"
 
 msgctxt "sidebar section"
@@ -82,11 +95,35 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "隱藏側邊欄"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "最後更新於 {date}"
+
 msgid "Main site"
 msgstr "官方網站"
 
+msgctxt "header"
+msgid "More"
+msgstr "更多"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "更多頁面操作"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "更多頁面"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "下一頁"
+
 msgctxt "pagination"
 msgid "Next"
+msgstr "下一頁"
+
+msgctxt "bottom bar"
+msgid "Next page"
 msgstr "下一頁"
 
 msgctxt "table of contents"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "本頁內容"
 
-msgid "Open in"
-msgstr "開啟方式"
-
 msgid "Open in {name}"
 msgstr "在 {name} 中開啟"
 
@@ -119,11 +153,23 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "開啟側邊欄"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "概覽"
+
 msgid "Page not found"
 msgstr "找不到頁面"
 
+msgctxt "article footer"
+msgid "Previous"
+msgstr "上一頁"
+
 msgctxt "pagination"
 msgid "Previous"
+msgstr "上一頁"
+
+msgctxt "bottom bar"
+msgid "Previous page"
 msgstr "上一頁"
 
 msgid "Read {markdownUrl} and answer my questions about it."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "搜尋"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "搜尋文件"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "章節"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "顯示側邊欄"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "切換主題"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "追蹤器"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "使用 Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "以 Markdown 檢視"
 
 msgid "View on GitHub"
 msgstr "在 GitHub 上檢視"

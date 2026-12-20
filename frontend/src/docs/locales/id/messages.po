@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Kemampuan bawaan"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Kemampuan"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Pilih bahasa"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Salin tautan ke bagian ini"
 
-msgid "Copy Markdown"
-msgstr "Salin Markdown"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Salin halaman"
 
 msgid "Docs"
 msgstr "Dokumentasi"
 
+msgctxt "header"
+msgid "Download"
+msgstr "Unduh"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Edit halaman ini"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "Memulai"
 
 msgctxt "sidebar section"
@@ -82,12 +95,36 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Sembunyikan bilah samping"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Terakhir diperbarui {date}"
+
 msgid "Main site"
 msgstr "Situs utama"
+
+msgctxt "header"
+msgid "More"
+msgstr "Lainnya"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Tindakan halaman lainnya"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Halaman lainnya"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Berikutnya"
 
 msgctxt "pagination"
 msgid "Next"
 msgstr "Berikutnya"
+
+msgctxt "bottom bar"
+msgid "Next page"
+msgstr "Halaman berikutnya"
 
 msgctxt "table of contents"
 msgid "No headings"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Di halaman ini"
 
-msgid "Open in"
-msgstr "Buka di"
-
 msgid "Open in {name}"
 msgstr "Buka di {name}"
 
@@ -119,12 +153,24 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Buka bilah samping"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Ikhtisar"
+
 msgid "Page not found"
 msgstr "Halaman tidak ditemukan"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Sebelumnya"
 
 msgctxt "pagination"
 msgid "Previous"
 msgstr "Sebelumnya"
+
+msgctxt "bottom bar"
+msgid "Previous page"
+msgstr "Halaman sebelumnya"
 
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Baca {markdownUrl} lalu jawab pertanyaan saya tentang halaman itu."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Cari"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Cari dokumentasi"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Bagian"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Tampilkan bilah samping"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Ganti tema"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "Pelacak"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Menggunakan Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Lihat sebagai Markdown"
 
 msgid "View on GitHub"
 msgstr "Lihat di GitHub"

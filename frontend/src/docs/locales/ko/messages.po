@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "기본 제공 기능"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "기능"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "언어 선택"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "이 섹션 링크 복사"
 
-msgid "Copy Markdown"
-msgstr "Markdown 복사"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "페이지 복사"
 
 msgid "Docs"
 msgstr "문서"
 
+msgctxt "header"
+msgid "Download"
+msgstr "다운로드"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "이 페이지 편집"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "시작하기"
 
 msgctxt "sidebar section"
@@ -82,12 +95,36 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "사이드바 숨기기"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "마지막 업데이트: {date}"
+
 msgid "Main site"
 msgstr "메인 사이트"
+
+msgctxt "header"
+msgid "More"
+msgstr "더 보기"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "페이지 작업 더 보기"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "다른 페이지"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "다음"
 
 msgctxt "pagination"
 msgid "Next"
 msgstr "다음"
+
+msgctxt "bottom bar"
+msgid "Next page"
+msgstr "다음 페이지"
 
 msgctxt "table of contents"
 msgid "No headings"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "이 페이지의 내용"
 
-msgid "Open in"
-msgstr "열기"
-
 msgid "Open in {name}"
 msgstr "{name}에서 열기"
 
@@ -119,12 +153,24 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "사이드바 열기"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "개요"
+
 msgid "Page not found"
 msgstr "페이지를 찾을 수 없습니다"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "이전"
 
 msgctxt "pagination"
 msgid "Previous"
 msgstr "이전"
+
+msgctxt "bottom bar"
+msgid "Previous page"
+msgstr "이전 페이지"
 
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "{markdownUrl}을(를) 읽고 이 내용에 대한 질문에 답해 주세요."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "검색"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "문서 검색"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "섹션"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "사이드바 표시"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "테마 전환"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "트래커"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Orchestrator 사용하기"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Markdown으로 보기"
 
 msgid "View on GitHub"
 msgstr "GitHub에서 보기"
