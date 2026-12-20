@@ -28,6 +28,7 @@ const (
 
 type accountHandoffStore interface {
 	AccountHandoffCandidateTurns(context.Context, time.Time) ([]domain.ConversationTurn, error)
+	SessionAgentAccountChangedSince(context.Context, domain.SessionID, time.Time) (bool, error)
 	GetSessionInterfaceTransition(context.Context, string) (domain.SessionInterfaceTransition, bool, error)
 	ListPendingSessionInterfaceTransitionMessages(context.Context, string) ([]domain.SessionInterfaceTransitionMessage, error)
 }
@@ -275,6 +276,13 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 			return true, nil
 		}
 		return s.giveUpAfter(h, err)
+	}
+	changed, err := store.SessionAgentAccountChangedSince(ctx, h.sessionID, source.RequestedAt)
+	if err != nil {
+		return s.giveUpAfter(h, err)
+	}
+	if changed {
+		return true, nil
 	}
 	if source.RetryOfTurnID != "" && s.accountHandoffRetried(source.RetryOfTurnID) {
 		return s.stayOnAccount(ctx, h, source, "The retry on the new account was refused for a usage limit too.")

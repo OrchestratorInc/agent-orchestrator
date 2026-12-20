@@ -320,6 +320,23 @@ func TestAccountHandoffOffClaimsNothing(t *testing.T) {
 	}
 }
 
+func TestAccountHandoffIgnoresCodexEventAfterManualMove(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	hh.enabled.Store(false)
+	failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	hh.advance(time.Minute)
+	if err := hh.st.BindSessionAgentAccount(context.Background(), testSession, hh.provider, handoffTarget, hh.now()); err != nil {
+		t.Fatal(err)
+	}
+	hh.accounts.target = "acct-c"
+	hh.enabled.Store(true)
+	hh.tick(t)
+	if hh.accounts.calls != 0 || len(hh.mover.moves()) != 0 || len(hh.conv.sentMessages()) != 1 {
+		t.Fatalf("stale event after manual move: lookups=%d moves=%d dispatches=%d", hh.accounts.calls, len(hh.mover.moves()), len(hh.conv.sentMessages()))
+	}
+}
+
 func TestAccountHandoffTurnedOffDuringSelectionDoesNotMove(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessCodex)
 	hh.accounts.onTarget = func() { hh.enabled.Store(false) }

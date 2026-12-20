@@ -20,3 +20,7 @@ func (s *Store) AccountHandoffCandidateTurns(ctx context.Context, since time.Tim
 	}
 	return turns, nil
 }
+
+func (s *Store) SessionAgentAccountChangedSince(ctx context.Context, id domain.SessionID, requestedAt time.Time) (bool, error) {
+	return sessionAgentAccountChangedSince(ctx, s.qr, id, requestedAt)
+}
