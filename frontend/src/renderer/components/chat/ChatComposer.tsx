@@ -2292,7 +2292,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const query = trigger.query.toLowerCase();
 		if (!query) return;
 		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === query);
-		if (!exact) return;
+		if (!exact || features.some((feature) => feature.id.toLowerCase().startsWith(query))) return;
 		// /model runs on Enter, like a sent command; typing its name only selects it.
 		if ((offersModelCommand && exact.name === MODEL_COMMAND) || (offersClearCommand && exact.name === "clear")) return;
 
@@ -2304,7 +2304,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return name.length > query.length && name.startsWith(query);
 		});
 		if (!hasLongerPrefix) pick(exact.name);
-	}, [dismissedKey, isComposing, offersClearCommand, offersModelCommand, pick, slashCommands, trigger]);
+	}, [dismissedKey, features, isComposing, offersClearCommand, offersModelCommand, pick, slashCommands, trigger]);
 
 	useLayoutEffect(() => {
 		if (submitting || !restoreFocusAfterSubmission.current) return;
