@@ -45,10 +45,7 @@ var versionOutputPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+\b`)
 // versionProbe refuses a Copilot older than the verified version before a
 // session starts. Output it cannot read leaves the handshake to decide.
 func versionProbe(ctx context.Context, bin string) error {
-	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
-	if err != nil {
-		return nil
-	}
+	output, _ := aoprocess.CommandContext(ctx, bin, "--version").Output()
 	return checkVersionOutput(string(output))
 }
 

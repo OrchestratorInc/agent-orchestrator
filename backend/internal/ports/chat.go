@@ -36,9 +36,6 @@ var (
 	// ErrChatDriverIncompatible means the installed provider speaks a protocol
 	// version AO does not support.
 	ErrChatDriverIncompatible = errors.New("chat driver incompatible")
-	// ErrChatAgentUpdateRequired means the installed agent is older than the
-	// first release AO's Chat supports. See ChatAgentVersionError.
-	ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
 	// ErrChatSandboxUnavailable means the provider is installed and speaks the
 	// protocol, but its sandbox cannot start on this host. Reviewers run
 	// read-only with approvals disabled, so the sandbox is their only route to
@@ -1578,6 +1575,10 @@ type ChatDriverRegistry interface {
 	// all, without probing the local install.
 	SupportsChat(harness domain.AgentHarness) bool
 }
+
+// ErrChatAgentUpdateRequired means the installed agent is older than the
+// first release AO's Chat supports. See ChatAgentVersionError.
+var ErrChatAgentUpdateRequired = errors.New("agent update required for chat")
 
 // ChatAgentVersionError reports an installed agent older than the first
 // release AO's Chat supports. It is also ErrChatDriverIncompatible, so callers
