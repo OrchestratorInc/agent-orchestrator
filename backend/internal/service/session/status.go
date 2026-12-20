@@ -30,20 +30,13 @@ func deriveSCMStatus(prs []domain.PRFacts) domain.SessionStatus {
 	return domain.SessionStatus(contract.DeriveSCMStatus(toContractPRFacts(prs)))
 }
 
-// withReviewRunVerdicts reports each PR's review state with AO's own review
-// passes folded in: the provider's reviewDecision stays empty on a repo that
-// does not require reviews, even after AO reviewed the PR. runs only covers the
-// PR's current head, so a verdict on an older commit never applies. A pass can
-// add to the provider's decision but not hide it: an approval fills only an
-// empty decision, so it cannot clear changes requested or satisfy a review the
-// provider still requires.
+// An approval fills only an empty decision, so it never hides one the provider still requires.
 func withReviewRunVerdicts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []domain.PRFacts {
 	approved := make(map[string]bool, len(runs))
 	changesRequested := make(map[string]bool, len(runs))
 	for _, run := range runs {
 		switch {
-		// A same-head pass with no verdict yet keeps an earlier changes
-		// request, as clearStaleChangesRequested does.
+		// A pending same-head pass keeps an earlier changes request, as clearStaleChangesRequested does.
 		case run.Verdict == domain.VerdictChangesRequested || run.LastVerdictChangesRequested:
 			changesRequested[run.PRURL] = true
 		case run.Verdict == domain.VerdictApproved:

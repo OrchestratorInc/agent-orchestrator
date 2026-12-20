@@ -1417,8 +1417,7 @@ func listPRsForSession(sess sessionDTO, summaries []sessionPRSummaryDTO) []sessi
 		}
 		out := make([]sessionListPR, 0, len(summaries))
 		for _, pr := range summaries {
-			// The summary's decision is the provider's alone; the list facts
-			// also carry AO's review runs, so they win when they cover this PR.
+			// The list facts include AO's review runs, so they win over the provider-only summary.
 			review := pr.Review.Decision
 			if listed := listedReview[pr.Number]; listed != "" {
 				review = listed

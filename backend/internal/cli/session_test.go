@@ -350,8 +350,6 @@ func TestSessionList_EnrichesPRColumnsAndKeepsFallbackFacts(t *testing.T) {
 	}
 }
 
-// The per-PR summary reports the provider's decision alone, so the table and
-// JSON output must take the review state from the session list's PR facts.
 func TestSessionList_ReviewFollowsListFactsOverProviderSummary(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

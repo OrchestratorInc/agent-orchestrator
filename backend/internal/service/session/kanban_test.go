@@ -599,9 +599,6 @@ func seedKanbanTestProject(t *testing.T, st *sqlite.Store, id string) {
 	}
 }
 
-// The provider's reviewDecision stays empty on a repo that does not require
-// reviews, so a finished AO review must still show on the session's PR facts
-// (#6748). Status keeps following the provider's decision alone.
 func TestSessionPRReviewReflectsCurrentHeadReviewRuns(t *testing.T) {
 	approved := func(harness domain.ReviewerHarness) domain.CurrentHeadReviewRun {
 		return domain.CurrentHeadReviewRun{PRURL: "pr1", Harness: harness, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved}
@@ -697,8 +694,6 @@ func TestSessionPRReviewReflectsCurrentHeadReviewRuns(t *testing.T) {
 	}
 }
 
-// A terminated worker's PR must read the same from the list and the single
-// session route, even though the Kanban reducer ignores its runs.
 func TestSessionPRReviewReadsTheSameForATerminatedWorker(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", IsTerminated: true}
@@ -708,8 +703,6 @@ func TestSessionPRReviewReadsTheSameForATerminatedWorker(t *testing.T) {
 	assertSessionPRReview(t, &Service{store: st}, "mer-1", domain.ReviewApproved)
 }
 
-// Runs against the real store query: an approval of an older commit must not
-// read as approved for the PR's current head, on the list or the single read.
 func TestSessionPRReviewIgnoresRunsForAnEarlierHead(t *testing.T) {
 	ctx := context.Background()
 	st := newSQLiteKanbanTestStore(t)
@@ -755,8 +748,6 @@ func TestSessionPRReviewIgnoresRunsForAnEarlierHead(t *testing.T) {
 	assertSessionPRReview(t, svc, rec.ID, domain.ReviewNone)
 }
 
-// assertSessionPRReview checks the session's single PR on both read paths: the
-// batched list and the single session read.
 func assertSessionPRReview(t *testing.T, svc *Service, id domain.SessionID, want domain.ReviewDecision) {
 	t.Helper()
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
