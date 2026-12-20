@@ -19,6 +19,9 @@ let host: HTMLDivElement | null = null;
 let modalHost: HTMLDialogElement | null = null;
 let shadow: ShadowRoot | null = null;
 let start: BrowserRegionPoint | null = null;
+// The frame a finished drag waits on before it is reported. Turning the snip off
+// or on again drops it, so a canceled drag can't be taken for the next one.
+let pendingReport = 0;
 let installed = false;
 
 export function installRegionSelect(): void {
@@ -36,6 +39,7 @@ function viewport() {
 }
 
 function enable(): void {
+	cancelAnimationFrame(pendingReport);
 	if (host) return;
 	start = null;
 	host = document.createElement("div");
@@ -91,6 +95,7 @@ function mount(overlay: HTMLDivElement): void {
 
 /** Removes the overlay without telling main; main or the page already knows. */
 function teardown(): void {
+	cancelAnimationFrame(pendingReport);
 	window.removeEventListener("keydown", onKeyDown, true);
 	host?.remove();
 	host = null;
@@ -152,12 +157,12 @@ function onPointerUp(event: PointerEvent): void {
 	teardown();
 	// Two frames: the first commits the overlay's removal, the second is
 	// painted without it, so the capture main takes next is the bare page.
-	requestAnimationFrame(() =>
-		requestAnimationFrame(() => {
+	pendingReport = requestAnimationFrame(() => {
+		pendingReport = requestAnimationFrame(() => {
 			const payload: BrowserRegionSelectPagePayload = { rect };
 			ipcRenderer.send("browser:regionSelect:select", payload);
-		}),
-	);
+		});
+	});
 }
 
 function onPointerCancel(): void {

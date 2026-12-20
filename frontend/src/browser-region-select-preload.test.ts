@@ -66,6 +66,39 @@ describe("region select overlay", () => {
 		);
 	});
 
+	it("drops a finished drag when the snip is canceled and started again before it is reported", () => {
+		const frames = new Map<number, FrameRequestCallback>();
+		let nextFrame = 1;
+		const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+			frames.set(nextFrame, callback);
+			return nextFrame++;
+		});
+		const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => void frames.delete(id));
+		const runFrame = () => {
+			const due = [...frames.values()];
+			frames.clear();
+			for (const callback of due) callback(0);
+		};
+		try {
+			// Restarted before the first frame, then between the two.
+			for (const framesBefore of [0, 1]) {
+				setMode(true);
+				pointer("pointerdown", 10, 10);
+				pointer("pointerup", 200, 200);
+				if (framesBefore) runFrame();
+				setMode(false);
+				setMode(true);
+				runFrame();
+				runFrame();
+				expect(electronMocks.send).not.toHaveBeenCalled();
+				expect(overlay()).not.toBeNull();
+			}
+		} finally {
+			request.mockRestore();
+			cancel.mockRestore();
+		}
+	});
+
 	it("cancels on a click without a drag", () => {
 		setMode(true);
 		pointer("pointerdown", 40, 40);
