@@ -23,32 +23,46 @@ export async function setCreditOverflow(client: CloudClient, orgId: string, enab
 	void loadCloudPlan(client, orgId).catch(() => {});
 }
 
-/** `setCreditOverflow` for a screen: whether it is under way, and why it last failed. */
+/**
+ * `setCreditOverflow` for a screen: whether it is under way, and why it last
+ * failed. A request that ends after the screen closed or moved to another
+ * organization changes nothing here and reports false, so its caller doesn't
+ * act (close a sheet, show an error) for a screen that moved on.
+ */
 export function useCreditOverflow(client: CloudClient, orgId: string | undefined) {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const mounted = useRef(true);
+	const shownOrg = useRef(orgId);
 	useEffect(() => {
 		mounted.current = true;
 		return () => { mounted.current = false; };
 	}, []);
-	// An error belongs to the organization it was asked for.
-	useEffect(() => { setError(null); }, [orgId]);
+	// An error, and a request under way, belong to the organization they were asked for.
+	useEffect(() => {
+		shownOrg.current = orgId;
+		setError(null);
+		setPending(false);
+	}, [orgId]);
 
 	const set = useCallback(async (enabled: boolean): Promise<boolean> => {
 		if (!orgId) return false;
+		const current = () => mounted.current && shownOrg.current === orgId;
 		setPending(true);
 		setError(null);
 		try {
 			await setCreditOverflow(client, orgId, enabled);
+			if (!current()) return false;
 			haptics.success();
 			return true;
 		} catch (cause) {
-			haptics.error();
-			if (mounted.current) setError(cloudErrorMessage(cause));
+			if (current()) {
+				haptics.error();
+				setError(cloudErrorMessage(cause));
+			}
 			return false;
 		} finally {
-			if (mounted.current) setPending(false);
+			if (current()) setPending(false);
 		}
 	}, [client, orgId]);
 

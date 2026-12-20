@@ -78,7 +78,7 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 			) : null}
 			{credits ? (
 				<View style={view && view.kind !== "none" ? undefined : styles.rows}>
-					<UsageRow label="Usage credits" value={creditsLabel(credits.balance)} detail={credits.overflowEnabled ? "Running past your plan's limits" : undefined} />
+					<UsageRow label="Usage credits" value={creditsLabel(credits.balance)} detail={credits.overflowEnabled && credits.balanceMinutes > 0 ? "Running past your plan's limits" : undefined} />
 				</View>
 			) : null}
 			{offerCredits ? (

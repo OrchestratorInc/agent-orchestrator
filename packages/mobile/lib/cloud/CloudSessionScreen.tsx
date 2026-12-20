@@ -69,7 +69,7 @@ import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
 import { cloudErrorMessage } from "./errors";
-import { canContinueOnCredits, canManageCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, runsOnCredits } from "./plan";
+import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
 import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
 import { useCloudPlanWatch } from "./useCloudPlanWatch";
@@ -205,15 +205,18 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// The minutes only count while an agent works, so they are read again now
 	// and then rather than counted down here; a session waiting on the hour
 	// reads the plan too, so a plan chosen on the desktop wakes it.
-	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused);
-	// A wake the plan's usage limit refused, on an organization whose credits
-	// could run past it: an owner or admin turns running on credits on, and
-	// the session is woken again.
-	// Credits turned on anywhere (here, the plan sheet or Settings) wake it again.
-	const creditOverflow = useCreditOverflow(client, ownOrgId);
+	// A wake the plan's usage limit refused, on an organization with credits,
+	// reads the plan too: credits turned on anywhere (here, the plan sheet,
+	// Settings or the desktop) wake it again, and a limit that lifted brings
+	// back Try again.
 	const limitRefused = Boolean(ownOrgId) && conversation.wake.phase === "refused"
 		&& (conversation.wake.code === "WINDOW_LIMIT_REACHED" || conversation.wake.code === "WEEKLY_LIMIT_REACHED");
-	const wakeOnCredits = limitRefused && canContinueOnCredits(ownPlan?.summary) && canManageCredits(org?.role);
+	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused || (limitRefused && cloudCredits(ownPlan?.summary) !== undefined));
+	// Still past the limit, with credits that could run past it: an owner or
+	// admin turns running on credits on.
+	const creditOverflow = useCreditOverflow(client, ownOrgId);
+	const wakeOnCredits = limitRefused && planLimitReached(ownPlan?.summary) !== undefined
+		&& canContinueOnCredits(ownPlan?.summary) && canManageCredits(org?.role);
 	useWakeOnCredits(runsOnCredits(ownPlan?.summary), limitRefused, conversation.retryWake);
 	useCloudPlanWatch(client, ownOrgId, watchPlan);
 	const snapshot = conversation.snapshot;
@@ -852,7 +855,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				// The plan refused the wake: say so and when it lifts, rather than spin.
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached"
 					// A shared session runs on its owner's plan, which only they can change, as the desktop says.
-					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [creditOverflow.error ?? wake.message, wake.reset].filter(Boolean).join(" ")}
+					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [(wakeOnCredits ? creditOverflow.error : null) ?? wake.message, wake.reset].filter(Boolean).join(" ")}
 					// Past the limit, Try again can't succeed before it resets: credits are the way on, and wake it again.
 					{...(wakeOnCredits
 						? { action: creditOverflow.pending ? "Turning on credits…" : "Continue on credits", onPress: creditOverflow.pending ? undefined : () => void creditOverflow.set(true) }

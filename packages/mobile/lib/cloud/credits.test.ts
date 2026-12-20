@@ -1,9 +1,11 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useWakeOnCredits } from "./credits";
+import type { CloudClient } from "./client";
+import { useCreditOverflow, useWakeOnCredits } from "./credits";
 
-vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+vi.mock("./planStore", () => ({ invalidateCloudPlan: vi.fn(), loadCloudPlan: vi.fn(async () => {}), setCloudPlanCreditOverflow: vi.fn() }));
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -47,5 +49,49 @@ describe("useWakeOnCredits", () => {
 	it("doesn't retry on mount when credits were already on", () => {
 		const { retry } = renderWake(true, true);
 		expect(retry).not.toHaveBeenCalled();
+	});
+});
+
+function deferred() {
+	let resolve!: () => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+	return { promise, resolve, reject };
+}
+
+function renderOverflow(orgId: string) {
+	const request = deferred();
+	const client = { setCreditOverflow: vi.fn(() => request.promise) } as unknown as CloudClient;
+	let latest!: ReturnType<typeof useCreditOverflow>;
+	function Probe(props: { orgId: string }) {
+		latest = useCreditOverflow(client, props.orgId);
+		return null;
+	}
+	act(() => { renderer = create(createElement(Probe, { orgId })); });
+	return { request, latest: () => latest, switchOrg: (next: string) => act(() => renderer?.update(createElement(Probe, { orgId: next }))) };
+}
+
+describe("useCreditOverflow", () => {
+	it("reports false for a request that ends after the screen closed, so a sheet isn't closed twice", async () => {
+		const { request, latest } = renderOverflow("a");
+		let done: Promise<boolean> | undefined;
+		act(() => { done = latest().set(true); });
+		act(() => renderer?.unmount());
+		renderer = undefined;
+		request.resolve();
+		await expect(done).resolves.toBe(false);
+	});
+
+	it("drops a failure from the organization the screen moved away from", async () => {
+		const { request, latest, switchOrg } = renderOverflow("a");
+		let done: Promise<boolean> | undefined;
+		act(() => { done = latest().set(true); });
+		switchOrg("b");
+		await act(async () => {
+			request.reject(new Error("forbidden"));
+			await done;
+		});
+		expect(latest().error).toBeNull();
+		expect(latest().pending).toBe(false);
 	});
 });

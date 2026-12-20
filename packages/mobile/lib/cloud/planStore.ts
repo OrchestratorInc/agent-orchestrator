@@ -71,13 +71,15 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 			emit();
 		},
 		(error: unknown) => {
-			if (!ownRead()) return;
+			const shown = ownRead();
+			if (!shown) return;
 			// A control plane that predates plans has no such route: nothing to show.
 			if (error instanceof CloudError && error.status === 404) entries.set(orgId, { orgId, summary: NO_PLANS, fetchedAt: Date.now(), stale: false });
 			// A failed refresh keeps what was already shown. It is not marked
 			// stale: that would read again at once, and again on every failure;
-			// the screen reads again when it is shown.
-			else entries.set(orgId, { orgId, summary: next.summary, error, fetchedAt: next.fetchedAt, stale: false });
+			// the screen reads again when it is shown. What is shown now, not what
+			// was shown when it started: a credits change made meanwhile stays.
+			else entries.set(orgId, { orgId, summary: shown.summary, error, fetchedAt: shown.fetchedAt, stale: false });
 			emit();
 		},
 	);
