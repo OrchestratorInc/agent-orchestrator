@@ -58,24 +58,27 @@ export const OpenSubagentContext = createContext<((launchId: string) => void) | 
  */
 export function SubagentsBubble({ launches, harness, onOpen }: {
 	launches: ConversationActivity[];
-	/** Whose agents these are, for the mark. */
+	/** The chat's own agent, for the mark of a launch that names none. */
 	harness?: string;
 	onOpen?: (launchId: string) => void;
 }) {
 	const { t } = useTranslation();
 	const names = useMemo(
-		() => launches.map((launch) => (
-			<span key={launch.id}>
-				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
-				{onOpen ? (
-					<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
-						{readSubagent(launch, [], false).title}
-					</Pressable>
-				) : (
-					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
-				)}
-			</span>
-		)),
+		() => launches.map((launch) => {
+			const agent = readSubagent(launch, [], false);
+			return (
+				<span key={launch.id}>
+					<AgentAvatar decorative provider={agent.harness ?? harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+					{onOpen ? (
+						<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+							{agent.title}
+						</Pressable>
+					) : (
+						<span className="font-medium">{agent.title}</span>
+					)}
+				</span>
+			);
+		}),
 		[launches, harness, onOpen],
 	);
 	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
