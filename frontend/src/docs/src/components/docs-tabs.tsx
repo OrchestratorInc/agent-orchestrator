@@ -12,8 +12,8 @@ export function Tabs({ items, children }: { items?: string[]; children: ReactNod
   const labels = items ?? tabs.map((tab, index) => tab.props.value ?? `Tab ${index + 1}`);
 
   return (
-    <div className="not-prose my-6 overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-card">
-      <div className="flex flex-wrap gap-1 border-b border-[var(--border-subtle)] px-2 py-2">
+    <div className="my-6 overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-card">
+      <div className="not-prose flex flex-wrap gap-1 border-b border-[var(--border-subtle)] px-2 py-2">
         {labels.map((label, index) => (
           <button
             key={label}

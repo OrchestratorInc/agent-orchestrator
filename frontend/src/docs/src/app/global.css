@@ -293,6 +293,11 @@ body {
   font-weight: 500;
 }
 
+.docs-menu-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .docs-menu-separator {
   height: 1px;
   margin: 4px 6px;
@@ -577,6 +582,13 @@ body {
 
 /* Copy page: one control in two parts, the action and its menu, joined by
    a hairline. */
+/* Full-width pages, such as the overview, keep the page actions above their own layout. */
+.docs-full-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
 .docs-split {
   display: inline-flex;
   flex-shrink: 0;
@@ -1276,6 +1288,14 @@ a.docs-card:hover {
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 64px -16px rgb(0 0 0 / 0.6);
 }
 
+@media (max-width: 39.99rem) {
+  .docs-stage-panel > figure.shiki {
+    max-height: calc(100% - 28px);
+    margin-top: 12px;
+    overflow: auto;
+  }
+}
+
 .docs-stage-panel > figure.shiki :is(div, pre, code) {
   --shiki-light: var(--shiki-dark);
 }
@@ -1375,13 +1395,6 @@ a.docs-card:hover {
   transform: translateX(2px);
 }
 
-.docs-section-lead {
-  max-width: var(--article-width);
-  margin-bottom: 24px;
-  color: var(--muted-foreground);
-  font-size: 16px;
-  line-height: 26px;
-}
 
 /* Feature cards: a photograph crop on top with the product floating on it,
    the title and a line below. */

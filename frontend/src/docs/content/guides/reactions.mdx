@@ -53,7 +53,7 @@ Send a focused instruction to a session from its Chat composer or Terminal UI. T
 ao send --session <session-id> --message "Rerun the failing test and fix it"
 ```
 
-Add `--steer` to change an active Chat turn, or `--wait` to block until the session finishes its next turn. Run `ao send --help` for every flag. For an independent code review, use `ao review trigger <worker-session-id>`.
+Add `--steer` to change an active Chat turn, or `--wait` to block until the session finishes its next turn or asks you a question. On a session in the middle of a turn, `--wait` alone refuses and sends nothing: run `ao session wait <session-id>` first, or combine it with `--steer`. Run `ao send --help` for every flag. For an independent code review, use `ao review trigger <worker-session-id>`.
 
 Merge is always an explicit action:
 

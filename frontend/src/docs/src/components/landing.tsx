@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Children, type CSSProperties, isValidElement, type ReactElement, type ReactNode, useState } from "react";
+import { Children, type CSSProperties, isValidElement, type ReactElement, type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import harnessRows from "../../.generated/agent-harnesses.json";
 import { ArrowRight, ArrowUpRight } from "./icons";
 
@@ -101,16 +101,35 @@ export function ShowcaseItem({ children }: { label: string; children: ReactNode 
 export function Showcase({ children }: { children: ReactNode }) {
   const items = Children.toArray(children).filter(isValidElement) as ReactElement<{ label: string; children: ReactNode }>[];
   const [active, setActive] = useState(0);
+  const id = useId();
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const select = (index: number) => {
+    const next = (index + items.length) % items.length;
+    setActive(next);
+    tabs.current[next]?.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const target = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: items.length - 1 }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    select(target);
+  };
   return (
     <div className="docs-stage not-prose">
       {items.length > 1 && (
-        <div className="docs-stage-tabs" role="tablist">
+        <div className="docs-stage-tabs" role="tablist" onKeyDown={onKeyDown}>
           {items.map((item, index) => (
             <button
               key={item.props.label}
+              ref={(node) => {
+                tabs.current[index] = node;
+              }}
+              id={`${id}-tab-${index}`}
               type="button"
               role="tab"
               aria-selected={index === active}
+              aria-controls={`${id}-panel-${index}`}
+              tabIndex={index === active ? 0 : -1}
               className="docs-stage-tab"
               onClick={() => setActive(index)}
             >
@@ -120,7 +139,14 @@ export function Showcase({ children }: { children: ReactNode }) {
         </div>
       )}
       {items.map((item, index) => (
-        <div key={item.props.label} role="tabpanel" hidden={index !== active} className="docs-stage-panel">
+        <div
+          key={item.props.label}
+          id={`${id}-panel-${index}`}
+          role="tabpanel"
+          aria-labelledby={items.length > 1 ? `${id}-tab-${index}` : undefined}
+          hidden={index !== active}
+          className="docs-stage-panel"
+        >
           {item.props.children}
         </div>
       ))}
@@ -166,10 +192,6 @@ export function SectionHeader({
       )}
     </div>
   );
-}
-
-export function SectionLead({ children }: { children: ReactNode }) {
-  return <p className="docs-section-lead not-prose">{children}</p>;
 }
 
 export function FeatureGrid({ children }: { children: ReactNode }) {

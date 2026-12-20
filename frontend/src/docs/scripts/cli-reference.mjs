@@ -66,7 +66,10 @@ export function generateCLIReference(outputPath = cliReferencePath) {
     renameSync(temporaryPath, outputPath);
   } catch (cause) {
     rmSync(outputPath, { force: true });
-    throw new CLIReferenceError("The CLI reference could not be generated. Install Go (see backend/go.mod) and rerun npm run build.", { cause });
+    const message = cause?.code === "ENOENT"
+      ? "The CLI reference could not be generated: Go was not found. Install Go (see backend/go.mod) and rerun npm run build."
+      : `The CLI reference could not be generated: ${cause instanceof Error ? cause.message : String(cause)}`;
+    throw new CLIReferenceError(message, { cause });
   } finally {
     rmSync(temporaryPath, { force: true });
   }
