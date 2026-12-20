@@ -1210,4 +1210,41 @@ describe("AgentModelPicker", () => {
 		fireEvent.click(home);
 		expect(two.onPick).toHaveBeenCalledWith("b");
 	});
+
+	it("contrasts active running model and pending next model during active execution", async () => {
+		const user = userEvent.setup();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{
+						models: [
+							{ id: "sonnet", label: "Sonnet" },
+							{ id: "opus", label: "Opus" },
+						],
+						modelId: "opus",
+						modelLabel: "Opus",
+						onPickModel: vi.fn(),
+						efforts: [],
+						onPickEffort: vi.fn(),
+					}}
+					agentSwitch={{
+						projectId: "",
+						activeTurn: { harness: "claude-code", modelId: "sonnet", modelLabel: "Sonnet" },
+						onPendingChange: vi.fn(),
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: "Running on Sonnet · Next: Opus" });
+		expect(trigger).toHaveTextContent("Sonnet");
+		expect(trigger).toHaveTextContent("Opus");
+		expect(trigger).toHaveTextContent("Next");
+
+		await user.click(trigger);
+		const sonnetRow = await screen.findByRole("menuitemradio", { name: /Sonnet/ });
+		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
+		expect(sonnetRow).toHaveTextContent("Running");
+		expect(opusRow).toHaveTextContent("Next");
+	});
 });

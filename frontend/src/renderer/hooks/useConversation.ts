@@ -1901,6 +1901,35 @@ export function useConversationCommands(
 				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings } : page),
 			} : current,
 		);
+	const switchAndContinue = useMutation({
+		mutationFn: async (request: components["schemas"]["ControllersSwitchAndContinueConversationRequest"] & { targetSessionId: string }) => {
+			const { targetSessionId, ...body } = request;
+			const { data, error, response } = await clientForSessionHost(hostId).POST(
+				"/api/v1/sessions/{sessionId}/conversation/switch-and-continue",
+				{
+					params: { path: { sessionId: targetSessionId } },
+					body,
+				},
+			);
+			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
+			return data;
+		},
+		onSuccess: (_data, { targetSessionId, targetHarness }) => {
+			if (targetHarness) {
+				void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId);
+				return;
+			}
+			refreshOrchestratorDefaults(queryClient, hostId);
+			refreshSessionInBackground(targetSessionId);
+			invalidateConversationProviderCatalogs(queryClient, targetSessionId, hostId);
+		},
+		onError: (error, { targetSessionId, targetHarness }) => {
+			if (!(error instanceof ProviderSwitchFailed)) {
+				if (targetHarness) void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
+				else refreshSessionInBackground(targetSessionId);
+			}
+		},
+	});
 	const chooseSettings = useMutation({
 		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
@@ -2389,6 +2418,24 @@ export function useConversationCommands(
 			return data;
 		},
 		rollbackPending: rollback.isPending,
+		switchAndContinuePending: switchAndContinue.isPending && switchAndContinue.variables?.targetSessionId === sessionId,
+		switchAndContinueError:
+			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
+				? apiErrorMessage(switchAndContinue.error)
+				: undefined,
+		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		switchAndContinue: (
+			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
+				idempotencyKey?: string;
+			},
+		) => {
+			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+			return switchAndContinue.mutateAsync({
+				...request,
+				idempotencyKey: request.idempotencyKey ?? crypto.randomUUID(),
+				targetSessionId: sessionId,
+			});
+		},
 		rollbackError:
 			apiErrorCode(rollback.error) === "CHAT_ROLLBACK_FILES_CHANGED"
 				? "Files changed while this was open. Check the updated list, then roll back again."
@@ -3166,6 +3213,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			id: turn.id,
 			state: turn.state as TurnState,
 			providerTurnId: turn.providerTurnId,
+			model: turn.model || undefined,
+			reasoningEffort: turn.reasoningEffort || undefined,
 			retryOfTurnId: turn.retryOfTurnId,
 			// A message released from a held queue by a provider switch sorts after its "Switched" row.
 			anchorSequence: turn.anchorSequence ?? undefined,

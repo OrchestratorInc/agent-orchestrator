@@ -69,6 +69,10 @@ const {
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
 		rollback: vi.fn(),
+		switchAndContinue: vi.fn().mockResolvedValue({ status: "ok" }),
+		switchAndContinuePending: false,
+		switchAndContinueError: undefined as string | undefined,
+		resetSwitchAndContinueError: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -371,6 +375,10 @@ beforeEach(() => {
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
 	conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 	conversationCommandState.restartAgent = vi.fn().mockResolvedValue(undefined);
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
@@ -947,6 +955,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "pi" });
@@ -965,6 +977,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.failure = "codex app-server exited during initialize";
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
@@ -1311,6 +1327,10 @@ describe("SessionChatSurface startup check", () => {
 	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		const client = new QueryClient();
 		listed(client, cached);
 		seed?.(client);
@@ -1416,6 +1436,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			let refused = false;
 			const read = vi.fn(async () => {
@@ -1443,6 +1467,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient();
 			let readiness: WorkspaceSession["statusReadiness"] = "checking";
 			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
@@ -2677,5 +2705,63 @@ describe("selection side-chat operation ownership", () => {
 		view.unmount();
 		await act(async()=>{resolve({id:"old-side"});await expect(request).rejects.toThrow("no longer active");});
 		expect(sideMocks.show).not.toHaveBeenCalled();
+	});
+});
+
+describe("SessionChatSurface switch and continue", () => {
+	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
+		conversationState.models = [
+			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },
+			{ id: "gpt-5.4", displayName: "GPT-5.4", default: false, efforts: ["high"] },
+		];
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "codex",
+			controller: { state: "busy" },
+			settings: { model: "gpt-5.4", approvalMode: "auto" },
+			turns: [
+				{ id: "t-run", state: "running", model: "gpt-5.3", requestedAt: "2026-08-02T10:00:00Z" },
+				{ id: "t-queued", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			],
+			capabilities: ["approvals"],
+		};
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+
+		expect(screen.getByText("Running on GPT-5.3 · Next: GPT-5.4")).toBeInTheDocument();
+		expect(screen.getByText("Preserves 1 queued messages")).toBeInTheDocument();
+
+		const switchBtn = screen.getByRole("button", { name: "Switch & continue" });
+		await user.click(switchBtn);
+		await user.click(switchBtn);
+		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledTimes(2);
+		const firstCall = conversationCommandState.switchAndContinue.mock.calls[0]?.[0];
+		const secondCall = conversationCommandState.switchAndContinue.mock.calls[1]?.[0];
+		expect(firstCall).toEqual(expect.objectContaining({ model: "gpt-5.4" }));
+		expect(firstCall.idempotencyKey).toBeTruthy();
+		expect(secondCall.idempotencyKey).toBe(firstCall.idempotencyKey);
+
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(conversationCommandState.chooseSettings).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.3" }));
+
+		// Pending approval blocks Switch & continue safely.
+		conversationState.snapshot = {
+			...conversationState.snapshot,
+			items: [{
+				kind: "activity",
+				id: "act-approval",
+				sequence: 1,
+				revision: 1,
+				turnId: "t-run",
+				activityKind: "approval",
+				status: "pending",
+				summary: "Approve command",
+				createdAt: "2026-08-02T10:00:00Z",
+			}],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(screen.getByText("Answer pending approval or input first")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeDisabled();
 	});
 });

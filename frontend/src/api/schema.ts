@@ -5428,6 +5428,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/switch-and-continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch model, settings, or agent mid-turn and continue the interrupted task */
+        post: operations["switchAndContinueSessionConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/title": {
         parameters: {
             query?: never;
@@ -10569,6 +10586,39 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
+        ControllersSwitchAndContinueConfigOptionRequest: {
+            enabled?: null | boolean;
+            value?: string;
+        };
+        ControllersSwitchAndContinueConversationRequest: {
+            /** @enum {string} */
+            autoCompactWindow?: "200k" | "500k" | "1m" | "off";
+            configOptions?: {
+                [key: string]: components["schemas"]["ControllersSwitchAndContinueConfigOptionRequest"];
+            };
+            fastMode?: null | boolean;
+            idempotencyKey: string;
+            model?: string;
+            /** @enum {string} */
+            permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            planMode?: null | boolean;
+            reasoningEffort?: string;
+            targetHarness?: string;
+            ultracode?: boolean;
+        };
+        ControllersSwitchAndContinueConversationResponse: {
+            alreadyApplied?: boolean;
+            configOptions?: components["schemas"]["ConversationConfigOptionResponse"][];
+            continued: boolean;
+            harness: string;
+            /** @enum {string} */
+            outcome: "switched_and_continued" | "switched_without_continuation" | "already_completed";
+            preservedQueuedCount: number;
+            settings: components["schemas"]["ConversationTurnSettingsPayload"];
+            status: string;
+            turn?: components["schemas"]["SendConversationMessageResponse"];
+            warnings?: string[];
+        };
         ControllersUpdateClaudeInChromeRequest: {
             /** @enum {string} */
             mode: "follow" | "on" | "off";
@@ -10951,8 +11001,10 @@ export interface components {
             hasHumanPrompt?: boolean;
             hasRetryAttempt?: boolean;
             id: string;
+            model?: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            reasoningEffort?: string;
             requestedAt: string;
             resetContext?: boolean;
             retryOfTurnId?: string;
@@ -35241,6 +35293,87 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    switchAndContinueSessionConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSwitchAndContinueConversationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSwitchAndContinueConversationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

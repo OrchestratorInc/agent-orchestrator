@@ -533,6 +533,17 @@ export function TurnSettingsBar({
 		);
 	} : undefined;
 
+	const resolvedActiveTurn = useMemo(() => {
+		const info = agentSwitch?.activeTurn;
+		if (!info) return undefined;
+		if (info.modelLabel) return info;
+		const fromCatalog = info.modelId
+			? displayModels.find((model) => model.id === info.modelId)?.displayName
+				?? current.models.find((model) => model.id === info.modelId)?.label
+			: undefined;
+		return fromCatalog ? { ...info, modelLabel: fromCatalog } : info;
+	}, [agentSwitch?.activeTurn, current.models, displayModels]);
+
 	return (
 		<div role="group" aria-label="Turn settings" className="flex min-w-0 flex-1 flex-col gap-0.5">
 			<div className="flex h-7 min-w-0 flex-1 items-center justify-between gap-2">
@@ -544,6 +555,7 @@ export function TurnSettingsBar({
 								currentHarness={harness}
 								current={current}
 								agentSwitch={agentSwitch}
+								activeTurn={resolvedActiveTurn}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.

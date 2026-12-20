@@ -6,7 +6,7 @@
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { Brain, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
+import { ArrowRight, Brain, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
@@ -94,6 +94,14 @@ export function autoCompactKind(harness: string | undefined, model = "", termina
 	return undefined;
 }
 
+/** What the chat surface passes down about an in-flight turn so the picker can contrast active vs pending model. */
+export interface ActiveTurnModelInfo {
+	harness: string;
+	modelId?: string;
+	modelLabel?: string;
+	effort?: string;
+}
+
 /** What the chat surface passes down to turn the model control into this one. */
 export interface AgentSwitchProps {
 	projectId: string;
@@ -109,6 +117,7 @@ export interface AgentSwitchProps {
 	endpointCatalogs?: Readonly<Record<string, CloudModelCatalog>>;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
+	activeTurn?: ActiveTurnModelInfo;
 	/** The permission modes the pending agent runs in, strictest first, once known. */
 	pendingPermissionModes?: ApprovalMode[];
 	/** The chat's own permission mode while its agent runs in another it needed, as Pi needs Bypass. */
@@ -259,11 +268,14 @@ export function AgentModelPicker({
 	extras,
 	autoCompact,
 	terminal = false,
+	activeTurn,
 	pendingFooter,
 	onCloseAutoFocus,
 }: {
 	/** Shown under the settings of the agent picked to switch to, such as its Switch and Cancel buttons. */
 	pendingFooter?: ReactNode;
+	/** Running turn's model/agent details so the picker clearly separates active vs pending model. */
+	activeTurn?: ActiveTurnModelInfo;
 	currentHarness: string;
 	current: PickerSource;
 	agentSwitch: AgentSwitchProps;
@@ -292,6 +304,7 @@ export function AgentModelPicker({
 	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
 	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
+	const runningTurnInfo = activeTurn ?? agentSwitch.activeTurn;
 	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
 	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
 	// Both resolve to the pickers' catalog shape (Cloud's through its select),
@@ -451,6 +464,27 @@ export function AgentModelPicker({
 	const shownUltra = ultraEffort || shownUltracode;
 	const shownFast = pending ? pending.fast || pending.fastMode || source.fast : currentSource.fast;
 	const shownThinking = pending ? pending.thinking ?? source.thinking : currentSource.thinking;
+	const activeTurnLabel = runningTurnInfo
+		? runningTurnInfo.modelLabel ?? (
+			runningTurnInfo.modelId
+				? (currentSource.models.find((m) => m.id === runningTurnInfo.modelId)?.label
+					?? recordedModelName(runningTurnInfo.harness, runningTurnInfo.modelId, savedCatalog?.models ?? []))
+				: agentLabel(runningTurnInfo.harness)
+		)
+		: undefined;
+	const hasSameAgentPendingDiff = Boolean(
+		!pending &&
+		!terminal &&
+		runningTurnInfo &&
+		runningTurnInfo.harness === currentHarness &&
+		(
+			(runningTurnInfo.modelId && currentSource.modelId && runningTurnInfo.modelId !== currentSource.modelId) ||
+			(runningTurnInfo.effort && currentSource.effort && runningTurnInfo.effort !== currentSource.effort)
+		),
+	);
+	const hasActivePendingContrast = Boolean(!terminal && runningTurnInfo && (pending || hasSameAgentPendingDiff));
+	const activeSummary = activeTurnLabel ?? (runningTurnInfo ? agentLabel(runningTurnInfo.harness) : undefined);
+	const pendingSummary = shownModel || agentLabel(shownHarness);
 	// A row is named by its id or the variant it sends; either names the current model.
 	// A terminal's agent menu is not the composer's model picker, so its picks are not counted.
 	const countModelPick = (harness: string, ids: Array<string | undefined>) => {
@@ -690,35 +724,61 @@ export function AgentModelPicker({
 				disabled={disabled && agentSwitch.disabled}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
-				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
+				aria-label={terminal
+					? t("agentSwitch.terminalAgent")
+					: hasActivePendingContrast && activeSummary
+						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
+						: t("agentSwitch.pickerLabel")}
+				title={title ?? (terminal
+					? t("agentSwitch.switchAnother")
+					: hasActivePendingContrast && activeSummary
+						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
+						: pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
 				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
 			>
-				{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
-				{loadingModels && !savedLabel && !pending && !terminal ? (
-					<span className="flex items-center gap-1.5 text-muted-foreground">
-						<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-						{t("settings.models.loading")}
-					</span>
-				) : <>
-				<span className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
-					{terminal ? agentLabel(currentHarness) : shownModel}
-				</span>
-				{terminal ? <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-muted-foreground" /> : (
+				{hasActivePendingContrast && activeSummary ? (
 					<>
-						{shownFast ? <Zap aria-label={t("agentSwitch.fastMode")} className="size-icon-xs shrink-0 fill-current" /> : null}
-						{shownThinking ? <Brain aria-label={t("agentSwitch.thinking")} className="size-icon-xs shrink-0" /> : null}
+						<ProviderMark provider={runningTurnInfo!.harness} className="size-icon-sm shrink-0" />
+						<span className="min-w-0 max-w-[14ch] truncate text-muted-foreground">
+							{activeSummary}
+						</span>
+						<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
+						{pending ? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
+						<span className={cn("min-w-0 max-w-[16ch] truncate text-foreground", shownUltra ? "ultra-text" : undefined)}>
+							{shownModel}
+						</span>
 						{shownEffort ? <span className={cn("shrink-0", ultraEffort ? "ultra-text" : "text-muted-foreground")}>{shownEffort}</span> : null}
-						{/* Ultracode is named after the effort it runs at, in the ultra colours. */}
-						{shownUltracode ? <span className="shrink-0 ultra-text">{t("agentSwitch.ultracode")}</span> : null}
-						{mark}
+						<span className="shrink-0 text-caption font-medium text-caution">{t("agentSwitch.pendingModel")}</span>
+					</>
+				) : (
+					<>
+						{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
+							: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
+						{loadingModels && !savedLabel && !pending && !terminal ? (
+							<span className="flex items-center gap-1.5 text-muted-foreground">
+								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
+								{t("settings.models.loading")}
+							</span>
+						) : <>
+						<span className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
+							{terminal ? agentLabel(currentHarness) : shownModel}
+						</span>
+						{terminal ? <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-muted-foreground" /> : (
+							<>
+								{shownFast ? <Zap aria-label={t("agentSwitch.fastMode")} className="size-icon-xs shrink-0 fill-current" /> : null}
+								{shownThinking ? <Brain aria-label={t("agentSwitch.thinking")} className="size-icon-xs shrink-0" /> : null}
+								{shownEffort ? <span className={cn("shrink-0", ultraEffort ? "ultra-text" : "text-muted-foreground")}>{shownEffort}</span> : null}
+								{/* Ultracode is named after the effort it runs at, in the ultra colours. */}
+								{shownUltracode ? <span className="shrink-0 ultra-text">{t("agentSwitch.ultracode")}</span> : null}
+								{mark}
+							</>
+						)}
+						</>}
 					</>
 				)}
-				</>}
 			</OptionMenuTrigger>
 			{/* Pinned to the trigger's left edge, which stays put while its label changes width.
 			    The menu sizes to its content: the model list is capped at a few rows, so a long
@@ -837,7 +897,13 @@ export function AgentModelPicker({
 															<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													{hasSameAgentPendingDiff && shownHarness === runningTurnInfo?.harness && model.id === runningTurnInfo.modelId ? (
+														<span className="ml-2 shrink-0 text-caption text-muted-foreground">{t("agentSwitch.activeModel")}</span>
+													) : hasSameAgentPendingDiff && active ? (
+														<span className="ml-2 shrink-0 text-caption text-caution">{t("agentSwitch.pendingModel")}</span>
+													) : model.hint ? (
+														<span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span>
+													) : null}
 												</OptionMenuItem>
 											</Fragment>
 										);
@@ -1291,6 +1357,67 @@ export function ComposerErrorNotice(
 				{action}
 			</div>
 			<DismissButton label={dismissLabel ?? t("agentSwitch.dismiss")} onClick={onDismiss} />
+		</div>
+	);
+}
+
+/** Shows the active running model vs pending next model with explicit switch-and-continue controls. */
+export function PendingModelSwitchNotice({
+	activeLabel,
+	pendingLabel,
+	queuedCount,
+	pending,
+	blockedReason,
+	onSwitchAndContinue,
+	onCancelPending,
+}: {
+	activeLabel: string;
+	pendingLabel: string;
+	queuedCount: number;
+	pending?: boolean;
+	blockedReason?: string;
+	onSwitchAndContinue: () => void;
+	onCancelPending: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<div
+			role="status"
+			data-pending-model-switch
+			data-composer-notice
+			className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-1.5 text-xs"
+		>
+			<div className="min-w-0 flex-1">
+				<p className="truncate font-medium text-foreground">
+					{t("agentSwitch.pendingBarSummary", { active: activeLabel, pending: pendingLabel })}
+				</p>
+				{blockedReason ? (
+					<p className="truncate text-caption text-warning">{blockedReason}</p>
+				) : queuedCount > 0 ? (
+					<p className="truncate text-caption text-muted-foreground">
+						{t("agentSwitch.preservedQueueHint", { count: queuedCount })}
+					</p>
+				) : null}
+			</div>
+			<div className="flex shrink-0 items-center gap-1.5">
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={pending}
+					onClick={onCancelPending}
+				>
+					{t("agentSwitch.cancelPending")}
+				</Button>
+				<Button
+					type="button"
+					size="sm"
+					disabled={pending || Boolean(blockedReason)}
+					onClick={onSwitchAndContinue}
+				>
+					{pending ? t("agentSwitch.switchingAndContinuing") : t("agentSwitch.switchAndContinue")}
+				</Button>
+			</div>
 		</div>
 	);
 }
