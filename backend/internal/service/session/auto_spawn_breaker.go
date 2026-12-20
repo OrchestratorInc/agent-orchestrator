@@ -282,6 +282,11 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg), agent: byAgent}
 			var pause *domain.AutoSpawnPause
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			if pause != nil && implicitChat(cfg, key.mode) && chatFallbackCode(pause.ErrorCode) {
+				// The manager falls back to Terminal for this failure, so the start
+				// runs, uncounted, instead of being refused by the Chat pause.
+				pause = nil
+			}
 			if pause != nil && byAgent {
 				// The agent reads this, so it says what to fix and not to retry.
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
@@ -364,6 +369,23 @@ func (s *Service) autoSpawnMode(ctx context.Context, cfg ports.SpawnConfig) doma
 		return resolver.ResolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
 	}
 	return domain.NormalizeSessionMode(cfg.RequestedMode)
+}
+
+// implicitChat reports a start that runs in Chat only because Chat is the
+// default. V2 orchestrators always run in Chat, so they are left out.
+func implicitChat(cfg ports.SpawnConfig, mode domain.SessionMode) bool {
+	return mode == domain.SessionModeChat && !cfg.RequestedMode.Valid() && cfg.Kind != domain.KindOrchestrator
+}
+
+// chatFallbackCode lists the Chat failures after which a start that did not ask
+// for Chat falls back to Terminal (see the manager's Chat preflight).
+func chatFallbackCode(code string) bool {
+	switch code {
+	case "SESSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE", "CHAT_AUTH_REQUIRED":
+		return true
+	default:
+		return false
+	}
 }
 
 // chatHostStartFailure reports a CHAT_DRIVER_UNAVAILABLE from starting this
