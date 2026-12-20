@@ -53,5 +53,5 @@ export function runGlyph(kind: RunKind): FeatherIconName {
 
 /** Targets that are code or a pattern read in the code face; file names read as words. */
 export function stepTargetIsCode(icon: StepIcon | undefined): boolean {
-	return icon === "search" || icon === "find" || icon === "git" || icon === "commit" || icon === "pr" || icon === "run";
+	return icon === "search" || icon === "find" || icon === "git" || icon === "commit" || icon === "pr" || icon === "issue" || icon === "release" || icon === "run";
 }

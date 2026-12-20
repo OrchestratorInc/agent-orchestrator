@@ -2,7 +2,7 @@ import { Feather } from "../icons";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
 	findNodeHandle,
 	FlatList,
@@ -58,6 +58,7 @@ import { summarizeAOActions } from "./aoActions";
 import { liveStepText } from "../../../shared/chat/activity-summary";
 import { newLiveStepMemory, pickLiveStep, waitsOnReader, type LiveStep, type LiveStepMemory } from "./liveStep";
 import { ShimmerText } from "./ShimmerText";
+import { BoxCode, ChatBox, STEP_ICON, STEP_ROW_HEIGHT, STEP_ROW_SLOP, StepBodyLine, StepChip, stepTargetFiles, TreeRail } from "./stepVisuals";
 import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
@@ -1722,15 +1723,25 @@ function StepLine({ activity, step, failed, fallback }: { activity: Conversation
 	const glyph = step?.orchestrator || activity.activityKind === "ao_action" ? "bot" : step ? stepGlyph(step.icon) : "activity";
 	const verb = step?.verb ?? fallback ?? activity.summary;
 	return <View style={styles.stepLine}>
-		<Feather name={glyph} size={iconSize.xs} color={failed ? t.red : t.textTertiary} />
+		<Feather name={glyph} size={STEP_ICON} color={failed ? t.red : t.textFaint} />
 		{/* A step's verb holds its width and its target gives way; a row with no step
 		    keeps its whole summary, which can be a sentence. */}
-		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, !step && styles.stepSummary, failed && { color: t.red }]}>{verb}</Text>
-		{step?.site ? <Text numberOfLines={1} style={styles.stepSite}>{step.site}</Text> : null}
-		{step?.target ? <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.stepTarget, stepTargetIsCode(step.icon) && styles.stepTargetCode]}>{step.target}</Text> : null}
-		{step?.extraCount ? <Text style={styles.stepExtra}>+{step.extraCount}</Text> : null}
+		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, failed && { color: t.red }]}>{verb}</Text>
+		<StepTargetChips step={step} />
 		{step?.server ? <Text numberOfLines={1} style={styles.stepServer}>{step.server}</Text> : null}
 	</View>;
+}
+
+/** A step's site and target as chips after its verb, with "+2" for what did not fit. */
+function StepTargetChips({ step }: { step?: StepLabel }) {
+	const styles = useThemedStyles(makeStyles);
+	if (!step?.target && !step?.site) return null;
+	const files = stepTargetFiles(step.icon, step.target);
+	return <>
+		{step.site ? <StepChip text={step.site} site /> : null}
+		{files ? files.map((file) => <StepChip key={file} text={file} file />) : step.target ? <StepChip text={step.target} code={stepTargetIsCode(step.icon)} /> : null}
+		{step.extraCount ? <Text style={styles.stepExtra}>+{step.extraCount}</Text> : null}
+	</>;
 }
 
 /** "+12 −3" for the lines an edit added and removed. */
@@ -1776,11 +1787,11 @@ function CommandBody({ activity }: { activity: ConversationActivity }) {
 	const output = commandOutputText(detail.output ?? detail.result ?? detail.error ?? detail.patchOutput);
 	return <View style={styles.commandBody}>
 		{detail.reason || detail.text ? <Text style={styles.detailCopy}>{detail.reason ?? detail.text}</Text> : null}
-		{detail.command ? <CodeOutput value={`$ ${detail.command}`} /> : null}
+		{detail.command ? <ChatBox label="Command" copyText={detail.command}><BoxCode value={detail.command} /></ChatBox> : null}
 		{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}
-		{detail.arguments !== undefined ? <CodeOutput value={printable(detail.arguments)} /> : null}
+		{detail.arguments !== undefined ? <ChatBox label="Arguments" copyText={printable(detail.arguments)}><BoxCode value={printable(detail.arguments)} /></ChatBox> : null}
 		{detail.terminalInput ? <TerminalInput text={detail.terminalInput} truncated={detail.terminalInputTruncated} /> : null}
-		{output ? <CodeOutput value={output} /> : null}
+		{output ? <ChatBox label={detail.error && !detail.output ? "Error" : "Output"} copyText={output}><BoxCode value={output} /></ChatBox> : null}
 		{detail.outputTruncated || detail.patchOutputTruncated ? <Text style={[styles.partial, { color: t.amber }]}>This output is longer than Orchestrator stores, so it stops early. Open the worktree shell for the full run.</Text> : detail.outputMayBePartial ? <Text style={styles.partial}>{detail.outputSource === "stream" ? "Streamed live; the provider may have omitted the beginning." : "The provider's rolled-up output may omit the beginning."} Open the worktree shell for the full run.</Text> : null}
 		{Array.isArray(detail.files) ? <FileList files={detail.files} /> : null}
 	</View>;
@@ -1808,15 +1819,15 @@ function GenericActivityRow({ activity, repeats = [] }: { activity: Conversation
 				accessibilityState={expandable ? { expanded: open } : undefined}
 				disabled={!expandable}
 				onPress={() => setOpen(!open)}
-				android_ripple={feedback.android_ripple}
+				hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
 				<StepLine activity={activity} step={step} failed={failed} />
 				{/* Red alone would be the only sign the command failed. */}
 				<StepState activity={activity} failed={failed} />
-				{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+				{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 			</Pressable>
-			{open ? <View style={styles.activityDetail}>{calls.map((call) => <CommandBody key={call.id} activity={call} />)}</View> : null}
+			{open ? <StepBodyLine>{calls.map((call) => <CommandBody key={call.id} activity={call} />)}</StepBodyLine> : null}
 		</View>
 	);
 }
@@ -1839,20 +1850,22 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A tool with no target of its own shows where it has got to instead.
 	const progress = !step?.target && detail.progress ? lastLine(detail.progress) : undefined;
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
+		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{progress ? <Text numberOfLines={1} style={styles.activityProgress}>{progress}</Text> : null}
 			<StepState activity={activity} failed={failed} />
-			{body ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+			{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 		</Pressable>
-		{open && body ? <View style={styles.activityDetail}>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined || detail.input !== undefined ? <JsonPayload label="Arguments" value={detail.arguments ?? detail.input} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><Text style={styles.detailHeading}>Progress</Text><CodeOutput value={detail.progress} />{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</View> : null}
+		{open && body ? <StepBodyLine>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined || detail.input !== undefined ? <JsonPayload label="Arguments" value={detail.arguments ?? detail.input} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><ChatBox label="Progress" copyText={detail.progress}><BoxCode value={detail.progress} /></ChatBox>{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</StepBodyLine> : null}
 	</View>;
 }
 
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	const styles = useThemedStyles(makeStyles);
 	const note = truncationNote(value);
-	return <View><Text style={styles.detailHeading}>{label}</Text>{note ? <Text style={styles.detailCopy}>{note}</Text> : <CodeOutput value={printable(value)} />}</View>;
+	if (note) return <View><Text style={styles.detailHeading}>{label}</Text><Text style={styles.detailCopy}>{note}</Text></View>;
+	const text = printable(value);
+	return <ChatBox label={label} copyText={text}><BoxCode value={text} /></ChatBox>;
 }
 
 function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
@@ -1864,7 +1877,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 	const denied = String(detail.status ?? "").toLowerCase().includes("den");
 	const paths = reviewPaths(detail.files);
 	const body = Boolean(detail.rationale || detail.command || detail.cwd || detail.host || detail.decisionSource || paths.length);
-	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && body ? <View style={styles.activityDetail}><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</View> : null}</View>;
+	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}</Pressable>{open && body ? <StepBodyLine><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</StepBodyLine> : null}</View>;
 }
 
 /**
@@ -1883,17 +1896,17 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	const fallbackPatch = activity.detail?.patchOutput;
 	const expandable = single ? Boolean(single.patch || fallbackPatch) : files.length > 0 || Boolean(fallbackPatch);
 	return <View style={styles.activityWrap}>
-		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
+		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
 			{single && !stepInProgress(activity) ? <DiffStat additions={single.additions} deletions={single.deletions} /> : null}
 			<StepState activity={activity} failed={failed} files={single ? undefined : files} />
-			{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+			{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 		</Pressable>
-		{open ? <View style={styles.activityDetail}>
-			{single?.patch ? <PatchBlock patch={single.patch} truncated={single.patchTruncated} /> : null}
+		{open ? <StepBodyLine>
+			{single?.patch ? <PatchBlock patch={single.patch} truncated={single.patchTruncated} label={single.path} /> : null}
 			{files.length > 1 ? files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} />) : null}
 			{fallbackPatch && !single?.patch ? <PatchBlock patch={fallbackPatch} truncated={activity.detail?.patchOutputTruncated} /> : null}
-		</View> : null}
+		</StepBodyLine> : null}
 	</View>;
 }
 
@@ -1907,10 +1920,15 @@ function FileChangeRow({ file, live }: { file: ReturnType<typeof fileChanges>[nu
 	return <View><Pressable disabled={!hasPatch} accessibilityRole={hasPatch ? "button" : undefined} accessibilityState={hasPatch ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.fileRow, hasPatch && styles.fileRowTap, pressed && feedback.pressed]}><Text style={[styles.fileMark, { color: file.status === "deleted" ? t.red : file.status === "added" ? t.green : t.accent }]}>{mark}</Text><Text selectable numberOfLines={2} style={styles.filePath}>{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}</Text><Text style={styles.fileStat}>+{file.additions} −{file.deletions}</Text>{hasPatch ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && file.patch ? <PatchBlock patch={file.patch} truncated={file.patchTruncated} /> : null}</View>;
 }
 
-function PatchBlock({ patch, truncated }: { patch: string; truncated?: boolean }) {
+function PatchBlock({ patch, truncated, label = "Patch" }: { patch: string; truncated?: boolean; label?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	return <View><Pressable onLongPress={() => { void Clipboard.setStringAsync(patch); haptics.success(); }}><HighlightedCodeText code={patch} language="diff" style={styles.output} /></Pressable>{truncated ? <Text style={[styles.partial, { color: t.amber }]}>This patch is longer than Orchestrator stores. The complete change remains in the worktree.</Text> : null}</View>;
+	return <View>
+		<ChatBox label={label} copyText={patch}>
+			<HighlightedCodeText code={patch} language="diff" style={styles.patchCode} />
+		</ChatBox>
+		{truncated ? <Text style={[styles.partial, { color: t.amber }]}>This patch is longer than Orchestrator stores. The complete change remains in the worktree.</Text> : null}
+	</View>;
 }
 
 function PlanActivity({ activity }: { activity: ConversationActivity }) {
@@ -1960,20 +1978,20 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
 			onPress={() => setOpen(!open)}
-			android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
-			<Feather name={runGlyph(runMark(activities))} size={iconSize.xs} color={t.textTertiary} />
-			<Text numberOfLines={2} style={styles.runText}>{summarizeActivities(activities)}</Text>
+			<Feather name={runGlyph(runMark(activities))} size={STEP_ICON} color={t.textFaint} />
+			<Text numberOfLines={1} style={styles.runText}>{summarizeActivities(activities)}</Text>
 			{exited ? <Text style={styles.runStopped}>{exited} exited</Text> : null}
 			{failed ? <Text style={styles.runFailed}>{failed} failed</Text> : null}
 			{cancelled ? <Text style={styles.runStopped}>{cancelled} stopped</Text> : null}
 			<DiffStat additions={changed.reduce((sum, file) => sum + file.additions, 0)} deletions={changed.reduce((sum, file) => sum + file.deletions, 0)} />
 			{running ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : null}
-			<FoldChevron open={open} color={t.textTertiary} />
+			<FoldChevron open={open} color={t.textFaint} size={iconSize.xs} />
 		</Pressable>
 		{open
-			? <View style={styles.runDetail}>{subgroups.length === 1 ? <ActivityRows activities={roots} nodes={nodes} /> : subgroups.map((group) => <ActivitySubgroup key={group.map((activity) => activity.id).join(":")} activities={group} nodes={nodes} />)}</View>
+			? <TreeRail>{subgroups.length === 1 ? activityRowNodes(roots, nodes) : subgroups.flatMap((group) => subgroupFolds(group, nodes) ? [<ActivitySubgroup key={group.map((activity) => activity.id).join(":")} activities={group} nodes={nodes} />] : activityRowNodes(group, nodes))}</TreeRail>
 			: <FailedCalls activities={activities} />}
 	</View>;
 }, (prev, next) => sameActivities(prev.activities, next.activities));
@@ -1984,7 +2002,12 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
  * shows every call.
  */
 function ActivityRows({ activities, nodes }: { activities: readonly ConversationActivity[]; nodes: ReadonlyMap<string, ActivityNode> }) {
-	const rows: ReactNode[] = [];
+	return <>{activityRowNodes(activities, nodes)}</>;
+}
+
+/** The rows of a run as separate elements, so a rail can draw an arm into each. */
+function activityRowNodes(activities: readonly ConversationActivity[], nodes: ReadonlyMap<string, ActivityNode>): ReactElement[] {
+	const rows: ReactElement[] = [];
 	let index = 0;
 	while (index < activities.length) {
 		const activity = activities[index]!;
@@ -2000,7 +2023,12 @@ function ActivityRows({ activities, nodes }: { activities: readonly Conversation
 		rows.push(<ActivityRow key={activity.id} activity={activities[end - 1]!} repeats={activities.slice(index, end - 1)} />);
 		index = end;
 	}
-	return <>{rows}</>;
+	return rows;
+}
+
+/** A subgroup folds behind its own line unless it is one step, or holds a subagent's. */
+function subgroupFolds(activities: readonly ConversationActivity[], nodes: ReadonlyMap<string, ActivityNode>): boolean {
+	return activities.length > 1 && !activities.some((activity) => nodes.get(activity.id)?.children.length || activity.detail?.parentProviderItemId);
 }
 
 /**
@@ -2012,20 +2040,19 @@ function ActivitySubgroup({ activities, nodes }: { activities: ConversationActiv
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	const [open, setOpen] = useState(false);
-	const nested = activities.some((activity) => nodes.get(activity.id)?.children.length || activity.detail?.parentProviderItemId);
-	if (activities.length === 1 || nested) return <ActivityRows activities={activities} nodes={nodes} />;
+	if (!subgroupFolds(activities, nodes)) return <ActivityRows activities={activities} nodes={nodes} />;
 	return <View>
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
 			onPress={() => setOpen(!open)}
-			android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
-			<Text numberOfLines={2} style={styles.runText}>{summarizeSubgroup(activities, { summarizeActions: summarizeAOActions })}</Text>
-			<FoldChevron open={open} color={t.textTertiary} />
+			<Text numberOfLines={1} style={styles.runText}>{summarizeSubgroup(activities, { summarizeActions: summarizeAOActions })}</Text>
+			<FoldChevron open={open} color={t.textFaint} size={iconSize.xs} />
 		</Pressable>
-		{open ? <View style={styles.subgroupBody}><ActivityRows activities={activities} nodes={nodes} /></View> : <FailedCalls activities={activities} />}
+		{open ? <TreeRail>{activityRowNodes(activities, nodes)}</TreeRail> : <FailedCalls activities={activities} />}
 	</View>;
 }
 
@@ -2171,13 +2198,13 @@ function LiveStepDetail({ step }: { step: ConversationActivity }) {
 		return <View style={styles.commandBody}>
 			{detail.arguments !== undefined || detail.input !== undefined ? <JsonPayload label="Arguments" value={detail.arguments ?? detail.input} /> : null}
 			{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}
-			{detail.progress ? <CodeOutput value={detail.progress} /> : null}
+			{detail.progress ? <ChatBox label="Progress" copyText={detail.progress}><BoxCode value={detail.progress} /></ChatBox> : null}
 		</View>;
 	}
 	if (step.activityKind === "file_change") {
 		const files = fileChanges(detail.files);
 		return <View style={styles.commandBody}>
-			{files.length === 1 && files[0]!.patch ? <PatchBlock patch={files[0]!.patch} truncated={files[0]!.patchTruncated} /> : files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live />)}
+			{files.length === 1 && files[0]!.patch ? <PatchBlock patch={files[0]!.patch} truncated={files[0]!.patchTruncated} label={files[0]!.path} /> : files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live />)}
 			{detail.patchOutput && !files.some((file) => file.patch) ? <PatchBlock patch={detail.patchOutput} truncated={detail.patchOutputTruncated} /> : null}
 		</View>;
 	}
@@ -2215,6 +2242,9 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 	// a.ts"), and the shimmer that means "under way" stops.
 	const settledStep = Boolean(step && !stepInProgress(step));
 	const label = step ? liveStepText(step) : blocked || writing ? undefined : "Thinking";
+	// A step with a target shimmers its verb and shows the target as a still chip, as the desktop does.
+	const structured = step ? activityStepLabel(step) : undefined;
+	const chipped = Boolean(structured && (structured.target || structured.site));
 	const time = workingElapsedLabel(step ? stepStartedAt ?? turn.startedAt ?? turn.requestedAt : turn.startedAt ?? turn.requestedAt, nowMs);
 	const expandable = Boolean(step && liveStepHasDetail(step));
 	const open = expandable && openStep === step?.id;
@@ -2225,17 +2255,22 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 			accessibilityLabel={[label ?? "Working", time ? `for ${time}` : undefined].filter(Boolean).join(" ")}
 			disabled={!expandable}
 			onPress={() => setOpenStep(open ? undefined : step?.id)}
-			android_ripple={feedback.android_ripple}
+			hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.liveRow, pressed && feedback.pressed]}
 		>
 			{/* The desktop's lattice; it holds still under Reduce Motion, where the ticking time still reads as in progress. */}
 			<LatticeLoader color={t.textTertiary} />
-			{label ? <ShimmerText text={label} style={styles.liveLabel} color={t.textTertiary} highlight={t.textPrimary} active={!settledStep} /> : null}
+			{chipped && structured
+				? <View style={styles.liveStep}>
+					<ShimmerText text={structured.verb} style={styles.liveLabel} color={t.textTertiary} highlight={t.textPrimary} active={!settledStep} />
+					<StepTargetChips step={structured} />
+				</View>
+				: label ? <ShimmerText text={label} style={styles.liveLabel} color={t.textTertiary} highlight={t.textPrimary} active={!settledStep} /> : null}
 			{label && time ? <Text style={styles.liveTime}>·</Text> : null}
 			{time ? <Text style={styles.liveTime}>{time}</Text> : null}
-			{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+			{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 		</Pressable>
-		{open && step ? <View style={styles.activityDetail}><LiveStepDetail step={step} /></View> : null}
+		{open && step ? <StepBodyLine><LiveStepDetail step={step} /></StepBodyLine> : null}
 	</View>;
 }
 
@@ -2607,28 +2642,23 @@ const makeStyles = (t: Theme) => {
 		systemSignal: { ...card, marginVertical: space.xs, flexDirection: "row", alignItems: "flex-start", gap: space.sm, borderColor: t.borderDefault, backgroundColor: t.bgSurface, padding: space.sm },
 		systemTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		systemDetail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.hair },
-		activityWrap: { paddingVertical: space.hair },
-		activityRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
+		activityWrap: { minWidth: 0 },
+		activityRow: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
 		// A row with nothing to open is no touch target, so it is only as tall as
 		// its line: held to one, it left a band of nothing under "Restored a session".
-		activityRowStatic: { minHeight: 0, paddingVertical: space.sm },
+		activityRowStatic: { paddingVertical: space.xxs },
 		activitySummary: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontFamily: t.fontMono },
 		server: { color: t.textTertiary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		// A step's line: mark, verb, then the target as a quiet chip. The verb holds
 		// its width beside a target, so a long path gives way first.
-		stepLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
+		stepLine: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
 		stepVerb: { flexShrink: 1, color: t.textSecondary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		stepVerbFixed: { flexShrink: 0, maxWidth: "60%" },
-		stepSummary: { flex: 1 },
-		stepTarget: { flexShrink: 1, minWidth: 0, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, borderWidth: rowDividerWidth, borderColor: t.borderSubtle, borderRadius: radius.xs, borderCurve: "continuous", paddingHorizontal: space.xxs, overflow: "hidden" },
-		stepTargetCode: { fontFamily: t.fontMono },
-		stepSite: { flexShrink: 1, color: t.textTertiary, fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, fontWeight: "500" },
 		stepExtra: { color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
 		stepServer: { flexShrink: 1, color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
 		stepStat: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
 		stepExit: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
 		commandBody: { gap: space.xs },
-		subgroupBody: { paddingLeft: space.sm },
 		activityProgress: { fontFamily: "DMSans_400Regular", maxWidth: "28%", color: t.textFaint, fontSize: type.footnote.fontSize },
 		activityStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		activityDetail: { marginLeft: space.xl, marginBottom: space.xs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderSubtle, paddingLeft: space.md, gap: space.xs },
@@ -2637,12 +2667,11 @@ const makeStyles = (t: Theme) => {
 		reviewDecision: { fontFamily: "DMSans_600SemiBold", color: t.green, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		risk: { fontFamily: "DMSans_600SemiBold", color: t.amber, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		reviewRationale: { fontFamily: "DMSans_400Regular", color: t.textPrimary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		runWrap: { paddingVertical: space.hair },
-		runSummary: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
-		runText: { fontFamily: "DMSans_400Regular", flex: 1, color: t.textTertiary, fontSize: type.footnote.fontSize },
+		runWrap: { minWidth: 0 },
+		runSummary: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
+		runText: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		runFailed: { fontFamily: "DMSans_600SemiBold", color: t.red, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		runStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		runDetail: { ...card, marginBottom: space.xs, borderColor: t.borderSubtle, backgroundColor: t.bgSubtle, paddingHorizontal: space.sm, paddingVertical: space.hair },
 		subagent: { marginLeft: space.xl, marginBottom: space.xxs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderStrong, paddingLeft: space.sm },
 		subagentHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
 		subagentLabel: { fontFamily: "DMSans_400Regular", flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize },
@@ -2653,6 +2682,7 @@ const makeStyles = (t: Theme) => {
 		detailHeading: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		detailValue: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		output: { color: t.textSecondary, backgroundColor: t.bgColumn, borderRadius: radius.sm, padding: space.sm, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		patchCode: { color: t.textPrimary, fontFamily: t.fontMono, fontSize: type.footnote.fontSize, lineHeight: 18, paddingHorizontal: space.md, paddingBottom: space.md },
 		partial: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
 		turnWrap: { paddingTop: space.sm, paddingBottom: space.lg, gap: space.sm },
 		// The leading glyph lines up with the reply's text above it.
@@ -2664,8 +2694,9 @@ const makeStyles = (t: Theme) => {
 		// Full width with a rule under it, matching the desktop's Working / Worked
 		// rows and the setup checklist header, so the line holds through the handoff.
 		// The live row: no divider, since it sits at the turn's open end and moves down with it.
-		liveRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs },
-		liveLabel: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		liveRow: { minHeight: STEP_ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm },
+		liveLabel: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		liveStep: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
 		liveTime: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"] },
 		statusRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xs, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderDefault },
 		// Even-width digits, so the ticking timer doesn't shift as it counts.
