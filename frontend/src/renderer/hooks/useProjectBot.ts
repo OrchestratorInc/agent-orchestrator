@@ -173,8 +173,7 @@ const NEW_ORCHESTRATOR_START_BUDGET_MS = 90_000;
  */
 export function useStartNewOrchestratorChat() {
 	const queryClient = useQueryClient();
-	return async (projectId: string) => {
-		const deadline = Date.now() + NEW_ORCHESTRATOR_START_BUDGET_MS;
+	const start = async (projectId: string, deadline: number) => {
 		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
 		let sessionId = "";
 		while (Date.now() < deadline) {
@@ -194,6 +193,12 @@ export function useStartNewOrchestratorChat() {
 			await wait();
 		}
 		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+	};
+	// The budget also bounds a request that never answers: past it, the chat opens and shows the start itself.
+	return (projectId: string) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const budget = new Promise<void>((resolve) => { timer = setTimeout(resolve, NEW_ORCHESTRATOR_START_BUDGET_MS); });
+		return Promise.race([start(projectId, Date.now() + NEW_ORCHESTRATOR_START_BUDGET_MS), budget]).finally(() => clearTimeout(timer));
 	};
 }
 

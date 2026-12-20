@@ -229,7 +229,8 @@ export function NewOrchestratorOnboarding() {
 			});
 			// On this computer the pop-up stays on its last step until the chat is up,
 			// so it opens on the orchestrator, not on an empty chat still starting.
-			if (!cloud) await startChat(projectId);
+			// A start that fails still opens it: the chat page says why and offers Retry.
+			if (!cloud) await startChat(projectId).catch(() => undefined);
 			close();
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch (err) {

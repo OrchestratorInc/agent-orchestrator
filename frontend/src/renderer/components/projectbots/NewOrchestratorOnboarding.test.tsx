@@ -139,6 +139,15 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
+	it("still opens the new orchestrator when its chat fails to start, where the chat says why", async () => {
+		startChat.mockRejectedValue(new Error("no agent"));
+		renderOnboarding();
+		await next();
+		await next();
+		await next();
+		await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } }));
+	});
+
 	it("stays on the last step until the new orchestrator's chat is up, then opens it", async () => {
 		let up: () => void = () => undefined;
 		startChat.mockImplementation(() => new Promise<void>((resolve) => { up = resolve; }));
