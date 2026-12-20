@@ -219,13 +219,14 @@ type hibernateOptions struct {
 	otherWriter bool
 	// launchChange stops a provider so it starts again with a changed launch
 	// setting, such as Claude in Chrome.
-	launchChange bool
+	launchChange  bool
+	promptRefresh bool
 }
 
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || rec.Kind == domain.KindSubagent {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || rec.Kind == domain.KindSubagent {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -235,7 +236,7 @@ func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh || o.launchChange) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && candidate.Kind == domain.KindOrchestrator {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -576,13 +577,18 @@ var errAsleep = errors.New("chat session is asleep")
 // workingController admits provider work under the start/stop gate, then
 // releases that gate so explicit Kill can interrupt a stuck provider call.
 func (s *Service) workingController(ctx context.Context, id domain.SessionID) (*Controller, func(), error) {
-	return s.admitController(ctx, id, true)
+	return s.admitController(ctx, id, wakeForWork)
 }
 
-// admitController is workingController. With wakeAsleep false, a hibernated
-// session returns errAsleep instead of being woken inline: the caller may hold
-// the session's input lease, which the resume waits to drain.
-func (s *Service) admitController(ctx context.Context, id domain.SessionID, wakeAsleep bool) (*Controller, func(), error) {
+type controllerAdmission int
+
+const (
+	wakeForWork controllerAdmission = iota
+	wakeForSettings
+	queueIfAsleep
+)
+
+func (s *Service) admitController(ctx context.Context, id domain.SessionID, admission controllerAdmission) (*Controller, func(), error) {
 	gate := s.controllerGate(domain.SessionConversationOwner(id))
 	for {
 		if !gate.tryLock() {
@@ -630,6 +636,15 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 					}
 				}
 				if !stopped {
+					// Reserve the settings write before a reset can take the gate.
+					if admission == wakeForSettings && !controller.settingsGate.tryLock() {
+						gate.unlock()
+						if err := controller.settingsGate.lock(ctx); err != nil {
+							return nil, nil, err
+						}
+						controller.settingsGate.unlock()
+						continue
+					}
 					release := controller.beginOperation()
 					gate.unlock()
 					return controller, release, nil
@@ -641,7 +656,7 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 			}
 		}
 		gate.unlock()
-		if rec.HibernatedAt != nil && !wakeAsleep {
+		if rec.HibernatedAt != nil && admission == queueIfAsleep {
 			return nil, nil, errAsleep
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {
@@ -691,7 +706,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			select {
 			case <-controller.stopped:
 			case <-waitCtx.Done():
-				return waitCtx.Err()
+				return errors.WithStack(waitCtx.Err())
 			}
 		}
 	}
@@ -709,7 +724,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			}
 			return run.err
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.WithStack(ctx.Err())
 		}
 	}
 	// Read after joining any existing wake. A stale pre-lock snapshot must not
@@ -795,11 +810,12 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 // refusal.
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
-	case err == nil, errors.Is(err, ports.ErrChatAuthRequired):
+	// An agent's answer keeps its meaning even if a deadline also ended the attempt.
+	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
-	case wakeCtx.Err() == nil, agentAnswered(err):
+	case wakeCtx.Err() == nil:
 		return false
 	}
 	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)

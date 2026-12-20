@@ -13,7 +13,6 @@ import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { isBotSession } from "../lib/bots";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -45,8 +44,6 @@ export type SessionMenuOptions = {
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
-	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
-	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -55,7 +52,7 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -64,7 +61,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { mutate: unpinSession } = useUnpinSession();
 	const developerMode = useUiStore((state) => state.developerMode);
 	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
-		!isOrchestratorSession(session) && !isBotSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
@@ -221,7 +218,6 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (webLink) {
 		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
-	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },

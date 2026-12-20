@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
+import { Check, Plus, Send as SendIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -30,6 +30,8 @@ import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
 import { primaryModifierPrefix } from "../lib/platform";
+import { EmptyState } from "./EmptyState";
+import type { RutoScene } from "./illustrations/ruto-scenes";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -707,7 +709,7 @@ export function LineFeedbackButtonControl({
 // adds a line, as the hint says), Esc cancels.
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
-export function FileAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+export function FileAnnotationComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
 	const { t } = useTranslation();
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
@@ -721,9 +723,9 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	const saveDraftRef = useRef(() => annotation.setDraft(target, textRef.current));
 	saveDraftRef.current = () => annotation.setDraft(target, textRef.current);
 	useEffect(() => () => saveDraftRef.current(), []);
-	// Only the newest box takes focus, so an older one scrolling back into view
+	// Only the newest box takes focus (or one that asks to), so an older one scrolling back into view
 	// doesn't pull the caret away from the comment being written.
-	const newest = annotation.targets[annotation.targets.length - 1] === target;
+	const newest = autoFocus || annotation.targets[annotation.targets.length - 1] === target;
 	useEffect(() => {
 		if (!newest) return;
 		const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
@@ -865,7 +867,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					)}
 					{add ? (
 						<>
-							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+							<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={!text.trim() || sent} size="sm" type="submit" variant="quiet">
 								{t("artifactComments.local.send")}
 							</Button>
 							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
@@ -876,13 +878,14 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						<Button
 							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							className="disabled:opacity-100"
-							disabled={!text.trim() || sending || sent}
+							loading={sending}
+							disabled={!text.trim() || sent}
 							size="icon-sm"
 							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
 							type="submit"
 							variant="quiet"
 						>
-							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+							{sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
 						</Button>
 					)}
 				</div>
@@ -909,8 +912,8 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
 				{t("files.discardFeedback")}
 			</Button>
-			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
-				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
+			<Button className="px-2" loading={sending} loadingLabel={t("browser.sending")} disabled={sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
+				{sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
 				{t("files.sendAllFeedback", { count: written.length })}
 			</Button>
 		</div>
@@ -964,14 +967,15 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; title: ReactNode; action?: ReactNode }) {
+export function EmptyMessage({ title, action, scene, description }: { title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
-		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
-			<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-				<Icon className="size-5" />
-			</span>
-			<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
-			{action ?? null}
+		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-empty-offset-y text-center" data-testid="empty-message">
+			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
+				<>
+					<p className="max-w-xs text-control text-muted-foreground">{title}</p>
+					{action ?? null}
+				</>
+			)}
 		</div>
 	);
 }

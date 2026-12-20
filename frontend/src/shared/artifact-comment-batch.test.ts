@@ -75,6 +75,15 @@ describe("artifact comment batch", () => {
 		}
 	});
 
+	it("sends a page selection up to 1200 characters whole, even with every other part at its cap", () => {
+		const quote = "word ".repeat(240).trim();
+		expect(quote).toHaveLength(1199);
+		const comments = [{ place: { kind: "selection" as const, quote: `${quote}s` }, feedback: "f".repeat(1800) }];
+		const [only] = formatArtifactCommentBatches({ path: "p".repeat(500), name: "n".repeat(200), comments });
+		expect(only!.message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+		expect(parseArtifactCommentBatch(only!.message)?.comments).toEqual(comments);
+	});
+
 	it("carries the comments and the user's message as one message, read back as both", () => {
 		const carried = formatArtifactCommentsWithMessage(batch, "Only apply #2.\nComment 1:\nnot a heading", 64 * 1024)!;
 		expect(carried.count).toBe(3);

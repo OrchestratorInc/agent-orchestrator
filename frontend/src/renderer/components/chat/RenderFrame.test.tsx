@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within }
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setApiBaseUrl } from "../../lib/api-client";
+import { setApiBaseUrl, setApiDaemonStatus } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
@@ -1136,6 +1136,19 @@ describe("InlineMedia", () => {
 		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
 	});
 
+	it("releases the recorded box when a JPEG decodes in the opposite orientation", () => {
+		render(<ActivityRow activity={mediaActivity({ mimeType: "image/jpeg", width: 300, height: 900 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img.style.width).toBe("128px");
+		expect(img.style.aspectRatio).toBe("300 / 900");
+
+		Object.defineProperties(img, { naturalWidth: { value: 900 }, naturalHeight: { value: 300 } });
+		fireEvent.load(img);
+		expect(img.style.width).toBe("");
+		expect(img.style.aspectRatio).toBe("");
+		expect(img).toHaveClass("h-auto", "max-h-96", "max-w-full");
+	});
+
 	it("replaces a photo that fails to load with an error and a retry", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={mediaActivity()} />);
@@ -1172,6 +1185,28 @@ describe("InlineMedia", () => {
 			expect(requests[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4/artifact");
 		} finally {
 			vi.unstubAllGlobals();
+		}
+	});
+
+	it("holds a sized video's frame before it loads and loads a small local one whole", () => {
+		render(<ActivityRow activity={mediaActivity({ id: "m5.mp4", kind: "video", mimeType: "video/mp4", title: "Small", bytes: 360_000, width: 1280, height: 800, path: "/api/v1/sessions/proj-1/media/m5.mp4" })} />);
+		const small = screen.getByLabelText("Small") as HTMLVideoElement;
+		// Its own 16:10 shape, not the element's 300x150 default.
+		expect(small.style.getPropertyValue("--video-aspect-ratio")).toBe("1280 / 800");
+		expect(small).toHaveClass("aspect-(--video-aspect-ratio)");
+		expect(small.getAttribute("preload")).toBe("auto");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m6.mp4", kind: "video", mimeType: "video/mp4", title: "Large", bytes: 40_000_000, path: "/api/v1/sessions/proj-1/media/m6.mp4" })} />);
+		expect(screen.getByLabelText("Large")).toHaveAttribute("preload", "metadata");
+	});
+
+	it("loads local media from its own loopback host while the daemon serves [::1]", () => {
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		try {
+			render(<ActivityRow activity={mediaActivity()} />);
+			expect(screen.getByRole("img", { name: "Sidebar fix" })).toHaveAttribute("src", "http://ao-media.localhost:3001/api/v1/sessions/proj-1/media/m1.png");
+		} finally {
+			setApiDaemonStatus({ state: "stopped" });
 		}
 	});
 

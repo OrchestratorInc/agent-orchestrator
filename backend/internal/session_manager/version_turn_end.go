@@ -39,6 +39,7 @@ func (m *Manager) currentVersionPolicy() (VersionRefreshPolicy, bool) {
 // the same signal, #6274.)
 func (m *Manager) SessionTurnEnded(rec domain.SessionRecord) {
 	m.claudeChatTurnEnded(rec.ID)
+	m.promptRefreshAfterTurn(rec)
 	if rec.StaleBinary == nil || rec.StaleBinary.SwitchFailedAt != nil || rec.IsTerminated {
 		return
 	}

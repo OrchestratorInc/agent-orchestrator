@@ -377,8 +377,8 @@ prints the action's JSON answer, or `{"action", "done"}` when it has none.
   `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
   When the agent's turn failed, `wait.state` is `turn_failed` and the error is
   on stderr.
-- `ao session delete`, `ao session cleanup`, `ao project rm`,
-  `ao automation delete` and `ao bot delete` ask a question, so `--json`
+- `ao session delete`, `ao session cleanup`, `ao project rm` and
+  `ao automation delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
 - `--dry-run --json` prints the verdict as one object:
   `{action, level, grant, target, allowed, message}`.
@@ -694,10 +694,7 @@ the report. Re-running skips rows that already exist.
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
-| `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
-| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
-| `ao bot objective <bot> [--set "<text>" \| --default]` | Prints the bot's objective (the default one when none is set); `--set`/`--default` call `PUT /api/v1/bots/{botId}/objective`. The home session reads it from `OBJECTIVE.md`, rewritten at once. A bot's own sessions may change it only when the user allows it in the bot's settings (else 403 `BOT_OBJECTIVE_LOCKED`) |
-| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
+| `ao project repo ls/add/rm <project>` | `GET/POST /api/v1/projects/{id}/repos`, `DELETE /api/v1/projects/{id}/repos/{name}`; adding to a project whose folder is the user's repo first moves it onto a root Orchestrator owns |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
 | `ao connector import`               | `GET/POST /api/v1/connectors/import`          |
@@ -708,8 +705,7 @@ the report. Re-running skips rows that already exist.
 | `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
 | `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
-| `ao spawn` (inside a bot's session) | `AO_BOT_ID` set, no `--project`/`--standalone`: `POST /api/v1/sessions` with the calling session as parent and no project. The worker gets a worktree, on its own branch, in every one of the bot's repos, or a scratch folder when the bot has none. `--repo` was removed and is a usage error. `--claim-pr` claims a PR on one of the bot's repos (refused for a scratch worker) |
-| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |
+| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
 | `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
@@ -729,6 +725,7 @@ the report. Re-running skips rows that already exist.
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
+| `ao orchestrator get/set-config/pause/unpause <id>`, `ao orchestrator routine ...` | Orchestrator V2 names for `ao project get/set-config` and `ao routine`: same `GET /api/v1/projects/{id}` and `PUT /api/v1/projects/{id}/config`. `pause`/`unpause` set `paused`. `ao routine pause/resume <id>` (and `ao orchestrator routine pause/resume`) use `POST /api/v1/projects/{id}/routines/{routineId}/pause`. `--orchestrator` is an alias of `--project` on `ao spawn` and `ao session` commands. |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`), `GET /api/v1/reports?projectId=&sessionId=` and `GET /api/v1/sessions/{id}/background-tasks`; a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
@@ -807,7 +804,7 @@ takeover, concurrent provider changes, and worktree preservation can be handled
 together.
 
 `ao report` persists a worker-originated coordination claim before reporting
-success. `--note` and free-form text are each limited to 1000 characters.
+success. `--note` and free-form text are each limited to 1000 characters; a routine worker's `--done` note may use up to 4000.
 Checkpoints, free-form messages, and output-only reports batch until
 another flush or the first report's one-hour fallback. The first `--done`
 report opens a five-minute settlement window. AO tries to deliver the batch about 15
@@ -1028,9 +1025,7 @@ are preserved and must match too; `gitlab.example.com:8443` is a different
 authority from `gitlab.example.com`.
 
 Both `ao session claim-pr 42` and `ao spawn --claim-pr 42` resolve numbers against
-canonical when configured, otherwise origin. A bot's worker has no project: it
-claims PRs on the bot repos it was started on, and a number resolves against its
-repo when it has exactly one (pass the full URL otherwise). A full PR/MR URL may name either
+canonical when configured, otherwise origin. A full PR/MR URL may name either
 identity. Unrelated repositories and different hosts/providers remain rejected.
 Removing `canonicalRepoURL` restores origin-only claims. This does not unlink PRs
 already claimed or move existing worktrees. Repository identity is read at claim

@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1950,6 +1951,146 @@ func TestSpawn_InheritsChatOrchestratorPermissions(t *testing.T) {
 	}
 	if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeBypassPermissions) {
 		t.Fatalf("worker permission environment = %q, want %q", got, domain.PermissionModeBypassPermissions)
+	}
+}
+
+type claudePermissionDefaults domain.PermissionMode
+
+func (claudePermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d claudePermissionDefaults) DefaultPermissions(_ context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	if harness != domain.HarnessClaudeCode {
+		return ""
+	}
+	return domain.PermissionMode(d)
+}
+
+func TestSpawn_AppWidePermissionFillsInWhatNothingCloserSets(t *testing.T) {
+	const (
+		ask    = domain.PermissionModeDefault
+		edits  = domain.PermissionModeAcceptEdits
+		auto   = domain.PermissionModeAuto
+		bypass = domain.PermissionModeBypassPermissions
+	)
+	for _, tc := range []struct {
+		name                   string
+		app, project, spawn    domain.PermissionMode
+		parentKind             domain.SessionKind
+		parentPermission, want domain.PermissionMode
+	}{
+		{name: "app default", app: bypass, want: bypass},
+		{name: "project wins", app: bypass, project: edits, want: edits},
+		{name: "spawn wins", app: bypass, spawn: ask, want: ask},
+		{name: "orchestrator's own mode wins", app: bypass, parentKind: domain.KindOrchestrator, parentPermission: edits, want: edits},
+		{name: "never looser than a worker parent", app: bypass, parentKind: domain.KindWorker, parentPermission: auto, want: auto},
+		{name: "stricter than a worker parent", app: edits, parentKind: domain.KindWorker, parentPermission: bypass, want: edits},
+		{name: "is not a ceiling", app: edits, spawn: bypass, parentKind: domain.KindWorker, parentPermission: bypass, want: bypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			m.defaults = claudePermissionDefaults(tc.app)
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Permissions: tc.spawn}}
+			if tc.parentKind != "" {
+				cfg.ParentSessionID = "mer-0"
+				st.sessions["mer-0"] = domain.SessionRecord{
+					ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: domain.HarnessClaudeCode,
+					Metadata: domain.SessionMetadata{Permissions: tc.parentPermission},
+				}
+			}
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) || rec.Metadata.Permissions != tc.want {
+				t.Fatalf("launched in %q, saved %q; want %q", got, rec.Metadata.Permissions, tc.want)
+			}
+		})
+	}
+}
+
+type changingPermissionDefaults struct{ reads []domain.PermissionMode }
+
+func (*changingPermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d *changingPermissionDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	mode := d.reads[0]
+	if len(d.reads) > 1 {
+		d.reads = d.reads[1:]
+	}
+	return mode
+}
+
+func TestSpawn_AppWidePermissionIsCheckedAgainstTheParentOnce(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{domain.PermissionModeAcceptEdits, domain.PermissionModeBypassPermissions}}
+	st.sessions["mer-0"] = domain.SessionRecord{
+		ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAcceptEdits) || rec.Metadata.Permissions != domain.PermissionModeAcceptEdits {
+		t.Fatalf("launched in %q, saved %q; want the accept-edits that was checked against the auto parent", got, rec.Metadata.Permissions)
+	}
+}
+
+// A V2 orchestrator runs with permissions bypassed; its workers run in Auto
+// unless the project sets a worker permission, and it cannot hand them bypass.
+func TestSpawn_V2OrchestratorWorkersRunInAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v2        bool
+		project   domain.PermissionMode
+		requested domain.PermissionMode
+		want      domain.PermissionMode
+		wantError bool
+	}{
+		{"V2 worker defaults to auto", true, "", "", domain.PermissionModeAuto, false},
+		{"V2 worker cannot be given bypass", true, "", domain.PermissionModeBypassPermissions, "", true},
+		{"V2 worker may be stricter", true, "", domain.PermissionModeAcceptEdits, domain.PermissionModeAcceptEdits, false},
+		{"project worker permission still wins in V2", true, domain.PermissionModeBypassPermissions, "", domain.PermissionModeBypassPermissions, false},
+		{"V1 worker inherits the orchestrator's mode", false, "", "", domain.PermissionModeBypassPermissions, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			mode := domain.OrchestratorModeV1
+			if tc.v2 {
+				mode = domain.OrchestratorModeV2
+			}
+			m.SetOrchestratorMode(modeSetting(&mode))
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode}
+			st.conversations["mer-0"] = domain.ConversationRecord{
+				SessionID: "mer-0", Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions},
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.wantError {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) {
+				t.Fatalf("worker permission environment = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -4792,6 +4933,11 @@ type fakeShellTerminalCloser struct {
 	ended     []domain.SessionID
 	err       error
 	sharedLog *[]string
+	running   bool
+}
+
+func (f *fakeShellTerminalCloser) RunsProgram(context.Context, domain.SessionID) bool {
+	return f.running
 }
 
 func (f *fakeShellTerminalCloser) SuspendSessionShells(_ context.Context, id domain.SessionID) (func(), error) {
@@ -7745,6 +7891,8 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"Orchestrator desktop Browser panel",
 		"agent.browsers.get(\"iab\")",
 		"same live page the user sees",
+		"skip `commands/browser.md` for routine actions",
+		"`tab select <id> [--show]`",
 		"`ao preview <path from the workspace root>`",
 	} {
 		if !strings.Contains(systemPrompt, want) {
@@ -7804,6 +7952,7 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "Worker-only rule.") {
 		t.Fatalf("worker rules must not be in orchestrator system prompt:\n%s", systemPrompt)
 	}
+	// V1 keeps the objective and its live OBJECTIVE.md, as on main.
 	objectiveFile := domain.ProjectObjectivePath(dataDir, "mer")
 	if !strings.Contains(systemPrompt, "## Your Objective\n\nKeep CI green.") || !strings.Contains(systemPrompt, objectiveFile) {
 		t.Fatalf("objective missing from orchestrator system prompt:\n%s", systemPrompt)
@@ -14362,5 +14511,77 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+type settledChat struct {
+	ChatLauncher
+	settled map[domain.SessionID]bool
+}
+
+func (c settledChat) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
+	return c.settled[id], nil
+}
+
+type subagentStore struct {
+	*fakeStore
+	awaits bool
+}
+
+func (s subagentStore) AwaitsSubagents(context.Context, domain.SessionID) (bool, error) {
+	return s.awaits, nil
+}
+
+type workloadRuntime struct {
+	*fakeRuntime
+	commands int
+	err      error
+}
+
+func (r workloadRuntime) RunningWorkloadCommands(context.Context, ports.RuntimeHandle, ports.SupervisedProcessRef) (int, error) {
+	return r.commands, r.err
+}
+
+func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode                           domain.SessionMode
+		unsettled, awaits, shell, want bool
+		childUnsettled, childFailed    bool
+		commands                       int
+		probeErr                       error
+		agent                          ports.Agent
+	}{
+		"nothing left":                {},
+		"chat not settled":            {unsettled: true, want: true},
+		"subagent at work":            {awaits: true, want: true},
+		"subagent's command runs on":  {childUnsettled: true, want: true},
+		"subagent that never started": {childUnsettled: true, childFailed: true},
+		"program in a shell":          {shell: true, want: true},
+		"terminal, nothing left":      {mode: domain.SessionModeTUI},
+		"terminal, command still run": {mode: domain.SessionModeTUI, commands: 1, want: true},
+		"terminal, probe failed":      {mode: domain.SessionModeTUI, probeErr: errors.New("no process table"), want: true},
+		"agent without a supervisor":  {mode: domain.SessionModeTUI, probeErr: errors.New("exact supervisor is not running"), agent: fakeAgent{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+				Mode: cmp.Or(tc.mode, domain.SessionModeChat), Activity: domain.Activity{State: domain.ActivityIdle}}
+			st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindSubagent, ParentSessionID: "mer-1", Mode: domain.SessionModeChat}
+			if tc.childFailed {
+				child := st.sessions["mer-2"]
+				child.ProvisionState = domain.SessionProvisionFailed
+				st.sessions["mer-2"] = child
+			}
+			m.chat = settledChat{settled: map[domain.SessionID]bool{"mer-1": !tc.unsettled, "mer-2": !tc.childUnsettled}}
+			m.store, m.runtime = subagentStore{st, tc.awaits}, workloadRuntime{rt, tc.commands, tc.probeErr}
+			m.agents = singleAgent{agent: tc.agent}
+			if tc.agent == nil {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
+			m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: tc.shell})
+			if got := m.HoldsArchive(context.Background(), "mer-1"); got != tc.want {
+				t.Fatalf("held = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

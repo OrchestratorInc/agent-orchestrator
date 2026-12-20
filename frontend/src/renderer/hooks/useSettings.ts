@@ -9,13 +9,14 @@
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
 /** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels">;
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
 
 export const settingsQueryKey = ["settings"] as const;
 
@@ -49,10 +50,12 @@ export interface Settings {
 	archiveOnMerge?: boolean;
 	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
 	canvas?: boolean;
-	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
-	botsExperience?: boolean;
+	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
+	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
 	orchestratorMode?: "v1" | "v2";
+	/** Which V2 orchestrator messages notify. Absent on a daemon that predates it. */
+	orchestratorNotifications?: { needsYou: boolean; routines: boolean };
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -65,7 +68,10 @@ const settingsReadTimeoutMs = 10_000;
 // ("AO daemon is starting"); without a refetch the whole cloud offering stays
 // hidden until a manual reload. Poll like the workspace query so it self-heals
 // once the daemon is ready.
-const settingsRefetchInterval = 15_000;
+const settingsRefetchInterval = (query: Query<Settings>) => {
+	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
+};
 
 export function settingsQueryOptions(hostId?: string) {
 	return {
@@ -108,10 +114,11 @@ export function settingsQueryOptions(hostId?: string) {
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
-				// A daemon that predates bots has none to show.
-				botsExperience: data?.botsExperience ?? false,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
 				orchestratorMode: data?.orchestratorMode,
+				orchestratorNotifications: data?.orchestratorNotifications,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
@@ -180,14 +187,14 @@ export function useUpdateSessionInterface() {
 	};
 }
 
-/** Saves which models one harness offers without replacing other harnesses' entries. */
+/** Saves one harness's preferences; a field left out keeps its saved value. */
 export function useUpdateHarnessDefault(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
-		mutationFn: async ({ agentId, disabledModels }: { agentId: string; disabledModels: string[] }) => {
+		mutationFn: async ({ agentId, ...body }: { agentId: string } & components["schemas"]["UpdateHarnessDefaultRequest"]) => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/harness-defaults/{agent}", {
-				params: { path: { agent: agentId } }, body: { disabledModels },
+				params: { path: { agent: agentId } }, body,
 			});
 			if (error) throw error;
 			return data;
@@ -197,7 +204,7 @@ export function useUpdateHarnessDefault(hostId?: string) {
 			await queryClient.invalidateQueries({ queryKey: key, exact: true });
 		},
 	});
-	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {

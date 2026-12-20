@@ -46,8 +46,6 @@ import (
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
@@ -91,17 +89,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
+	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	prpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/prpreview"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
@@ -112,6 +113,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -334,6 +336,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("recover report delivery claims: %w", err)
 	}
 	steps.done(stepStoreOpen)
+	// Warm the first session list's pages while the rest of boot runs. Stopped
+	// and waited for before the store closes (defers run in reverse order).
+	warmCtx, stopWarm := context.WithTimeout(context.Background(), sessionListWarmupTimeout)
+	warmDone := make(chan struct{})
+	go func() {
+		defer close(warmDone)
+		warmSessionListReads(warmCtx, store, cfg.DataDir, log)
+	}()
+	defer func() {
+		stopWarm()
+		<-warmDone
+	}()
 	// Refresh the embedded using-ao skill into the data dir so worker sessions
 	// in any project can read the ao CLI catalog from a stable absolute path.
 	// Non-fatal: the skill is an enhancement over `ao --help`, not required.
@@ -432,6 +446,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
 	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
+	desktopAttention := attention.NewTracker()
 	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry, Owner: func(ctx context.Context, id domain.SessionID) (domain.SessionID, string) {
 		rec, ok, err := store.GetSession(ctx, id)
 		for err == nil && ok && rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
@@ -439,7 +454,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			rec, ok, err = store.GetSession(ctx, id)
 		}
 		return id, rec.DisplayName
-	}})
+	}, Hidden: routineWorkerSession(store)})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -547,9 +562,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
 	createdPRs := &createdPRClaimer{}
+	orchestratorAlerts := orchestratorNotifications{store: store, settings: settingsSvc}
+	notificationWriter.SetOrchestratorWaiting(orchestratorAlerts.waiting)
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		PRCreated:           createdPRs.ClaimCreatedPRs,
+		Notify:              notificationWriter.Notify,
+		ResolveNotification: notificationWriter.Resolve,
+		RepliesNotify:       settingsSvc.NotificationsRevampEnabled,
+		OrchestratorReply:   orchestratorAlerts.reply,
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
@@ -558,6 +579,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
+		// V2 orchestrators run with permissions bypassed and offer no mode picker.
+		OrchestratorPermissionsFixed: func(ctx context.Context) (bool, error) {
+			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
+			return mode == domain.OrchestratorModeV2, err
+		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
@@ -656,6 +682,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
 	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
+	// A PR nudge queued behind a long turn is checked against the stored PR
+	// facts again right before it is delivered, so a resolved thread or a
+	// merged/closed PR does not reach the agent as stale feedback (#9596).
+	// A dropped nudge never reached the agent, so its dedup is re-armed.
+	chatSvc.SetQueuedDeliveryCheck(lcStack.LCM.QueuedNudgeStale, lcStack.LCM.QueuedNudgeDropped)
 
 	if err := chatSvc.InitializeSideChats(ctx); err != nil {
 		log.Warn("side chat initialization failed", "error", err)
@@ -694,6 +725,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,
 					Args:    []string{"acp"},
+					Env:     request.Env,
+				}, request.WorkingDir, log)
+			},
+			// `muse acp` lists the account's models in session/new. Muse would
+			// save that probe in the user's history and cannot delete it, so the
+			// probe runs with memory-only sessions.
+			"muse": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
+					Command: request.Binary,
+					Args:    []string{"acp", "--no-session-log"},
 					Env:     request.Env,
 				}, request.WorkingDir, log)
 			},
@@ -746,7 +787,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexAccountSwitches:   store,
 		CodexAccounts: codexappserver.NewAccountFactoryWithResolver(func(resolveCtx context.Context) (string, error) {
 			return codexagent.New().ResolveBinary(resolveCtx)
-		}, log),
+		}, agentaccount.CodexSQLiteHome(codexHome), log),
 		CodexOperationGate: codexOperationGate,
 		ModelGate:          claudeModelGate,
 	}
@@ -997,16 +1038,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	lcStack.LCM.SetArchiveOnMergeEnabled(settingsSvc.ArchiveOnMergeEnabled)
-	settingsSvc.SetArchiveOnMergeObserver(func() {
-		go func() {
-			sessions, err := store.ListAllSessions(ctx)
-			if err != nil {
-				log.Warn("archive on merge: list sessions", "err", err)
-				return
-			}
-			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
-		}()
-	})
+	archiveMergedWorkers := func() {
+		sessions, err := store.ListAllSessions(ctx)
+		if err != nil {
+			log.Warn("archive on merge: list sessions", "err", err)
+			return
+		}
+		lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
+	}
+	settingsSvc.SetArchiveOnMergeObserver(func() { go archiveMergedWorkers() })
 	// PR feedback goes to an agent per session: PRs checked within this window
 	// go together, and Chat feedback parks in the queue for the user's message.
 	lcStack.LCM.SetBatchWindow(2 * time.Second)
@@ -1022,7 +1062,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
-	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat})
+	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
 	sessMgr.SetOwnedRootRepairer(projectSvc)
 	// Neither project creation nor session start saves an uninstalled fallback:
 	// when no launchable agent is found, empty roles stay empty so the next
@@ -1034,32 +1074,32 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
-	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
-	if err != nil {
-		return err
-	}
-	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
-	if err != nil {
-		return err
-	}
-	var reportCoordinator *reportsvc.Coordinator
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
-		if reportCoordinator != nil {
-			reportCoordinator.Wake()
-		}
-	}})
-	reportCoordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
+	reportCoordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Held:     orchestratorevent.PausedCheck(store, settingsSvc.OrchestratorMode),
+		ArtifactDir: func(id domain.SessionID) string {
+			return sessionartifacts.Dir(cfg.DataDir, id)
+		},
 	})
+	wakeFilter := orchestratorevent.NewFilter(store, reportCoordinator, nil)
+	reportCoordinator.SetEventSource(wakeFilter)
+	orchestratorEvents := orchestratorevent.New(orchestratorevent.Deps{
+		Mode:     settingsSvc.OrchestratorMode,
+		Sink:     wakeFilter.Handle,
+		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
+		Logger:   log,
+	})
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
+			active := true
+			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+			return err == nil && len(orchestrators) > 0
+		}})
+	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
+		return sessionSvc.Send(ctx, id, message, nil)
+	}, nil)
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	// The user's messages to a bot reach it on current repo copies and a
-	// current REPOS.md, as an invocation does.
-	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
-	if !ok {
-		return errors.New("wire bots: session manager lacks bot home sync")
-	}
-	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
 	if !ok {
@@ -1068,12 +1108,29 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
 	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
 	subagentsDone := subagents.Start(ctx)
+	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
+	followUpSvc.OnCreated(healthLoop.Poke)
+	healthLoop.SetRoutineWorkers(routineWorkers{sessions: sessionSvc})
+	wakeOutcomes := orchestratorevent.NewOutcomes(orchestratorevent.OutcomeDeps{
+		Store: store, Mode: settingsSvc.OrchestratorMode, Notify: notificationWriter.Notify,
+		Record: chatSvc.RecordOrchestratorMessage, Attended: desktopAttention.Attended, Poke: healthLoop.Poke, Logger: log,
+		Notifications: settingsSvc.OrchestratorNotifications,
+		ArtifactDir:   func(id domain.SessionID) string { return sessionartifacts.Dir(cfg.DataDir, id) },
+	})
+	reportCoordinator.SetWakeComposer(wakeOutcomes)
+	chatSvc.SetOrchestratorUserMessage(wakeOutcomes.UserMessage)
+	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
+	healthLoop.AddTickHook(wakeOutcomes)
+	lcStack.SetOrchestratorTurnEnded(func(rec domain.SessionRecord) { wakeOutcomes.TurnEnded(ctx, rec) })
+	healthLoop.AddAnyModeTickHook(orchestratorevent.NewRetention(store, reportCoordinator.Exclusive, wakeOutcomes.OpenWakeReports, log))
+	healthDone := healthLoop.Start(ctx)
 	defer func() {
 		unsubscribeReportActivity()
 		unsubscribeSubagents()
 		stop()
 		<-reportDeliveryDone
 		<-subagentsDone
+		<-healthDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
 
@@ -1130,6 +1187,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// desktop-launched daemon's PATH rarely includes.
 	cuaDriver := cuadriver.New()
 	systemInstall.SetSystemTargetResolver(systeminstall.TargetCuaDriver, cuaDriver.Locate)
+	dictationService := dictation.New(cfg.DataDir)
+	defer dictationService.Close()
 	computerUse := computeruse.New(cuaDriver, cfg.DataDir)
 	// Computer-use calls run only while "Let agents use this computer" is on,
 	// and it turns on only with Cua Driver installed.
@@ -1144,11 +1203,28 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
+	sessMgr.SetOrchestratorMode(settingsSvc.LoadOrchestratorMode)
+	settingsSvc.SetOrchestratorModeChanged(func(context.Context, domain.OrchestratorMode) {
+		go func() {
+			refreshCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := sessMgr.RefreshOrchestratorPrompts(refreshCtx, ""); err != nil {
+				log.Warn("refresh orchestrator prompts after a mode switch", "err", err)
+			}
+		}()
+	})
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
 	// A restored chat keeps the computer its history names.
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
+	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
+		var env map[string]string
+		if agentAccountSvc != nil {
+			env, _ = agentAccountSvc.SessionLaunchEnv(ctx, sessionID, harness)
+		}
+		return connectors.NativeOrigins(ctx, harness, workspace, repoPath, env)
+	})
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1195,40 +1271,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
-	// Consequential agent browser actions wait for the user; the policy and
-	// audit log live under the data dir.
-	var approvals controllers.ApprovalService
-	// A self-hosted host's agent browser is reached only through the gate:
-	// agents send their commands to this daemon, which holds the token.
 	if cfg.AgentBrowserURL != "" {
 		browserService.UseRemoteBrowser(browsersvc.NewHTTPRemoteBrowser(cfg.AgentBrowserURL, cfg.AgentBrowserToken))
-	}
-	if gate, err := approval.Open(filepath.Join(cfg.DataDir, "approvals")); err != nil {
-		// Fail closed: without the gate, actions that may need approval are
-		// refused, never run unasked.
-		log.Error("browser approvals unavailable; consequential browser actions are refused until it loads", "err", err)
-		browserService.ApprovalsUnavailable(err)
-	} else {
-		browserService.UseApprovals(gate, 0)
-		approvals = gate
-		// Modes of sessions deleted since the last start are dropped.
-		if err := gate.PruneSessions(func(id string) (bool, error) {
-			_, ok, err := store.GetSession(ctx, domain.SessionID(id))
-			return ok, err
-		}); err != nil {
-			log.Warn("browser approvals: could not prune deleted sessions' modes", "err", err)
-		}
-		// Each waiting approval is a notification, so a paired phone is pushed
-		// and the row closes when the approval ends.
-		approvalNotifier := approvalnotify.New(notificationWriter, func(id string) (string, domain.ProjectID) {
-			rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
-			if err != nil || !ok {
-				return "", ""
-			}
-			return rec.DisplayName, rec.ProjectID
-		}, log)
-		gate.Observe(approvalNotifier.Observe)
-		go approvalNotifier.Run(ctx)
 	}
 	var browserChrome controllers.BrowserChromeService
 	if chrome != nil {
@@ -1433,9 +1477,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
-	// Bot deletes left from the last run kill sessions; they wait for the
-	// reconcile above so they never race it.
-	botDeletes.Resume()
+	go func() {
+		defer sentryobs.RecoverBackground()
+		if err := sessMgr.RefreshReposFiles(ctx); err != nil {
+			log.Warn("refresh REPOS.md on boot", "error", err)
+		}
+	}()
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
@@ -1529,7 +1576,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// same-numbered sessions on another machine. No identity means no push.
 	// Desktops report while the person is using them, so a phone is not buzzed
 	// for a notification the desktop is already showing.
-	desktopAttention := attention.NewTracker()
 	if pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
 			WithAttention(desktopAttention)
@@ -1578,6 +1624,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		OrchestratorMode:     settingsSvc.OrchestratorMode,
+		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
+
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
@@ -1591,6 +1640,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
 		SystemChecks:       systemChecks,
 		Installer:          systemInstall,
+		Dictation:          dictationService,
 		ComputerUse:        computerUse,
 		Sessions:           sessionSvc,
 		SessionMoves:       sessionSvc,
@@ -1598,8 +1648,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		DesktopWorkspaces:  sessionSvc,
 		PRs:                prActions,
 		Reviews:            reviewSvc,
+		AutoReview:         autoReview,
 		Notifications:      notifier,
 		Reports:            reportSvc,
+		FollowUps:          followUpSvc,
+		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
@@ -1616,8 +1669,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Bots:               botDeletes,
-		BotFolders:         botSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
@@ -1659,6 +1710,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		LatestMessages:     store,
+		SessionReads:       store,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,
@@ -1685,7 +1737,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}),
 		Browser:                  browserService,
 		BrowserChrome:            browserChrome,
-		Approvals:                approvals,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
 		LinkPreview:              linkpreviewsvc.New(nil),
@@ -1856,6 +1907,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				sentryobs.CaptureBackground(ctx, reconcileErr, "lifecycle", "reconcile", map[string]string{"reason": "runtime"})
 			}
 			restore.done(stepRuntime)
+			if moveErr := sessMgr.MoveTerminalOrchestratorsToChat(ctx); moveErr != nil {
+				log.Warn("move terminal orchestrators to chat on boot", "err", moveErr)
+			}
 			// A restore cut short by shutdown is not a startup measurement.
 			if ctx.Err() == nil {
 				emitStartupSteps(telemetrySink, daemonStartupReconciledEvent, restore, daemonReconcileTotal)
@@ -1924,6 +1978,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				} else if err := sessionSvc.DeleteExpired(ctx, settings.SessionRetentionDays); err != nil && ctx.Err() == nil {
 					log.Warn("delete expired sessions failed", "err", err)
 				}
+				archiveMergedWorkers()
 				select {
 				case <-ctx.Done():
 					return
@@ -2026,6 +2081,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	computerUseStopCancel()
 	if startupReconcileDone != nil {
 		<-startupReconcileDone
+	}
+	if closer, ok := prActions.(interface{ Close(context.Context) error }); ok {
+		prStopCtx, prStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		if err := closer.Close(prStopCtx); err != nil {
+			log.Error("pr action shutdown", "err", err)
+		}
+		prStopCancel()
 	}
 	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
@@ -2565,3 +2627,6 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 var _ interface {
 	SetComposerDraft(domain.SessionID, bool)
 } = sessionConversationService{}
+
+// The routines controller finds the pause route's service by its interface.
+var _ controllers.RoutinePauser = (*projectsvc.Service)(nil)

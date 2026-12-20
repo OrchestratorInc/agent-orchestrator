@@ -262,8 +262,11 @@ PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
-Sentry quota is shared by every install, so desktop and daemon errors are
-sampled by install rather than by event:
+Published stable, release candidate and nightly builds send non-fatal errors
+from every install, tagged `sample_rate` `1`, within the daily caps below.
+A development run with a DSN override sends the same way when its version maps
+to the `stable` or `nightly` environment. Other builds that still report sample
+by install rather than by event:
 
 - An install is in the error sample when `sha256(install_id)`, read as a
   big-endian 32-bit integer, modulo 10 is 0. Electron main and the daemon use
@@ -286,17 +289,18 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
-- A published nightly build sends non-fatal errors from every install, outside
-  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+- A published nightly build uses separate `ao-electron` and
   `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
   `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
   Sentry. The limits bound how much of the shared error quota nightly can use;
   accepted nightly events still count against that quota, so the limits do not
-  reserve capacity for stable. Stable and release candidates keep the sample. The daily
-  caps below still apply.
+  reserve capacity for stable. Stable and release candidates use the default
+  client keys.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
-  and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
-  events by 10 to estimate the real volume.
+  and `1` for always-sent events. Older stable and release candidate builds
+  tagged sampled non-fatal events `sample_rate:0.1` (fatal and paid-plan events
+  were always `1`); multiply only those `0.1` counts by 10 to estimate the real
+  volume.
 - Electron main caps every desktop event (main and renderer) after scrubbing,
   keyed on its final Sentry fingerprint: at most 3 events per fingerprint and 25
   events in total per install per UTC day. The counters are saved in
@@ -717,7 +721,7 @@ notification (local machine notifications only).
 
 | Property | Values |
 | --- | --- |
-| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `orchestrator_message`, `turn_finished` |
 | `channel` | `in_app`, `desktop_os`, `mobile_push` |
 | `notification_id_hash` | Hex SHA-256 of the notification ID |
 | `held_out` | True when a holdout withheld the OS notification or push |
@@ -878,7 +882,7 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`, or `onboarding` for the first-run chat's agent) when the start asked for one and, for sessions a request started, `surface` |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`) when the start asked for one and, for sessions a request started, `surface` |
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
@@ -1168,9 +1172,14 @@ project name, raw error message, or the people a link is shared with.
 - `content_category` comes from the file's extension: `markdown`, `html`,
   `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
   (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
-  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
-  `other` (a bundle directory is `other`). App versions before these categories
-  count Office files as `other` and every text format as `text`.
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`,
+  `code` (source code, scripts, styles, diffs and patches), `notebook` (ipynb),
+  `archive` (zip, tar, gz, 7z and the like), `bundle` (a bundle directory),
+  `no_extension` (a file with no extension, such as `Makefile` or `.env`), or
+  `other` (an extension none of these list). App versions before these
+  categories count Office files as `other` and every text format as `text`, and
+  before `code` they count code, notebooks, archives, bundle directories and
+  files with no extension as `other`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
@@ -1333,7 +1342,8 @@ above.
   in upper case (`AGENT_SWITCH_FAILED`, `TASK_CREATE_FAILED`,
   `SESSION_RESTORE_FAILED`, `CHAT_FILE_REFERENCE_INVALID`,
   `CHAT_ANNOTATION_LIMIT`, `CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED`,
-  `VALIDATION_ERROR`, `INVALID_BODY`, `CHAT_MESSAGE_EMPTY`, `INVALID_RESOURCE`,
+  `VALIDATION_ERROR`, `INVALID_BODY`, `CHAT_MESSAGE_EMPTY`,
+  `CHAT_MESSAGE_ID_REQUIRED`, `CHAT_SESSION_RESET_FAILED`, `INVALID_RESOURCE`,
   `UNSUPPORTED_ATTACHMENT_TYPE`, `INVALID_ATTACHMENT_DATA`,
   `ATTACHMENT_TOO_LARGE`, `TOO_MANY_ATTACHMENTS`, `ATTACHMENTS_TOO_LARGE`,
   `SESSION_NOT_FOUND`, `SESSION_MODE_MISMATCH`, `CHAT_CONTROLLER_NOT_READY`,
@@ -1437,7 +1447,7 @@ be compared: `topbar.new_task` (`new-session`), `sidebar.settings`
 label:
 
 - Sidebar: `sidebar.home`, `sidebar.collapse`, `sidebar.new_project`,
-  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.project_row`,
+  `sidebar.settings`, `sidebar.connect_mobile`, `sidebar.devices`, `sidebar.notifications`, `sidebar.project_row`,
   `sidebar.project_toggle`, `sidebar.project_new_session`,
   `sidebar.project_board`, `sidebar.project_orchestrator`, `sidebar.project_menu`, `sidebar.project_unpin`, `sidebar.session_row`,
   `sidebar.session_pin`, `sidebar.session_archive`,
@@ -1613,6 +1623,16 @@ Properties on `ao.usage.ui_performance`:
   from the browser's Event Timing API, which reports only interactions of
   40 ms or more, so `interaction_p98_ms` is 0 when none reached 40 ms: a
   fallback, not a measured duration.
+- Slow clicks and keys, each counted once, from the event that first took it
+  over 200 ms: `slow_interaction_keyboard_count` and
+  `slow_interaction_pointer_count` (key presses, and clicks and taps), and
+  where their time went, in total: `slow_interaction_delay_ms` (waiting for
+  the app before any handler ran), `slow_interaction_processing_ms` (the
+  handlers) and `slow_interaction_presentation_ms` (from the handlers to the
+  next frame on screen). `slow_interaction_top_surface` is the UI surface with
+  the most slow interactions, a value from the closed list in "UI usage" (such
+  as `composer` or `sidebar`), named from the element the input landed on; it
+  is left out when none had one. No element, id, text or selector is sent.
 - Frozen frames: `long_frame_count` (frames that took over 50 ms and that
   someone could notice: an input arrived during the frame, or it drew to the
   screen while the user was active, within five minutes of their last input),
@@ -1924,7 +1944,7 @@ Every step is identified by `step` and its position in the flow,
 | 8 | `first_task` | The first message is sent from a chat while the funnel is on this step |
 | 9 | `finish` | The guided tour's closing note. Not sent since the tour was removed |
 | 10 | `work_defaults` | Not sent since the page was removed. It was what new projects start with: the agent their orchestrator and workers run on, and how agents finish their work: review every PR, fix failing checks and merge conflicts, fix review comments, archive chats on merge, work on assigned issues |
-| 11 | `intro_chat` | The chat-first onboarding test's chat, shown on Home in place of Add Project for installs in the `chat` variant (below). Completed when a project is added while it is open, abandoned when the window closes with it open |
+| 11 | `intro_chat` | Not sent since the first-run onboarding chat was removed (new installs land on New session) |
 
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
@@ -1985,51 +2005,24 @@ not both:
   `ao.renderer.cloud_signed_in` with `source` `onboarding`.
 - `activated` with `during_tour` true and `step_completed` (`first_task`).
 
-### Chat-first onboarding test
+### Landing after setup
 
-After setup, installs in the `chat` variant land on a short chat on Home
-instead of Add Project (`docs/onboarding.md`). The variant comes from the
-install's `experiment_cohort`: cohorts below `CHAT_FIRST_ONBOARDING_PERCENT`
-(`frontend/src/renderer/lib/onboarding-experiment.ts`, 50 today: a 50/50
-split) are `chat`, the rest `control`. The PostHog flag
-`onboarding-chat-first` is an off switch: loaded as off, everyone gets
-control. Replays and installs that already have a project are not in the test.
-The chat's typed text is never sent: only closed values, counts and buckets.
+After setup, a new install (no project, no import, not a replay) lands on the
+New session page; replays and installs that already have a project get Home
+with Add Project open. The first-run onboarding chat, its `chat_*` events and
+`ao.app.highlight_shown` were removed; `intro_chat` (index 11) is no longer
+sent.
 
-| Event | When it is sent | Properties |
-| --- | --- | --- |
-| `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
-| `ao.onboarding.chat_problem_picked` | The first question sent in the chat. Once per installation | `typed_length_bucket` |
-| `ao.onboarding.chat_message_sent` | Each retry attempt after a failed chat start, including attempts that fail again, and each follow-up accepted while the onboarding chat is open and analytics is enabled | `message_index` (2 for the second counted send); `typed_length_bucket` only for chat start retries |
-| `ao.onboarding.chat_reply_failed` | The chat's agent could not start | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
-
-- `typed_length_bucket` is `1_20`, `21_80`, `81_200` or `201_plus` characters.
-- `onboarding_variant` (`chat`, `control`) is on every `ao.onboarding.*` event
-  and on `ao.projects.added` once the installation was exposed.
-- `entry` on `tour_project`'s `step_completed`: `chat` (a click on the add project button the chat or its agent outlined),
-  `chat_agent` (a project added while the chat was open, not through Add
-  Project: the chat's agent ran `ao project add`), `dialog` (the Add Project
-  onboarding opened), or `other`.
-- The chat's own agent session is `ao.sessions.spawned` with
-  `requested_output` `onboarding`; exclude it when counting sessions the
-  person started. It never takes the install's first-session milestone: it
-  carries no `first_for_install`, sends no `ao.sessions.first_spawned`, and the
-  person's first session of their own still reports `first_for_install: true`.
-
-`ao app highlight` from the active onboarding chat sends
-`ao.app.highlight_shown` once per highlight: `target` (`add-project`,
-`new-session`, `new-chat`, `board`, `settings-agents`, `mobile-pair`, `cloud-sign-in`),
-`source` (`onboarding_chat`) and
-`outcome` (`clicked`, `timed_out`, `not_visible`).
+- `entry` on `tour_project`'s `step_completed`: `dialog` (the Add Project
+  dialog onboarding opened) or `other`. Older data may also hold `chat` and
+  `chat_agent` from the removed chat.
 
 ### Onboarding errors in Sentry
 
 Onboarding errors go to the desktop Sentry project under **Share error
 events**, not the analytics choice, so they are sent with analytics off and
 stop when error sharing is off. A failed install or sign-in is sent from every
-install, not just the one in ten in the error sample (`sample_rate` `1`); the
-daily caps above still apply. The flow tag on other errors follows the usual
-sampling.
+install (`sample_rate` `1`); the daily caps above still apply.
 
 - An install or sign-in started during onboarding that breaks is one Sentry
   issue per attempt, titled `Onboarding <action> failed (<reason>)` and grouped
@@ -2599,13 +2592,20 @@ your computer.
 It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
 `ao.renderer.nudge_dismissed`, each with only:
 
-- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `reengage`.
+- `nudge`: `near_limit`, `upgrade`, `try_cloud`, `reengage` or `agent_switch`.
 - `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
 - For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
   `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
   `other`).
 - On `_clicked`, `action` (`upgrade`, `see_usage`, `try_cloud`, `sign_in`,
-  `start_task`); on `_dismissed`, `dismiss` (`snooze` or `never`).
+  `start_task`, `continue_on_credits`, `open_selector`, `switch_agent` or
+  `show_me`); on `_dismissed`, `dismiss` (`snooze`, `never`, `close`,
+  `open_selector`, `switched`, `timeout` or `show_me`).
+
+`agent_switch` is the one-time tip on a chat's agent selector, shown once per
+install to someone who has never switched agents, after 30 minutes of active
+use. Its `_clicked` events say the person opened the selector, used Show me, or
+switched agents in a chat where they saw it.
 
 No usage numbers, prices, session or organization ids are sent. Plans opened
 from a nudge carry `source` `nudge` on `ao.renderer.cloud_upgrade_viewed`, and
@@ -2680,7 +2680,7 @@ The daemon admits the first five
 reportable errors per fingerprint each minute and at most 200 per day. Its
 in process budget tracks at most 1,024 distinct fingerprints per day, then
 uses one overflow group per operation. On top of that, the daemon sends
-non-fatal errors only from sampled installs and at most 25 per install per UTC
+non-fatal errors only from sampled installs (every install on a published build) and at most 25 per install per UTC
 day; panics always send.
 Model discovery failures (a missing, outdated or misconfigured agent CLI,
 including a non-zero exit) and an unfinished Codex account setup

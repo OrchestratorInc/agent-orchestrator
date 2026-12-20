@@ -1,7 +1,7 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readBotSessionAhead } from "../../lib/bot-navigation";
 import { formatTimeTerse } from "../../lib/format-time";
@@ -12,6 +12,7 @@ import { cn } from "../../lib/utils";
 import type { WorkspaceSession } from "../../types/workspace";
 import { Pressable } from "../ui/pressable";
 import { useBotOps } from "./bot-ops";
+import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
 
 /**
  * The sessions a bot started, from its operations (the bots API for a
@@ -27,6 +28,7 @@ export function BotSessionList({ framed = true }: {
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const latestClick = useRef(0);
+	const [expanded, setExpanded] = useState(false);
 	// A click still waiting when the list goes away (the panel closed, say) opens nothing.
 	useEffect(() => {
 		const clicks = latestClick;
@@ -56,8 +58,8 @@ export function BotSessionList({ framed = true }: {
 	if (failed) return <p role="alert" className="text-sm text-error">{t("bots.sessions.loadFailed")}</p>;
 	if (!sessions?.length) return <p className="text-sm text-muted-foreground">{t("bots.sessions.empty")}</p>;
 	return (
-		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
-			{sessions.map((session) => {
+		<ul className={framed ? "flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "-mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
+			{(expanded ? sessions : sessions.slice(0, BOT_PANEL_LIST_LIMIT)).map((session) => {
 				const dot = getSessionStatusDotView(session, t);
 				const status = getDisplayStatusLabel(session.displayStatus ?? "", (key, values) => t(key as never, values));
 				const pr = session.prs?.[0];
@@ -79,6 +81,7 @@ export function BotSessionList({ framed = true }: {
 					</li>
 				);
 			})}
+			{sessions.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 		</ul>
 	);
 }

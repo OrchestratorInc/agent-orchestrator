@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -66,6 +68,7 @@ type projectDetails struct {
 	DefaultBranch  string                 `json:"defaultBranch"`
 	Agent          string                 `json:"agent,omitempty"`
 	Config         *projectConfig         `json:"config,omitempty"`
+	ConfigRevision string                 `json:"configRevision,omitempty"`
 	WorkspaceRepos []workspaceRepoDetails `json:"workspaceRepos,omitempty"`
 	ResolveError   string                 `json:"resolveError,omitempty"`
 }
@@ -155,7 +158,38 @@ type projectConfig struct {
 	Attribution *attributionConfig `json:"attribution,omitempty"`
 	// Identity round-trips for completeness; the daemon keeps the stored
 	// orchestrator identity on a config write either way.
-	Identity *orchestratorIdentity `json:"identity,omitempty"`
+	Identity      *orchestratorIdentity `json:"identity,omitempty"`
+	DoneReports   string                `json:"doneReports,omitempty"`
+	SilentWorkers string                `json:"silentWorkers,omitempty"`
+	Paused        bool                  `json:"paused,omitempty"`
+	Routines      []routineConfig       `json:"routines,omitempty"`
+	Digest        *digestConfig         `json:"digest,omitempty"`
+	Retention     *retentionConfig      `json:"retention,omitempty"`
+}
+
+// digestConfig mirrors domain.DigestConfig.
+type digestConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
+// retentionConfig mirrors domain.RetentionConfig.
+type retentionConfig struct {
+	ReportsDays int `json:"reportsDays,omitempty"`
+}
+
+// routineConfig mirrors domain.OrchestratorRoutine.
+type routineConfig struct {
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Schedule       string     `json:"schedule"`
+	Instruction    string     `json:"instruction"`
+	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
+	RunAs          string     `json:"runAs,omitempty"`
+	CatchUp        string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
+	DeliversDigest bool       `json:"deliversDigest,omitempty"`
+	CreatedAt      *time.Time `json:"createdAt,omitempty"`
+	Paused         bool       `json:"paused,omitempty"`
+	ResumedAt      *time.Time `json:"resumedAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.
@@ -170,7 +204,8 @@ type orchestratorIdentity struct {
 // setConfigRequest mirrors the daemon's SetConfigInput body for
 // PUT /api/v1/projects/{id}/config.
 type setConfigRequest struct {
-	Config projectConfig `json:"config"`
+	Config       projectConfig `json:"config"`
+	BaseRevision string        `json:"baseRevision,omitempty"`
 }
 
 type projectSetConfigOptions struct {
@@ -196,6 +231,10 @@ type projectSetConfigOptions struct {
 	trackerAssignee       string
 	trackerLabel          string
 	reviewers             []string
+	doneReports           string
+	silentWorkers         string
+	paused                string
+	digest                string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -262,19 +301,17 @@ func newProjectListCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newProjectGetCommand(ctx *commandContext) *cobra.Command {
+	return newConfigGetCommand(ctx, "project", "Fetch one registered project")
+}
+
+// newConfigGetCommand builds `get <id>` for `ao project` and its Orchestrator
+// V2 alias `ao orchestrator`; noun only changes the wording.
+func newConfigGetCommand(ctx *commandContext, noun, short string) *cobra.Command {
 	var opts projectGetOptions
 	cmd := &cobra.Command{
 		Use:   "get <id>",
-		Short: "Fetch one registered project",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-				return usageError{err}
-			}
-			if strings.TrimSpace(args[0]) == "" {
-				return usageError{errors.New("usage: project id is required")}
-			}
-			return nil
-		},
+		Short: short,
+		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			var res projectGetResult
@@ -358,26 +395,41 @@ func newProjectAddCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
+	return newConfigSetCommand(ctx, "project", "Set the per-project config",
+		"Update a project's per-project config (branch, session prefix, env, "+
+			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers). The config "+
+			"is resolved when a session spawns.\n\n"+setConfigFlagsHelp("project"))
+}
+
+func setConfigFlagsHelp(noun string) string {
+	return "Field flags change only the fields they name and keep the rest of the saved config; " +
+		"a repeatable flag replaces that whole list or map. Field flags refuse a degraded " +
+		noun + ", whose config cannot be read; use --config-json to replace its config. " +
+		"--config-json replaces the whole config with the given object, and --clear removes all config."
+}
+
+// configIDArg requires exactly one non-blank id argument.
+func configIDArg(noun string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return usageError{errors.New("usage: " + noun + " id is required")}
+		}
+		return nil
+	}
+}
+
+// newConfigSetCommand builds `set-config <id>` for `ao project` and its
+// Orchestrator V2 alias `ao orchestrator`: same flags, same daemon route.
+func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.Command {
 	var opts projectSetConfigOptions
 	cmd := &cobra.Command{
 		Use:   "set-config <id>",
-		Short: "Set the per-project config",
-		Long: "Update a project's per-project config (branch, session prefix, env, " +
-			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers). The config " +
-			"is resolved when a session spawns.\n\n" +
-			"Field flags change only the fields they name and keep the rest of the saved config; " +
-			"a repeatable flag replaces that whole list or map. Field flags refuse a degraded " +
-			"project, whose config cannot be read; use --config-json to replace its config. " +
-			"--config-json replaces the whole config with the given object, and --clear removes all config.",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-				return usageError{err}
-			}
-			if strings.TrimSpace(args[0]) == "" {
-				return usageError{errors.New("usage: project id is required")}
-			}
-			return nil
-		},
+		Short: short,
+		Long:  long,
+		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
 			current := func() (projectConfig, error) {
@@ -395,7 +447,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for project %s\n", res.Project.ID)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated config for %s %s\n", noun, res.Project.ID)
 			return err
 		},
 	}
@@ -421,7 +473,11 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.trackerRepo, "tracker-repo", "", "Provider-native repo for issue intake (owner/repo or group/subgroup/repo; default: derive from git origin)")
 	f.StringVar(&opts.trackerAssignee, "tracker-assignee", "", "Issue assignee required for intake eligibility")
 	f.StringVar(&opts.trackerLabel, "tracker-label", "", "Issue label also required for intake eligibility (default: any label)")
-	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
+	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (e.g. claude-code); only the first one given runs")
+	f.StringVar(&opts.silentWorkers, "silent-workers", "", "Orchestrator V2: when a worker stops mid-task without reporting: log (default), wake or off")
+	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: wake (default) or log")
+	f.StringVar(&opts.paused, "paused", "", "Orchestrator V2: true holds every wake except your own messages until set to false")
+	f.StringVar(&opts.digest, "digest", "", "Orchestrator V2: on shows the user a \"While you were away\" summary in the chat; off (default) keeps nothing for it")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
 	ctx.bindJSON(cmd, &opts.json)
@@ -434,6 +490,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "reviewer-rules", "reviewer-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
+	"done-reports", "silent-workers", "paused", "digest",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -485,6 +542,29 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	setIfChanged("tracker-repo", &cfg.TrackerIntake.Repo, opts.trackerRepo)
 	setIfChanged("tracker-assignee", &cfg.TrackerIntake.Assignee, opts.trackerAssignee)
 	setIfChanged("tracker-label", &cfg.TrackerIntake.Label, opts.trackerLabel)
+	setIfChanged("done-reports", &cfg.DoneReports, opts.doneReports)
+	setIfChanged("silent-workers", &cfg.SilentWorkers, opts.silentWorkers)
+	if changed("paused") {
+		paused, err := strconv.ParseBool(strings.TrimSpace(opts.paused))
+		if err != nil {
+			return projectConfig{}, usageError{fmt.Errorf("--paused must be true or false, not %q", opts.paused)}
+		}
+		cfg.Paused = paused
+	}
+	if changed("digest") {
+		var on bool
+		switch strings.ToLower(strings.TrimSpace(opts.digest)) {
+		case "on", "true":
+			on = true
+		case "off", "false":
+		default:
+			return projectConfig{}, usageError{fmt.Errorf("--digest must be on or off, not %q", opts.digest)}
+		}
+		if cfg.Digest == nil {
+			cfg.Digest = &digestConfig{}
+		}
+		cfg.Digest.Enabled = on
+	}
 	if changed("tracker-intake") {
 		cfg.TrackerIntake.Enabled = opts.trackerIntake
 	}
@@ -506,21 +586,50 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	return cfg, nil
 }
 
+// configEditAttempts bounds how often an edit is reapplied to a fresh read after another edit won.
+const configEditAttempts = 5
+
+// editProjectConfig reads a project's current config, applies edit, and saves
+// the whole config back only if nothing changed it in between, retrying on a fresh read.
+func (c *commandContext) editProjectConfig(ctx context.Context, id string, edit func(*projectConfig) error) (projectResult, error) {
+	for attempt := 1; ; attempt++ {
+		var res projectResult
+		cfg, revision, err := c.currentProjectConfigAt(ctx, id)
+		if err != nil {
+			return res, err
+		}
+		if err := edit(&cfg); err != nil {
+			return res, err
+		}
+		err = c.putJSON(ctx, "projects/"+url.PathEscape(id)+"/config", setConfigRequest{Config: cfg, BaseRevision: revision}, &res)
+		var apiErr apiResponseError
+		if attempt < configEditAttempts && errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "PROJECT_CONFIG_CHANGED" {
+			continue
+		}
+		return res, err
+	}
+}
+
 // currentProjectConfig reads the project's saved config so set-config flags can
 // edit it in place. A degraded project reports no config, and merging into
 // nothing would wipe it, so it is refused.
 func (c *commandContext) currentProjectConfig(ctx context.Context, id string) (projectConfig, error) {
+	cfg, _, err := c.currentProjectConfigAt(ctx, id)
+	return cfg, err
+}
+
+func (c *commandContext) currentProjectConfigAt(ctx context.Context, id string) (projectConfig, string, error) {
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
-		return projectConfig{}, err
+		return projectConfig{}, "", err
 	}
 	if res.Status == "degraded" {
-		return projectConfig{}, fmt.Errorf("project %s is degraded (%s); its config cannot be read, so use --config-json to replace it", id, res.Project.ResolveError)
+		return projectConfig{}, "", fmt.Errorf("project %s is degraded (%s); its config cannot be read, so use --config-json to replace it", id, res.Project.ResolveError)
 	}
 	if res.Project.Config == nil {
-		return projectConfig{}, nil
+		return projectConfig{}, res.Project.ConfigRevision, nil
 	}
-	return *res.Project.Config, nil
+	return *res.Project.Config, res.Project.ConfigRevision, nil
 }
 
 // reviewersForFlags turns repeated --reviewer harness values into the config

@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	eventBuffer = 4096
+	eventBuffer = 512
 	// approvalWait bounds an unanswered permission request. Questions have no
 	// such bound (see requestInput).
 	approvalWait = 30 * time.Minute
@@ -43,11 +43,11 @@ var (
 
 	// ErrACPSetterUnsupported is returned by applyTurnSettings when the agent
 	// does not implement session/set_mode or session/set_config_option
-	// (JSON-RPC -32601). Start() and Resume() tolerate it because the initial
-	// model and permission mode may have been applied via launch-time flags;
-	// SendTurn propagates it so a runtime change that cannot be applied is
-	// surfaced to the user instead of silently running with the wrong mode.
-	ErrACPSetterUnsupported = errors.New("ACP agent does not support runtime session configuration")
+	// (JSON-RPC -32601), or when a launch-fixed approval or sandbox boundary
+	// requires restarting Chat. Start() and Resume() tolerate it because the
+	// initial model and permission mode may have been applied via launch-time
+	// flags; SendTurn propagates it so the client surfaces the refusal.
+	ErrACPSetterUnsupported = ports.ErrChatRuntimeSettingUnsupported
 )
 
 type preparedTurn struct {
@@ -72,10 +72,11 @@ type parkedPermission struct {
 }
 
 type parkedInput struct {
-	request ports.ChatInputRequest
-	turnID  string
-	result  chan ports.ChatInputResponse
-	ready   chan struct{}
+	request   ports.ChatInputRequest
+	turnID    string
+	result    chan ports.ChatInputResponse
+	ready     chan struct{}
+	localOnly bool
 }
 
 type toolState struct {
@@ -163,26 +164,28 @@ type conversation struct {
 	sessionID         string
 	reportedSessionID string
 	reportedServers   map[string]ports.ChatMCPServer
-	capabilities      ports.ChatCapabilities
-	prepared          *preparedTurn
-	activeTurn        string
-	settlingTurn      string
-	turnCancel        context.CancelFunc
-	interrupt         *interruptAttempt
-	pending           map[string]*parkedPermission
-	pendingInputs     map[string]*parkedInput
-	accepted          map[string]persistentInteractionCommand
-	messages          map[string]string
-	thoughts          map[string]string
-	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
-	nestedMessages    map[string]nestedMessageState
-	tools             map[string]*toolState
-	turnDiffs         *turnDiffAccumulator
-	turnDiffTurnID    string
-	providerFailure   *ports.ChatEvent
-	configOptions     []ports.ChatConfigOption
-	skills            []ports.ChatSkill
-	skillsKnown       bool
+	// askedServerOrigins stops askServerOrigins repeating a call that worked.
+	askedServerOrigins bool
+	capabilities       ports.ChatCapabilities
+	prepared           *preparedTurn
+	activeTurn         string
+	settlingTurn       string
+	turnCancel         context.CancelFunc
+	interrupt          *interruptAttempt
+	pending            map[string]*parkedPermission
+	pendingInputs      map[string]*parkedInput
+	accepted           map[string]persistentInteractionCommand
+	messages           map[string]string
+	thoughts           map[string]string
+	thoughtParents     map[string]string // launch of each child's reasoning, kept when it settles
+	nestedMessages     map[string]nestedMessageState
+	tools              map[string]*toolState
+	turnDiffs          *turnDiffAccumulator
+	turnDiffTurnID     string
+	providerFailure    *ports.ChatEvent
+	configOptions      []ports.ChatConfigOption
+	skills             []ports.ChatSkill
+	skillsKnown        bool
 	// childSessions follows subagents that run as sessions of their own, with
 	// the launch environment and workspace their sessions load with; children
 	// is what is known of them. See child_sessions.go.
@@ -226,9 +229,17 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel    string
-	permissionMode    ports.PermissionMode
-	permissionFor     PermissionPolicy
+	unofferedModel  string
+	appliedMode     string
+	permissionMode  ports.PermissionMode
+	liveApprovalRev uint64
+	autoModeRefusal string
+	permissionFor   PermissionPolicy
+	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
+	// the permission mode: an Orchestrator V2 orchestrator writes only its
+	// artifacts.
+	noFileEdits       bool
+	writableDir       string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler
@@ -328,6 +339,7 @@ type conversation struct {
 	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
+	agentNotice                  func(string, map[string]any) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	nativeTasksUnsupported       atomic.Bool
 	backgroundWatching           atomic.Bool
@@ -344,7 +356,12 @@ type conversation struct {
 	// plansSpanTurns: see Config.PlansSpanTurns.
 	plansSpanTurns bool
 	// toolsOutliveTurn: see Config.ToolsOutliveTurn.
-	toolsOutliveTurn bool
+	toolsOutliveTurn        bool
+	pendingQuestionFallback bool
+	pendingQuestionDelay    time.Duration
+	pendingQuestion         *pendingQuestionState
+	questionContinuation    *questionContinuation
+	elicitationActive       bool
 	// cycle is work the agent is running on its own between AO's turns; see
 	// providerCycle. providerReportsState records that the agent reports its
 	// own running and idle states, so its idle, not quiet, ends a cycle.
@@ -454,6 +471,7 @@ var _ ports.ChatLiveReconnector = (*conversation)(nil)
 var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
 var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
+var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
 var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
@@ -593,6 +611,7 @@ func (c *conversation) start(
 	c.permissionFor = permissionFor
 	c.initialPermission = ports.NormalizePermissionMode(initialPermission)
 	c.permissionMode = c.initialPermission
+	c.appliedMode = ""
 	c.validateSettings = validateSettings
 	c.legacyModel = models != nil
 	c.modelConfigOption = slices.ContainsFunc(configOptions, func(option acpsdk.SessionConfigOption) bool {
@@ -953,6 +972,11 @@ func (c *conversation) markRestored(id, value string) {
 		return
 	}
 	c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: value})
+	if id == "mode" {
+		c.mu.Lock()
+		c.appliedMode = value
+		c.mu.Unlock()
+	}
 	c.mu.Lock()
 	if c.restoredFrom == nil {
 		c.restoredFrom = make(map[string]string)
@@ -970,7 +994,39 @@ func (c *conversation) revertRestored(id string) {
 	c.mu.Unlock()
 	if ok {
 		c.applyAcceptedConfigOption(id, ports.ChatConfigOptionValue{Select: previous})
+		if id == "mode" {
+			c.mu.Lock()
+			c.appliedMode = previous
+			c.mu.Unlock()
+		}
 	}
+}
+
+func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) error {
+	c.mu.Lock()
+	initialPermission := c.initialPermission
+	validateSettings := c.validateSettings
+	c.mu.Unlock()
+	if validateSettings == nil {
+		return nil
+	}
+	return validateSettings(initialPermission, settings)
+}
+
+func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
+	if mode == "" {
+		return
+	}
+	c.mu.Lock()
+	if revision == 0 || revision >= c.liveApprovalRev {
+		c.permissionMode = ports.NormalizePermissionMode(mode)
+		if revision > c.liveApprovalRev {
+			c.liveApprovalRev = revision
+		} else {
+			c.liveApprovalRev++
+		}
+	}
+	c.mu.Unlock()
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
@@ -979,6 +1035,8 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	modeFor := c.modeFor
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
+	currentPermission := c.permissionMode
+	approvalRev := c.liveApprovalRev
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -1055,6 +1113,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if !legacyModel {
 		options = c.expandModelVariant(options)
 	}
+	modelChanged := false
 	applyOption := func(option SessionOption) error {
 		if option.ID == "" || option.Value == "" {
 			return nil
@@ -1088,6 +1147,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			return err
 		}
 		if option.ID == "model" {
+			modelChanged = true
 			c.mu.Lock()
 			c.unofferedModel = ""
 			c.mu.Unlock()
@@ -1105,13 +1165,17 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	effectiveApproval := settings.Approval
+	if effectiveApproval == "" {
+		effectiveApproval = currentPermission
+	}
+	refusal := ""
 	if modeFor != nil {
-		if mode := modeFor(settings.Approval); mode != "" {
+		if mode := modeFor(effectiveApproval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
 			// Default. Respect that authoritative catalog instead of immediately
 			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+			if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
 				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
@@ -1119,13 +1183,38 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
-			if _, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
-				SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
-			}); err != nil {
-				if isACPMethodNotFound(err) {
-					return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+			c.mu.Lock()
+			appliedMode := c.appliedMode
+			prevRefusal := c.autoModeRefusal
+			c.mu.Unlock()
+			currentMode := c.configOptionCurrent("mode")
+			if catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode) {
+				setMode := func(mode string) error {
+					_, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
+						SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
+					})
+					return err
 				}
-				return errors.Errorf("set ACP session mode %q: %w", mode, err)
+				err := setMode(mode)
+				// Claude lists Auto even when its settings turn it off, and refuses it only here.
+				if refusal = autoModeRefusal(err); refusal != "" {
+					mode = "default"
+					effectiveApproval = ports.PermissionModeDefault
+					err = setMode(mode)
+				}
+				if err != nil {
+					c.mu.Lock()
+					c.appliedMode = ""
+					c.mu.Unlock()
+					if isACPMethodNotFound(err) {
+						return errors.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
+					}
+					return errors.Errorf("set ACP session mode %q: %w", mode, err)
+				}
+				c.mu.Lock()
+				c.appliedMode = mode
+				c.mu.Unlock()
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			}
 		}
 	}
@@ -1137,8 +1226,11 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" {
+	staleApproval := (settings.ApprovalRevision != 0 && settings.ApprovalRevision < c.liveApprovalRev) ||
+		(settings.ApprovalRevision == 0 && c.liveApprovalRev != approvalRev)
+	if !staleApproval && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
+		c.autoModeRefusal = refusal
 	}
 	if reapply {
 		c.reapplySettings = false
@@ -1343,6 +1435,7 @@ func (c *conversation) finishPrompt(
 		c.mu.Unlock()
 		return
 	}
+	staleQuestion := c.cancelPendingQuestionLocked()
 	c.settlingTurn = turnID
 	interrupt := c.interrupt
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
@@ -1355,6 +1448,7 @@ func (c *conversation) finishPrompt(
 		turnModel = c.turnModel
 	}
 	c.mu.Unlock()
+	stopPendingQuestion(staleQuestion)
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
 	// The children's last steps and reports belong to this turn: file them
 	// before it settles.
@@ -1603,6 +1697,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.turnModel = c.configOptionCurrentLocked("model")
 	c.compactingTurnID = id
 	c.compactionBefore = before
+	c.appliedMode = ""
 	c.compactionSummary = ""
 	c.compactionFailure = ""
 	c.compactionSkipped = false
@@ -1623,7 +1718,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 		// the same row with what was reclaimed, or why it could not be.
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: id, ProviderItemID: c.compactionItemID(id),
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(before, 0, window, false),
 		})
 	}
 	if cycle == nil {
@@ -1688,7 +1783,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: turnID, ProviderItemID: c.compactionItemID(turnID),
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return
 	}
@@ -1703,7 +1798,7 @@ func (c *conversation) settleCompaction(turnID string) {
 		ProviderTurnID: turnID,
 		ProviderItemID: c.compactionItemID(turnID),
 		Summary:        summary,
-		Detail:         compactionFigures(before, after, window),
+		Detail:         compactionFigures(before, after, window, false),
 	})
 }
 
@@ -1716,9 +1811,10 @@ func (c *conversation) compactionItemID(turnID string) string {
 
 // providerCompaction is a compaction the agent started inside a turn.
 type providerCompaction struct {
-	turnID string
-	itemID string
-	before int64
+	turnID     string
+	itemID     string
+	before     int64
+	providerID string
 	// measured is set when before was reported inside this turn. Only such a
 	// figure decides when the compaction settles: an attachment that reconnects
 	// to the turn gets the turn's updates replayed, not those of earlier turns,
@@ -1731,10 +1827,13 @@ type providerCompaction struct {
 	finished bool
 	// usageAtFinish is usageReports when it finished.
 	usageAtFinish int
+	// idle is set when the agent compacted on its own while the chat sat idle.
+	idle bool
 }
 
 // CompactionReport is one step of a compaction the agent reported.
 type CompactionReport struct {
+	ProviderID string
 	// Status is "started", "completed" or "failed", or "skipped" when the
 	// agent found nothing to compact: a row already under way says so, and
 	// with none under way there is nothing to report.
@@ -1746,19 +1845,18 @@ type CompactionReport struct {
 	TokensAfter  int64
 	// Reason is why a failed compaction gave up.
 	Reason string
+	// Idle is set when Claude's adapter compacted the chat while it sat idle.
+	Idle bool
 }
 
-// trackCompactionStatus follows the compaction status an agent reports in
-// `_meta`: OpenCode as "opencode/compaction", Claude (patched by AO's ACP
-// runtime build) as "ao/compaction", both {status, error: {message}}. Claude's
-// also sends a second "completed" with tokensBefore/tokensAfter, its own
-// figures, from the compaction's boundary.
 func (c *conversation) trackCompactionStatus(turnID string, meta map[string]any, emit func(ports.ChatEvent)) {
 	compaction := compactionStatusMeta(meta)
 	if compaction == nil {
 		return
 	}
 	report := CompactionReport{}
+	report.ProviderID, _ = compaction["providerID"].(string)
+	report.Idle = compaction["trigger"] == "idle"
 	if before, ok := compaction["tokensBefore"].(float64); ok && before > 0 {
 		report.TokensBefore = int64(before)
 	}
@@ -1803,6 +1901,14 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	hasFigures := report.Status == "completed" && report.TokensAfter > 0
 	replaying := c.historyReplayActive()
 	c.mu.Lock()
+	if report.ProviderID != "" {
+		for _, known := range []*providerCompaction{c.providerCompaction, c.settledCompaction} {
+			if known != nil && known.providerID == report.ProviderID {
+				turnID = known.turnID
+				break
+			}
+		}
+	}
 	if c.compactingTurnID == turnID {
 		c.compactionFailure = failure
 		// The latest step decides: a start after "nothing to compact" is a new try.
@@ -1844,10 +1950,11 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 			return true
 		}
 		open = &providerCompaction{
-			turnID:   turnID,
-			itemID:   c.nextProviderCompactionIDLocked(turnID),
-			before:   c.contextTokens,
-			measured: c.contextTurn == turnID && c.contextTokens > 0,
+			turnID:     turnID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
+			providerID: report.ProviderID,
+			before:     c.contextTokens,
+			measured:   c.contextTurn == turnID && c.contextTokens > 0,
 		}
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
@@ -1859,7 +1966,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		c.mu.Unlock()
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
-			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window),
+			ActivityStatus: domain.ActivityStatusRunning, Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "skipped":
@@ -1878,7 +1985,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: "Nothing to compact",
-			Detail: compactionFigures(open.before, 0, window),
+			Detail: compactionFigures(open.before, 0, window, false),
 		})
 		return true
 	case report.Status == "completed" && !hasFigures && open != nil && !c.contextDroppedSince(open):
@@ -1892,6 +1999,7 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		if report.TokensBefore > 0 {
 			open.before = report.TokensBefore
 		}
+		open.idle = open.idle || report.Idle
 		c.mu.Unlock()
 		return true
 	case report.Status == "completed" && !hasFigures && open == nil:
@@ -1901,10 +2009,12 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// does, and claim none if the agent moves on without one.
 		c.providerCompaction = &providerCompaction{
 			turnID:        turnID,
-			itemID:        c.nextProviderCompactionIDLocked(turnID),
+			providerID:    report.ProviderID,
+			itemID:        c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 			before:        report.TokensBefore,
 			finished:      true,
 			usageAtFinish: c.usageReports,
+			idle:          report.Idle,
 		}
 		c.settledCompaction = nil
 		c.mu.Unlock()
@@ -1919,8 +2029,9 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		// No start was seen, and the outcome needs no newer figure: it failed,
 		// or the agent gave its own. It still gets a row of its own.
 		open = &providerCompaction{
-			turnID: turnID,
-			itemID: c.nextProviderCompactionIDLocked(turnID),
+			turnID:     turnID,
+			providerID: report.ProviderID,
+			itemID:     c.nextProviderCompactionIDLocked(turnID, report.ProviderID),
 		}
 	}
 	// A row settled without the agent's own figures stays known, so figures
@@ -1929,7 +2040,8 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 	if report.Status == "completed" && !hasFigures {
 		c.settledCompaction = open
 	}
-	before, after, window := open.before, c.contextTokens, c.contextWindow
+	open.idle = open.idle || report.Idle
+	before, after, window, idle := open.before, c.contextTokens, c.contextWindow, open.idle
 	if report.TokensBefore > 0 {
 		before = report.TokensBefore
 	}
@@ -1941,25 +2053,22 @@ func (c *conversation) reportCompaction(turnID string, report CompactionReport, 
 		emit(ports.ChatEvent{
 			Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 			ActivityStatus: domain.ActivityStatusFailed, Summary: failure,
-			Detail: compactionFigures(before, 0, window),
+			Detail: compactionFigures(before, 0, window, false),
 		})
 		return true
 	}
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(before, after),
-		Detail:  compactionFigures(before, after, window),
+		Detail:  compactionFigures(before, after, window, idle),
 	})
 	return true
 }
 
-// nextProviderCompactionIDLocked names the next compaction the agent reported
-// in turnID. They are counted per turn: an attachment that reconnects to a
-// running turn gets every update of that turn replayed by the host, so it
-// numbers the turn's compactions as the attachment before it did. A replayed
-// one reaches the row already stored, and a new one gets a number no earlier
-// attachment used. c.mu must be held.
-func (c *conversation) nextProviderCompactionIDLocked(turnID string) string {
+func (c *conversation) nextProviderCompactionIDLocked(turnID, providerID string) string {
+	if providerID != "" {
+		return c.providerItemID("compaction:" + providerID)
+	}
 	if c.providerCompactionTurn != turnID {
 		c.providerCompactionTurn = turnID
 		c.providerCompactions = 0
@@ -1983,7 +2092,7 @@ func (c *conversation) settleUnreportedCompaction(open *providerCompaction, emit
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		ActivityStatus: domain.ActivityStatusFailed, Summary: unreportedCompaction,
-		Detail: compactionFigures(open.before, 0, window),
+		Detail: compactionFigures(open.before, 0, window, false),
 	})
 }
 
@@ -2039,7 +2148,7 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	// Settled without the agent's own figures, whatever a usage report gave:
 	// figures that still follow reach this row instead of opening another.
 	c.settledCompaction = open
-	after, window := c.contextTokens, c.contextWindow
+	after, window, idle := c.contextTokens, c.contextWindow, open.idle
 	if c.usageReports == open.usageAtFinish && !c.contextBelow(open.before) {
 		// Nothing newer than the finish, and nothing lower than the start: the
 		// figure is from before it.
@@ -2049,14 +2158,17 @@ func (c *conversation) settleFinishedCompaction(emit func(ports.ChatEvent)) {
 	emit(ports.ChatEvent{
 		Kind: ports.ChatEventCompacted, ProviderTurnID: compactionRowTurn(open.turnID), ProviderItemID: open.itemID,
 		Summary: compactionSummary(open.before, after),
-		Detail:  compactionFigures(open.before, after, window),
+		Detail:  compactionFigures(open.before, after, window, idle),
 	})
 }
 
 // compactionFigures is what a compaction reclaimed, as far as the token reports
 // either side of it show. Zero means unknown and is left out.
-func compactionFigures(before, after, window int64) []byte {
+func compactionFigures(before, after, window int64, idle bool) []byte {
 	detail := map[string]any{}
+	if idle {
+		detail["idle"] = true
+	}
 	if before > 0 {
 		detail["tokensBefore"] = before
 	}
@@ -2141,7 +2253,9 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	}
 	attempt := &interruptAttempt{turnID: active, done: make(chan struct{})}
 	c.interrupt = attempt
+	staleQuestion := c.cancelPendingQuestionLocked()
 	c.mu.Unlock()
+	stopPendingQuestion(staleQuestion)
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
 	c.mu.Lock()
@@ -2357,7 +2471,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		c.detaching = persistent && !terminate
 		cancel := c.turnCancel
 		sessionID := c.sessionID
+		staleQuestion := c.cancelPendingQuestionLocked()
 		c.mu.Unlock()
+		stopPendingQuestion(staleQuestion)
 		if persistent && !terminate {
 			closeErr = c.proc.stop()
 			return

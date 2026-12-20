@@ -1,5 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import {
 	TaskComposerView,
 	type TaskComposerAgentControl,
@@ -9,10 +10,12 @@ import {
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
+import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
@@ -22,6 +25,7 @@ import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning"
 import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
+import { publishCreatedSession } from "../lib/created-session";
 import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -32,7 +36,7 @@ import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
 import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -254,12 +258,19 @@ function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		usageRequest?: number;
+	}
+}
+
 export function useTaskLaunch({ projectId, hostId }: {
 	projectId?: string;
 	hostId?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [model, setModel] = useState("");
@@ -393,7 +404,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// predates the field starts it in the terminal (createCloudSession).
 				const body = {
 					harness: input.agent,
-					displayName: input.brief.trim().slice(0, 100) || input.agent,
+					displayName: clipCodeUnits(input.brief.trim(), 100).trimEnd() || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
 					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
@@ -501,6 +512,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				await publishCreatedSession(queryClient, data.workerId, hostId);
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -551,13 +563,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { scope: "standalone" });
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, t],
+		[hostId, queryClient, t],
 	);
 
 	const createTask = useCallback(
@@ -909,13 +922,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	// Named as the Cloud chat names them, from the catalog alone: Claude's "haiku" is
 	// the model its description names, which the worker's CLI runs.
-	const listedCloudModels = useMemo((): AgentModelOption[] | undefined => cloudCatalog?.models.map((item) => ({
-		id: item.id,
-		label: cloudModelLabel(selectedAgent, item),
-		isDefault: false,
-		efforts: item.efforts,
-		defaultEffort: item.defaultEffort,
-	})), [cloudCatalog, selectedAgent]);
+	const listedCloudModels = useMemo((): AgentModelOption[] | undefined => cloudCatalog && [
+		...cloudCatalog.models.map((item) => ({
+			id: item.id,
+			label: cloudModelLabel(selectedAgent, item),
+			isDefault: false,
+			efforts: item.efforts,
+			defaultEffort: item.defaultEffort,
+		})),
+		...unavailableCloudModels(selectedAgent, cloudCatalog),
+	], [cloudCatalog, selectedAgent]);
 	const { models: offeredCloudModels } = useOfferedModels(selectedAgent, listedCloudModels, {
 		keep: [model, mode, ...[orchestratorModelForSelectedAgent, projectModelForSelectedAgent, rememberedModel].filter((id) => !cloudModelUnavailable(id))],
 		skip: !isCloudProject,
@@ -1130,7 +1146,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
-	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
+	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
@@ -1230,7 +1246,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		selectedAgent !== "" &&
 		(!hostId || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
 		(isCloudProject || isStandalone || projectQuery.data !== undefined) &&
-		(!hostId || (agentsQuery.isSuccess && settings !== undefined)) &&
+		settings !== undefined &&
+		(!hostId || agentsQuery.isSuccess) &&
 		// Cloud refuses a model the account's own list lacks (MODEL_UNAVAILABLE),
 		// so the picker's warning asks for another before a send.
 		!cloudModelUnavailable(selectedModelOrMode) &&
@@ -1246,7 +1263,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isCloudProject || isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : (settings === undefined ? settingsError : undefined) ?? standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
@@ -1630,6 +1647,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			efforts: item.efforts,
 			defaultEffort: item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
+			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
 		})),
 		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
@@ -1725,9 +1743,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			label: t("compute.openSettings"),
 			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
 		} : errorAction === "top-up" ? {
-			// Not enough credits: Settings > Billing has the balance and Top up.
 			label: t("settings.credits.topUp"),
-			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
+			onClick: () => void router.navigate({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: Date.now() } }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {
@@ -1921,7 +1938,6 @@ export function TaskComposer({
 				removeFile: (name) => t("newTask.removeFile", { name }),
 				runsWith: t("newTask.runsWith"),
 				start: createLabel ?? t("newTask.start"),
-				starting: t("newTask.starting"),
 				task: t("newTask.task"),
 				taskPlaceholder,
 			}}
@@ -1942,6 +1958,11 @@ export function TaskComposer({
 			renderAgentControl={task.renderAgentControl}
 			renderEffortControl={task.renderEffortControl}
 			renderModelControl={task.renderModelControl}
+			renderSubmitControl={({ disabled, loading, label }) => (
+				<Button type="submit" data-telemetry-id="task.start" disabled={disabled} loading={loading} loadingLabel={t("newTask.starting")}>
+					{label}
+				</Button>
+			)}
 			showEffort={task.showEffort}
 		/>
 	);

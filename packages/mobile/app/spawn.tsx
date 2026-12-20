@@ -21,7 +21,7 @@ import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRe
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { useExperiment } from "../lib/experiments/store";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -43,8 +43,10 @@ import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachme
 import { connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
-import { cloudPlanBlock, cloudSessionBilled, planBlocksCloudSetup } from "../lib/cloud/plan";
+import { canManageCredits, cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
+import { useCreditOverflow } from "../lib/cloud/credits";
 import { useCloudPlan } from "../lib/cloud/planStore";
+import { useCloudPlanWatch } from "../lib/cloud/useCloudPlanWatch";
 import { agentModelCatalog, isReleaseCatalog } from "../lib/cloud/modelCatalog";
 import { useReleaseCatalogRereads } from "../lib/cloud/useReleaseCatalogRereads";
 import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "../lib/cloud/spawnSource";
@@ -160,11 +162,18 @@ function SpawnPage() {
 	// Offline or rejected by the same rule as the other screens: a connection the
 	// app closed on going to the background is neither (see spawnHostState).
 	const machine = spawnHostState(selectedHost, phoneNetwork, Date.now());
+	// Cloud says what its free first hour still holds ("1 hour free"), so a
+	// new person sees it can run there before any plan.
+	const cloudFreeHour = freeHourOffer(cloudPlan?.summary);
+	// Kept current while the page shows it, whichever machine is picked, so an
+	// hour used on another device stops offering Cloud here.
+	useCloudPlanWatch(cloudState.client, cloud ? cloudState.org?.id : undefined, pageFocused && Boolean(cloudFreeHour));
 	const hostOptions = useMemo(() => {
-		if (!selectedHostId || connectedHosts.some((host) => host.id === selectedHostId)) return connectedHosts;
+		const hosts = cloudFreeHour ? connectedHosts.map((host) => host.id === CLOUD_HOST_ID ? { ...host, detail: cloudFreeHour } : host) : connectedHosts;
+		if (!selectedHostId || hosts.some((host) => host.id === selectedHostId)) return hosts;
 		const selected = hostStates.find((host) => host.hostId === selectedHostId);
-		return selected ? [{ id: selected.hostId, label: selected.name }, ...connectedHosts] : connectedHosts;
-	}, [connectedHosts, hostStates, selectedHostId]);
+		return selected ? [{ id: selected.hostId, label: selected.name }, ...hosts] : hosts;
+	}, [cloudFreeHour, connectedHosts, hostStates, selectedHostId]);
 
 	// Back from the background every machine is reconnecting, and a choice made
 	// once then stuck: no machine, another machine or Cloud. The page keeps
@@ -219,6 +228,10 @@ function SpawnPage() {
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
 	const planBlock = cloudSelected ? cloudPlanBlock(cloudPlan?.summary, Date.now(), cloudSessionBilled(cloudProjectProvider, cloudState.org?.offering)) : undefined;
+	// A spent window the organization's credits can run past: an owner or
+	// admin turns running on credits on from here, and Start opens.
+	const creditOverflow = useCreditOverflow(cloudState.client, cloudState.org?.id);
+	const offerCredits = Boolean(planBlock?.continueOnCredits) && canManageCredits(cloudState.org?.role);
 	const [harness, setHarness] = useState("");
 	const [agentTouched, setAgentTouched] = useState(false);
 	const [mode, setMode] = useState<SessionMode>("chat");
@@ -261,8 +274,7 @@ function SpawnPage() {
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
 	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
-	const [model, setModel] = useState("");
-	const [modelTouched, setModelTouched] = useState(false);
+	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();
 	// Fast mode turned on here. Sent only where it is offered (`fastOffered`).
@@ -273,6 +285,9 @@ function SpawnPage() {
 	// Every agent's own models, so the agent menu can offer each one's list
 	// before it is picked. The picked agent's list is the project-aware catalog.
 	const [agentModelLists, setAgentModelLists] = useState<Record<string, AgentModelInfo[]>>({});
+	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
+	const model = availableSpawnModel(savedModel, currentModels);
+	const modelTouched = Boolean(model);
 	const [approvalChoice, setApprovalChoice] = useState<ApprovalMode>();
 	const [accountPick, setAccountPick] = useState<string>();
 	const spawnAccounts = useAgentAccounts(config, cloudSelected ? undefined : harness);
@@ -310,7 +325,7 @@ function SpawnPage() {
 	const draftSelections = useMemo((): SpawnDraftSelections => ({
 		...(projectId ? { projectId } : {}),
 		...(agentTouched && harness ? { harness } : {}),
-		...(modelTouched && model ? { model } : {}),
+		...(model ? { model } : {}),
 		...(effort ? { effort } : {}),
 		...(fast ? { fastMode: true } : {}),
 		...(ultracode ? { ultracode: true } : {}),
@@ -318,7 +333,7 @@ function SpawnPage() {
 		mode,
 		// Only an account picked (or one restored, not yet put back): the default goes unnamed, as in a Start.
 		...(accountPick ? { accountId: accountPick, accountHarness: harness } : restoredAccount ? { accountId: restoredAccount.accountId, accountHarness: restoredAccount.harness } : {}),
-	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, modelTouched, projectId, restoredAccount, ultracode]);
+	}), [accountPick, agentTouched, approvalChoice, effort, fast, harness, mode, model, projectId, restoredAccount, ultracode]);
 	useEffect(() => {
 		if (!draftRestored || !accountKnown) return;
 		if ((draftUnread.current || draftElsewhere.current) && !prompt.trim() && attachments.length === 0) return;
@@ -349,7 +364,7 @@ function SpawnPage() {
 		if (picked.mode === "chat" || picked.mode === "tui") setMode(picked.mode);
 		if (picked.projectId) setProjectId(picked.projectId);
 		if (picked.harness) { setHarness(picked.harness); setAgentTouched(true); }
-		if (picked.model) { setModel(picked.model); setModelTouched(true); }
+		if (picked.model) setModel(picked.model);
 		if (picked.effort) setEffort(picked.effort);
 		if (picked.fastMode) setFast(true);
 		if (picked.ultracode) setUltracode(true);
@@ -491,8 +506,11 @@ function SpawnPage() {
 			projectsKnown,
 			lastProject.projectId,
 		);
-		// A Cloud with no projects yet still starts a standalone agent.
-		const nextProjectId = resolved ?? (cloudStandaloneOffered && projectsKnown && projects.length === 0 ? STANDALONE_PROJECT : null);
+		// Nowhere to work in yet (a machine with no projects, or a Cloud that offers
+		// standalone agents): start a standalone agent. Left on "Choose project",
+		// a new user's first task met a Start that stayed off with no reason given.
+		const noProjects = projectsKnown && projects.length === 0;
+		const nextProjectId = resolved ?? (noProjects && (!cloudSelected || cloudStandaloneOffered) ? STANDALONE_PROJECT : null);
 		if (nextProjectId !== projectId) changeProject(nextProjectId);
 	}, [activeProjectId, cloudSelected, cloudStandaloneOffered, currentHostId, lastProject.loaded, lastProject.projectId, projects, projectsKnown, projectId, routeHostId, routeProjectId, selectedHostId]);
 
@@ -546,15 +564,11 @@ function SpawnPage() {
 	const agents = useMemo(() => mode === "chat" ? allAgents.filter((agent) => chatHarnesses.includes(agent.id)) : allAgents, [allAgents, chatHarnesses, mode]);
 	const projectWorkerAgent = projectDetail?.config?.worker?.agent ?? projectDetail?.agent ?? "";
 	const projectWorkerModel = projectDetail?.config?.worker?.agentConfig?.model ?? projectDetail?.config?.agentConfig?.model ?? "";
-	const resolvedModel = resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel });
+	const resolvedModel = availableSpawnModel(resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel }), currentModels);
 	// The mode the project pins for the agent (a mode-list agent such as Amp), which the daemon applies.
 	const projectWorkerMode = projectDetail?.config?.worker?.agentConfig?.mode ?? projectDetail?.config?.agentConfig?.mode ?? "";
 	const resolvedMode = resolveSpawnModel({ selectedAgent: harness, projectWorkerAgent, projectWorkerModel: projectWorkerMode });
 	const displayedModel = modelTouched ? model : resolvedModel;
-	// The project-aware catalog once it lists something. An empty one (still
-	// discovering, or a project that names none) must not hide the machine's
-	// list, which is what left the menu offering only the default.
-	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
 	// "Default model" when nothing is picked and the project pins nothing: the
 	// default row then names the catalog's default, which the task sends
 	// (modelOverride). Not "Automatic", which reads as an approval mode.
@@ -661,7 +675,8 @@ function SpawnPage() {
 		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
 		: undefined;
 	const cloudNotices = [
-		...(planBlock ? [planBlock.message] : []),
+		...(planBlock ? [planBlock.continueOnCredits && !offerCredits ? `${planBlock.message} An owner or admin can let sessions run on usage credits.` : planBlock.message] : []),
+		...(offerCredits && creditOverflow.error ? [creditOverflow.error] : []),
 		...(cloudFileNotice ? [cloudFileNotice] : []),
 		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? ["Create a cloud project first: choose New cloud project from the project menu."] : []),
 	];
@@ -895,7 +910,7 @@ function SpawnPage() {
 
 	// A level belongs to the model it was picked for, so a new model starts at
 	// its own default. A new agent or project starts with Fast mode off too.
-	const clearModelOverride = () => { setModel(""); setModelTouched(false); setEffort(undefined); setFast(false); };
+	const clearModelOverride = () => { setModel(""); setEffort(undefined); setFast(false); };
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
@@ -963,18 +978,17 @@ function SpawnPage() {
 		setMode(nextMode);
 		setHarness(nextHarness);
 	};
-	const selectModel = (nextModel: string) => {
+	const selectModel = (nextModel: string, models = currentModels) => {
+		if (models.find((item) => item.id === nextModel)?.unavailableReason) return;
 		// Fast mode carries over only to a model that has it too (spawnKeepsFast).
 		if (!spawnKeepsFast(currentModels, nextModel, resolvedModel, fastLearnedFor)) setFast(false);
 		if (nextModel === "__auto__") {
 			setModel("");
-			setModelTouched(false);
 			setEffort(undefined);
 			return;
 		}
 		if (nextModel !== model) setEffort(undefined);
 		setModel(nextModel);
-		setModelTouched(true);
 	};
 	const selectEffort = (nextEffort: string) => {
 		if (variantModel) {
@@ -984,14 +998,14 @@ function SpawnPage() {
 		}
 		if (!runningModel && effortModel) {
 			setModel(effortModel.id);
-			setModelTouched(true);
 		}
 		setEffort(nextEffort);
 	};
 	// The agent menu picks an agent and one of its models together.
 	const selectAgentModel = (nextHarness: string, nextModel: string) => {
+		if ((nextHarness === harness ? currentModels : agentModelLists[nextHarness])?.find((item) => item.id === nextModel)?.unavailableReason) return;
 		selectAgent(nextHarness);
-		selectModel(nextModel);
+		selectModel(nextModel, nextHarness === harness ? currentModels : agentModelLists[nextHarness] ?? []);
 	};
 	// An agent's whole catalog, searchable, for one too long for its menu.
 	const browseModels = (agentId: string) => {
@@ -1129,7 +1143,7 @@ function SpawnPage() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
-	const onSpawn = async () => {
+	const onSpawn = async (prompt: string) => {
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1303,7 +1317,12 @@ function SpawnPage() {
 					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
 					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
-					{planBlock ? <Button title="See plan" variant="secondary" icon="info" onPress={() => router.push("/sheets/cloud-plan")} /> : null}
+					{/* Side by side when both show: the dock rides the keyboard, and a
+					    second full-width row pushes the notice under the header. */}
+					{planBlock ? <View style={offerCredits ? styles.planActions : undefined}>
+						{offerCredits ? <Button title="Continue on credits" loading={creditOverflow.pending} onPress={() => void creditOverflow.set(true)} style={styles.planAction} /> : null}
+						<Button title="See plan" variant="secondary" icon="info" onPress={() => router.push("/sheets/cloud-plan")} style={offerCredits ? styles.planAction : undefined} />
+					</View> : null}
 				</View> : null}
 
 				<SpawnComposerControls
@@ -1358,7 +1377,7 @@ function SpawnPage() {
 							setAttachments(attachmentsRef.current);
 						})}
 					/>}
-					onSpawn={() => { void onSpawn(); }}
+					onSpawn={(text) => { void onSpawn(text); }}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
@@ -1403,6 +1422,8 @@ const makeStyles = (t: Theme) =>
 		// The chat composer's dock: its side margin and the gap to the keyboard.
 		dock: { paddingHorizontal: space.sm, paddingTop: space.xs, gap: space.xs },
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
+		planActions: { flexDirection: "row", gap: space.xs },
+		planAction: { flex: 1 },
 		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

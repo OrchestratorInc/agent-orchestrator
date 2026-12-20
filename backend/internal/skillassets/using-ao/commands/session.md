@@ -83,6 +83,12 @@ ao session ls [flags]
 | `-p, --project string` | Filter by project ID | - |
 | `-q, --quiet` | Print only session ids, one per line | - |
 
+`--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
+`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
+(`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
+(orchestrators, terminated sessions) and how to show it.
+
 **Examples:**
 
 ```bash
@@ -117,6 +123,10 @@ ao session get <id> [flags]
 | `--cap CHARS` | Max Unicode characters kept per text field. The middle is omitted. `0` keeps the full field. Requires `--transcript`. | 1000. Otherwise 80 to 1000000. |
 
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
+
+`--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
+`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`review`, `mergeability`). This is where to find a worker's PR URL.
 
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
 
@@ -198,7 +208,7 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 | 1 | The agent's turn failed (`turn_failed`), the session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
 | 5 | Your grant does not allow reading that session | Tell the user; do not retry |
 
-`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+`--json` prints `{"sessionId","url","state","status","waitedSeconds","timedOut"}`.
 
 After a daemon restart, a session's activity is not trusted until the daemon
 has verified it; `wait` keeps waiting until then. A check that fails in the
@@ -393,6 +403,7 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its
