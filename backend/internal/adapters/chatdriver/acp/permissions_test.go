@@ -428,3 +428,59 @@ func TestRequestPermissionMergesStoredToolCallForInteractiveApproval(t *testing.
 		})
 	}
 }
+
+func TestSetApprovalModeAppliesMidTurn(t *testing.T) {
+	conv := newPermissionTestConversation()
+	conv.permissionMode = ports.PermissionModeBypassPermissions
+	conv.permissionFor = StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions)
+	execute := acpsdk.ToolKindExecute
+	opts := offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce)
+
+	resp, err := conv.RequestPermission(context.Background(), request(&execute, opts))
+	if err != nil {
+		t.Fatalf("bypass RequestPermission: %v", err)
+	}
+	if resp.Outcome.Selected == nil || resp.Outcome.Selected.OptionId != "allow_once" {
+		t.Fatalf("bypass response = %#v, want allow_once", resp)
+	}
+
+	conv.SetApprovalMode(ports.PermissionModeDefault)
+
+	done := make(chan acpsdk.RequestPermissionResponse, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		r, err := conv.RequestPermission(context.Background(), request(&execute, opts))
+		if err != nil {
+			errCh <- err
+			return
+		}
+		done <- r
+	}()
+
+	var approval ports.ChatEvent
+	select {
+	case approval = <-conv.events:
+	case r := <-done:
+		t.Fatalf("default RequestPermission auto-resolved as %#v, want parked approval", r)
+	case err := <-errCh:
+		t.Fatalf("default RequestPermission: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for parked approval after SetApprovalMode(default)")
+	}
+	if approval.Kind != ports.ChatEventApprovalRequested {
+		t.Fatalf("event kind = %q, want %q", approval.Kind, ports.ChatEventApprovalRequested)
+	}
+	if err := conv.ResolveRequest(context.Background(), approval.RequestID, ports.ChatDecision{ID: "reject_once"}); err != nil {
+		t.Fatalf("ResolveRequest: %v", err)
+	}
+	select {
+	case r := <-done:
+		if r.Outcome.Selected == nil || r.Outcome.Selected.OptionId != "reject_once" {
+			t.Fatalf("resolved response = %#v, want reject_once", r)
+		}
+	case err := <-errCh:
+		t.Fatalf("RequestPermission after resolve: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for resolved RequestPermission")
+	}
+}

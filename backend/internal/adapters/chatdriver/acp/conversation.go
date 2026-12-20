@@ -1012,6 +1012,15 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 	return validateSettings(initialPermission, settings)
 }
 
+func (c *conversation) SetApprovalMode(mode ports.PermissionMode) {
+	if mode == "" {
+		return
+	}
+	c.mu.Lock()
+	c.permissionMode = ports.NormalizePermissionMode(mode)
+	c.mu.Unlock()
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID

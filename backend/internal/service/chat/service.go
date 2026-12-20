@@ -3935,6 +3935,11 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
+	if settings.ApprovalMode != previous.ApprovalMode {
+		if setter, ok := controller.conv.(ports.ChatApprovalModeSetter); ok {
+			setter.SetApprovalMode(settings.ApprovalMode)
+		}
+	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.
 	if settings.FastMode != previous.FastMode || settings.PlanMode != previous.PlanMode {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())

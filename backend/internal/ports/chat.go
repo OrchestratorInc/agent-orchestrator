@@ -1499,6 +1499,12 @@ type ChatTurnSettingsValidator interface {
 	ValidateTurnSettings(settings ChatTurnSettings) error
 }
 
+// ChatApprovalModeSetter is optionally implemented by a live conversation so an
+// approval-mode change saved mid-turn takes effect before the next permission request.
+type ChatApprovalModeSetter interface {
+	SetApprovalMode(mode PermissionMode)
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
