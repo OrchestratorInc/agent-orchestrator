@@ -1,6 +1,5 @@
-import { type CSSProperties, createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
+import { createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { botColorVar } from "../../lib/bot-palette";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -110,12 +109,10 @@ export function OnboardingBack({ onClick, disabled }: { onClick: () => void; dis
 	);
 }
 
-/** The preview's orchestrator: its look, large, over a shadow in its colour. */
 export function PreviewMascot({ look }: { look: string }) {
 	return (
-		<span aria-hidden="true" className="relative flex h-28 w-32 items-end justify-center">
-			<span className="absolute bottom-0.5 h-3.5 w-28 rounded-full bg-(--bot-shadow)" style={{ "--bot-shadow": `color-mix(in oklch, ${botColorVar(look)} 42%, black)` } as CSSProperties} />
-			<BotMascot color={look} className="relative mb-1.5 h-24 w-28" />
+		<span aria-hidden="true" className="flex h-28 w-32 items-end justify-center">
+			<BotMascot color={look} className="mb-1.5 h-24 w-28" />
 		</span>
 	);
 }
