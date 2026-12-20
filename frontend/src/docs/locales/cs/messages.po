@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Vestavěné funkce"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Funkce"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Vyberte jazyk"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Kopírovat odkaz na tuto sekci"
 
-msgid "Copy Markdown"
-msgstr "Kopírovat Markdown"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Kopírovat stránku"
 
 msgid "Docs"
 msgstr "Dokumentace"
 
+msgctxt "header"
+msgid "Download"
+msgstr "Stáhnout"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Upravit tuto stránku"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "Začínáme"
 
 msgctxt "sidebar section"
@@ -82,12 +95,36 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Skrýt postranní panel"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Naposledy aktualizováno {date}"
+
 msgid "Main site"
 msgstr "Hlavní web"
+
+msgctxt "header"
+msgid "More"
+msgstr "Více"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Další akce stránky"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Další stránky"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Další"
 
 msgctxt "pagination"
 msgid "Next"
 msgstr "Další"
+
+msgctxt "bottom bar"
+msgid "Next page"
+msgstr "Další stránka"
 
 msgctxt "table of contents"
 msgid "No headings"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Na této stránce"
 
-msgid "Open in"
-msgstr "Otevřít v"
-
 msgid "Open in {name}"
 msgstr "Otevřít v {name}"
 
@@ -119,12 +153,24 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Otevřít postranní panel"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Přehled"
+
 msgid "Page not found"
 msgstr "Stránka nenalezena"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Předchozí"
 
 msgctxt "pagination"
 msgid "Previous"
 msgstr "Předchozí"
+
+msgctxt "bottom bar"
+msgid "Previous page"
+msgstr "Předchozí stránka"
 
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Přečti si {markdownUrl} a odpověz na mé otázky k této stránce."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Hledat"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Hledat v dokumentaci"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Sekce"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Zobrazit postranní panel"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Přepnout motiv"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "Sledování úkolů"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Používání Orchestratoru"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Zobrazit jako Markdown"
 
 msgid "View on GitHub"
 msgstr "Zobrazit na GitHubu"
