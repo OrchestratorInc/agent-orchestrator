@@ -686,9 +686,9 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 				return s.coldSwitchProvider(ctx, id, request, result, err)
 			}
 			if resumed {
-				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: fmt.Sprintf("the chat's %s agent has exited and could not be started to hand over: %v", stored.Harness, err), Cause: err}
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: fmt.Sprintf("the chat's %s agent has exited and could not be started to hand over: %v", stored.Harness, err), Cause: sourceRestoreError{err}}
 			}
-			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "the chat's agent could not be woken: " + err.Error(), Cause: err}
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "the chat's agent could not be woken: " + err.Error(), Cause: sourceRestoreError{err}}
 		}
 	}
 	owner := domain.SessionConversationOwner(id)
