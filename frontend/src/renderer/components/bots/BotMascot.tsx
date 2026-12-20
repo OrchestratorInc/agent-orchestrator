@@ -119,8 +119,9 @@ function nodesOf(svg: SVGSVGElement): Nodes {
 }
 
 const show = (el: SVGElement, on: boolean) => {
-	const display = on ? "" : "none";
-	if (el.style.display !== display) el.style.display = display;
+	const hidden = el.getAttribute("display") === "none";
+	if (on && hidden) el.removeAttribute("display");
+	else if (!on && !hidden) el.setAttribute("display", "none");
 };
 
 function paint(nodes: Nodes, at: FigureFrame) {
@@ -176,15 +177,15 @@ function ShapeView({ shape, fills }: { shape: Shape; fills: Record<Paint, string
 	if ("rect" in shape) {
 		const [x, y, width, height, radius] = shape.rect;
 		const rotate = shape.rotate ? `rotate(${shape.rotate.join(" ")})` : undefined;
-		return <rect x={x} y={y} width={width} height={height} rx={radius} transform={rotate} style={{ fill }} />;
+		return <rect x={x} y={y} width={width} height={height} rx={radius} transform={rotate} fill={fill} />;
 	}
 	if ("ellipse" in shape) {
 		const [cx, cy, rx, ry] = shape.ellipse;
-		return <ellipse cx={cx} cy={cy} rx={rx} ry={ry} style={{ fill }} />;
+		return <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fill} />;
 	}
 	if ("circle" in shape) {
 		const [cx, cy, r] = shape.circle;
-		return <circle cx={cx} cy={cy} r={r} style={{ fill }} />;
+		return <circle cx={cx} cy={cy} r={r} fill={fill} />;
 	}
 	return (
 		<path
@@ -194,7 +195,8 @@ function ShapeView({ shape, fills }: { shape: Shape; fills: Record<Paint, string
 			strokeLinejoin="round"
 			opacity={shape.ring ? 0 : undefined}
 			data-figure={shape.ring ? "ring" : undefined}
-			style={{ fill, stroke: shape.stroke ? fills[shape.stroke] : undefined }}
+			fill={fill}
+			stroke={shape.stroke ? fills[shape.stroke] : undefined}
 		/>
 	);
 }
@@ -212,7 +214,7 @@ function PartView({ figure, index, fills, hold }: { figure: Figure; index: numbe
 					))}
 				</g>
 			) : null}
-			{"hand" in part ? <rect x={-6.5} y={-6.5} width={13} height={13} rx={5} style={{ fill: fills.C }} /> : null}
+			{"hand" in part ? <rect x={-6.5} y={-6.5} width={13} height={13} rx={5} fill={fills.C} /> : null}
 		</>
 	);
 }
@@ -335,24 +337,25 @@ export function BotMascot({
 			<g data-figure="float" transform={first.float}>
 				<g>
 					{first.feet.map((foot, i) => (
-						<rect key={i} data-figure="foot" x={foot.x} y={foot.y} width={foot.width} height={12} rx={5} style={{ fill: fills.D }} />
+						<rect key={i} data-figure="foot" x={foot.x} y={foot.y} width={foot.width} height={12} rx={5} fill={fills.D} />
 					))}
 				</g>
 				<g data-figure="body" transform={first.body}>
 					{parts.map((_, i) => (
-						<g key={i} data-figure="back" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? undefined : "none" }}>
+						<g key={i} data-figure="back" transform={first.pieces[i].transform} display={first.pieces[i].back ? undefined : "none"}>
 							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}
-					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" style={{ fill: fills.C, stroke: fills.C }} />
-					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" style={{ fill: top, stroke: top }} />
-					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" style={{ fill: base, stroke: base }} />
+					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={fills.C} stroke={fills.C} />
+					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" fill={top} stroke={top} />
+					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={base} stroke={base} />
 					{first.eyes.map((eye, i) => (
 						<g key={i}>
 							<rect
 								data-figure="eye"
 								{...(eye.kind === "open" ? { x: eye.x, y: eye.y, width: eye.width, height: eye.height, rx: eye.radius } : {})}
-								style={{ fill: FIGURE_PAINTS.E, display: eye.kind === "open" ? undefined : "none" }}
+								fill={FIGURE_PAINTS.E}
+								display={eye.kind === "open" ? undefined : "none"}
 							/>
 							<path
 								data-figure="lid"
@@ -360,16 +363,18 @@ export function BotMascot({
 								strokeWidth={small ? 6 : 3.6}
 								strokeLinecap="round"
 								strokeLinejoin="round"
-								style={{ fill: "none", stroke: FIGURE_PAINTS.E, display: eye.kind === "line" ? undefined : "none" }}
+								fill="none"
+								stroke={FIGURE_PAINTS.E}
+								display={eye.kind === "line" ? undefined : "none"}
 							/>
 						</g>
 					))}
-					{figure.mouth ? <ellipse data-figure="mouth" style={{ fill: FIGURE_PAINTS.E, display: "none" }} /> : null}
+					{figure.mouth ? <ellipse data-figure="mouth" fill={FIGURE_PAINTS.E} display="none" /> : null}
 					{figure.band ? (
-						<path data-figure="band" d={first.band ?? undefined} strokeWidth={4.5} strokeLinecap="round" style={{ fill: "none", stroke: FIGURE_PAINTS.K }} />
+						<path data-figure="band" d={first.band ?? undefined} strokeWidth={4.5} strokeLinecap="round" fill="none" stroke={FIGURE_PAINTS.K} />
 					) : null}
 					{parts.map((_, i) => (
-						<g key={i} data-figure="front" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? "none" : undefined }}>
+						<g key={i} data-figure="front" transform={first.pieces[i].transform} display={first.pieces[i].back ? "none" : undefined}>
 							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}

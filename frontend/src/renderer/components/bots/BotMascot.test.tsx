@@ -8,14 +8,14 @@ describe("BotMascot", () => {
 		const svg = container.querySelector("svg");
 		expect(svg).toHaveAttribute("data-bot-character", "conductor");
 		expect(svg).toHaveAttribute("aria-hidden", "true");
-		expect(container.querySelector('[data-part="body"]')).toHaveStyle({ fill: "var(--account-color-violet)" });
+		expect(container.querySelector('[data-part="body"]')).toHaveAttribute("fill", "var(--account-color-violet)");
 	});
 
 	it("reads the character from the look token, and an override wins", () => {
 		const { container, rerender } = render(<BotMascot color="teal.tuner" />);
 		expect(container.querySelector("svg")).toHaveAttribute("data-bot-character", "tuner");
 		expect(container.querySelector("svg")).toHaveAttribute("data-bot-color", "teal");
-		expect(container.querySelector('[data-part="body"]')).toHaveStyle({ fill: "var(--account-color-teal)" });
+		expect(container.querySelector('[data-part="body"]')).toHaveAttribute("fill", "var(--account-color-teal)");
 		rerender(<BotMascot color="teal.tuner" character="crash" />);
 		expect(container.querySelector("svg")).toHaveAttribute("data-bot-character", "crash");
 	});
