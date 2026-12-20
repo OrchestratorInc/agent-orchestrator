@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { state, navigate, surface, update, leaveBot, inspector, overview } = vi.hoisted(() => ({
+const { state, navigate, surface, update, leaveBot, inspector, overview, presence } = vi.hoisted(() => ({
 	state: {
 		enabled: true,
 		settings: {} as object | undefined,
@@ -24,6 +24,7 @@ const { state, navigate, surface, update, leaveBot, inspector, overview } = vi.h
 	leaveBot: vi.fn(),
 	inspector: vi.fn(),
 	overview: vi.fn(),
+	presence: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -54,6 +55,8 @@ vi.mock("../chat/SessionChatSurface", async () => {
 		},
 	};
 });
+vi.mock("../chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: ({ timelineStart }: { timelineStart?: React.ReactNode }) => <div data-testid="chat">{timelineStart}</div> }));
+vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
 	PageTopbar: ({ lead, actions }: { lead: React.ReactNode; actions: React.ReactNode }) => <header>{lead}{actions}</header>,
@@ -282,6 +285,19 @@ describe("BotChatView", () => {
 		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
 		// Nothing stands in for its hello, so the chat shows the start until it arrives.
 		expect(lastSurface().hideStartup).toBe(false);
+	});
+
+	it("leaves a Cloud orchestrator's opening to it only in Orchestrator V2", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true, repos: { names: ["web"] }, done: true }));
+		state.last = { isSuccess: true, data: null };
+		const local = state.home as { id: string };
+		state.home = { ...local, cloud: { orgId: "org-1", orchestratorV2: true } };
+		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("greeting")).not.toBeInTheDocument();
+		expect(presence).toHaveBeenLastCalledWith("org-1", local.id, true);
+		state.home = { ...local, cloud: { orgId: "org-1" } };
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
 	});
 
 	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {

@@ -5563,7 +5563,7 @@ export interface components {
             sessionId?: string;
             /** @constant */
             source: "cloud";
-            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
+            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. `orchestrator_message`: the orchestrator of a project in Orchestrator V2 told the user something they asked to be notified of, titled with the orchestrator's name. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
             type: string;
             title: string;
             /** @description The notification's text. A `mentioned` or `aside_reply` row's copies the first line of what was written (a message, steer, comment or reply; a thread's quote first). It goes, with the row and its events, when the session's content is deleted at the end of its retention period (getDataRetention). */
@@ -5699,12 +5699,18 @@ export interface components {
             teamMentions: boolean;
             /** @description New replies to comments I'm in (aside_reply). On by default. */
             asideReplies: boolean;
+            /** @description An orchestrator in Orchestrator V2 needs the person (orchestrator_message). On by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorNeedsYou?: boolean;
+            /** @description What an orchestrator's routine told the person (orchestrator_message). Off by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorRoutines?: boolean;
         };
         /** @description The preferences to change; a field left out keeps its value. */
         NotificationPreferencesInput: {
             mentions?: boolean;
             teamMentions?: boolean;
             asideReplies?: boolean;
+            orchestratorNeedsYou?: boolean;
+            orchestratorRoutines?: boolean;
         };
         /** @enum {string} */
         AuthProvider: "workos" | "local";
@@ -6432,6 +6438,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6624,6 +6634,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6639,6 +6653,23 @@ export interface components {
         ProjectOrchestratorSandboxProvider: "freestyle" | "coder";
         /** @description Workers request AO's review of their own pull request once it is pushed and ready, instead of waiting to be asked. Defaults to off. */
         ProjectWorkersRequestReview: boolean;
+        /** @description Orchestrator V2: the orchestrator is paused, so only the user's own messages start it. Defaults to false. */
+        ProjectOrchestratorPaused: boolean;
+        /** @description Orchestrator V2: the "While you were away" summary. */
+        ProjectOrchestratorDigest: {
+            /** @description Show a summary in the chat of what happened while the user was away. Defaults to false. */
+            enabled?: boolean;
+        };
+        /**
+         * @description Orchestrator V2: whether a worker's done report starts the orchestrator (wake, the default) or waits for the next thing that does (log).
+         * @enum {string}
+         */
+        ProjectDoneReports: "wake" | "log";
+        /**
+         * @description Orchestrator V2: what happens when a worker stops without reporting. log, the default, tells the orchestrator with the next thing that starts it; wake starts it; off does nothing.
+         * @enum {string}
+         */
+        ProjectSilentWorkers: "log" | "wake" | "off";
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */

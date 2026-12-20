@@ -17,6 +17,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -2755,6 +2756,36 @@ describe("CloudSessionChatSurface", () => {
 		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
+	it("shows a V2 orchestrator's summary, which belongs to no turn", () => {
+		const items = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { activity: { id: "orchestrator-message:digest", kind: "system", status: "completed", summary: "x", detail: {
+				event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items: ["The fix is up for review.", 3, ""] },
+			} } },
+		}]).items;
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ activityKind: "system", detail: { orchestratorMessage: { kind: "digest", text: "While you were away", items: ["The fix is up for review."] } } });
+		expect((items[0] as { turnId?: string }).turnId).toBeFalsy();
+	});
+
+	it("marks where a Cloud orchestrator's chat changed between V1 and V2", () => {
+		const line = (sequence: number, event: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { activity: { id: `${event}:${sequence}`, kind: "system", status: "completed", summary: "x", detail: { event } } },
+		});
+		const items = toSnapshot(session, [line(1, "orchestrator.v2"), line(2, "orchestrator.v1"), line(3, "other")]).items;
+		expect(items.map(orchestratorModeMarker)).toEqual(["v2", "v1"]);
+	});
+
+	it("keeps the mark of the hidden note that asks a new orchestrator to open its chat", () => {
+		const note = (origin: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "11111111-1111-4111-8111-111111111111", text: "Say hello.", origin, clientMessageId: "orchestrator-greeting:1" },
+		});
+		expect(toSnapshot(session, [note("automation")]).items[0]).toMatchObject({ origin: "automation", clientMessageId: "orchestrator-greeting:1" });
+		expect(toSnapshot(session, [note("human")]).items[0]).not.toHaveProperty("clientMessageId");
 	});
 
 	it("frames a page the control plane recorded only when it names a render of this session", () => {

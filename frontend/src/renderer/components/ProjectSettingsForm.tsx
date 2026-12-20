@@ -58,7 +58,7 @@ type ProjectSettingsFormProps = {
 	cloudOrgId?: string;
 	section?: ProjectSettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
-	/** Orchestrator V2 shows a local or self-hosted project as its orchestrator, so the form names it so. */
+	/** Orchestrator V2 shows the project as its orchestrator, so the form names it so. */
 	asOrchestrator?: boolean;
 };
 

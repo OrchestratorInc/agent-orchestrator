@@ -11198,7 +11198,9 @@ components:
             or steer, or in a reply in an aside; its metadata is a
             MentionNotificationMetadata. `aside_reply`: someone replied in an
             aside the recipient is in; its metadata is an
-            AsideReplyNotificationMetadata. An automation run
+            AsideReplyNotificationMetadata. `orchestrator_message`: the
+            orchestrator of a project in Orchestrator V2 told the user something
+            they asked to be notified of, titled with the orchestrator's name. An automation run
             that finished is automation_run_completed, one that failed or
             timed out automation_run_failed, and a skipped occurrence
             automation_run_skipped; each goes to the automation's subscribers,
@@ -11480,6 +11482,18 @@ components:
         asideReplies:
           type: boolean
           description: New replies to comments I'm in (aside_reply). On by default.
+        orchestratorNeedsYou:
+          type: boolean
+          description: >-
+            An orchestrator in Orchestrator V2 needs the person
+            (orchestrator_message). On by default; off sends no notification.
+            Absent from a control plane that does not know it.
+        orchestratorRoutines:
+          type: boolean
+          description: >-
+            What an orchestrator's routine told the person
+            (orchestrator_message). Off by default; off sends no notification.
+            Absent from a control plane that does not know it.
     NotificationPreferencesInput:
       type: object
       additionalProperties: false
@@ -11491,6 +11505,10 @@ components:
         teamMentions:
           type: boolean
         asideReplies:
+          type: boolean
+        orchestratorNeedsYou:
+          type: boolean
+        orchestratorRoutines:
           type: boolean
     AuthProvider:
       type: string
@@ -13066,6 +13084,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -13523,6 +13549,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -13571,6 +13605,32 @@ components:
       description: >-
         Workers request AO's review of their own pull request once it is pushed
         and ready, instead of waiting to be asked. Defaults to off.
+    ProjectOrchestratorPaused:
+      type: boolean
+      description: >-
+        Orchestrator V2: the orchestrator is paused, so only the user's own
+        messages start it. Defaults to false.
+    ProjectOrchestratorDigest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+          description: Show a summary in the chat of what happened while the user was away. Defaults to false.
+      description: "Orchestrator V2: the \"While you were away\" summary."
+    ProjectDoneReports:
+      type: string
+      enum: [wake, log]
+      description: >-
+        Orchestrator V2: whether a worker's done report starts the orchestrator
+        (wake, the default) or waits for the next thing that does (log).
+    ProjectSilentWorkers:
+      type: string
+      enum: [log, wake, "off"]
+      description: >-
+        Orchestrator V2: what happens when a worker stops without reporting.
+        log, the default, tells the orchestrator with the next thing that
+        starts it; wake starts it; off does nothing.
     ProjectCoAuthorCommits:
       type: boolean
       description: >-

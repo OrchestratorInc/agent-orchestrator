@@ -2,6 +2,7 @@ import { PanelRight } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
+import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { useBotChatStyle } from "../../stores/ui-store";
@@ -76,10 +77,13 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	// session's own last-sent time ends that at once when the first message goes,
 	// so the row is back for it without waiting for the last-message poll. A read
 	// still out or failed says nothing, so a restarting bot still shows its start.
-	// One made in the New orchestrator pop-up on this computer writes its own hello, so
-	// nothing stands in for the row: it shows the start until that hello arrives.
-	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !home?.cloud);
+	// One made in the New orchestrator pop-up writes its own hello, so nothing stands
+	// in for the row: it shows the start until that hello arrives. In Orchestrator Cloud
+	// only one in Orchestrator V2 does.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && (!home?.cloud || home.cloud.orchestratorV2));
 	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	// Reading its chat counts as using it, so it is not idle-paused under the reader.
+	useCloudSessionPresence(home?.cloud?.orgId, home?.cloud ? home.id : undefined, Boolean(home?.cloud));
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -131,12 +135,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 									// as the chat opens; afterwards its answers stay there.
 									timelineStart={setupActive && setupRecord ? (
 										<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
-									) : setupRecord?.done && setupRecord.page && !home.cloud ? (
-										// Made in the New orchestrator pop-up on this computer: the orchestrator opens its
-										// chat itself (the daemon asks it to), so nothing is written for it here.
+									) : greetsItself ? (
+										// Made in the New orchestrator pop-up: the orchestrator opens its chat itself
+										// (it is asked to as it starts), so nothing is written for it here.
 										undefined
 									) : setupRecord?.done && setupRecord.page ? (
-										// A Cloud one made in the pop-up opens on a plain hello, no record of the answer.
+										// One a control plane without V2 runs opens on a plain hello, no record of the answer.
 										<BotSetupStack>
 											<BotSetupGreeting bot={bot} plain />
 											<BotSetupReady bot={bot} />

@@ -225,6 +225,16 @@ describe("CloudMentionRuntime", () => {
 		expect(peekOpenAside("session-1")?.asideId).toBe("a-1");
 	});
 
+	it("alerts for a V2 orchestrator's message even without mentions and opens its page", () => {
+		offered.mentions = false;
+		renderRuntime();
+		const told = row({ id: "n-9", type: "orchestrator_message", title: "Nova", body: "Preview is ready.", metadata: { turnId: "t-1" } });
+		act(() => publishLiveCloudNotificationEvent(event(told)));
+		expect(mocks.show).toHaveBeenCalledWith(expect.objectContaining({ id: "cloud-mention:n-9", title: "Nova", body: "Preview is ready." }));
+		act(() => mocks.clickListeners.forEach((listener) => listener("cloud-mention:n-9")));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "project-1" } });
+	});
+
 	it("never alerts for other kinds", () => {
 		renderRuntime();
 		act(() => publishLiveCloudNotificationEvent(event(row({ type: "pr_merged" }))));
