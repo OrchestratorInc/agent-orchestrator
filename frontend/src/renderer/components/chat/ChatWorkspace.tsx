@@ -1578,6 +1578,7 @@ function ChatWorkspaceContent({
 		const result = writeChatQueuedEdit(draftScope, edit, expectedRevision, undefined,
 			previous?.expectedRevision === expectedRevision ? previous?.written : undefined);
 		setQueueDraftError(result.ok ? undefined : "chat.draft.queueSaveLocalFailed");
+		setChatDraftBoundary(draftScope.sessionId, "queued-edit", result.ok ? undefined : "persistence-failed");
 		if (result.ok) {
 			const retired = queueEditRef.current;
 			unprovenQueueWrite.current = undefined;

@@ -586,7 +586,7 @@ function AsideReplyBox({
 	const pick = useCallback((value: string) => {
 		editor.current?.flushPendingSnapshot();
 		const liveTrigger = editor.current?.getSnapshot().trigger;
-		if (!liveTrigger) return;
+		if (!liveTrigger || liveTrigger.key === dismissedKeyRef.current) return;
 		const mention =
 			suggestionsFor(liveTrigger, dismissedKeyRef.current).find((suggestion) => suggestion.value === value)?.mention ??
 			(trigger && trigger.key === liveTrigger.key && trigger.kind === liveTrigger.kind

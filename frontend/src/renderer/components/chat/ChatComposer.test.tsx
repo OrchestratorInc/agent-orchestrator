@@ -35,8 +35,11 @@ import {
 	writeChatFileReferences,
 } from "../../lib/chat-drafts";
 import {
+	flushAndGetWindowChatDraftRisks,
 	getChatDraftBoundaries,
 	getChatDraftBoundary,
+	getWindowChatDraftRisks,
+	pendingChatDraftFlusherCountForTest,
 } from "../../lib/chat-draft-boundary";
 import {
 	lexicalEditorText,
@@ -4914,6 +4917,78 @@ describe("debounced draft persistence", () => {
 		expect(readChatSessionDraft(sessionId).composer.text).toBe("hello world pagehide hidden unmount");
 		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
 		expect(pendingDraftFlushCountForTest()).toBe(0);
+		expect(pendingChatDraftFlusherCountForTest()).toBe(0);
+	});
+
+	it("flushes a pending debounced draft under full localStorage and surfaces persistence-failed before Close Window or beforeunload", async () => {
+		const sessionId = "debounce-close-window-quota";
+		writeChatComposerText(sessionId, "old saved draft");
+		const unsaved = "old saved draft + unsaved";
+		const storage = window.localStorage;
+		const write = storage.setItem.bind(storage);
+		const setItem = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+			if (JSON.parse(value).composer?.text === unsaved) {
+				throw new DOMException("full", "QuotaExceededError");
+			}
+			write(key, value);
+		});
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		const view = render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} emptyPlaceholder="first" />);
+		const field = screen.getByLabelText("Message the agent");
+		try {
+			expect(pendingChatDraftFlusherCountForTest()).toBe(1);
+			await typeInComposer(field, " + unsaved");
+			view.rerender(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} emptyPlaceholder="second" />);
+			expect(pendingChatDraftFlusherCountForTest()).toBe(1);
+			expect(getChatDraftBoundary(sessionId)).toBeUndefined();
+			expect(getWindowChatDraftRisks()).toEqual([]);
+
+			let flushedRisks: readonly string[] = [];
+			act(() => {
+				flushedRisks = flushAndGetWindowChatDraftRisks();
+			});
+			expect(flushedRisks).toEqual(["persistence-failed"]);
+			expect(getChatDraftBoundary(sessionId)).toBe("persistence-failed");
+			expect(screen.getByRole("alert")).toBeInTheDocument();
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("old saved draft");
+		} finally {
+			view.unmount();
+			setItem.mockRestore();
+		}
+		expect(pendingChatDraftFlusherCountForTest()).toBe(0);
+
+		const unloadSessionId = "debounce-beforeunload-quota";
+		writeChatComposerText(unloadSessionId, "initial draft");
+		const unloadUnsaved = "initial draft + pending";
+		const unloadSetItem = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+			if (JSON.parse(value).composer?.text === unloadUnsaved) {
+				throw new DOMException("full", "QuotaExceededError");
+			}
+			write(key, value);
+		});
+		const unloadView = render(<ChatComposer onSend={vi.fn()} draftSessionId={unloadSessionId} />);
+		const unloadField = screen.getByLabelText("Message the agent");
+		try {
+			await typeInComposer(unloadField, " + pending");
+			expect(getChatDraftBoundary(unloadSessionId)).toBeUndefined();
+			publishRisk.mockClear();
+
+			const beforeUnload = new Event("beforeunload", { cancelable: true });
+			act(() => {
+				window.dispatchEvent(beforeUnload);
+			});
+			expect(beforeUnload.defaultPrevented).toBe(true);
+			expect(getChatDraftBoundary(unloadSessionId)).toBe("persistence-failed");
+			expect(publishRisk).toHaveBeenCalledWith(
+				["persistence-failed"],
+				expect.objectContaining({ detail: expect.stringContaining("could not be saved locally") }),
+			);
+		} finally {
+			unloadView.unmount();
+			unloadSetItem.mockRestore();
+			publishRisk.mockRestore();
+		}
+		expect(pendingChatDraftFlusherCountForTest()).toBe(0);
 	});
 
 	it("preserves a follow-up draft whose hidden Activity flush hits storage quota when the earlier optimistic send resolves", async () => {

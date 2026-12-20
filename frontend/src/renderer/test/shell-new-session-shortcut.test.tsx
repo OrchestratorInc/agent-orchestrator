@@ -188,6 +188,8 @@ vi.mock("../lib/bridge", () => ({
 			onNewSessionShortcut: shellMocks.onNewSessionShortcut,
 			onKeyboardShortcutsHelp: shellMocks.onKeyboardShortcutsHelp,
 			onQuitConfirmRequest: shellMocks.onQuitConfirmRequest,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onExitFeedbackRequest: () => () => undefined,
 			onExitFeedbackSecondClose: () => () => undefined,
 			reportExitFeedback: () => undefined,

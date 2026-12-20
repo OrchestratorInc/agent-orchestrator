@@ -241,6 +241,29 @@ describe("mention chips", () => {
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
 	});
 
+	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {
+		const candidates = {
+			people: [
+				{ userId: "u-alice", name: "Alice", present: true, inSession: true },
+				{ userId: "u-bob", name: "Bob", present: true, inSession: true },
+			],
+			teams: [],
+		};
+		const { field } = renderComposer({ mentions: mentions({ candidates }) });
+		await typeInLexicalEditor(field, "@A");
+		const aliceRow = within(screen.getByRole("listbox")).getByText("Alice");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, " @B");
+		});
+		fireEvent.mouseDown(aliceRow);
+		fireEvent.click(aliceRow);
+		expect(field.querySelector("[data-composer-token]")).toBeNull();
+		expect(lexicalEditorText(field)).toBe("@A @B");
+	});
+
 	it("sends a message without chips as before, with no tokens", async () => {
 		const { field, onSend } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "no one named");

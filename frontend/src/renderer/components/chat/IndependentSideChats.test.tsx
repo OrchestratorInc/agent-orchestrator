@@ -145,6 +145,22 @@ describe("side composer slash menu", () => {
 		expect(lexicalEditorText(field)).toBe("src/bob.ts ");
 	});
 
+	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), { filePaths: ["src/alpha.ts", "src/beta.ts"] });
+		await typeInLexicalEditor(field, "@al");
+		const alphaOption = screen.getByRole("option", { name: /alpha\.ts/ });
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, " @be");
+		});
+		fireEvent.mouseDown(alphaOption);
+		fireEvent.click(alphaOption);
+		expect(field.querySelector("[data-composer-token]")).toBeNull();
+		expect(lexicalEditorText(field)).toBe("@al @be");
+	});
+
 	it("shows ordered references in a removable compact summary", async () => {
 		const draft = {
 			...emptySideChatDraft(),

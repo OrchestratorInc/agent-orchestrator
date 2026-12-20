@@ -181,7 +181,14 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
-import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
+import { aoBridge } from "../../lib/bridge";
+import {
+	chatDraftDialogCopy,
+	getChatDraftBoundaries,
+	getWindowChatDraftRisks,
+	registerChatDraftFlusher,
+	setChatDraftBoundary,
+} from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -1028,6 +1035,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const activeDraftScopeKeyRef = useRef(draftScopeKey);
 	activeDraftScopeKeyRef.current = draftScopeKey;
 	const mountedRef = useRef(true);
+	const boundarySessionIdRef = useRef(boundarySessionId);
+	boundarySessionIdRef.current = boundarySessionId;
+	const syncComposerDraftBoundaryRef = useRef<(nextTextError: string | null) => void>(() => {});
 	const draftWriteSeq = useRef(0);
 	const pendingDraftPersist = useRef<{ scope: ChatDraftScope | undefined; scopeKey: string | undefined; text: string; mentions: readonly ComposerMention[] } | null>(null);
 	const pendingDraftPersistTimer = useRef<number | undefined>(undefined);
@@ -1051,6 +1061,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (updateState) {
 				deferredPersistenceError.current = undefined;
 				setTextDraftPersistenceError(nextError);
+				syncComposerDraftBoundaryRef.current(nextError);
 			} else {
 				deferredPersistenceError.current = nextError;
 			}
@@ -1148,14 +1159,26 @@ export const ChatComposer = memo(function ChatComposer({
 			else rememberFailedInactiveDraftWrite(draftScopeKey, draftScope, unsaved.text, unsaved.revision);
 		}
 	}, [draftScope, draftScopeKey, flushPendingDraftPersist]);
+	useEffect(() => registerChatDraftFlusher(registeredDraftFlush), [registeredDraftFlush]);
 	useEffect(() => {
 		const onVisibilityChange = () => { if (document.hidden) flushPendingDraftPersist(); };
 		const onFlush = () => flushPendingDraftPersist();
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			flushPendingDraftPersist();
+			const sessionId = boundarySessionIdRef.current;
+			if (!sessionId || getChatDraftBoundaries(sessionId).length === 0) return;
+			const windowRisks = getWindowChatDraftRisks();
+			aoBridge.app?.setChatDraftRisk?.(windowRisks, chatDraftDialogCopy(windowRisks));
+			event.preventDefault();
+			event.returnValue = "";
+		};
 		document.addEventListener("visibilitychange", onVisibilityChange);
+		window.addEventListener("beforeunload", onBeforeUnload);
 		window.addEventListener("pagehide", onFlush);
 		window.addEventListener("blur", onFlush);
 		return () => {
 			document.removeEventListener("visibilitychange", onVisibilityChange);
+			window.removeEventListener("beforeunload", onBeforeUnload);
 			window.removeEventListener("pagehide", onFlush);
 			window.removeEventListener("blur", onFlush);
 			flushPendingDraftPersist(false);
@@ -1794,18 +1817,18 @@ export const ChatComposer = memo(function ChatComposer({
 	const draftSeedText = draftSeed?.text ?? persistedText;
 	const draftPersistenceError =
 		textDraftPersistenceError ?? attachmentDraftPersistenceError;
-
-	useEffect(() => {
+	const syncComposerDraftBoundary = useCallback((nextTextError: string | null) => {
 		if (!boundarySessionId) return;
 		const deliveryWasSynchronouslyCleared = Boolean(
 			durableDelivery &&
 				synchronouslyClearedDeliveryRevision.current === durableDelivery.revision,
 		);
+		const persistenceError = nextTextError ?? attachmentDraftPersistenceError;
 		setChatDraftBoundary(
 			boundarySessionId,
 			"composer",
 			[
-				...(draftPersistenceError && !deliveryWasSynchronouslyCleared
+				...(persistenceError && !deliveryWasSynchronouslyCleared
 					? (["persistence-failed"] as const)
 					: []),
 
@@ -1814,7 +1837,12 @@ export const ChatComposer = memo(function ChatComposer({
 				...(fileAttachments.preparing && !cloudAttachments ? (["pending-attachments"] as const) : []),
 			],
 		);
-	}, [cloudAttachments, draftPersistenceError, boundarySessionId, durableDelivery, fileAttachments.preparing]);
+	}, [attachmentDraftPersistenceError, boundarySessionId, cloudAttachments, durableDelivery, fileAttachments.preparing]);
+	syncComposerDraftBoundaryRef.current = syncComposerDraftBoundary;
+
+	useEffect(() => {
+		syncComposerDraftBoundary(textDraftPersistenceError);
+	}, [syncComposerDraftBoundary, textDraftPersistenceError]);
 
 	useEffect(
 		() => () => {
@@ -2548,25 +2576,26 @@ export const ChatComposer = memo(function ChatComposer({
 			: undefined;
 		if (staleMatch && (staleMatch.back || staleMatch.opens)) return;
 		const chosen = liveMatch ?? staleMatch;
+		if (!chosen) return;
 		// Moving around the tree keeps the menu open. A click on a folder opens it;
 		// Enter on one attaches it.
-		if (chosen?.back) {
+		if (chosen.back) {
 			goToLevel(currentTrigger, chosen.back, levelFor(currentTrigger));
 			return;
 		}
-		if (chosen?.opens) {
+		if (chosen.opens) {
 			goToLevel(currentTrigger, chosen.opens);
 			return;
 		}
 		// While another file stages, an artifact cannot attach yet: the `@` stays.
-		if (chosen?.artifact && !acceptsFilesRef.current()) return;
+		if (chosen.artifact && !acceptsFilesRef.current()) return;
 		if (currentTrigger.kind === "skill") markSlashPick();
 		else markMentionPick();
 		const clearsContext = offersClearCommand && currentTrigger.kind === "skill" && value === "clear";
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
-		if (clearsContext || opensModelMenu || chosen?.artifact) editor.current?.removeTrigger(currentTrigger);
-		else editor.current?.insertToken(currentTrigger, chosen?.feature ?? chosen?.mention ?? chosen?.reference ?? value);
-		if (chosen?.artifact) artifactSource.current?.attach(chosen.artifact, attachArtifactsRef.current);
+		if (clearsContext || opensModelMenu || chosen.artifact) editor.current?.removeTrigger(currentTrigger);
+		else editor.current?.insertToken(currentTrigger, chosen.feature ?? chosen.mention ?? chosen.reference ?? value);
+		if (chosen.artifact) artifactSource.current?.attach(chosen.artifact, attachArtifactsRef.current);
 		triggerRef.current = undefined;
 		previousTrigger.current = undefined;
 		setTrigger(undefined);

@@ -156,9 +156,16 @@ export function SideComposer({
 		: next?.kind === "file" && filePaths ? rankFiles(filePaths, next.query) : [];
 	const suggestions = trigger && trigger.key !== dismissed ? rank(trigger) : [];
 	const choose = (value: string) => {
+		const previous = previousTriggerRef.current;
 		editor.current?.flushPendingSnapshot();
 		const liveTrigger = editor.current?.getSnapshot().trigger;
-		if (liveTrigger && liveTrigger.key !== dismissed) editor.current?.insertToken(liveTrigger, value);
+		if (!liveTrigger || liveTrigger.key === dismissed) return;
+		const liveMatch = rank(liveTrigger).find((item) => item.value === value);
+		const staleMatch = !liveMatch && previous && previous.key === liveTrigger.key && previous.kind === liveTrigger.kind
+			? rank(previous).find((item) => item.value === value)
+			: undefined;
+		if (!liveMatch && !staleMatch) return;
+		editor.current?.insertToken(liveTrigger, value);
 	};
 	useEffect(() => {
 		if (editor.current?.getSnapshot().text === draft.text) return;
