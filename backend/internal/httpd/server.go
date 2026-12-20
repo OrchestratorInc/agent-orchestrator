@@ -54,8 +54,7 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		if !canRetryOnEphemeralPort(err) {
 			return nil, errors.Errorf("bind %s: %w", cfg.Addr(), err)
 		}
-		// Configured port is taken by a non-AO process or reserved by the OS:
-		// retry on an ephemeral port.
+		// Configured port is taken by a non-AO process or reserved by the OS: retry on an ephemeral port.
 		fallback, ferr := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
 		if ferr != nil {
 			return nil, errors.Errorf("bind %s: %w; ephemeral fallback: %w", cfg.Addr(), err, ferr)

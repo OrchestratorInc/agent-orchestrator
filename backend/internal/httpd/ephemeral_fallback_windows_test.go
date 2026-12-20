@@ -11,10 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TestCanRetryOnEphemeralPortWindows covers both ways Windows refuses a bind
-// on the configured port: WSAEADDRINUSE when another process holds it, and
-// WSAEACCES when it sits in a reserved or excluded range (Hyper-V, WinNAT).
-// Both must fall back to an ephemeral port (issue #7452).
 func TestCanRetryOnEphemeralPortWindows(t *testing.T) {
 	listenErr := func(errno error) error {
 		return &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", errno)}

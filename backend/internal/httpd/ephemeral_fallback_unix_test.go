@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// TestCanRetryOnEphemeralPortUnix pins the unix classification: only a port
-// that is already in use falls back to an ephemeral port. EACCES (for example a
-// privileged port) must still fail startup rather than silently moving ports.
 func TestCanRetryOnEphemeralPortUnix(t *testing.T) {
 	listenErr := func(errno error) error {
 		return &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", errno)}
