@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { readSessionArchive, resetSessionArchive, sessionArchiveNeedsRead } from "./session-archive";
 
 const {
 	onStatusMock,
@@ -679,6 +680,31 @@ describe("createEventTransport", () => {
 				expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey }, { cancelRefetch: false });
 			}
 		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("re-reads the cached session archive only for events about archived sessions", async () => {
+		vi.useFakeTimers();
+		try {
+			const queryClient = fakeQueryClient();
+			createEventTransport(queryClient).connect();
+			vi.advanceTimersByTime(200);
+			const summary = { total: 1, byProject: { "proj-1": 1 } };
+			resetSessionArchive();
+			await readSessionArchive(summary, async () => [{ id: "old-1", projectId: "proj-1", isTerminated: true, createdAt: "2026-01-01T00:00:00Z" } as never], Date.now());
+			const event = (sessionId: string | undefined) => JSON.stringify({ seq: 1, projectId: "proj-1", ...(sessionId ? { sessionId } : {}), type: "pr_updated", payload: { id: "pr-1" } });
+
+			cdcSources()[0].emit("pr_updated", event("live-1"));
+			cdcSources()[0].emit("pr_updated", event(undefined));
+			vi.advanceTimersByTime(200);
+			expect(sessionArchiveNeedsRead(summary)).toBe(false);
+
+			cdcSources()[0].emit("pr_updated", event("old-1"));
+			vi.advanceTimersByTime(200);
+			expect(sessionArchiveNeedsRead(summary)).toBe(true);
+		} finally {
+			resetSessionArchive();
 			vi.useRealTimers();
 		}
 	});
