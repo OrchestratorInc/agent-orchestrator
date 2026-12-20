@@ -83,6 +83,10 @@ msgctxt "sidebar section"
 msgid "Getting started"
 msgstr "Memulai"
 
+msgctxt "header"
+msgid "GitHub, {count} stars"
+msgstr "GitHub, {count} bintang"
+
 msgctxt "sidebar section"
 msgid "Guides"
 msgstr "Panduan"
@@ -101,10 +105,6 @@ msgstr "Terakhir diperbarui {date}"
 
 msgid "Main site"
 msgstr "Situs utama"
-
-msgctxt "header"
-msgid "More"
-msgstr "Lainnya"
 
 msgctxt "page actions"
 msgid "More page actions"

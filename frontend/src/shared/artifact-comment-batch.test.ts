@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { formatArtifactCommentBatch, formatArtifactBatchesWithMessage,
 	formatArtifactCommentsWithMessage, parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "./artifact-comment-batch";
 import { imageCommentAnchor, videoCommentAnchor } from "./artifact-comments";
+import { MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
 
 const batch: ArtifactCommentBatch = {
 	path: "docs/rca-template.md",
@@ -63,6 +64,15 @@ describe("artifact comment batch", () => {
 			{ place: { kind: "line" as const, line: 3 }, feedback: "Typo." },
 		];
 		expect(parseArtifactCommentBatch(formatArtifactCommentBatch({ path: "a.md", name: "a.md", comments }))?.comments).toEqual(comments);
+	});
+
+	it("sends a page selection up to 1200 characters whole, even with every other part at its cap", () => {
+		const quote = "word ".repeat(240).trim();
+		expect(quote).toHaveLength(1199);
+		const comments = [{ place: { kind: "selection" as const, quote: `${quote}s` }, feedback: "f".repeat(1800) }];
+		const message = formatArtifactCommentBatch({ path: "p".repeat(500), name: "n".repeat(200), comments });
+		expect(message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+		expect(parseArtifactCommentBatch(message)?.comments).toEqual(comments);
 	});
 
 	it("carries the comments and the user's message as one message, read back as both", () => {

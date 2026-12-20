@@ -83,6 +83,10 @@ msgctxt "sidebar section"
 msgid "Getting started"
 msgstr "Getting started"
 
+msgctxt "header"
+msgid "GitHub, {count} stars"
+msgstr "GitHub, {count} stars"
+
 msgctxt "sidebar section"
 msgid "Guides"
 msgstr "Guides"
@@ -101,10 +105,6 @@ msgstr "Last updated {date}"
 
 msgid "Main site"
 msgstr "Main site"
-
-msgctxt "header"
-msgid "More"
-msgstr "More"
 
 msgctxt "page actions"
 msgid "More page actions"

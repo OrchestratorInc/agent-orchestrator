@@ -713,10 +713,10 @@ export function LineFeedbackButtonControl({
 // adds a line, as the hint says), Esc cancels.
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
-export function FileAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+export function FileAnnotationComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
 	// An unpublished artifact's note goes to the chat box: chat's Add to chat box.
 	if (annotation.add) return <ArtifactNoteComposer add={annotation.add} annotation={annotation} target={target} />;
-	return <FileFeedbackComposer annotation={annotation} target={target} />;
+	return <FileFeedbackComposer annotation={annotation} autoFocus={autoFocus} target={target} />;
 }
 
 /** Keeps its text as the box's draft if it goes away unadded: a virtualized row can unmount it. */
@@ -750,7 +750,7 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 	);
 }
 
-function FileFeedbackComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+function FileFeedbackComposer({ annotation, autoFocus, target }: { annotation: FileAnnotationModel; autoFocus?: boolean; target: ActiveFileAnnotationTarget }) {
 	const { t } = useTranslation();
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
@@ -764,9 +764,9 @@ function FileFeedbackComposer({ annotation, target }: { annotation: FileAnnotati
 	const saveDraftRef = useRef(() => annotation.setDraft(target, textRef.current));
 	saveDraftRef.current = () => annotation.setDraft(target, textRef.current);
 	useEffect(() => () => saveDraftRef.current(), []);
-	// Only the newest box takes focus, so an older one scrolling back into view
+	// Only the newest box takes focus (or one that asks to), so an older one scrolling back into view
 	// doesn't pull the caret away from the comment being written.
-	const newest = annotation.targets[annotation.targets.length - 1] === target;
+	const newest = autoFocus || annotation.targets[annotation.targets.length - 1] === target;
 	useEffect(() => {
 		if (!newest) return;
 		const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));

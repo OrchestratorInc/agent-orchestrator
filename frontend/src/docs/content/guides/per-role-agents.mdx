@@ -30,6 +30,8 @@ ao project set-config <project-id> \
   --orchestrator-agent claude-code
 ```
 
+There is no per-role model flag. `--model` and `--permission` set the project-wide `agentConfig`, which both roles inherit unless a role's own `agentConfig` overrides it, so a Codex model set with `--model` also reaches a Claude Code orchestrator. Set per-role models in **Project settings → Agents**, or with `--config-json` after reading the current config with `ao project get <project-id> --json`.
+
 For a full configuration replacement, the stored JSON shape is:
 
 ```json
@@ -85,7 +87,7 @@ Compatible Claude Code and Codex sessions expose **Switch to chat UI** or **Swit
 
 The default interface comes from **Settings → General**. Project `agentConfig.mode` does not set Chat or Terminal UI. A choice made for a task or with the CLI takes precedence.
 
-Model, reasoning effort, permissions, and provider execution modes depend on the selected agent. Chat support and the ability to switch interfaces are separate capabilities, so use the switch action offered for that session.
+Model, reasoning effort, and permissions depend on the selected agent. Chat support and the ability to switch interfaces are separate capabilities, so use the switch action offered for that session.
 
 ## Switch agents mid-session
 
