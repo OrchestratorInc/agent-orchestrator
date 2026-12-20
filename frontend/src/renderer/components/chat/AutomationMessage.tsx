@@ -521,7 +521,12 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 			if (pr && (!samePullRequest(pr, feedback.pr) || mergeConflictBoundary)) close();
 			run.push(item);
 			kinds.push(feedback.kind);
-			pr = feedback.pr;
+			pr = {
+				number: feedback.pr.number,
+				title: feedback.pr.title ?? pr?.title,
+				url: feedback.pr.url ?? pr?.url,
+				repository: feedback.pr.repository ?? pr?.repository,
+			};
 			continue;
 		}
 		close();

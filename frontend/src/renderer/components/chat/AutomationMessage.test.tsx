@@ -372,6 +372,7 @@ describe("drawing AO's automation messages", () => {
 		// Without a repository, the PR's own link tells them apart; with neither, the number does.
 		const linked = (id: string, url?: string) => message("", { id, pullRequestEvent: { kind: "reviewComments", pr: { number: 42, ...(url ? { url } : {}) }, comments: [{ author: "a", body: id }] } });
 		expect(pullRequestBursts([linked("x", "https://github.com/acme/api/pull/42"), linked("y", "https://github.com/acme/web/pull/42#discussion_r1")]).get("x")).toHaveLength(1);
+		expect(pullRequestBursts([linked("x", "https://github.com/acme/api/pull/42"), linked("y"), linked("z", "https://github.com/acme/web/pull/42")]).get("x")).toHaveLength(2);
 		expect(pullRequestBursts([linked("x", "https://github.com/acme/api/pull/42"), linked("y", "https://github.com/acme/api/pull/42#discussion_r1")]).get("x")).toHaveLength(2);
 		expect(pullRequestBursts([linked("x"), linked("y")]).get("x")).toHaveLength(2);
 	});
