@@ -93,6 +93,7 @@ export async function startMacUpdateProgress(options: {
 const IN_FLIGHT_RESTART_WINDOW_MS = 60_000;
 const SHIPIT_LINE_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3}) ShipIt\[\d+:\d+\] (.+)$/;
 
+// Settles immediately on "ShipIt quitting" for startup deferral; Swift parseShipItLog waits for !shipItActive + grace so launchd retries can resume.
 function shipItLogState(logText: string, sinceMs: number): "active" | "settled" | "unknown" {
 	const cutoff = sinceMs - 2_000;
 	let state: "active" | "settled" | "unknown" = "unknown";

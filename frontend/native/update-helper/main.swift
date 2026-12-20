@@ -21,24 +21,34 @@ func readTailText(at url: URL, maxBytes: UInt64 = 65_536) -> String? {
     return String(decoding: data, as: UTF8.self)
 }
 
-func isShipItRunning(appPath: String, bundleID: String) -> Bool {
+struct TargetProcessSnapshot {
+    let shipItActive: Bool
+    let targetAppRunning: Bool
+}
+
+func scanTargetProcesses(appPath: String, bundleID: String, parentPID: Int32) -> TargetProcessSnapshot {
     let count = proc_listallpids(nil, 0)
-    guard count > 0 && count < 65536 else { return false }
+    guard count > 0 && count < 65536 else { return TargetProcessSnapshot(shipItActive: false, targetAppRunning: false) }
     var pids = [pid_t](repeating: 0, count: Int(count) + 128)
     let actual = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
-    guard actual > 0 else { return false }
-    let appPrefix = appPath.hasSuffix("/") ? appPath : appPath + "/"
-    let cacheMarker = "/\(bundleID).ShipIt/"
+    guard actual > 0 else { return TargetProcessSnapshot(shipItActive: false, targetAppRunning: false) }
+    var shipItActive = false
+    var targetAppRunning = false
     var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
     for pid in pids.prefix(min(Int(actual), pids.count)) {
         guard pid > 0 else { continue }
         let len = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
         guard len > 0 else { continue }
         let procPath = String(cString: pathBuffer)
-        guard procPath.hasSuffix("/ShipIt") else { continue }
-        if procPath.hasPrefix(appPrefix) || procPath.contains(cacheMarker) { return true }
+        if !shipItActive && isTargetShipItExecutablePath(procPath, appPath: appPath, bundleID: bundleID) {
+            shipItActive = true
+        }
+        if !targetAppRunning && pid != parentPID && isTargetAppExecutablePath(procPath, appPath: appPath) {
+            targetAppRunning = true
+        }
+        if shipItActive && targetAppRunning { break }
     }
-    return false
+    return TargetProcessSnapshot(shipItActive: shipItActive, targetAppRunning: targetAppRunning)
 }
 
 func launchAppHeadless(appPath: String) {
@@ -71,9 +81,12 @@ func appendLifecycleEvent(stateDir: URL, event: String, version: String, detail:
     try? handle.write(contentsOf: data)
 }
 
+let shipItPollIntervalMs: Double = 1_500
+
 final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let attempt: URL
     let request: UpdateRequest
+    let resolvedAppPath: String
     let bundleID: String
     let shipItLogURL: URL
     var state: UpdateProgressState
@@ -82,6 +95,10 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     var displayedStage: UpdateStage?
     var windowPresented = false
     var loggedStages = Set<String>()
+    var lastShipItProbeAt: Double?
+    var cachedProcessSnapshot = TargetProcessSnapshot(shipItActive: false, targetAppRunning: false)
+    var cachedShipItEvent: ShipItLogEvent = .none
+    var cachedDiskVersion: String?
     // Views are created only once AppKit starts, which happens only when a
     // stage needs the window (see the bottom of this file).
     lazy var title = NSTextField(labelWithString: "")
@@ -96,7 +113,9 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     init(attempt: URL, request: UpdateRequest) {
         self.attempt = attempt
         self.request = request
-        let infoURL = URL(fileURLWithPath: request.appPath).appendingPathComponent("Contents/Info.plist")
+        let appURL = URL(fileURLWithPath: request.appPath).standardizedFileURL
+        self.resolvedAppPath = appURL.resolvingSymlinksInPath().path
+        let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         let info = NSDictionary(contentsOf: infoURL)
         self.bundleID = (info?["CFBundleIdentifier"] as? String) ?? "dev.agent-orchestrator.desktop"
         if let customLog = request.shipItLogPath, !customLog.isEmpty {
@@ -176,31 +195,28 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         )
     }
 
-    func legacyEvidence(now: Double, includeWindowCheck: Bool = true) -> LegacyLaunchEvidence? {
+    func legacyEvidence(now: Double) -> LegacyLaunchEvidence? {
         guard !processAlive(request.parentPID) else { return nil }
         let markerURL = stateDir.appendingPathComponent("app-state.json")
         let marker = readJSON(LegacyAppMarker.self, at: markerURL).flatMap { $0.matchesLegacyLaunch(request, now: now) ? $0 : nil }
         let pastBudget = now - state.waitingSince >= stallBudgetMs
-        guard !includeWindowCheck || marker != nil || pastBudget else { return nil }
+        guard marker != nil || pastBudget else { return nil }
         guard let app = NSWorkspace.shared.runningApplications.first(where: {
             $0.processIdentifier != request.parentPID && !$0.isTerminated && $0.isFinishedLaunching &&
             $0.bundleURL?.standardizedFileURL.path == request.appPath
         }) else { return nil }
-        var visible = false
-        if includeWindowCheck {
-            // Public window metadata only. Do not read window titles, capture pixels,
-            // request Screen Recording/Accessibility permission, or activate the app.
-            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-            visible = windows?.contains(where: { info in
-                guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier,
-                      (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                      (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0,
-                      let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                      (bounds["Width"] as? NSNumber)?.doubleValue ?? 0 >= 100,
-                      (bounds["Height"] as? NSNumber)?.doubleValue ?? 0 >= 80 else { return false }
-                return true
-            }) ?? false
-        }
+        // Public window metadata only. Do not read window titles, capture pixels,
+        // request Screen Recording/Accessibility permission, or activate the app.
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        let visible = windows?.contains(where: { info in
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier,
+                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0 > 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  (bounds["Width"] as? NSNumber)?.doubleValue ?? 0 >= 100,
+                  (bounds["Height"] as? NSNumber)?.doubleValue ?? 0 >= 80 else { return false }
+            return true
+        }) ?? false
         return LegacyLaunchEvidence(marker: marker, pid: app.processIdentifier,
                                     appPath: app.bundleURL?.standardizedFileURL.path,
                                     finishedLaunching: app.isFinishedLaunching, visibleWindow: visible,
@@ -225,32 +241,68 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func refreshShipItProbe(now: Double, force: Bool = false) {
+        if !force, let last = lastShipItProbeAt, now - last < shipItPollIntervalMs { return }
+        lastShipItProbeAt = now
+        cachedProcessSnapshot = scanTargetProcesses(appPath: resolvedAppPath, bundleID: bundleID, parentPID: request.parentPID)
+        cachedShipItEvent = readTailText(at: shipItLogURL).map { parseShipItLog($0, sinceMs: request.startedAt) } ?? .none
+        cachedDiskVersion = bundleVersion(URL(fileURLWithPath: request.appPath))
+    }
+
+    func evaluateStage(
+        now: Double,
+        parentAlive: Bool,
+        completion: UpdateCompletion?,
+        failure: String?,
+        superseded: Bool,
+        legacy: LegacyLaunchEvidence?
+    ) -> UpdateStage {
+        state.stage(
+            now: now,
+            parentAlive: parentAlive,
+            completion: completion,
+            failure: failure,
+            legacy: legacy,
+            superseded: superseded,
+            shipItActive: !parentAlive ? cachedProcessSnapshot.shipItActive : false,
+            shipItEvent: !parentAlive ? cachedShipItEvent : .none,
+            diskBundleVersion: !parentAlive ? cachedDiskVersion : nil,
+            targetAppRunning: !parentAlive ? cachedProcessSnapshot.targetAppRunning : false
+        )
+    }
+
     func currentStage() -> UpdateStage {
         let now = Date().timeIntervalSince1970 * 1000
         let parentAlive = processAlive(request.parentPID)
-        if !parentAlive { state.noteParentExited(now: now) }
+        if !parentAlive {
+            state.noteParentExited(now: now)
+            refreshShipItProbe(now: now)
+        }
         let completion = readJSON(UpdateCompletion.self, at: attempt.appendingPathComponent("complete.json"))
         let failure = readJSON(UpdateFailure.self, at: attempt.appendingPathComponent("error.json"))
         if failure != nil { state.noteFailure(now: now) }
         let superseded = isSuperseded()
-        let shipItActive = !parentAlive ? isShipItRunning(appPath: request.appPath, bundleID: bundleID) : false
-        let shipItEvent: ShipItLogEvent = !parentAlive
-            ? (readTailText(at: shipItLogURL).map { parseShipItLog($0, sinceMs: request.startedAt) } ?? .none)
-            : .none
-        let diskVersion = !parentAlive ? bundleVersion(URL(fileURLWithPath: request.appPath)) : nil
-        let checkRunningForRelaunch = !parentAlive && !shipItActive && diskVersion == request.version && state.relaunchAttemptedAt == nil
-        let legacy = legacyEvidence(now: now, includeWindowCheck: !checkRunningForRelaunch || now - state.waitingSince >= stallBudgetMs)
-        return state.stage(
+        let legacy = legacyEvidence(now: now)
+        let stage = evaluateStage(
             now: now,
             parentAlive: parentAlive,
             completion: completion,
             failure: failure?.message,
-            legacy: legacy,
             superseded: superseded,
-            shipItActive: shipItActive,
-            shipItEvent: shipItEvent,
-            diskBundleVersion: diskVersion
+            legacy: legacy
         )
+        if !parentAlive, lastShipItProbeAt != now, stage.requiresFreshShipItProbe {
+            refreshShipItProbe(now: now, force: true)
+            return evaluateStage(
+                now: now,
+                parentAlive: parentAlive,
+                completion: completion,
+                failure: failure?.message,
+                superseded: superseded,
+                legacy: legacy
+            )
+        }
+        return stage
     }
 
     func triggerRelaunch(useWorkspace: Bool) {
@@ -279,7 +331,7 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
             return
         }
         if case .recovery = next, next == displayedStage {
-            reopenButton.isHidden = processAlive(request.parentPID) || isShipItRunning(appPath: request.appPath, bundleID: bundleID)
+            reopenButton.isHidden = !canReopenManually(parentAlive: processAlive(request.parentPID), shipItActive: cachedProcessSnapshot.shipItActive)
             return
         }
         guard next != displayedStage else { return }
@@ -318,11 +370,11 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .recovery(let message):
             logOnce("recovery", event: "update_helper_recovery", detail: message)
             let parentAlive = processAlive(request.parentPID)
-            let shipItActive = !parentAlive && isShipItRunning(appPath: request.appPath, bundleID: bundleID)
+            let shipItActive = !parentAlive && cachedProcessSnapshot.shipItActive
             window.setContentSize(NSSize(width: 560, height: 340))
             title.stringValue = "Still waiting for Orchestrator"
             detail.stringValue = String(message.prefix(260))
-            reopenButton.isHidden = parentAlive || shipItActive
+            reopenButton.isHidden = !canReopenManually(parentAlive: parentAlive, shipItActive: shipItActive)
             keepWaitingButton.isHidden = false
             downloadButton.isHidden = false
             closeButton.isHidden = false
@@ -342,7 +394,9 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc func reopenApp() {
-        if isShipItRunning(appPath: request.appPath, bundleID: bundleID) {
+        let now = Date().timeIntervalSince1970 * 1000
+        refreshShipItProbe(now: now, force: true)
+        if !canReopenManually(parentAlive: processAlive(request.parentPID), shipItActive: cachedProcessSnapshot.shipItActive) {
             keepWaiting()
             return
         }

@@ -90,10 +90,38 @@ struct StateTests {
         }
         if case .recovery = stalled.stage(now: 181_001, parentAlive: true, completion: nil, failure: nil, legacy: evidence(marker: nil)) {} else { fatalError("parent alive") }
 
-        // New stage presentation contracts.
+        // New stage presentation and fresh-probe contracts.
         assert(UpdateStage.slowInstalling.presentsWindow == true)
         assert(UpdateStage.relaunchApp.presentsWindow == false)
         assert(UpdateStage.shipItFailed("x").presentsWindow == true)
+        assert(UpdateStage.relaunchApp.requiresFreshShipItProbe == true)
+        assert(UpdateStage.shipItFailed("x").requiresFreshShipItProbe == true)
+        assert(UpdateStage.slowInstalling.requiresFreshShipItProbe == false)
+        assert(UpdateStage.installing.requiresFreshShipItProbe == false)
+
+        // ShipIt path classifier matches the app bundle, Caches/<id>.ShipIt/, and moved $TMPDIR/<id>.ShipIt.<rand>/.
+        let aoApp = "/Applications/Agent Orchestrator.app"
+        let aoBundleID = "dev.agent-orchestrator.desktop"
+        assert(isTargetShipItExecutablePath("\(aoApp)/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp, bundleID: aoBundleID) == true)
+        assert(isTargetShipItExecutablePath("/Users/test/Library/Caches/\(aoBundleID).ShipIt/update.123/Agent Orchestrator.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp, bundleID: aoBundleID) == true)
+        assert(isTargetShipItExecutablePath("/private/var/folders/vq/abc/T/\(aoBundleID).ShipIt.yVnjaSCv/Agent Orchestrator.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp, bundleID: aoBundleID) == true)
+        assert(isTargetShipItExecutablePath("/Applications/Other.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp, bundleID: aoBundleID) == false)
+        assert(isTargetShipItExecutablePath("/private/var/folders/vq/abc/T/com.other.app.ShipIt.yVnjaSCv/Other.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp, bundleID: aoBundleID) == false)
+        assert(isTargetShipItExecutablePath("/private/var/folders/vq/abc/T/\(aoBundleID).ShipItOther/ShipIt", appPath: aoApp, bundleID: aoBundleID) == false)
+        assert(isTargetShipItExecutablePath("/private/var/folders/vq/abc/T/\(aoBundleID).ShipIt.yVnjaSCv/Agent Orchestrator.app/Contents/MacOS/Agent Orchestrator", appPath: aoApp, bundleID: aoBundleID) == false)
+        assert(isTargetShipItExecutablePath("/private/var/folders/vq/abc/T/.ShipIt.yVnjaSCv/ShipIt", appPath: aoApp, bundleID: "") == false)
+
+        // Target app classifier matches only the main app binary, never ShipIt or nested helpers.
+        assert(isTargetAppExecutablePath("\(aoApp)/Contents/MacOS/Agent Orchestrator", appPath: aoApp) == true)
+        assert(isTargetAppExecutablePath("\(aoApp)/Contents/Frameworks/Squirrel.framework/Resources/ShipIt", appPath: aoApp) == false)
+        assert(isTargetAppExecutablePath("\(aoApp)/Contents/Frameworks/Agent Orchestrator Helper.app/Contents/MacOS/Agent Orchestrator Helper", appPath: aoApp) == false)
+        assert(isTargetAppExecutablePath("/Applications/Other.app/Contents/MacOS/Other", appPath: aoApp) == false)
+
+        // Manual reopen is allowed only once both parent and ShipIt have exited.
+        assert(canReopenManually(parentAlive: false, shipItActive: false) == true)
+        assert(canReopenManually(parentAlive: true, shipItActive: false) == false)
+        assert(canReopenManually(parentAlive: false, shipItActive: true) == false)
+        assert(canReopenManually(parentAlive: true, shipItActive: true) == false)
 
         // Superseded attempts abandon immediately, while older/same active.json never races startup.
         assert(isSupersededAttempt(active: ActiveAttempt(attempt: "attempt-new", startedAt: 2000), activeRequest: nil, selfAttempt: "attempt-old", selfRequest: request) == true)
@@ -149,11 +177,14 @@ struct StateTests {
         shipFail.keepWaiting(now: 20_000)
         assert(shipFail.stage(now: 20_001, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .cancelledAppRunning(atMs: 5000), diskBundleVersion: "1.2.2") == .installing)
 
-        // Swap succeeded on disk without launching the app: relaunch once, never twice, and never if already running.
+        // Relaunch requires a .completed log event + 10s, no ShipIt, no running app, and fires at most once.
         var relaunch = UpdateProgressState(request: request, now: 1000)
         relaunch.noteParentExited(now: 2000)
+        assert(relaunch.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .none, diskBundleVersion: request.version) == .installing)
+        assert(relaunch.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .installing(atMs: 5000), diskBundleVersion: request.version) == .installing)
         assert(relaunch.stage(now: 19_999, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version) == .installing)
         assert(relaunch.stage(now: 20_000, parentAlive: false, completion: nil, failure: nil, shipItActive: true, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version) == .slowInstalling)
+        assert(relaunch.stage(now: 20_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version, targetAppRunning: true) == .installing)
         assert(relaunch.stage(now: 20_000, parentAlive: false, completion: nil, failure: nil, legacy: evidence(marker: nil), shipItActive: false, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version) == .installing)
         assert(relaunch.stage(now: 20_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version) == .relaunchApp)
         relaunch.noteRelaunchAttempt(now: 20_000)

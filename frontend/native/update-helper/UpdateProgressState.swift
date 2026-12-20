@@ -53,11 +53,46 @@ func shortShipItReason(_ message: String) -> String {
     return "The macOS installer reported an error"
 }
 
+func isTargetShipItExecutablePath(_ procPath: String, appPath: String, bundleID: String) -> Bool {
+    guard procPath.hasSuffix("/ShipIt") else { return false }
+    let appPrefix = appPath.hasSuffix("/") ? appPath : appPath + "/"
+    if procPath.hasPrefix(appPrefix) { return true }
+    guard !bundleID.isEmpty else { return false }
+    let marker = "/\(bundleID).ShipIt"
+    guard let range = procPath.range(of: marker), range.upperBound < procPath.endIndex else { return false }
+    let nextChar = procPath[range.upperBound]
+    // Matches ~/Library/Caches/<id>.ShipIt/... and $TMPDIR/<id>.ShipIt.<rand>/...
+    return nextChar == "/" || nextChar == "."
+}
+
+func isTargetAppExecutablePath(_ procPath: String, appPath: String) -> Bool {
+    let base = appPath.hasSuffix("/") ? String(appPath.dropLast()) : appPath
+    return procPath.hasPrefix("\(base)/Contents/MacOS/")
+}
+
+func canReopenManually(parentAlive: Bool, shipItActive: Bool) -> Bool {
+    !parentAlive && !shipItActive
+}
+
+private let shipItFormatterLock = NSLock()
+private var cachedShipItFormatters: [String: DateFormatter] = [:]
+
+// Unlike TS shipItLogState, waits for !shipItActive + grace instead of settling on "ShipIt quitting" so launchd retries can resume.
 func parseShipItLog(_ text: String, sinceMs: Double, timeZone: TimeZone = .current) -> ShipItLogEvent {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
-    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+    shipItFormatterLock.lock()
+    defer { shipItFormatterLock.unlock() }
+    let key = timeZone.identifier
+    let formatter: DateFormatter
+    if let existing = cachedShipItFormatters[key] {
+        formatter = existing
+    } else {
+        let created = DateFormatter()
+        created.locale = Locale(identifier: "en_US_POSIX")
+        created.timeZone = timeZone
+        created.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        cachedShipItFormatters[key] = created
+        formatter = created
+    }
 
     var latest: ShipItLogEvent = .none
     let cutoffMs = sinceMs - 2_000
@@ -67,8 +102,9 @@ func parseShipItLog(_ text: String, sinceMs: Double, timeZone: TimeZone = .curre
         let tsEnd = line.index(line.startIndex, offsetBy: 23)
         let afterTs = line[tsEnd...]
         guard afterTs.hasPrefix(" ShipIt["),
-              let bracketEnd = afterTs.range(of: "] "),
-              let date = formatter.date(from: String(line[..<tsEnd])) else { continue }
+              let bracketEnd = afterTs.range(of: "] ") else { continue }
+        let tsString = String(line[..<tsEnd])
+        guard let date = formatter.date(from: tsString) else { continue }
         let tsMs = date.timeIntervalSince1970 * 1000
         guard tsMs >= cutoffMs else { continue }
         let message = String(afterTs[bracketEnd.upperBound...])
@@ -176,6 +212,15 @@ enum UpdateStage: Equatable {
             return true
         }
     }
+
+    var requiresFreshShipItProbe: Bool {
+        switch self {
+        case .relaunchApp, .shipItFailed:
+            return true
+        case .closing, .installing, .slowInstalling, .recovery, .complete, .reopened, .legacyComplete, .abandoned:
+            return false
+        }
+    }
 }
 
 let failureGraceMs: Double = 20_000
@@ -184,7 +229,6 @@ let stallBudgetMs: Double = 180_000
 let slowInstallNoticeMs: Double = 15_000
 let shipItFailureGraceMs: Double = 10_000
 let relaunchAfterSwapMs: Double = 10_000
-let relaunchFallbackMs: Double = 20_000
 
 struct UpdateProgressState {
     let request: UpdateRequest
@@ -216,7 +260,8 @@ struct UpdateProgressState {
         superseded: Bool = false,
         shipItActive: Bool = false,
         shipItEvent: ShipItLogEvent = .none,
-        diskBundleVersion: String? = nil
+        diskBundleVersion: String? = nil,
+        targetAppRunning: Bool = false
     ) -> UpdateStage {
         if superseded { return .abandoned }
         // A stale or unrelated acknowledgement never dismisses the only visible UI.
@@ -233,14 +278,9 @@ struct UpdateProgressState {
             return now - (failureSeenAt ?? now) < failureGraceMs ? .closing : .abandoned
         }
         if !parentAlive, !shipItActive, diskBundleVersion == request.version,
-           relaunchAttemptedAt == nil, legacy?.reopened(request) != true {
-            let readyToRelaunch: Bool
-            if case .completed(let atMs) = shipItEvent {
-                readyToRelaunch = now - atMs >= relaunchAfterSwapMs
-            } else {
-                readyToRelaunch = now - (parentExitedAt ?? waitingSince) >= relaunchFallbackMs
-            }
-            if readyToRelaunch { return .relaunchApp }
+           relaunchAttemptedAt == nil, !targetAppRunning, legacy?.reopened(request) != true,
+           case .completed(let atMs) = shipItEvent, now - atMs >= relaunchAfterSwapMs {
+            return .relaunchApp
         }
         if !parentAlive, !shipItActive, diskBundleVersion != request.version {
             switch shipItEvent {
