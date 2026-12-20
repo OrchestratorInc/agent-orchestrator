@@ -92,8 +92,8 @@ vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
 const machineState = vi.hoisted(() => ({ current: null as null | { kind: string; text: string }, hostIds: [] as (string | undefined)[] }));
 vi.mock("./useComposerMachineState", () => ({ useComposerMachineState: (hostId: string | undefined) => { machineState.hostIds.push(hostId); return machineState.current; } }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+vi.mock("../store", () => {
+	const snapshot = () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
@@ -107,8 +107,14 @@ vi.mock("../store", () => ({
 		setWorkerPinned: vi.fn(),
 		setWorkerRead: fixtures.setWorkerRead,
 		kill: vi.fn(),
-	}),
-}));
+		waitForConnection: vi.fn(),
+	});
+	return {
+		useApp: snapshot,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof snapshot>) => T) => selector(snapshot()),
+		useAppSnapshot: () => snapshot,
+	};
+});
 vi.mock("../session/useInterfaceTransition", async () => ({
 	...(await vi.importActual<typeof import("../session/interfaceTransition")>("../session/interfaceTransition")),
 	useInterfaceTransition: () => fixtures.interfaceSwitch,
