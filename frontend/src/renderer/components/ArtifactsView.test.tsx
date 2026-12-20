@@ -24,7 +24,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 		...actual,
 		useSettings: (...args: Parameters<typeof actual.useSettings>) => {
 			const result = actual.useSettings(...args);
-			return { ...result, settings: { ...result.settings, cloudControlPlaneUrl: "https://cp.test" } as NonNullable<typeof result.settings> };
+			return { ...result, isLoading: false, settings: { ...result.settings, cloudControlPlaneUrl: "https://cp.test" } as NonNullable<typeof result.settings> };
 		},
 	};
 });
