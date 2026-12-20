@@ -1985,7 +1985,7 @@ func toleratedStartStageError(stage string, err error) bool {
 func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
 	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
 		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
-		errors.Is(err, ports.ErrChatUsageLimited) ||
+		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
 		return
 	}
