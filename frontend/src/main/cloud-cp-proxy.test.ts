@@ -5,7 +5,7 @@ vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 const { tokenMock, credentialMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn() }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock }));
 
-import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
+import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES, retryAfterSeconds } from "./cloud-cp-proxy";
 
 const base = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions/s/attachments?name=a.png", method: "POST" };
 const controlPlaneUrl = async () => "https://cp.example.com";
@@ -172,6 +172,37 @@ describe("conditional reads", () => {
 		const response = await proxy.request({ baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions?limit=100", method: "GET", headers: { "If-None-Match": 'W/"v7"' } });
 		expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("if-none-match")).toBe('W/"v7"');
 		expect(response).toEqual({ status: 304, headers: { etag: 'W/"v7"', "x-ao-poll-interval": "90", "cache-control": "private, no-cache" }, body: "" });
+	});
+});
+
+// openStream failures reach the renderer as a message only; the status and a
+// refusal's Retry-After ride in it.
+describe("refused streams", () => {
+	const events = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/session-events", method: "GET", headers: { Accept: "text/event-stream" } };
+	async function refusal(response: Response): Promise<string> {
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as unknown as typeof fetch });
+		const sender = { id: 1, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
+		const error = await proxy.openStream(sender as never, events).then(() => null, (cause: unknown) => cause);
+		return (error as Error).message;
+	}
+
+	it("carries a 429's Retry-After in seconds, and a 404 without an envelope as before", async () => {
+		const busy = new Response(JSON.stringify({ code: "too_many", message: "Too many streams." }), { status: 429, headers: { "Retry-After": "60", "Content-Type": "application/json" } });
+		expect(await refusal(busy)).toBe("CLOUD_CP_STREAM_ERROR 429 retry-after=60 Too many streams.");
+		expect(await refusal(new Response("404 page not found\n", { status: 404 }))).toBe("CLOUD_CP_STREAM_ERROR 404 Cloud control plane stream request failed with status 404.");
+	});
+
+	it("reads Retry-After as seconds or an HTTP date, and nothing else", () => {
+		const now = Date.parse("2026-12-20T10:00:00Z");
+		expect(retryAfterSeconds("30", now)).toBe(30);
+		expect(retryAfterSeconds(" 0 ", now)).toBe(0);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 10:01:30 GMT", now)).toBe(90);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 10:01:29 GMT", now + 500)).toBe(89);
+		expect(retryAfterSeconds("Sun, 20 Dec 2026 09:59:00 GMT", now)).toBe(0);
+		expect(retryAfterSeconds(null, now)).toBeUndefined();
+		expect(retryAfterSeconds("", now)).toBeUndefined();
+		expect(retryAfterSeconds("soon", now)).toBeUndefined();
+		expect(retryAfterSeconds("9".repeat(20), now)).toBeUndefined();
 	});
 });
 

@@ -53,9 +53,12 @@ const HOUR = 60 * MINUTE;
 
 // The organization's session-events stream: "up" sends the version on
 // connect and then whatever a test sends; "missing" is a control plane
-// without the route; "failing" answers 503.
+// without the route (404), "older" an older one (501); "failing" answers 503;
+// "busy" cannot take another stream (429 with Retry-After).
 const stream = {
-	mode: "up" as "up" | "missing" | "failing",
+	mode: "up" as "up" | "missing" | "older" | "failing" | "busy",
+	/** The Retry-After a busy control plane sends, in seconds. */
+	retryAfterSeconds: 300,
 	/** How long after connecting the control plane sends the current version. */
 	connectDelayMs: 0,
 	opens: 0,
@@ -127,6 +130,7 @@ beforeEach(() => {
 	cp.changesIn = undefined;
 	cp.reads = [];
 	stream.mode = "up";
+	stream.retryAfterSeconds = 300;
 	stream.connectDelayMs = 0;
 	stream.opens = 0;
 	stream.closes = 0;
@@ -134,7 +138,9 @@ beforeEach(() => {
 	vi.spyOn(aoBridge.cloudCp, "openStream").mockImplementation(async () => {
 		stream.opens++;
 		if (stream.mode === "missing") throw new Error("CLOUD_CP_STREAM_ERROR 404 not found");
+		if (stream.mode === "older") throw new Error("CLOUD_CP_STREAM_ERROR 501 not implemented");
 		if (stream.mode === "failing") throw new Error("CLOUD_CP_STREAM_ERROR 503 unavailable");
+		if (stream.mode === "busy") throw new Error(`CLOUD_CP_STREAM_ERROR 429 retry-after=${stream.retryAfterSeconds} Too many streams.`);
 		return { streamId: `stream-${stream.opens}` };
 	});
 	vi.spyOn(aoBridge.cloudCp, "onStreamEvent").mockImplementation((_id, listener) => {
@@ -340,6 +346,73 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(reads).toBeGreaterThanOrEqual(59);
 		expect(reads).toBeLessThanOrEqual(60);
 		expect(stream.opens).toBe(3);
+	});
+
+	it("reads every 60 s from an older control plane that answers 501, and tries the stream again every 30 minutes", async () => {
+		stream.mode = "older";
+		await mount();
+		expect(stream.opens).toBe(1);
+		const reads = await readsDuring(HOUR);
+		expect(reads).toBeGreaterThanOrEqual(59);
+		expect(reads).toBeLessThanOrEqual(60);
+		expect(stream.opens).toBe(3);
+	});
+
+	it("reads every 60 s while the control plane cannot take another stream, and opens it again only after Retry-After", async () => {
+		stream.mode = "busy";
+		await mount();
+		expect(stream.opens).toBe(1);
+		// Retry-After 300 s, plus 10% (half the 20% jitter at Math.random 0.5): 330 s after the refusal.
+		const reads = await readsDuring(310 * SECOND);
+		expect(stream.opens).toBe(1);
+		expect(reads).toBeGreaterThanOrEqual(5);
+		expect(reads).toBeLessThanOrEqual(6);
+		await advance(20 * SECOND);
+		expect(stream.opens).toBe(2);
+		// Never sooner, however often it is refused: one open every 330 s, 10 or 11 in the hour.
+		const hourReads = await readsDuring(HOUR);
+		expect(hourReads).toBeGreaterThanOrEqual(59);
+		expect(hourReads).toBeLessThanOrEqual(60);
+		expect(stream.opens).toBeLessThanOrEqual(2 + 11);
+		expect(stream.opens).toBeGreaterThanOrEqual(2 + 10);
+	});
+
+	it.each([
+		[0, 300],
+		[0.99, 359.4],
+	])("spreads the retries of apps refused together: at Math.random %f it opens the stream %f s after the refusal", async (random, seconds) => {
+		vi.mocked(Math.random).mockReturnValue(random);
+		stream.mode = "busy";
+		await mount();
+		await advance(seconds * SECOND - 10 * SECOND - 2 * SECOND);
+		expect(stream.opens).toBe(1);
+		await advance(4 * SECOND);
+		expect(stream.opens).toBe(2);
+	});
+
+	it("waits at most 30 minutes, plus jitter, however long Retry-After says", async () => {
+		stream.mode = "busy";
+		stream.retryAfterSeconds = 40 * 24 * 60 * 60;
+		await mount();
+		// 30 minutes plus 10%: 33 minutes after the refusal.
+		await advance(32 * MINUTE);
+		expect(stream.opens).toBe(1);
+		await advance(2 * MINUTE);
+		expect(stream.opens).toBe(2);
+	});
+
+	it("follows the stream once the control plane can take it again, and reads only on change", async () => {
+		stream.mode = "busy";
+		stream.retryAfterSeconds = 30;
+		await mount();
+		stream.mode = "up";
+		await advance(MINUTE);
+		expect(stream.opens).toBe(2);
+		expect(await readsDuring(HOUR)).toBe(0);
+		cp.version = 2;
+		cp.items = [session("s-2")];
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(1);
 	});
 
 	it("switches to the stream when the control plane gains it", async () => {

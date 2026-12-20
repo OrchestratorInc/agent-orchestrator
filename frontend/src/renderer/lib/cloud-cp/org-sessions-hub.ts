@@ -2,9 +2,11 @@
 // every view of the organization's session list. The list is read when the
 // stream says it changed, not on a timer, and at most once every few seconds
 // however often it changes. While the stream is down, or the control plane has
-// no such stream, the list is read on a slow timer instead. While the app is
-// shown but nobody touched the computer for a while (idle), the stream stays
-// and the list is read at most once a minute. While nobody can see the app
+// no such stream or cannot take another one now, the list is read on a slow
+// timer instead; a refused stream waits as long as the control plane asks
+// (Retry-After) before trying again. While the app is shown but nobody touched
+// the computer for a while (idle), the stream stays and the list is read at
+// most once a minute. While nobody can see the app
 // (away) nothing is read: the stream closes after a while, and the list is
 // read once when someone is back. A change that comes from time alone (a
 // session going silent, a hold that resets) moves no stream version; the list
@@ -29,6 +31,13 @@ export const SESSION_LIST_IDLE_POLL_MIN_MS = 120_000;
 export const SESSION_LIST_AWAY_CLOSE_MS = 5 * 60_000;
 /** How long a control plane without the stream is read on the timer before the stream is tried again. */
 export const SESSION_LIST_STREAM_RETRY_MS = 30 * 60_000;
+/**
+ * A refused stream (429 when the control plane cannot take another) is opened
+ * again no sooner than its Retry-After, up to this share of it later, so apps
+ * refused together do not all come back together. Retry-After counts up to
+ * SESSION_LIST_STREAM_RETRY_MS.
+ */
+export const SESSION_LIST_STREAM_RETRY_AFTER_JITTER = 0.2;
 /** X-AO-List-Changes-In is honoured up to this many seconds; reading sooner than the list changes costs one read. */
 export const SESSION_LIST_CHANGES_IN_MAX_SECONDS = 24 * 60 * 60;
 /** The read for a change by time alone comes up to this much after it, so apps do not read together. */
@@ -247,6 +256,13 @@ function onVersion(hub: Hub, stream: Stream, version: string): void {
 	follow(hub);
 }
 
+/** How long to wait before opening a stream the control plane refused with a Retry-After: that, plus jitter. */
+function retryAfterDelayMs(retryAfterMs: number | undefined): number {
+	if (retryAfterMs === undefined || !(retryAfterMs > 0)) return 0;
+	const asked = Math.min(retryAfterMs, SESSION_LIST_STREAM_RETRY_MS);
+	return Math.round(asked * (1 + Math.min(Math.max(Math.random(), 0), 1) * SESSION_LIST_STREAM_RETRY_AFTER_JITTER));
+}
+
 function connect(hub: Hub): void {
 	hub.reconnectTimer = clear(hub.reconnectTimer);
 	if (hub.stream || hub.level === "away" || hub.readers.size === 0) return;
@@ -285,7 +301,7 @@ function connect(hub: Hub): void {
 			delay = SESSION_LIST_STREAM_RETRY_MS;
 		} else {
 			hub.failures = stream.received ? 1 : hub.failures + 1;
-			delay = Math.max(computeSseRetryDelayMs(hub.failures), stream.error?.retryAfterMs ?? 0);
+			delay = Math.max(computeSseRetryDelayMs(hub.failures), retryAfterDelayMs(stream.error?.retryAfterMs));
 		}
 		// Keep a timer already counting: reconnects may fail more often than it fires.
 		if (hub.pollTimer === undefined) schedulePoll(hub);

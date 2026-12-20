@@ -58,8 +58,9 @@ export interface SubscribeSessionEventsBridgedOptions {
 }
 
 // openStream failures cross IPC as flattened message strings; main tags them
-// with this marker (see main/cloud-cp-proxy.ts) so the status survives.
-const STREAM_ERROR_MARKER = /CLOUD_CP_STREAM_ERROR (\d+) ([\s\S]*)/;
+// with this marker (see main/cloud-cp-proxy.ts) so the status, and a refusal's
+// Retry-After in seconds, survive.
+const STREAM_ERROR_MARKER = /CLOUD_CP_STREAM_ERROR (\d+) (?:retry-after=(\d+) )?([\s\S]*)/;
 
 // Through a helper so TS does not narrow `signal.aborted` to `false` after an
 // early-return check — the flag flips concurrently across awaits.
@@ -73,10 +74,11 @@ function errorFromOpenFailure(error: unknown): CloudCpError {
 	const match = STREAM_ERROR_MARKER.exec(message);
 	if (match !== null) {
 		const status = Number(match[1]);
-		const detail = match[2].trim() || `Cloud control plane stream failed with status ${status}.`;
+		const retryAfterMs = match[2] === undefined ? undefined : Number(match[2]) * 1000;
+		const detail = match[3].trim() || `Cloud control plane stream failed with status ${status}.`;
 		return status === 401
 			? new CloudCpAuthError(detail, { status, cause: error })
-			: new CloudCpError(detail, { status, cause: error });
+			: new CloudCpError(detail, { status, retryAfterMs, cause: error });
 	}
 	return new CloudCpError(message, { status: 0, cause: error });
 }
@@ -304,7 +306,10 @@ export interface SubscribeOrgSessionEventsBridgedOptions {
 	onEvent: (event: CloudCpOrgSessionsEvent) => void;
 	/** Invoked once the control plane accepted the stream, before any event. */
 	onOpen?: () => void;
-	/** Setup or mid-stream failure; a control plane without the route reports 404 or 501 here. */
+	/**
+	 * Setup or mid-stream failure; a control plane without the route reports 404
+	 * or 501 here, and one that cannot take another stream 429 with retryAfterMs.
+	 */
 	onError?: (error: CloudCpError) => void;
 	signal?: AbortSignal;
 	bridge?: CloudCpStreamBridge;

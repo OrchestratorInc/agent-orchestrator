@@ -107,4 +107,22 @@ describe("the organization's session list stream", () => {
 		expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 404 }));
 		expect(onOpen).not.toHaveBeenCalled();
 	});
+
+	it("reports a refusal with how long the control plane asked to wait, and its message", async () => {
+		const refused = async (message: string) => {
+			const bridge = fakeBridge();
+			bridge.openStream = vi.fn(async () => { throw new Error(message); });
+			const onError = vi.fn();
+			await subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test", orgId: "o", bridge, onError, onEvent: vi.fn() });
+			expect(onError).toHaveBeenCalledTimes(1);
+			const error = onError.mock.calls[0]?.[0] as { status: number; retryAfterMs?: number; message: string };
+			return { status: error.status, retryAfterMs: error.retryAfterMs, message: error.message };
+		};
+		expect(await refused("Error invoking remote method 'cloudCp:openStream': Error: CLOUD_CP_STREAM_ERROR 429 retry-after=60 Too many streams."))
+			.toEqual({ status: 429, retryAfterMs: 60_000, message: "Too many streams." });
+		expect(await refused("CLOUD_CP_STREAM_ERROR 429 This window already has 8 open cloud streams."))
+			.toEqual({ status: 429, retryAfterMs: undefined, message: "This window already has 8 open cloud streams." });
+		expect(await refused("CLOUD_CP_STREAM_ERROR 503 retry-after=0 "))
+			.toEqual({ status: 503, retryAfterMs: 0, message: "Cloud control plane stream failed with status 503." });
+	});
 });

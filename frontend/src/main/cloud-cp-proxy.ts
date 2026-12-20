@@ -60,7 +60,9 @@ export const MAX_STREAMS_PER_WEBCONTENTS = 8;
 /**
  * openStream failures cross IPC as rejected promises, which only preserve the
  * message string. This marker + status prefix lets the renderer stream bridge
- * rebuild a typed error (401 → auth error) from the flattened message.
+ * rebuild a typed error (401 → auth error) from the flattened message. A
+ * refusal that says when to try again (Retry-After) adds `retry-after=<seconds>`
+ * after the status.
  */
 export const CLOUD_CP_STREAM_ERROR_MARKER = "CLOUD_CP_STREAM_ERROR";
 
@@ -153,8 +155,21 @@ function invalid(detail: string): Error {
 	return new Error(`Invalid cloud control-plane request: ${detail}`);
 }
 
-function streamError(status: number, detail: string): Error {
-	return new Error(`${CLOUD_CP_STREAM_ERROR_MARKER} ${status} ${detail}`);
+function streamError(status: number, detail: string, retryAfterSeconds?: number): Error {
+	const retry = retryAfterSeconds === undefined ? "" : ` retry-after=${retryAfterSeconds}`;
+	return new Error(`${CLOUD_CP_STREAM_ERROR_MARKER} ${status}${retry} ${detail}`);
+}
+
+/** A Retry-After header (seconds, or an HTTP date) as whole seconds from `now`; undefined without a usable one. */
+export function retryAfterSeconds(value: string | null, now = Date.now()): number | undefined {
+	const header = value?.trim();
+	if (!header) return undefined;
+	if (/^\d+$/.test(header)) {
+		const seconds = Number(header);
+		return Number.isSafeInteger(seconds) ? seconds : undefined;
+	}
+	const at = Date.parse(header);
+	return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : undefined;
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -587,7 +602,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			signal: controller.signal,
 		});
 		if (!response.ok) {
-			throw streamError(response.status, await envelopeMessage(response));
+			throw streamError(response.status, await envelopeMessage(response), retryAfterSeconds(response.headers.get("retry-after")));
 		}
 		if (response.body === null) {
 			throw streamError(response.status, "The event stream response has no body.");
