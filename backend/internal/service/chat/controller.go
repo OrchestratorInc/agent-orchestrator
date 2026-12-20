@@ -3289,12 +3289,13 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
 	err := responder.ResolveInput(ctx, requestID, response)
-	if err != nil && !errors.Is(err, ports.ErrChatReplyUndelivered) {
+	committed := errors.Is(err, ports.ErrChatReplyUndelivered) || errors.Is(err, ports.ErrChatReplyUnconfirmed)
+	if err != nil && !committed {
 		return errors.Errorf("resolve input %s: %w", requestID, err)
 	}
-	undelivered := err
+	deliveryErr := err
 	persistCtx := ctx
-	if undelivered != nil {
+	if deliveryErr != nil {
 		// The provider already committed the answer; a cancelled caller must not
 		// keep it out of history.
 		persistCtx = context.WithoutCancel(ctx)
@@ -3308,8 +3309,8 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
-	if undelivered != nil {
-		return errors.Errorf("resolve input %s: %w", requestID, undelivered)
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
 	}
 	return nil
 }
@@ -4920,6 +4921,12 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 }
 
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
+	c.mu.Lock()
+	stopped := c.state == ports.ChatControllerStopped
+	c.mu.Unlock()
+	if stopped {
+		return
+	}
 	pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID)
 	if err != nil {
 		c.log.Debug("chat pending-interaction check failed",

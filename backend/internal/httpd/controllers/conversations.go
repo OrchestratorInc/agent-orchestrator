@@ -1647,6 +1647,13 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 			"CHAT_REPLY_UNDELIVERED",
 			"the agent's process did not receive the answer", nil)
 
+	case errors.Is(err, ports.ErrChatReplyUnconfirmed):
+		// The caller stopped waiting before the write outcome was known; the
+		// answer may still arrive, so say only that delivery is unconfirmed.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNCONFIRMED",
+			"the answer was submitted, but its delivery could not be confirmed", nil)
+
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.
 		// The card is stale; the client should refresh rather than retry.

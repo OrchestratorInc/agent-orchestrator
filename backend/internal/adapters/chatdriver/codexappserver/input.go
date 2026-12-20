@@ -232,13 +232,24 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 	parked.result <- inputResult{reply: reply}
 	select {
 	case err := <-parked.written:
-		if err != nil {
-			return errors.Errorf("%w: %w: %w", ports.ErrChatReplyUndelivered, ErrConnClosed, err)
-		}
-		return nil
+		return inputDeliveryError(err)
 	case <-ctx.Done():
-		return errors.Errorf("%w: %w", ports.ErrChatReplyUndelivered, ctx.Err())
+		// The write is independent of this wait and may still succeed; only a
+		// result that is already available decides the outcome.
+		select {
+		case err := <-parked.written:
+			return inputDeliveryError(err)
+		default:
+		}
+		return errors.Errorf("%w: %w", ports.ErrChatReplyUnconfirmed, ctx.Err())
 	}
+}
+
+func inputDeliveryError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.Errorf("%w: %w: %w", ports.ErrChatReplyUndelivered, ErrConnClosed, err)
 }
 
 func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, error) {

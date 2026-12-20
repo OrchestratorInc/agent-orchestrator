@@ -519,8 +519,27 @@ func TestUserInputCommittedAnswerSurvivesCallerCancellation(t *testing.T) {
 		cancel()
 	}()
 	err = c.ResolveInput(ctx, c.scopedID("1"), ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
-	if !errors.Is(err, ports.ErrChatReplyUndelivered) || !errors.Is(err, context.Canceled) {
+	if !errors.Is(err, ports.ErrChatReplyUnconfirmed) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("committed answer cancellation = %v", err)
+	}
+}
+
+// A write that already succeeded is not undone by the caller giving up.
+func TestUserInputAcknowledgedReplyIsNotReportedLost(t *testing.T) {
+	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parked.written <- nil
+	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-parked.result
+		cancel()
+	}()
+	if err := c.ResolveInput(ctx, c.scopedID("1"), ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}}); err != nil {
+		t.Fatalf("acknowledged answer reported as lost: %v", err)
 	}
 }
 
