@@ -1592,7 +1592,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description A server-sent event stream that tells a client when the organization's session list changed, so it reads the list (listSessions, with If-None-Match) after a change instead of on a timer. Request it with Accept text/event-stream. On connect the stream sends one `sessions` event with the list's current version, then one `sessions` event per change, coalesced to at most about one per second for the organization. Each event's id is its version and its data is an OrgSessionsEvent. The stream sends a keepalive comment every 15 seconds and a retry hint. A version is opaque and compared only for equality; it is not the list's ETag. A change that comes only from time passing moves no version and sends no event; listSessions' X-AO-List-Changes-In says when the next one is due. A client that reads the list after every event, after each reconnect and when X-AO-List-Changes-In comes due misses no change, and ignores events with any other name. A control plane without the route answers 404 or 501; a client then reads the list every X-AO-Poll-Interval seconds instead. */
+        /** @description A server-sent event stream that tells a client when the organization's session list changed, so it reads the list (listSessions, with If-None-Match) after a change instead of on a timer. Request it with Accept text/event-stream. On connect the stream sends one `sessions` event with the list's current version, then one `sessions` event per change, coalesced to at most about one per second for the organization. Each event's id is its version and its data is an OrgSessionsEvent. The stream sends a keepalive comment every 15 seconds and a retry hint. A version is opaque and compared only for equality; it is not the list's ETag. A change that comes only from time passing moves no version and sends no event; listSessions' X-AO-List-Changes-In says when the next one is due. A client that reads the list after every event, after each reconnect and when X-AO-List-Changes-In comes due misses no change, and ignores events with any other name. A control plane that does not stream answers 404 (an older one may answer 501); a client then reads the list every X-AO-Poll-Interval seconds instead. One that cannot take another stream now answers 429 with Retry-After; a client reads the list every X-AO-Poll-Interval seconds until then and connects again after it. */
         get: operations["streamOrgSessionEvents"];
         put?: never;
         post?: never;
@@ -14660,6 +14660,26 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
+            /** @description This control plane does not stream session events, so it answers as for a route it does not have: 404 without an error envelope. A client reads the list every X-AO-Poll-Interval seconds instead. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller holds as many session event streams as it may, or the control plane holds as many as it can. Nothing is opened. A client reads the list every X-AO-Poll-Interval seconds meanwhile and connects again after Retry-After, not sooner. */
+            429: {
+                headers: {
+                    /** @description Seconds until the caller may connect again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `not_implemented`: what an older control plane answers when it does not stream session events. A client treats it as 404. */
+            501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

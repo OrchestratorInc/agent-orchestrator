@@ -3512,9 +3512,12 @@ paths:
         X-AO-List-Changes-In says when the next one is due. A client that
         reads the list after every event, after each reconnect and when
         X-AO-List-Changes-In comes due misses no change, and ignores events
-        with any other name. A control plane without the route
-        answers 404 or 501; a client then reads the list every
-        X-AO-Poll-Interval seconds instead.
+        with any other name. A control plane that does not stream answers
+        404 (an older one may answer 501); a client then reads the list
+        every X-AO-Poll-Interval seconds instead. One that cannot take
+        another stream now answers 429 with Retry-After; a client reads the
+        list every X-AO-Poll-Interval seconds until then and connects again
+        after it.
       responses:
         "200":
           description: The event stream.
@@ -3522,6 +3525,32 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "404":
+          description: >-
+            This control plane does not stream session events, so it answers
+            as for a route it does not have: 404 without an error envelope.
+            A client reads the list every X-AO-Poll-Interval seconds instead.
+        "429":
+          description: >-
+            The caller holds as many session event streams as it may, or the
+            control plane holds as many as it can. Nothing is opened. A
+            client reads the list every X-AO-Poll-Interval seconds meanwhile
+            and connects again after Retry-After, not sooner.
+          headers:
+            Retry-After:
+              description: Seconds until the caller may connect again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "501":
+          description: >-
+            `not_implemented`: what an older control plane answers when it
+            does not stream session events. A client treats it as 404.
+          $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/wake:
