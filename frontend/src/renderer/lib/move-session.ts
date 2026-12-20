@@ -439,7 +439,8 @@ export async function moveSession(
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
 	const m = exported.data.manifest;
-	artifacts = exported.data.artifacts ?? artifacts;
+	// The preview's zero may be old by now: the agent ran until the stop.
+	artifacts = exported.data.artifacts ?? (artifacts?.files ? artifacts : undefined);
 	// Not a reason to stop the move: what does not arrive stays here and is named.
 	let artifactImportId: string | undefined;
 	if (!state.current) {

@@ -104,3 +104,34 @@ func TestImportMovePlacesTheArtifacts(t *testing.T) {
 		t.Fatalf("a replay replaced the session's own file: %q", body)
 	}
 }
+
+// On a disk without hard links, a file is copied under a temporary name that
+// cannot be another artifact's, and never over a file that is there.
+func TestCopyMovedArtifactKeepsTheOtherFiles(t *testing.T) {
+	from, to, err := openMovedArtifacts(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = from.Close(), to.Close() }()
+	names := []string{"report.ao-part", "report"}
+	for _, name := range names {
+		if err := from.WriteFile(name, []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyMovedArtifact(context.Background(), from, to, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := to.WriteFile("report", []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyMovedArtifact(context.Background(), from, to, "report"); err == nil {
+		t.Fatal("copied over a file that was there")
+	}
+	entries, _ := os.ReadDir(to.Name())
+	part, _ := to.ReadFile("report.ao-part")
+	report, _ := to.ReadFile("report")
+	if len(entries) != 2 || string(part) != "report.ao-part" || string(report) != "edited" {
+		t.Fatalf("%d files, %q and %q", len(entries), part, report)
+	}
+}

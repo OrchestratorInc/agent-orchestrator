@@ -528,7 +528,8 @@ describe("moveSession", () => {
 
 			it("still looks for files this computer could not count, and says so when that fails too", async () => {
 				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [] }));
-				const move = { sessionId: "app-1", moveId: "m-44", target };
+				// The preview's count is from before the agent stopped.
+				const move = { sessionId: "app-1", moveId: "m-44", target, artifacts: { files: 0, bytes: 0 } };
 				expect((await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts })).warnings).toBeUndefined();
 				expect(uploadArtifacts).toHaveBeenCalled();
 				const failed = await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts: async () => { throw new Error("offline"); } });

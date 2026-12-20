@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -105,7 +106,7 @@ func (s *Service) placeMovedArtifacts(ctx context.Context, rec domain.SessionRec
 	var registrations []domain.SessionArtifactRegistration
 	unregistered := 0
 	for _, file := range in.Artifacts {
-		if err := placeMovedArtifact(from, to, file.Path); err != nil {
+		if err := placeMovedArtifact(ctx, from, to, file.Path); err != nil {
 			s.moveLog().WarnContext(ctx, "move: place an artifact file", "session", rec.ID, "err", err)
 			missing = append(missing, file.Path)
 			continue
@@ -174,7 +175,10 @@ func openMovedArtifacts(fromDir, toDir string) (from, to *os.Root, err error) {
 // placeMovedArtifact gives the session the downloaded file at rel without ever
 // replacing one it has. The same file already there counts as placed, and so
 // does any file once the download is gone: an earlier import placed it.
-func placeMovedArtifact(from, to *os.Root, rel string) error {
+func placeMovedArtifact(ctx context.Context, from, to *os.Root, rel string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	name := filepath.FromSlash(rel)
 	if rel == "" || rel != path.Clean(rel) || !filepath.IsLocal(name) || sessionartifacts.Skips(rel) {
 		return errors.New("not an artifact path")
@@ -198,7 +202,7 @@ func placeMovedArtifact(from, to *os.Root, rel string) error {
 		if os.SameFile(source, target) {
 			return nil
 		}
-		return sameContent(from, to, name)
+		return sameContent(ctx, from, to, name)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	case sourceErr != nil:
@@ -212,7 +216,7 @@ func placeMovedArtifact(from, to *os.Root, rel string) error {
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return copyMovedArtifact(from, to, name)
+	return copyMovedArtifact(ctx, from, to, name)
 }
 
 // onlyFoldersAbove refuses a path that goes through a symlink, which could lead
@@ -234,7 +238,7 @@ func onlyFoldersAbove(root *os.Root, name string) error {
 }
 
 // sameContent returns an error unless both folders hold the same bytes at name.
-func sameContent(from, to *os.Root, name string) error {
+func sameContent(ctx context.Context, from, to *os.Root, name string) error {
 	var sums [2][]byte
 	for i, root := range []*os.Root{from, to} {
 		file, err := root.Open(name)
@@ -242,7 +246,7 @@ func sameContent(from, to *os.Root, name string) error {
 			return err
 		}
 		hash := sha256.New()
-		_, err = io.Copy(hash, file)
+		_, err = io.Copy(hash, contextReader{ctx, file})
 		_ = file.Close()
 		if err != nil {
 			return err
@@ -257,14 +261,13 @@ func sameContent(from, to *os.Root, name string) error {
 
 // copyMovedArtifact is for a disk without hard links. The file appears whole,
 // under its name only once it is complete.
-func copyMovedArtifact(from, to *os.Root, name string) (err error) {
+func copyMovedArtifact(ctx context.Context, from, to *os.Root, name string) (err error) {
 	source, err := from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	part := name + ".ao-part"
-	_ = to.Remove(part)
+	part := filepath.Join(filepath.Dir(name), ".ao-part-"+rand.Text())
 	output, err := to.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -274,7 +277,7 @@ func copyMovedArtifact(from, to *os.Root, name string) (err error) {
 			_ = to.Remove(part)
 		}
 	}()
-	_, err = io.Copy(output, source)
+	_, err = io.Copy(output, contextReader{ctx, source})
 	if err := errors.Join(err, output.Close()); err != nil {
 		return err
 	}
@@ -285,6 +288,19 @@ func copyMovedArtifact(from, to *os.Root, name string) (err error) {
 		return errors.Join(fs.ErrExist, err)
 	}
 	return to.Rename(part, name)
+}
+
+// contextReader stops a copy once its context is done.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // bundleOf is the bundle directory around the file at rel, or "".
