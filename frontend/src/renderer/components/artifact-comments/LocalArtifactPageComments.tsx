@@ -98,7 +98,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const [theme] = useState(() => commentBridgeTheme());
 	// Where each picked element is in the frame, by its comment box's key: every open box keeps its place.
 	const [pickedBoxes, setPickedBoxes] = useState<Record<string, FrameBox>>({});
-	// The box last picked: shown over the other open boxes until it closes, and the one that follows the page as it scrolls.
+	// The box last picked, shown over the other open boxes.
 	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const [shownBox, setShownBox] = useState<FrameBox | null>(null);
 	const target = annotation.targets.find((open) => isPickedTarget(open) && open.path === path && fileAnnotationKey(open) === activeKey)
@@ -142,7 +142,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
-	// The page follows the box it last picked, or the text of the box shown: another box shown can't take its place.
+	// The page reports the rect of its last pick, or of the pending quote's text.
 	const followedKey = target && (targetKey === activeKey || target.quote) ? targetKey : null;
 	const stateRef = useRef({ shownId, targetKey, followedKey });
 	stateRef.current = { shownId, targetKey, followedKey };
@@ -169,7 +169,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				const box = params.rect;
 				setPickedBoxes((boxes) => ({ ...boxes, [nextKey]: box }));
 				setShown(null);
-				// Picking the same element again brings its open box back, with what it holds (begin would close it).
+				// begin would close an open box.
 				if (!model.targets.some((open) => fileAnnotationKey(open) === nextKey)) model.begin(next);
 			} else if (method === "ao/commentPickRect") {
 				const pickKey = stateRef.current.followedKey;

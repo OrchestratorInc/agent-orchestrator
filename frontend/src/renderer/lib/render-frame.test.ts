@@ -352,6 +352,12 @@ describe("render page bootstrap", () => {
 			if (type === "pointerdown" || type === "mousedown") expect(pressed.preventDefault, type).not.toHaveBeenCalled();
 			else expect(pressed.preventDefault, type).toHaveBeenCalled();
 		}
+		// A drag on text passes under the pins until it ends, a touch scroll's cancel included.
+		const pins = page.page.querySelector("[data-ao-comment-ui]") as HTMLElement;
+		page.emitDocument("pointerdown", event());
+		expect(pins.style.pointerEvents).toBe("none");
+		page.emitDocument("pointercancel", event());
+		expect(pins.style.pointerEvents).toBe("");
 		// A press on a control neither focuses nor opens it.
 		const select = page.page.createElement("select");
 		page.page.body.append(select);
@@ -404,28 +410,72 @@ describe("render page bootstrap", () => {
 		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
 	});
 
-	it("in comment mode, cuts a long selection's quote and tint at 5000 visible characters", () => {
-		const page = bootPage();
-		const first = page.page.createElement("p");
-		first.textContent = "a ".repeat(4999) + "b";
-		const second = page.page.createElement("p");
-		second.textContent = "after the cut";
-		page.page.body.append(first, second);
-		const view = page.page.defaultView as unknown as { Range: typeof Range };
-		const measured: string[] = [];
-		view.Range.prototype.getBoundingClientRect = function (this: Range) {
-			measured.push(this.toString());
-			return new DOMRect(0, 0, 10, 10);
+	it("in comment mode, cuts a long selection's quote and tint at the 1200 characters a comment sends", () => {
+		const cutOf = (text: string) => {
+			const page = bootPage();
+			const first = page.page.createElement("p");
+			first.textContent = text;
+			const second = page.page.createElement("p");
+			second.textContent = "after the cut";
+			page.page.body.append(first, second);
+			const view = page.page.defaultView as unknown as { Range: typeof Range };
+			const measured: string[] = [];
+			view.Range.prototype.getBoundingClientRect = function (this: Range) {
+				measured.push(this.toString());
+				return new DOMRect(0, 0, 10, 10);
+			};
+			page.context({ comments: { on: true, picking: true, marks: [] } });
+			page.page.getSelection()!.selectAllChildren(page.page.body);
+			page.emitDocument("mouseup", { isTrusted: true, button: 0, target: first, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+			page.frames.splice(0).forEach((frame) => frame());
+			const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
+			delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+			return { quote: pick?.params.text, tinted: measured.at(-1) };
 		};
+		// A node ending right at the cap: neither the quote nor the box it reports reach the next one.
+		expect(cutOf("x".repeat(1200))).toEqual({ quote: "x".repeat(1200), tinted: "x".repeat(1200) });
+		// Spaces count once each, as the quote is sent; the tint ends where the quote does.
+		const { quote, tinted } = cutOf("a ".repeat(700));
+		expect(quote).toBe("a ".repeat(600).trim());
+		expect(tinted?.trim()).toBe(quote);
+	});
+
+	it("in comment mode, a click that slips a few pixels, or selects only space, picks its element", () => {
+		const page = bootPage();
+		const paragraph = page.page.createElement("p");
+		paragraph.textContent = "Quarterly revenue grew";
+		page.page.body.append(paragraph);
+		const view = page.page.defaultView as unknown as { Range: typeof Range; HTMLElement: typeof HTMLElement };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+		view.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
 		page.context({ comments: { on: true, picking: true, marks: [] } });
-		page.page.getSelection()!.selectAllChildren(page.page.body);
-		page.emitDocument("mouseup", { isTrusted: true, button: 0, target: first, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
-		page.frames.splice(0).forEach((frame) => frame());
-		const pick = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).find((message) => message.method === "ao/commentPick");
-		// The node ends right at the cap: neither the quote nor the box it reports reach the next one.
-		expect(pick?.params.text).toBe(("a ".repeat(4999) + "b"));
-		expect(measured.at(-1)).toBe(first.textContent);
+		const press = (type: string, x: number, extra: object = {}) => page.emitDocument(type, { isTrusted: true, button: 0, detail: 1, clientX: x, clientY: 10, target: paragraph, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn(), ...extra });
+		const picks = () => page.postMessage.mock.calls.map(([message]) => message as { method: string; params: { text: string } }).filter((message) => message.method === "ao/commentPick").map((message) => message.params.text);
+		const clickOn = (target: Element) => page.emitDocument("click", { isTrusted: true, target, composedPath: () => [target, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		const selectLetters = () => page.page.getSelection()!.setBaseAndExtent(paragraph.firstChild!, 0, paragraph.firstChild!, 2);
+		const clickAfter = (moved: number, extra: object = {}) => {
+			press("mousedown", 10);
+			selectLetters();
+			press("mouseup", 10 + moved, extra);
+			clickOn(paragraph);
+			page.frames.splice(0).forEach((frame) => frame());
+		};
+		clickAfter(2);
+		expect(picks()).toEqual(["Quarterly revenue grew"]);
+		// A real drag, a double-click and a Shift+click keep their selection.
+		clickAfter(30);
+		clickAfter(1, { detail: 2 });
+		clickAfter(1, { shiftKey: true });
+		expect(picks()).toEqual(["Quarterly revenue grew", "Qu", "Qu", "Qu"]);
+		// Only space selected: the click still picks its element.
+		const spaced = page.page.createElement("p");
+		spaced.innerHTML = "Costs <b> </b>fell";
+		page.page.body.append(spaced);
+		page.page.getSelection()!.selectAllChildren(spaced.querySelector("b")!);
+		clickOn(spaced);
+		expect(picks().at(-1)).toBe("Costs fell");
 		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+		delete (view.HTMLElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
 	});
 
 	it("in comment mode, comments on no selection made before it, and keeps focus moves from the page", () => {

@@ -14,6 +14,8 @@ import { compactText, limitMessage, MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from ".
 const MAX_PATH_LENGTH = 500;
 const MAX_NAME_LENGTH = 200;
 const MAX_QUOTE_LENGTH = 600;
+// An HTML page caps a selection at this (comment_mode.js), so its whole tint is sent; a comment with every part at its cap still fits the send limit.
+const MAX_SELECTION_LENGTH = 1200;
 const MAX_CODE_LENGTH = 400;
 const MAX_FEEDBACK_LENGTH = 1800;
 
@@ -51,7 +53,7 @@ const PARSE_ATTEMPTS = 200;
 function where(place: ArtifactCommentPlace): string {
 	switch (place.kind) {
 		case "selection":
-			return `Where: selected text "${compactText(place.quote, MAX_QUOTE_LENGTH)}"`;
+			return `Where: selected text "${compactText(place.quote, MAX_SELECTION_LENGTH)}"`;
 		case "line": {
 			const code = place.code === undefined ? "" : compactText(place.code, MAX_CODE_LENGTH);
 			return code ? `Where: line ${place.line}: ${code}` : `Where: line ${place.line}`;
