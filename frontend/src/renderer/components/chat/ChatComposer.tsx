@@ -2267,7 +2267,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [draftScope]);
 	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
-			if (snapshot.text !== textRef.current && (!historyBrowse.current || snapshot.text !== historyBrowse.current.shown)) {
+			if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
+			if (snapshot.text !== textRef.current && !historyBrowse.current) {
 				scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
 				if (!draftScopeKey) onQueuedDraftChange?.(snapshot.text);
 			}

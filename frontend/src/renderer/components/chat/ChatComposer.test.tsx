@@ -5066,6 +5066,56 @@ describe("post-paint snapshot deferral", () => {
 		}
 	});
 
+	it("clears recall browsing when a hidden composer flushes an edited recall so ArrowDown after resuming keeps the edit", async () => {
+		const sessionId = "post-paint-recall-hidden-resume";
+		writeChatComposerText(sessionId, "saved draft");
+		const surface = (mode: "hidden" | "visible") => (
+			<Activity mode={mode}>
+				<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} sentMessages={["earlier question"]} />
+			</Activity>
+		);
+		const view = render(surface("visible"));
+		const field = screen.getByLabelText("Message the agent");
+		await placeLexicalCaret(field, 0);
+		fireEvent.keyDown(field, { key: "ArrowUp" });
+		expect(composerWireText(field)).toBe("earlier question");
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("saved draft");
+
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			frames.length = 0;
+			const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+			await act(async () => {
+				editor.update(() => {
+					$getRoot().getLastDescendant()?.remove();
+					$getRoot().selectEnd();
+				}, { discrete: true });
+			});
+			expect(composerWireText(field)).toBe("");
+			expect(frames).toHaveLength(1);
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("saved draft");
+
+			view.rerender(surface("hidden"));
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("");
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
+
+		view.rerender(surface("visible"));
+		const resumedField = screen.getByLabelText("Message the agent");
+		fireEvent.keyDown(resumedField, { key: "ArrowDown" });
+		expect(composerWireText(resumedField)).toBe("");
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("");
+	});
+
 	it("flushes a pending queued-edit keystroke to onQueuedDraftChange on unmount before paint", async () => {
 		const onQueuedDraftChange = vi.fn();
 		const view = render(
