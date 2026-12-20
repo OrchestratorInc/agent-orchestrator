@@ -2603,14 +2603,16 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
-	// Interpreter, or OpenCode effort that the selected model does not advertise.
+	// Interpreter, OpenCode, or Freebuff effort that the selected model does not
+	// advertise.
 	// Clear it instead of failing the launch; terminals let the CLI judge levels
 	// the catalog cannot confirm. A level the request carries itself (a flagged
 	// override, or a nonempty effort in the spawn request) is explicit and still
 	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
-			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2 ||
+			cfg.Harness == domain.HarnessFreebuff)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {

@@ -887,6 +887,36 @@ func TestResolveFreebuffTUIAgentConfigPreservesAndResetsInheritedEffort(t *testi
 	}
 }
 
+// A project effort the current catalog does not list for the selected Freebuff
+// model is cleared, as for other catalog-validated harnesses, rather than
+// failing the launch. A listed level is kept, and the same unsupported level
+// named by the request itself is still refused.
+func TestResolveFreebuffTUIAgentConfigClearsUnsupportedInheritedEffort(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "z-ai/glm-5.3-flash", IsDefault: true, Efforts: []string{"low", "high"}},
+	}}}}
+	for _, tt := range []struct {
+		inherited, want string
+	}{{inherited: "max", want: ""}, {inherited: "high", want: "high"}} {
+		project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+			Model: "z-ai/glm-5.3-flash", Effort: tt.inherited,
+		}}}
+		resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+		}, project)
+		if err != nil || resolved.Effort != tt.want {
+			t.Fatalf("inherited %q: resolved = %#v, %v; want effort %q", tt.inherited, resolved, err, tt.want)
+		}
+	}
+	_, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "max"}, EffortOverride: true,
+	}, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("explicit unsupported effort: error = %v, want ErrUnsupportedEffort", err)
+	}
+}
+
 func TestResolveFreebuffTUIAgentConfigRequiresCapabilitiesForEffort(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
