@@ -548,8 +548,6 @@ func promptResponseFailure(meta map[string]any) error {
 	return ports.NewChatProviderFailure(title, details, cause)
 }
 
-// A turn the agent ended on a failing stop reason must say why it failed, or
-// the timeline shows a bare "The agent ran into a problem".
 func TestFailingStopReasonRecordsWhyTheTurnFailed(t *testing.T) {
 	bindingFailure := ports.NewChatProviderFailure("Usage limit reached", "Resets at 10:00 tomorrow.", nil)
 	for _, tc := range []struct {
