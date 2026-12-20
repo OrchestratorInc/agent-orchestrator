@@ -75,6 +75,7 @@ const reducedMotion = () => {
 };
 
 type Nodes = {
+	float: SVGGElement;
 	body: SVGGElement;
 	side: SVGPathElement;
 	top: SVGPathElement;
@@ -93,6 +94,7 @@ function nodesOf(svg: SVGSVGElement): Nodes {
 	const all = <T extends Element>(part: string) => [...svg.querySelectorAll<T>(`[data-figure="${part}"]`)];
 	const one = <T extends Element>(part: string) => svg.querySelector<T>(`[data-figure="${part}"]`);
 	return {
+		float: one<SVGGElement>("float")!,
 		body: one<SVGGElement>("body")!,
 		side: one<SVGPathElement>("side")!,
 		top: one<SVGPathElement>("top")!,
@@ -114,6 +116,7 @@ const show = (el: SVGElement, on: boolean) => {
 };
 
 function paint(nodes: Nodes, at: FigureFrame) {
+	nodes.float.setAttribute("transform", at.float);
 	nodes.body.setAttribute("transform", at.body);
 	nodes.side.setAttribute("d", at.side);
 	nodes.top.setAttribute("d", at.top);
@@ -320,46 +323,48 @@ export function BotMascot({
 			data-bot-character={who}
 			focusable="false"
 		>
-			<g>
-				{first.feet.map((foot, i) => (
-					<rect key={i} data-figure="foot" x={foot.x} y={foot.y} width={foot.width} height={12} rx={5} style={{ fill: fills.D }} />
-				))}
-			</g>
-			<g data-figure="body" transform={first.body}>
-				{parts.map((_, i) => (
-					<g key={i} data-figure="back" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? undefined : "none" }}>
-						<PartView figure={figure} index={i} fills={fills} />
-					</g>
-				))}
-				<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" style={{ fill: fills.C, stroke: fills.C }} />
-				<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" style={{ fill: top, stroke: top }} />
-				<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" style={{ fill: base, stroke: base }} />
-				{first.eyes.map((eye, i) => (
-					<g key={i}>
-						<rect
-							data-figure="eye"
-							{...(eye.kind === "open" ? { x: eye.x, y: eye.y, width: eye.width, height: eye.height, rx: eye.radius } : {})}
-							style={{ fill: FIGURE_PAINTS.E, display: eye.kind === "open" ? undefined : "none" }}
-						/>
-						<path
-							data-figure="lid"
-							{...(eye.kind === "line" ? { d: eye.d, transform: eye.transform } : {})}
-							strokeWidth={small ? 6 : 3.6}
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							style={{ fill: "none", stroke: FIGURE_PAINTS.E, display: eye.kind === "line" ? undefined : "none" }}
-						/>
-					</g>
-				))}
-				{figure.mouth ? <ellipse data-figure="mouth" style={{ fill: FIGURE_PAINTS.E, display: "none" }} /> : null}
-				{figure.band ? (
-					<path data-figure="band" d={first.band ?? undefined} strokeWidth={4.5} strokeLinecap="round" style={{ fill: "none", stroke: FIGURE_PAINTS.K }} />
-				) : null}
-				{parts.map((_, i) => (
-					<g key={i} data-figure="front" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? "none" : undefined }}>
-						<PartView figure={figure} index={i} fills={fills} />
-					</g>
-				))}
+			<g data-figure="float" transform={first.float}>
+				<g>
+					{first.feet.map((foot, i) => (
+						<rect key={i} data-figure="foot" x={foot.x} y={foot.y} width={foot.width} height={12} rx={5} style={{ fill: fills.D }} />
+					))}
+				</g>
+				<g data-figure="body" transform={first.body}>
+					{parts.map((_, i) => (
+						<g key={i} data-figure="back" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? undefined : "none" }}>
+							<PartView figure={figure} index={i} fills={fills} />
+						</g>
+					))}
+					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" style={{ fill: fills.C, stroke: fills.C }} />
+					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" style={{ fill: top, stroke: top }} />
+					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" style={{ fill: base, stroke: base }} />
+					{first.eyes.map((eye, i) => (
+						<g key={i}>
+							<rect
+								data-figure="eye"
+								{...(eye.kind === "open" ? { x: eye.x, y: eye.y, width: eye.width, height: eye.height, rx: eye.radius } : {})}
+								style={{ fill: FIGURE_PAINTS.E, display: eye.kind === "open" ? undefined : "none" }}
+							/>
+							<path
+								data-figure="lid"
+								{...(eye.kind === "line" ? { d: eye.d, transform: eye.transform } : {})}
+								strokeWidth={small ? 6 : 3.6}
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								style={{ fill: "none", stroke: FIGURE_PAINTS.E, display: eye.kind === "line" ? undefined : "none" }}
+							/>
+						</g>
+					))}
+					{figure.mouth ? <ellipse data-figure="mouth" style={{ fill: FIGURE_PAINTS.E, display: "none" }} /> : null}
+					{figure.band ? (
+						<path data-figure="band" d={first.band ?? undefined} strokeWidth={4.5} strokeLinecap="round" style={{ fill: "none", stroke: FIGURE_PAINTS.K }} />
+					) : null}
+					{parts.map((_, i) => (
+						<g key={i} data-figure="front" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? "none" : undefined }}>
+							<PartView figure={figure} index={i} fills={fills} />
+						</g>
+					))}
+				</g>
 			</g>
 		</svg>
 	);

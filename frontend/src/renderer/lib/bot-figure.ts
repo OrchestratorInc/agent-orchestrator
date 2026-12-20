@@ -83,6 +83,10 @@ export type Targets = {
 	squint: number;
 	mouth: number;
 	tool: number;
+	/** Lifted off the ground, 0–1: the feet hang and swing. */
+	float: number;
+	/** Turned about the body's middle, in degrees, while it floats. */
+	roll: number;
 	l: Hand;
 	r: Hand;
 };
@@ -374,9 +378,11 @@ export const FIGURES: Record<BotCharacter, Figure> = {
  * Thinking, for as long as a turn runs: it sways, breathes, looks about and up,
  * and its hands drift, each on its own slow wave. The waves' lengths share no
  * common beat, so the motion never settles into one move on repeat; blinks fall
- * on two clocks of their own, and every eleven seconds it plays a phrase on its
- * instrument. Everything is read off the wall clock, so two faces of one bot
- * agree and a face that mounts again carries on where it was.
+ * on two clocks of their own. Every sixteen seconds it floats up for a while,
+ * hands in the air and feet dangling, turning over on axes picked afresh each
+ * time, and later it plays a phrase on its instrument. Everything is read off
+ * the wall clock, so two faces of one bot agree and a face that mounts again
+ * carries on where it was.
  */
 function think(figure: Figure, now: number, t: Targets, kick: Kick, buzz: { value: number }) {
 	const s = now / 1000;
@@ -395,15 +401,39 @@ function think(figure: Figure, now: number, t: Targets, kick: Kick, buzz: { valu
 	t.r = [rx + 1.8 * wave(1.19, 4), ry + 2.6 * wave(1.43, 5), rz, ra + 0.12 * wave(0.83, 6)];
 	if (s % 4.3 < 0.13 || (s + 1.9) % 6.7 < 0.13) t.open = 0.06;
 	if (wave(0.19, 0) > 0.94) t.happy = 1;
-	const phrase = s % 11;
-	if (phrase > 6 && phrase < 8.4) figure.play((phrase - 6) / 2.4, t, kick, buzz);
+	const cycle = s % 16;
+	if (cycle > 2.5 && cycle < 7.5) float(Math.floor(s / 16), (cycle - 2.5) / 5, s, t);
+	else if (cycle > 11 && cycle < 13.4) figure.play((cycle - 11) / 2.4, t, kick, buzz);
+}
+
+/** One float, `p` of the way through: up, a slow tumble on axes this float's `seed` picks, and down. */
+function float(seed: number, p: number, s: number, t: Targets) {
+	const pick = (k: number) => {
+		const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+		return x - Math.floor(x);
+	};
+	const wave = (speed: number, offset: number) => Math.sin(s * speed + offset);
+	const up = Math.min(1, p / 0.12, (1 - p) / 0.12);
+	const across = Math.min(1, Math.max(0, (p - 0.1) / 0.8));
+	const eased = across * across * (3 - 2 * across);
+	t.float = up;
+	t.by = -14 * up + 1.6 * wave(2.3, 0) * up;
+	t.lean = 0;
+	t.sy = 1.03;
+	t.sx = 0.98;
+	t.roll = (pick(1) < 0.5 ? -1 : 1) * (25 + 45 * pick(2)) * Math.sin(Math.PI * p);
+	t.yaw = (pick(3) < 0.5 ? -1 : 1) * (pick(4) < 0.6 ? 2 * Math.PI * eased : 0) + 0.25 * Math.sin(3 * Math.PI * p);
+	t.pitch = (pick(5) * 2 - 1) * 0.8 * Math.sin(2 * Math.PI * p);
+	t.l = [10 + 2 * wave(3.1, 0), 36 + 3 * wave(2.7, 0), -2, 0.5 + 0.2 * wave(2.3, 0)];
+	t.r = [90 + 2 * wave(2.9, 1), 36 + 3 * wave(3.3, 1), -2, -0.5 - 0.2 * wave(2.5, 1)];
+	if (p > 0.3 && p < 0.7) t.happy = 1;
 }
 
 /** Where a figure is asked to be for one pose of `useMascotPose` at `now` (ms on the wall clock). */
 export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { value: number }, now: number): Targets {
 	const t: Targets = {
 		by: 0, sx: 1, sy: 1, lean: 0, yaw: 0, pitch: 0, gx: 0, gy: 0,
-		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, mouth: 0, tool: 0,
+		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, mouth: 0, tool: 0, float: 0, roll: 0,
 		l: [15, 62, 0, 0], r: [85, 62, 0, 0],
 	};
 	figure.rest(t);
@@ -437,7 +467,7 @@ export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { va
 export type Spring = { x: number; v: number; t: number; k: number; c: number };
 type SpringKey = Exclude<keyof Targets, "l" | "r"> | `${"l" | "r"}${"x" | "y" | "z" | "a"}`;
 export type Springs = Record<SpringKey, Spring>;
-const SCALARS = ["by", "sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "mouth", "tool"] as const;
+const SCALARS = ["by", "sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "mouth", "tool", "float", "roll"] as const;
 
 /** Stiffness and damping: the body and hands overshoot a little; eyes and blinks barely do. */
 export function createSprings(): Springs {
@@ -446,7 +476,7 @@ export function createSprings(): Springs {
 		by: spring(0, 520, 20), sx: spring(1, 380, 12), sy: spring(1, 380, 12), lean: spring(0, 200, 12),
 		yaw: spring(0, 150, 13), pitch: spring(0, 260, 22), gx: spring(0, 420, 30), gy: spring(0, 420, 30),
 		open: spring(1, 1800, 75), happy: spring(0, 700, 40), squint: spring(0, 700, 40), mouth: spring(0, 900, 30),
-		tool: spring(0, 300, 14),
+		tool: spring(0, 300, 14), float: spring(0, 200, 22), roll: spring(0, 200, 20),
 		lx: spring(15, 420, 19), ly: spring(62, 420, 19), lz: spring(0, 420, 19), la: spring(0, 300, 16),
 		rx: spring(85, 420, 19), ry: spring(62, 420, 19), rz: spring(0, 420, 19), ra: spring(0, 300, 16),
 	};
@@ -529,6 +559,8 @@ export type EyeFrame =
 
 /** Every attribute that moves, for one frame. */
 export type FigureFrame = {
+	/** Turns the whole figure, feet and all, about the body's middle as it floats. */
+	float: string;
 	body: string;
 	side: string;
 	top: string;
@@ -570,9 +602,12 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	const outline = hull([...front, ...back].map(([x, y]) => [x, y] as [number, number]));
 	const raised = Math.min(0, s.by.x);
 	const footWidth = 13 * (0.6 + 0.4 * Math.abs(co));
-	const feet = [-12, 12].map((x) => {
+	// Afloat, the feet hang a little lower and apart, and swing in turn.
+	const dangle = s.float.x;
+	const feet = [-12, 12].map((x, i) => {
 		const [fx, fy] = at(x, 78, 4);
-		return { x: f(fx - footWidth / 2), y: f(fy + raised), width: f(footWidth) };
+		const swing = dangle * 2.2 * Math.sin((clock / 1000) * 4.2 + i * Math.PI);
+		return { x: f(fx - footWidth / 2 + Math.sign(x) * 2.5 * dangle), y: f(fy + raised + 3 * dangle + swing), width: f(footWidth) };
 	});
 	const open = clamp(s.open.x, 0.04, 1.2);
 	const happy = s.happy.x;
@@ -632,6 +667,7 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	});
 	const [left, right] = cups.sort((a, b) => a - b);
 	return {
+		float: `rotate(${f(s.roll.x)} 50 ${f(55 + s.by.x)})`,
 		body: `translate(0 ${f(s.by.x)}) translate(50 80) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 -80)`,
 		side: `M${outline.map(pt).join(" L")}Z`,
 		top,
