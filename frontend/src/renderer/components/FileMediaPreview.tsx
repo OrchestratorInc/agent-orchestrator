@@ -50,8 +50,12 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	const positionKey = source.kind === "artifact" && source.savedVersion === undefined ? mediaPlaybackKey(sessionId, path, hostId) : undefined;
 	const commentKey = commentQueue?.key;
 	const picking = useArtifactCommentsStore((state) => Boolean(commentKey && state.pickingFor === commentKey));
-	const hasMediaComments = Boolean(commentQueue?.comments.some((comment) => comment.place.kind === "media"));
-	const takesComments = Boolean(commentQueue && positionKey && (kind === "video" || (kind === "image" && (picking || hasMediaComments))));
+	const hasMediaComments = useArtifactCommentsStore((state) => Boolean(commentKey && state.pending[commentKey]?.comments.some((comment) => comment.place.kind === "media")));
+	const [draftOpen, setDraftOpen] = useState(false);
+	useEffect(() => {
+		setDraftOpen(false);
+	}, [src]);
+	const takesComments = Boolean(commentQueue && positionKey && (kind === "video" || (kind === "image" && (picking || hasMediaComments || draftOpen))));
 	const imageZoom = useArtifactZoomTarget(kind === "image" && !takesComments);
 	const usable = src !== undefined && failedSrc !== src;
 	useEffect(() => {
@@ -81,7 +85,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
 			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
-				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onDraftOpenChange={setDraftOpen} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}

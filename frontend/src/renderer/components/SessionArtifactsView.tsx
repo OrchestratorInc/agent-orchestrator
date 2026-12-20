@@ -353,6 +353,7 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 const FULLSCREEN_FRAME_CLASS = "fixed inset-0 z-overlay flex flex-col bg-background outline-none";
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 const FULLSCREEN_ESCAPE_OWNERS = "[data-artifact-comment-ui], .cm-search, .cm-tooltip-autocomplete";
+const FULLSCREEN_PORTAL_TARGETS = "[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
 
 function ArtifactViewerFrame({
 	children,
@@ -443,8 +444,18 @@ function ArtifactViewerFrame({
 			event.preventDefault();
 			onExitFullscreen();
 		};
+		const onFocusIn = (event: FocusEvent) => {
+			const target = event.target;
+			if (!(target instanceof Node) || frame.contains(target)) return;
+			if (target instanceof Element && target.closest(FULLSCREEN_PORTAL_TARGETS)) return;
+			frame.focus({ preventScroll: true });
+		};
 		document.addEventListener("keydown", onEscape);
-		return () => document.removeEventListener("keydown", onEscape);
+		document.addEventListener("focusin", onFocusIn);
+		return () => {
+			document.removeEventListener("keydown", onEscape);
+			document.removeEventListener("focusin", onFocusIn);
+		};
 	}, [frame, fullscreen, onExitFullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
