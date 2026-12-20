@@ -6275,6 +6275,7 @@
 	"newTask.updateAgent": "Atualizar",
 	"newTask.updatingAgent": "Atualizando…",
 	"newTask.agentUpdateStarted": "Atualizando o {{agent}}. Inicie a tarefa novamente quando terminar.",
+	"newTask.agentUpdated": "O {{agent}} foi atualizado. Inicie a tarefa novamente.",
 	"newTask.branchUnresolved": "Escolha uma ramificação base nas configurações do projeto e inicie novamente.",
 	"newTask.branchInUse": "Essa ramificação está aberta em outra árvore de trabalho. Escolha uma nova ramificação para esta tarefa.",
 	"newTask.branchInUseElsewhere": "Essa ramificação está aberta em outro lugar. Escolha outro projeto ou tente mais tarde.",

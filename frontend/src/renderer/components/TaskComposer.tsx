@@ -14,7 +14,7 @@ import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
-import { isFailedInstallJob, useUpdateAgentForChat, versionLabel } from "../hooks/useHarnessUpdates";
+import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -1705,6 +1705,21 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The free hour is used: Start the trial in Checkout (the plan the free hour
 	// ran on), or choose a plan when the org can no longer start a trial.
 	const updateAgentForChat = useUpdateAgentForChat(hostId);
+	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
+	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number }>();
+	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate) });
+	useEffect(() => {
+		if (!watchedUpdate) return;
+		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
+		if (!job || isActiveInstallJob(job)) return;
+		setWatchedUpdate(undefined);
+		if (composerGeneration.current !== watchedUpdate.generation) return;
+		if (job.status === "succeeded") setStatus(t("newTask.agentUpdated", { agent: agentLabel(watchedUpdate.agent) }));
+		else if (isFailedInstallJob(job)) {
+			setStatus(undefined);
+			setError(job.error || t("settings.harness.updateFailed"));
+		}
+	}, [t, watchedJobs.data, watchedUpdate]);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
 		const generation = composerGeneration.current;
@@ -1716,6 +1731,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setError(undefined);
 			setErrorAction(undefined);
 			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
+			if (isActiveInstallJob(result.job)) setWatchedUpdate({ agent, generation });
 			return;
 		}
 		if (result.noUpdate || result.inUse) {

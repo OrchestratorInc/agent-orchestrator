@@ -6275,6 +6275,7 @@
 	"newTask.updateAgent": "Actualizar",
 	"newTask.updatingAgent": "Actualizando…",
 	"newTask.agentUpdateStarted": "Actualizando {{agent}}. Vuelve a iniciar la tarea cuando termine.",
+	"newTask.agentUpdated": "{{agent}} está actualizado. Vuelve a iniciar la tarea.",
 	"newTask.branchUnresolved": "Elige una rama base en la configuración del proyecto y vuelve a iniciar.",
 	"newTask.branchInUse": "Esa rama está abierta en otro árbol de trabajo. Elige una rama nueva para iniciar esta tarea.",
 	"newTask.branchInUseElsewhere": "Esa rama está abierta en otro lugar. Elige otro proyecto o inténtalo más tarde.",

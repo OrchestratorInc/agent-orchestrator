@@ -6145,6 +6145,7 @@
 	"newTask.updateAgent": "Update",
 	"newTask.updatingAgent": "Updating…",
 	"newTask.agentUpdateStarted": "Updating {{agent}}. Start the task again once it finishes.",
+	"newTask.agentUpdated": "{{agent}} is updated. Start the task again.",
 	"newTask.branchUnresolved": "Choose a base branch in project settings, then start again.",
 	"newTask.branchInUse": "That branch is open in another worktree. Choose a new branch to start this task.",
 	"newTask.branchInUseElsewhere": "That branch is open elsewhere. Choose another project or try again later.",

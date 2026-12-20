@@ -6105,6 +6105,7 @@
 	"newTask.updateAgent": "Güncelle",
 	"newTask.updatingAgent": "Güncelleniyor…",
 	"newTask.agentUpdateStarted": "{{agent}} güncelleniyor. Bittiğinde görevi yeniden başlatın.",
+	"newTask.agentUpdated": "{{agent}} güncellendi. Görevi yeniden başlatın.",
 	"newTask.branchUnresolved": "Proje ayarlarında bir temel dal seçip yeniden başlatın.",
 	"newTask.branchInUse": "Bu dal başka bir worktree'de açık. Bu görevi başlatmak için yeni bir dal seçin.",
 	"newTask.branchInUseElsewhere": "Bu dal başka bir yerde açık. Başka bir proje seçin veya daha sonra yeniden deneyin.",

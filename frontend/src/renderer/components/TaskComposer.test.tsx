@@ -5369,8 +5369,10 @@ describe("Chat launch permission discovery recovery", () => {
 describe("Chat launch with an agent too old for Chat", () => {
 	it("asks to update the agent to the version Chat needs and starts that update", async () => {
 		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		let jobStatus = "running";
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "copilot", status: jobStatus, error: jobStatus === "failed" ? "npm exited with code 1" : undefined }] } };
 			if (path === "/api/v1/agents/{agent}/update-advisory") {
 				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
 			}
@@ -5391,6 +5393,8 @@ describe("Chat launch with an agent too old for Chat", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Update" }));
 		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
 		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
+		jobStatus = "failed";
+		await screen.findByText("npm exited with code 1", undefined, { timeout: 3000 });
 	});
 
 	it("keeps a newer launch's result when an earlier update finishes late", async () => {

@@ -6066,6 +6066,7 @@
 	"newTask.updateAgent": "更新",
 	"newTask.updatingAgent": "正在更新…",
 	"newTask.agentUpdateStarted": "正在更新 {{agent}}。完成后请重新开始任务。",
+	"newTask.agentUpdated": "{{agent}} 已更新。请重新开始任务。",
 	"newTask.branchUnresolved": "请在项目设置中选择基础分支，然后重新开始。",
 	"newTask.branchInUse": "该分支已在另一个工作树中打开。请为此任务选择新分支。",
 	"newTask.branchInUseElsewhere": "该分支已在其他位置打开。请选择其他项目或稍后重试。",
