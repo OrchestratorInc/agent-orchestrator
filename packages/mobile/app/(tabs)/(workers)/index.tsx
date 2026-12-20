@@ -510,11 +510,12 @@ export default function FleetScreen() {
 				}
 			/>
 
+			{/* After the list, never before it (see the board's own note on the large
+			    title), pinned where its spacer rests at the top of the list. Under the
+			    bars' edge, which on Android holds the pinned freshness line and Retry. */}
+			<WorkerSearchBackdrop search={search} top={searchPinTop} />
 			{/* Over the rows and under what floats: the bars' frost. */}
 			{largeTitle.edge}
-			{/* After the list, never before it (see the board's own note on the large
-			    title), pinned where its spacer rests at the top of the list. */}
-			<WorkerSearchBackdrop search={search} top={searchPinTop} />
 			<WorkerSearchField search={search} style={[styles.pinnedSearch, { top: searchPinTop }]} />
 			{tabBar.frost}
 			{unpaired ? (

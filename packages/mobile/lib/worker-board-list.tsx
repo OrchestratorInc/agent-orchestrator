@@ -261,9 +261,12 @@ function WorkerBoard({
 	const [searchArchiveOpen, setSearchArchiveOpen] = useState(false);
 	if (!searching && searchArchiveOpen) setSearchArchiveOpen(false);
 	const archiveSearched = searching && searchArchiveOpen;
+	// What the page shows, so a board Archive left open neither reads nor pages
+	// behind the search's folded one.
+	const archiveShown = searching ? searchArchiveOpen : archiveOpen;
 	const [archiveRefresh, setArchiveRefresh] = useState(0);
 	const pagedArchive = useArchivedSessions(archiveSources, {
-		active: archiveOpen || archiveSearched,
+		active: archiveShown,
 		exhaustive: archiveSearched,
 		inline: fresh.archived,
 		refreshToken: archiveRefresh,
@@ -282,7 +285,6 @@ function WorkerBoard({
 		[archiveSearched, archived, query, projectNameFor, t],
 	);
 	const archiveStatusShown = pagedArchive.loading || pagedArchive.error !== null || pagedArchive.hasMore;
-	const archiveShown = searching ? searchArchiveOpen : archiveOpen;
 	// A search's matches once its Archive is open; folded, it has none to count
 	// (the archive's total is not a match count).
 	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
@@ -656,7 +658,7 @@ function WorkerBoard({
 					ListFooterComponent={renameRoom ? <View style={{ height: renameRoom }} /> : undefined}
 					renderItem={renderItem}
 					// The next archive page loads as its end comes into view.
-					onEndReached={archiveOpen || archiveSearched ? pagedArchive.loadMore : undefined}
+					onEndReached={archiveShown ? pagedArchive.loadMore : undefined}
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
