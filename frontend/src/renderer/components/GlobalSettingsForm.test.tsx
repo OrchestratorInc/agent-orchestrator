@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
@@ -296,11 +296,8 @@ describe("GlobalSettingsForm", () => {
 		});
 	});
 
-	it("keeps the Dictation page behind Developer Mode", () => {
-		renderForm("dictation");
-		expect(screen.queryByTestId("dictation-section")).not.toBeInTheDocument();
-		cleanup();
-		useUiStore.setState({ developerMode: true, dictation: true });
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
 		renderForm("dictation");
 		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
 	});

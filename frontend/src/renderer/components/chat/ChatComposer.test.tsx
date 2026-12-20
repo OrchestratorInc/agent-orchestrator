@@ -4410,12 +4410,12 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
-	it("offers the microphone only in Developer Mode", async () => {
+	it("offers the microphone without Developer Mode", async () => {
 		const previous = useUiStore.getState();
 		useUiStore.setState({ developerMode: false, dictation: true });
 		try {
 			render(<ChatComposer onSend={vi.fn()} />);
-			expect(screen.queryByRole("button", { name: /^Dictate$/ })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
 		} finally {
 			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
 		}

@@ -126,7 +126,7 @@ export function SideComposer({
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
-	const dictationEnabled = useUiStore((state) => state.developerMode && state.dictation);
+	const dictationEnabled = useUiStore((state) => state.dictation);
 	const dictationUpgrade = useDictationUpgrade(side.id);
 	const dictation = useDictation({
 		// The composer is reused when the active side changes: end the run with its side.
