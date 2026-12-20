@@ -2559,7 +2559,7 @@ export type CloudCpTerminalKind = "workspace" | "agent";
 /** POST /orgs/{orgId}/sessions/{sessionId}/terminal-ticket */
 export interface CloudCpTerminalTicketRequest {
 	kind: CloudCpTerminalKind;
-	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
+	/** Reviewer terminal ID or pending Cloud pane request ID. */
 	terminalId?: string;
 }
 

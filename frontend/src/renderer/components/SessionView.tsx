@@ -174,7 +174,8 @@ import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-l
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
-import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
+import { takeCloudPaneSplit } from "../lib/cloud-pane";
+import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
@@ -2240,7 +2241,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// ⌘D's action, set further down; tab menus reuse it.
 	// An agent's `ao pane split terminal` uses it too, with its own anchor.
-	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string) => string | undefined>(() => undefined);
+	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string, paneRequestId?: string) => string | undefined>(() => undefined);
 	// Tab menus split their tab beside the one on screen, as dropping it on
 	// that pane's edge does; the tab on screen splits off a new terminal, as
 	// ⌘D does. Only while split panes are on.
@@ -2580,10 +2581,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 
 	// ⌘D opens a new terminal to the right of the focused pane and ⌘⇧D one
 	// below it, splitting the tab on screen if it is not split yet.
-	splitNewTerminalRef.current = (side, anchorKey) => {
+	splitNewTerminalRef.current = (side, anchorKey, paneRequestId) => {
 		if (!session || isOrchestrator || !splitPanes) return undefined;
 		const anchor = anchorKey ?? (splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
-		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud });
+		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud, paneRequestId });
 		if (!shell) return undefined;
 		const key = shell.handleId;
 		updateGroups((current) => splitBeside(current, anchor, key, side));
@@ -2599,6 +2600,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	};
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
+
+	useCloudSessionEventListener({
+		baseUrl: cloudCpBaseUrl,
+		orgId: session?.cloud?.orgId,
+		sessionId,
+		enabled: Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId),
+		onEvent: (event) => {
+			if (document.hidden) return;
+			const split = takeCloudPaneSplit(event, sessionId);
+			if (split) splitNewTerminalRef.current(split.side, undefined, split.requestId);
+		},
+	});
 
 	// Agents split this session's panes with `ao pane` (where split panes are
 	// on, local sessions only). While this view is on screen the relay hands it their

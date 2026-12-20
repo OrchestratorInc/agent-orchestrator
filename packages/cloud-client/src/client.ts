@@ -1189,14 +1189,14 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     kind: TerminalKind = "workspace",
-    options: RequestOptions = {},
+    options: RequestOptions & { terminalId?: string } = {},
   ): Promise<TerminalTicket> {
     return this.request(
       this.orgPath(
         orgId,
         `/sessions/${encodeURIComponent(sessionId)}/terminal-ticket`,
       ),
-      { method: "POST", body: { kind }, signal: options.signal },
+      { method: "POST", body: { kind, terminalId: options.terminalId }, signal: options.signal },
     );
   }
 

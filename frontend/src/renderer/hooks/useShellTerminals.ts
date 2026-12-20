@@ -6,6 +6,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { appI18n } from "../i18n";
+import { registerCloudPane } from "../lib/cloud-pane";
 import { resumeCloudSession } from "../lib/cloud-lifecycle";
 import { withQueryFields } from "../lib/query-result";
 import { useUiStore } from "../stores/ui-store";
@@ -274,6 +275,7 @@ export function useShellTerminals(hostId?: HostId) {
 }
 
 export type OpenShellTerminalInput = {
+	paneRequestId?: string;
 	projectId?: string;
 	sessionId?: string;
 	shell?: string;
@@ -353,6 +355,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		sessionId,
 		shell,
 		cloud,
+		paneRequestId,
 		optimisticShell,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		if (usePreviewData && !remote) {
@@ -384,6 +387,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 				createdAt: new Date().toISOString(),
 				cloud,
 			};
+			if (paneRequestId) registerCloudPane(shell.handleId, paneRequestId);
 			setCloudShellTerminals([...cloudShellTerminals, shell]);
 			return shell;
 		}

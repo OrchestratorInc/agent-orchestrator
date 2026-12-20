@@ -45,6 +45,7 @@ vi.mock("../stores/terminal-shell-store", () => ({
 		useTerminalShellStore: { getState: () => shellStoreMock },
 }));
 
+import { cloudPaneRequestId, takeCloudPaneSplit } from "../lib/cloud-pane";
 import {
 	adoptedShellHandle,
 	reloadCloudShellTerminalsForTest,
@@ -270,6 +271,30 @@ describe("useOpenShellTerminal", () => {
 			code: "SHELL_TERMINAL_SHELL_UNAVAILABLE",
 		});
 		await waitFor(() => expect(shellStoreMock.setPreference).toHaveBeenCalledWith({ kind: "auto" }));
+	});
+
+	it("routes a fresh split to one Cloud shell without persisting the request", async () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(shellTerminalsQueryKey, []);
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
+		const event = {
+			type: "pane.split", sequence: 1, sessionId: "cloud-session", createdAt: new Date().toISOString(),
+			payload: { requestId, side: "bottom" },
+		};
+		expect(takeCloudPaneSplit(event, "another-session")).toBeUndefined();
+		expect(takeCloudPaneSplit({ ...event, createdAt: new Date(Date.now() - 31_000).toISOString() }, event.sessionId)).toBeUndefined();
+		const split = takeCloudPaneSplit(event, event.sessionId);
+		expect(split).toEqual(event.payload);
+		expect(takeCloudPaneSplit(event, event.sessionId)).toBeUndefined();
+		const shell = (await act(async () => open.result.current.mutateAsync({
+			projectId: "cloud-project", sessionId: event.sessionId, cloud: { orgId: "cloud-org" }, paneRequestId: split?.requestId,
+		})))!;
+		expect(cloudPaneRequestId(shell.handleId)).toBe(requestId);
+		expect(window.localStorage.getItem("ao.cloudShellTerminals")).not.toContain(requestId);
+		expect(postMock).not.toHaveBeenCalled();
+		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
+		await act(async () => close.result.current.mutateAsync(shell.handleId));
 	});
 
 	it("creates cloud shell metadata without asking the local daemon", async () => {
