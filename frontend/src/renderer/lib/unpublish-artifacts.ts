@@ -20,7 +20,9 @@ import { aoBridge } from "./bridge";
 export type UnpublishTarget = Omit<CloudShareFile, "baseUrl" | "shareId">;
 
 /** The part of the share bridge unpublishing uses. */
-export type UnpublishBridge = Pick<typeof aoBridge.cloudShare, "inspect" | "unpublish" | "hostLinks">;
+export type UnpublishBridge = Pick<typeof aoBridge.cloudShare, "inspect" | "unpublish" | "hostLinks"> & {
+	canvasLinks?: (baseUrl: string) => Promise<string[]>;
+};
 
 /**
  * An artifact as a delete names it: its ID when it has one, its path, its
@@ -193,9 +195,21 @@ export async function deleteTargets(
 	}));
 }
 
-/** deleteTargets for every artifact of a session. */
-export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
-	return deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
+/** deleteTargets for every artifact of a session, plus a local session's published canvas if any. */
+export async function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
+	const targets = await deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
+	if (baseUrl && !session.cloud && !session.hostId && bridge.canvasLinks) {
+		const publishedCanvases = await bridge.canvasLinks(baseUrl).catch(() => []);
+		if (publishedCanvases.includes(session.id)) {
+			targets.push({
+				source: "canvas",
+				sessionId: session.id,
+				path: "canvas.json",
+				projectId: session.workspaceId || STANDALONE_WORKSPACE_ID,
+			});
+		}
+	}
+	return targets;
 }
 
 /**

@@ -22,6 +22,14 @@ import {
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { EmptyState } from "./EmptyState";
 import { ShareArtifactButton } from "./ShareArtifactPopover";
+import { ArtifactCommentsButton } from "./artifact-comments/ArtifactComments";
+import { ArtifactCommentsReadOnlyList } from "./artifact-comments/ArtifactCommentsPanel";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comments/artifact-comment-popover";
+import type { ArtifactCommentsSendTarget } from "./artifact-comments/SendThreadToAgentDialog";
+import { useArtifactComments } from "./artifact-comments/useArtifactComments";
+import { groupArtifactCommentThreads } from "../../shared/artifact-comments";
+import type { CloudShareLink } from "../../shared/cloud-share";
+import type { WorkspaceSession } from "../types/workspace";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
@@ -85,6 +93,7 @@ const BOARD_ORIGIN = { x: 0, y: 0 };
 
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
+const rememberedCanvasShare = new Map<string, CloudShareLink>();
 
 function exportFrame(sessionId: string, frameId: string) {
 	return apiClient.POST("/api/v1/sessions/{sessionId}/canvas/export", {
@@ -133,12 +142,14 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	session,
 	projectId,
 	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
 	sessionId: string;
+	session?: WorkspaceSession;
 	projectId?: string;
 	hostId?: string;
 	canvas: SessionCanvas | undefined;
@@ -173,6 +184,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const draftText = useRef("");
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
+	const [publishedShare, setPublishedShare] = useState<CloudShareLink | undefined>(() => rememberedCanvasShare.get(sessionId));
+	const [cloudCommentsOpen, setCloudCommentsOpen] = useState(false);
+	const onCanvasShareChange = useCallback((share: CloudShareLink | undefined) => {
+		if (share) rememberedCanvasShare.set(sessionId, share);
+		else rememberedCanvasShare.delete(sessionId);
+		setPublishedShare(share);
+		if (!share) setCloudCommentsOpen(false);
+	}, [sessionId]);
 	const selectedRef = useRef(selectedId);
 	selectedRef.current = selectedId;
 	const drag = useRef<{ pointerId: number; startX: number; startY: number; camera: Camera; moved: boolean; frameId: string | null; title: boolean; mod: boolean; area: boolean } | null>(null);
@@ -861,7 +880,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								<ShareArtifactButton
 									file={{ source: "canvas", sessionId, projectId, path: "canvas.json" }}
 									name="Canvas.json"
+									onShareChange={onCanvasShareChange}
+									published={Boolean(publishedShare)}
 									revision={String(canvas?.revision ?? 0)}
+								/>
+							) : null}
+							{!hostId && publishedShare ? (
+								<ArtifactCommentsButton
+									onToggle={() => setCloudCommentsOpen((open) => !open)}
+									open={cloudCommentsOpen}
+									slug={publishedShare.slug}
 								/>
 							) : null}
 						</div>
@@ -966,6 +994,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							scene="canvas"
 							size="panel"
 							title={t("canvas.empty.title")}
+						/>
+					) : null}
+
+					{!hostId && cloudCommentsOpen && publishedShare ? (
+						<CanvasCloudCommentsOverlay
+							onClose={() => setCloudCommentsOpen(false)}
+							sendTarget={session ? { session, hostId, path: "Canvas.json", name: "Canvas" } : undefined}
+							slug={publishedShare.slug}
 						/>
 					) : null}
 
@@ -1447,6 +1483,33 @@ function CommentDraftCard({
 					</div>
 				</div>
 			</div>
+		</div>
+	);
+}
+
+const CLOUD_COMMENTS_OVERLAY_CLASS = `absolute top-2 right-2 z-overlay max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] ${ARTIFACT_COMMENT_POPOVER_CLASS}`;
+
+function CanvasCloudCommentsOverlay({
+	slug,
+	sendTarget,
+	onClose,
+}: {
+	slug: string;
+	sendTarget?: ArtifactCommentsSendTarget;
+	onClose: () => void;
+}) {
+	const comments = useArtifactComments(slug, { panelOpen: true });
+	const groups = useMemo(() => groupArtifactCommentThreads(comments.snapshot?.threads ?? []), [comments.snapshot?.threads]);
+	return (
+		<div data-canvas-chrome="" onDoubleClick={(event) => event.stopPropagation()}>
+			<ArtifactCommentsReadOnlyList
+				className={CLOUD_COMMENTS_OVERLAY_CLASS}
+				comments={comments}
+				groups={groups}
+				interactive
+				onClose={onClose}
+				sendTarget={sendTarget}
+			/>
 		</div>
 	);
 }

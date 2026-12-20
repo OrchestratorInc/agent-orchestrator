@@ -452,6 +452,25 @@ function canvasRecordKey(baseUrl: string, sessionId: string): string {
 	return shareRecordKey(baseUrl, `canvas:${sessionId}`, CANVAS_SHARE_PATH);
 }
 
+const CANVAS_SESSION_PREFIX = "canvas:";
+
+function canvasShareSessionIds(entries: readonly { key: string; url?: string }[], baseUrl: string): string[] {
+	const sessions = new Set<string>();
+	for (const { key, url } of entries) {
+		if (!url) continue;
+		let parts: unknown;
+		try {
+			parts = JSON.parse(key);
+		} catch {
+			continue;
+		}
+		if (!Array.isArray(parts) || parts.length !== 3 || parts[0] !== baseUrl || typeof parts[1] !== "string" || parts[2] !== CANVAS_SHARE_PATH) continue;
+		if (!parts[1].startsWith(CANVAS_SESSION_PREFIX) || parts[1].length <= CANVAS_SESSION_PREFIX.length) continue;
+		sessions.add(parts[1].slice(CANVAS_SESSION_PREFIX.length));
+	}
+	return [...sessions];
+}
+
 /**
  * The session part of a remote host's record keys: apart from every local
  * and cloud session's, and from the same session ID on another host. A
@@ -1208,6 +1227,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// have no copy of the records, so the renderer marks their files from these.
 	deps.ipcMain.handle("cloudShare:hostLinks", async (_event, value: unknown): Promise<HostShareLink[]> =>
 		hostShareLinks(await deps.records.list(), baseUrlArgument(value)));
+
+	deps.ipcMain.handle("cloudShare:canvasLinks", async (_event, value: unknown): Promise<string[]> =>
+		canvasShareSessionIds(await deps.records.list(), baseUrlArgument(value)));
 
 	deps.ipcMain.handle("cloudShare:unpublish", async (event, value: unknown): Promise<void> => {
 		requireMainFrame(event);

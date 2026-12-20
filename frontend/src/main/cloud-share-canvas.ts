@@ -98,8 +98,14 @@ export async function readCanvasForShare(dataDir: string, sessionId: unknown): P
 	let raw: string;
 	try {
 		canvasDir = await fs.realpath(path.join(dataDir, "canvas", validSessionId));
-		raw = await fs.readFile(path.join(canvasDir, "canvas.json"), "utf8");
-	} catch {
+		const manifestPath = await fs.realpath(path.join(canvasDir, "canvas.json"));
+		const manifestRel = path.relative(canvasDir, manifestPath);
+		if (manifestRel === "" || manifestRel.startsWith("..") || path.isAbsolute(manifestRel)) {
+			throw new CloudShareError("invalid_file", "The canvas resolves outside the canvas folder.");
+		}
+		raw = await fs.readFile(manifestPath, "utf8");
+	} catch (error) {
+		if (error instanceof CloudShareError) throw error;
 		throw new CloudShareError("file_missing", "The canvas is no longer available.");
 	}
 	let parsed: unknown;
@@ -134,7 +140,12 @@ export async function resolveCanvasFrameFiles(doc: CanvasShareDoc): Promise<Reso
 	let realFramesDir: string;
 	try {
 		realFramesDir = await fs.realpath(path.join(doc.canvasDir, "frames"));
-	} catch {
+		const framesRel = path.relative(doc.canvasDir, realFramesDir);
+		if (framesRel === "" || framesRel.startsWith("..") || path.isAbsolute(framesRel)) {
+			throw new CloudShareError("invalid_file", "The canvas frames folder resolves outside the canvas folder.");
+		}
+	} catch (error) {
+		if (error instanceof CloudShareError) throw error;
 		throw new CloudShareError("file_missing", "The canvas frames are no longer available.");
 	}
 	const resolved: ResolvedCanvasFrameFile[] = [];

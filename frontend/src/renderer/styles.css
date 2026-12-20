@@ -10374,6 +10374,35 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	border-radius: var(--canvas-pane-radius);
 }
 
+.shared-canvas-world {
+	--canvas-zoom: 1;
+}
+
+.shared-canvas-frame {
+	left: var(--frame-x);
+	top: var(--frame-y);
+	width: var(--frame-w);
+	height: var(--frame-h);
+}
+
+.shared-canvas-frame__title {
+	transform: scale(calc(1 / var(--canvas-zoom)));
+	max-width: calc(var(--frame-w) * var(--canvas-zoom));
+}
+
+.shared-canvas-frame__surface {
+	box-shadow: 0 0 0 calc(1px / var(--canvas-zoom)) var(--color-border);
+}
+
+.shared-canvas-frame:hover .shared-canvas-frame__surface,
+.shared-canvas-frame[data-selected] .shared-canvas-frame__surface {
+	box-shadow: 0 0 0 calc(1.5px / var(--canvas-zoom)) var(--color-brand-logo);
+}
+
+.shared-canvas-frame__size {
+	transform: scale(calc(1 / var(--canvas-zoom)));
+}
+
 @keyframes canvas-skeleton-shimmer {
 	0% {
 		background-position: 200% 0;

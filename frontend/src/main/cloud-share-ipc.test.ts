@@ -1793,6 +1793,19 @@ describe("canvas sharing", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
+	it("lists sessions with published canvases via cloudShare:canvasLinks", async () => {
+		await writeCanvas(
+			{ revision: 1, frames: [{ id: "hero", title: "Hero", x: 0, y: 0, width: 800, height: 600, revision: 1, page: "hero.r1.html" }] },
+			{ "hero.r1.html": "<h1>v1</h1>" },
+		);
+		const { invoke, publish } = setup({ files: true });
+		await expect(invoke("cloudShare:canvasLinks", { baseUrl: "https://cp.test" })).resolves.toEqual([]);
+		await expect(publish(canvasFile)).resolves.toMatchObject({ status: "published" });
+		await expect(invoke("cloudShare:canvasLinks", { baseUrl: "https://cp.test" })).resolves.toEqual(["sess-1"]);
+		await invoke("cloudShare:unpublish", { baseUrl: "https://cp.test", shareId: SHARE_ID });
+		await expect(invoke("cloudShare:canvasLinks", { baseUrl: "https://cp.test" })).resolves.toEqual([]);
+	});
+
 	it("detects frame changes for republishing, ignores local comments, and refuses stale fingerprints", async () => {
 		const frame = { id: "hero", title: "Hero", x: 0, y: 0, width: 800, height: 600, revision: 1, page: "hero.r1.html" };
 		await writeCanvas({ revision: 1, frames: [frame] }, { "hero.r1.html": "<h1>v1</h1>" });
