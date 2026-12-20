@@ -488,6 +488,21 @@ func (a *switchingDefaultAccounts) BindSession(ctx context.Context, id domain.Se
 	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
 }
 
+type trackedDefaultAccounts struct {
+	*switchingDefaultAccounts
+	rev            uint64
+	sessionIDCalls int
+}
+
+func (a *trackedDefaultAccounts) DefaultAccountRevision(domain.AgentHarness) uint64 {
+	return a.rev
+}
+
+func (a *trackedDefaultAccounts) SessionAccountID(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (string, error) {
+	a.sessionIDCalls++
+	return a.switchingDefaultAccounts.SessionAccountID(ctx, id, harness)
+}
+
 func TestEarlyAgentAccountBindingSkipsExplicitMatchAndRechecksDefault(t *testing.T) {
 	t.Run("explicit matching account skips second bind", func(t *testing.T) {
 		m, _, launcher, token := newTaskAgentManager(t)
@@ -507,7 +522,7 @@ func TestEarlyAgentAccountBindingSkipsExplicitMatchAndRechecksDefault(t *testing
 		}
 	})
 
-	t.Run("default send still rechecks live default account on switch", func(t *testing.T) {
+	t.Run("default send still rechecks live default account without revision tracker", func(t *testing.T) {
 		m, _, launcher, token := newTaskAgentManager(t)
 		var log []string
 		accounts := &switchingDefaultAccounts{transitionAccounts: newTransitionAccounts(&log), defaultID: "device-claude"}
@@ -523,17 +538,97 @@ func TestEarlyAgentAccountBindingSkipsExplicitMatchAndRechecksDefault(t *testing
 			t.Fatalf("binds = %v, starts = %d; want rebind to acct-b and agent restart", log, len(launcher.started))
 		}
 	})
+
+	t.Run("unchanged tracked default account skips bind and lookup on send", func(t *testing.T) {
+		m, _, launcher, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &trackedDefaultAccounts{
+			switchingDefaultAccounts: &switchingDefaultAccounts{transitionAccounts: newTransitionAccounts(&log), defaultID: "device-claude"},
+			rev:                      1,
+		}
+		m.agentAccounts = accounts
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		lookupsAfterEarly := accounts.sessionIDCalls
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 1 || log[0] != "bind:device-claude" || len(launcher.started) != 1 || accounts.sessionIDCalls != lookupsAfterEarly {
+			t.Fatalf("binds = %v, starts = %d, lookups = %d (was %d); want skip on unchanged default",
+				log, len(launcher.started), accounts.sessionIDCalls, lookupsAfterEarly)
+		}
+	})
+
+	t.Run("changed tracked default account rebinds and restarts early agent", func(t *testing.T) {
+		m, _, launcher, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &trackedDefaultAccounts{
+			switchingDefaultAccounts: &switchingDefaultAccounts{transitionAccounts: newTransitionAccounts(&log), defaultID: "device-claude"},
+			rev:                      1,
+		}
+		m.agentAccounts = accounts
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		accounts.defaultID = "acct-b"
+		accounts.rev++
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[0] != "bind:device-claude" || log[1] != "bind:acct-b" || len(launcher.started) != 2 {
+			t.Fatalf("binds = %v, starts = %d; want rebind and restart after default change", log, len(launcher.started))
+		}
+	})
+
+	t.Run("explicit non-default selection after default early start always binds", func(t *testing.T) {
+		m, _, launcher, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &trackedDefaultAccounts{
+			switchingDefaultAccounts: &switchingDefaultAccounts{transitionAccounts: newTransitionAccounts(&log), defaultID: "device-claude"},
+			rev:                      1,
+		}
+		m.agentAccounts = accounts
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.AgentAccountID = "acct-b"
+		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[0] != "bind:device-claude" || log[1] != "bind:acct-b" || len(launcher.started) != 2 {
+			t.Fatalf("binds = %v, starts = %d; want bind to explicit acct-b and agent restart", log, len(launcher.started))
+		}
+	})
 }
 
 type earlyFastPathWriteStore struct {
 	*fakeStore
-	workspaceWrites int
-	stepWrites      [][]domain.SessionProvisionStep
+	workspaceWrites    int
+	artifactWrites     int
+	updateWrites       int
+	branchNamingWrites []bool
+	stepWrites         [][]domain.SessionProvisionStep
 }
 
 func (s *earlyFastPathWriteStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error) {
 	s.workspaceWrites++
 	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, workspacePath, workspaceRepoPath, now)
+}
+
+func (s *earlyFastPathWriteStore) UpdateSessionArtifactOutput(ctx context.Context, id domain.SessionID, artifactDir string, outputType domain.SessionOutputType) (bool, error) {
+	s.artifactWrites++
+	return s.fakeStore.UpdateSessionArtifactOutput(ctx, id, artifactDir, outputType)
+}
+
+func (s *earlyFastPathWriteStore) UpdateSession(ctx context.Context, rec domain.SessionRecord) error {
+	s.updateWrites++
+	return s.fakeStore.UpdateSession(ctx, rec)
+}
+
+func (s *earlyFastPathWriteStore) SetSessionBranchNaming(ctx context.Context, id domain.SessionID, naming bool) error {
+	s.branchNamingWrites = append(s.branchNamingWrites, naming)
+	return s.fakeStore.SetSessionBranchNaming(ctx, id, naming)
 }
 
 func (s *earlyFastPathWriteStore) SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error {
@@ -542,19 +637,27 @@ func (s *earlyFastPathWriteStore) SetSessionProvisionSteps(ctx context.Context, 
 }
 
 func TestEarlyAgentWarmFastPathTrimsSpawnStoreWrites(t *testing.T) {
-	t.Run("success publishes completed steps once and skips workspace rewrite", func(t *testing.T) {
+	t.Run("success coalesces promote writes and publishes completed steps once", func(t *testing.T) {
 		m, st, _, token := newTaskAgentManager(t)
 		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
 		recorder := &earlyFastPathWriteStore{fakeStore: st}
 		m.store = recorder
 		send := asyncChatSpawnConfig("do the thing")
 		send.TaskPreparation = token
+		send.NameFromPrompt = true
 		rec, _, _, err := m.Spawn(context.Background(), send)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if recorder.workspaceWrites != 0 {
-			t.Fatalf("SetSessionProvisionedWorkspace writes = %d, want 0", recorder.workspaceWrites)
+		if recorder.workspaceWrites != 0 || recorder.artifactWrites != 0 || recorder.updateWrites != 0 {
+			t.Fatalf("redundant writes: workspace=%d artifact=%d update=%d, want all 0",
+				recorder.workspaceWrites, recorder.artifactWrites, recorder.updateWrites)
+		}
+		if len(recorder.branchNamingWrites) != 1 || recorder.branchNamingWrites[0] {
+			t.Fatalf("SetSessionBranchNaming writes = %v, want only [false] settle write", recorder.branchNamingWrites)
+		}
+		if len(st.promotedRows) != 1 || !st.promotedRows[0].BranchNaming || st.promotedRows[0].Metadata.Prompt != "do the thing" || st.promotedRows[0].Metadata.ArtifactDir == "" {
+			t.Fatalf("promoted row = %+v, want coalesced branchNaming, prompt, artifactDir", st.promotedRows)
 		}
 		if len(recorder.stepWrites) != 1 {
 			t.Fatalf("SetSessionProvisionSteps writes = %d, want 1", len(recorder.stepWrites))

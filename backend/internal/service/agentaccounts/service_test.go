@@ -782,12 +782,20 @@ func TestDefaultSignInFollowsTheAccountNewSessionsStartOn(t *testing.T) {
 		return start.OperationID
 	}
 	b, c := add("b@example.com"), add("c@example.com")
+	revBeforeDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
 	if err := svc.SetDefault(ctx, b); err != nil {
 		t.Fatal(err)
+	}
+	revAfterDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAfterDefault <= revBeforeDefault {
+		t.Fatalf("DefaultAccountRevision after SetDefault = %d, want > %d", revAfterDefault, revBeforeDefault)
 	}
 	delete(claude.signedInAs, filepath.Join(root, "claude", b))
 	if _, err := svc.List(ctx, true); err != nil {
 		t.Fatal(err)
+	}
+	if revAfterProbe := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAfterProbe <= revAfterDefault {
+		t.Fatalf("DefaultAccountRevision after sign-out probe = %d, want > %d", revAfterProbe, revAfterDefault)
 	}
 	if identity, handled := svc.DefaultSignIn(ctx, domain.HarnessClaudeCode); !handled || !identity.SignedIn || identity.Email != "c@example.com" {
 		t.Fatalf("readiness on a signed-out default = %+v handled %v, want c@example.com signed in", identity, handled)

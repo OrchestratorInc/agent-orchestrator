@@ -402,16 +402,97 @@ func TestPumpStopsWhenProjectionStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		queued := make(chan ports.ChatEvent, 4)
 		queued <- messageDelta("msg", "a")
-		queued <- ports.ChatEvent{Kind: ports.ChatEventUsage}
+		queued <- ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderItemID: "cmd"}
 		queued <- messageDelta("msg", "b")
 		close(queued)
 		var units [][]ports.ChatEvent
 		if pumpProviderEvents(queued, nil, 50*time.Millisecond, func(unit []ports.ChatEvent) bool {
 			units = append(units, unit)
-			return unit[0].Kind != ports.ChatEventUsage
+			return unit[0].Kind != ports.ChatEventActivityStarted
 		}) {
 			t.Fatal("pump reported a clean end after projection stopped")
 		}
-		assertWrites(t, units, `message.delta msg "a"`, `usage  ""`)
+		assertWrites(t, units, `message.delta msg "a"`, `activity.started cmd ""`)
+	})
+}
+
+func TestPumpDefersUsageBehindOpeningDelta(t *testing.T) {
+	t.Run("opening delta projects before usage and usage commits on timer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			events := make(chan ports.ChatEvent, 8)
+			units, ended, end := startPump(t, events, nil, nil)
+			defer end()
+
+			events <- ports.ChatEvent{Kind: ports.ChatEventUsage, Usage: &ports.ChatUsage{ContextUsed: 100, ContextWindow: 1000, ContextKnown: true}}
+			synctest.Wait()
+			if got := drainUnits(units); len(got) != 0 {
+				t.Fatalf("usage wrote immediately: %q", writes(got))
+			}
+
+			time.Sleep(5 * time.Millisecond)
+			events <- messageDelta("msg", "Hello")
+			synctest.Wait()
+			assertWrites(t, drainUnits(units), `message.delta msg "Hello"`)
+
+			time.Sleep(44 * time.Millisecond)
+			synctest.Wait()
+			if got := drainUnits(units); len(got) != 0 {
+				t.Fatalf("usage wrote before 50ms window: %q", writes(got))
+			}
+
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			assertWrites(t, drainUnits(units), `usage  ""`)
+
+			end()
+			if !<-ended {
+				t.Fatal("pump reported stop on clean close")
+			}
+		})
+	})
+
+	t.Run("coalesces consecutive usage updates and flushes before turn completion", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			events := make(chan ports.ChatEvent, 8)
+			units, ended, end := startPump(t, events, nil, nil)
+			defer end()
+
+			events <- ports.ChatEvent{Kind: ports.ChatEventUsage, ProviderEventID: "u1", Usage: &ports.ChatUsage{ContextUsed: 50, ContextWindow: 1000, ContextKnown: true}}
+			events <- messageDelta("msg", "Hi")
+			synctest.Wait()
+			assertWrites(t, drainUnits(units), `message.delta msg "Hi"`)
+
+			events <- ports.ChatEvent{Kind: ports.ChatEventUsage, ProviderEventID: "u2", Usage: &ports.ChatUsage{TotalTokens: 75, TotalsKnown: true}}
+			events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn"}
+			synctest.Wait()
+
+			got := drainUnits(units)
+			assertWrites(t, got, `usage  ""`, `turn.completed  ""`)
+			if len(got[0]) != 2 || got[0][0].ProviderEventID != "u1" || got[0][1].ProviderEventID != "u2" {
+				t.Fatalf("coalesced usage unit = %+v, want [u1 u2]", got[0])
+			}
+
+			end()
+			if !<-ended {
+				t.Fatal("pump reported stop on clean close")
+			}
+		})
+	})
+
+	t.Run("usage projection failure stops pump before later barrier event", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			queued := make(chan ports.ChatEvent, 4)
+			queued <- ports.ChatEvent{Kind: ports.ChatEventUsage}
+			queued <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "turn"}
+			close(queued)
+			var units [][]ports.ChatEvent
+			if pumpProviderEvents(queued, nil, 50*time.Millisecond, func(unit []ports.ChatEvent) bool {
+				units = append(units, unit)
+				return unit[0].Kind != ports.ChatEventUsage
+			}) {
+				t.Fatal("pump reported clean end after usage failure")
+			}
+			assertWrites(t, units, `usage  ""`)
+		})
 	})
 }

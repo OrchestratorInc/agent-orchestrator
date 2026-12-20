@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -135,6 +136,8 @@ type Service struct {
 	// once: every account lookup needs them, and only saveIdentity changes them.
 	deviceLabelsMu sync.Mutex
 	deviceLabels   map[string]domain.AgentAccountLabel
+
+	defaultRevision atomic.Uint64
 }
 
 // reading is the last identity and limits read for one account.
@@ -846,6 +849,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	}
 	s.readings[account.ID] = r
+	s.bumpDefaultRevision()
 	if err == nil && usable(account, r) && r.identity.OrgID != "" && !account.Device() {
 		s.lastOrg[account.ID] = seenOrg{id: r.identity.OrgID, name: r.identity.OrgName}
 	}
@@ -1069,7 +1073,18 @@ func (s *Service) SetLoginConfirmed(confirmed func(domain.AgentAccount, time.Tim
 	s.loginConfirmed = confirmed
 }
 
+// DefaultAccountRevision returns a monotonic token that changes whenever the
+// account selected for a new default-account session may change.
+func (s *Service) DefaultAccountRevision(domain.AgentHarness) uint64 {
+	return s.defaultRevision.Load() + 1
+}
+
+func (s *Service) bumpDefaultRevision() {
+	s.defaultRevision.Add(1)
+}
+
 func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
+	s.bumpDefaultRevision()
 	s.mu.Lock()
 	changed := s.defaultChanged
 	s.mu.Unlock()
@@ -1535,11 +1550,13 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	// account, usable again.
 	s.mu.Lock()
 	s.removing[accountID] = true
+	s.bumpDefaultRevision()
 	stop := s.stopAgents
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.removing, accountID)
+		s.bumpDefaultRevision()
 		s.mu.Unlock()
 	}()
 	if stop != nil {

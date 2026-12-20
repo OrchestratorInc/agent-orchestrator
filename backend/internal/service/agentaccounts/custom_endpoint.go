@@ -10,6 +10,7 @@ func (s *Service) SetCustomEndpoint(configured func(domain.AgentAccountProvider)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.customEndpoint = configured
+	s.bumpDefaultRevision()
 }
 
 func (s *Service) usesCustomEndpoint(p domain.AgentAccountProvider) bool {

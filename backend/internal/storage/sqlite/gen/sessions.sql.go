@@ -1724,17 +1724,21 @@ UPDATE sessions SET
     effort = ?11,
     session_permissions = ?12,
     requested_output = ?13,
-    created_at = ?14,
-    updated_at = ?15,
-    auto_inject_review = ?16,
-    auto_inject_ci = ?17,
-    terminate_on_pr_merge = ?18,
-    provision_state = ?19,
+    artifact_dir = ?14,
+    session_output_type = ?15,
+    prompt = ?16,
+    branch_naming = ?17,
+    created_at = ?18,
+    updated_at = ?19,
+    auto_inject_review = ?20,
+    auto_inject_ci = ?21,
+    terminate_on_pr_merge = ?22,
+    provision_state = ?23,
     provision_error = '',
-    client_request_id = ?20,
-    client_request_hash = ?21,
+    client_request_id = ?24,
+    client_request_hash = ?25,
     is_task_preparation = 0
-WHERE id = ?22 AND is_task_preparation = 1
+WHERE id = ?26 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -1751,6 +1755,10 @@ type PromoteTaskPreparationParams struct {
 	Effort              string
 	SessionPermissions  string
 	RequestedOutput     string
+	ArtifactDir         string
+	SessionOutputType   string
+	Prompt              string
+	BranchNaming        bool
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 	AutoInjectReview    bool
@@ -1779,6 +1787,10 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.Effort,
 		arg.SessionPermissions,
 		arg.RequestedOutput,
+		arg.ArtifactDir,
+		arg.SessionOutputType,
+		arg.Prompt,
+		arg.BranchNaming,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.AutoInjectReview,

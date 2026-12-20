@@ -4051,6 +4051,10 @@ func (c *Controller) projectUnit(
 			projected, err := c.projectDeltas(ctx, unit)
 			return projected, false, err
 		}
+		if event.Kind == ports.ChatEventUsage && len(unit) > 1 {
+			projected, err := c.projectUsageBatch(ctx, unit)
+			return projected, false, err
+		}
 		return c.projectEvent(ctx, event)
 	}
 	projected, primaryTurn, err := project()
