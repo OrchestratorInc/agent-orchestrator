@@ -24,6 +24,11 @@ var faultCodes = map[string]struct{}{
 	"CHAT_CONTROLLER_FAILED":      {},
 	"SPAWN_TIMEOUT":               {},
 	"SPAWN_ATTACHMENTS_FAILED":    {},
+	// A model or effort the app offered that the agent then refused: the
+	// picker and the agent disagree, which is AO's bug, not bad input.
+	"UNSUPPORTED_MODEL":              {},
+	"UNSUPPORTED_EFFORT":             {},
+	"MODEL_CAPABILITIES_UNAVAILABLE": {},
 	// Session resume, recovery and delivery (409).
 	"CHAT_RESUME_FAILED":           {},
 	"CHAT_RECOVERY_INCONCLUSIVE":   {},

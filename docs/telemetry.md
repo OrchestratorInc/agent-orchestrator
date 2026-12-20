@@ -2725,7 +2725,10 @@ Uncoded messages group by a hash of the locally normalized text.
 Daemon and Electron events use the same installation ID as Sentry `user.id`.
 Canceled requests, plain transient 503 responses, and expected upstream link-preview
 502 responses do not create Sentry issues. A 503 caused by a server deadline or
-a registered daemon fault code is reportable. Registered route templates remain
+a registered daemon fault code is reportable. The registered codes include a
+model or effort the agent refused (`UNSUPPORTED_MODEL`, `UNSUPPORTED_EFFORT`,
+`MODEL_CAPABILITIES_UNAVAILABLE`): the app offered it, so the refusal is AO's
+fault, not bad input. Registered route templates remain
 available for diagnosis. Unmatched URLs are reported as `unmatched` instead of
 their raw path. Every daemon Sentry event has release and environment values.
 Typed daemon 503 envelopes remain breadcrumbs in the renderer, matching daemon
