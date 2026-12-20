@@ -1447,7 +1447,8 @@ export const SidebarV2 = memo(function SidebarV2({
 								activeProjectId={selection.activeProjectId}
 								activeSessionId={selection.activeSessionId}
 								avatars={projectAvatars}
-								onOpenSettings={selection.goSettings}
+								onOpenSettings={(projectId, cloudOrgId, hostId) =>
+									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
 								projects={projectWorkspaces}
 								remoteProjects={remoteProjects}
 								selection={selection}
@@ -2713,7 +2714,7 @@ function OrchestratorsSection({
 	/** The project in the route, the one the shell is about to record as the last project. */
 	activeProjectId?: string;
 	activeSessionId?: string;
-	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
+	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
 	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
@@ -2824,7 +2825,8 @@ function OrchestratorsSection({
 	};
 	// A shared project's orchestrator belongs to someone else.
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
+	const addable = allProjects.filter((project) => !projectIds.includes(sessionUiKey(project.id, project.hostId)) && !project.shared);
+	const localAddable = addable.filter((project) => !project.hostId);
 	// With no orchestrators listed, offer one for the project in front of the
 	// person: the open session's, else the one whose page is open (read from the
 	// route, not storage, which the shell writes only after this render), else
@@ -2832,10 +2834,10 @@ function OrchestratorsSection({
 	const starter =
 		v2 || listed.length > 0
 			? undefined
-			: (addable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
-				addable.find((project) => project.id === activeProjectId) ??
-				addable.find((project) => project.id === lastProjectId(addable)) ??
-				addable[0]);
+			: (localAddable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
+				localAddable.find((project) => project.id === activeProjectId) ??
+				localAddable.find((project) => project.id === lastProjectId(localAddable)) ??
+				localAddable[0]);
 
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
@@ -2858,20 +2860,22 @@ function OrchestratorsSection({
 						</DropdownMenuItem>
 						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
 						{addable.map((project) => {
+							const key = sessionUiKey(project.id, project.hostId);
 							const bot = v2 && isProjectBotWorkspace(project) ? project.identity : undefined;
+							const hostLabel = project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined;
 							return (
 								<DropdownMenuItem
-									key={project.id}
+									key={key}
 									onSelect={() => {
-										addOrchestrator(project.id, projectIds);
-										setOpenOnMount(project.id);
+										addOrchestrator(key, projectIds);
+										setOpenOnMount(key);
 									}}
 								>
 									{bot ? (
 										<BotMascot color={bot.color} size="xs" />
 									) : (
 										<ProjectIcon
-											avatarUrl={avatars.get(projectAvatarKey(project))}
+											avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
 											className="size-icon-md"
 											expanded={false}
 											name={project.name}
@@ -2879,6 +2883,7 @@ function OrchestratorsSection({
 										/>
 									)}
 									<span className="min-w-0 flex-1 truncate">{bot?.name ?? project.name}</span>
+									{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 								</DropdownMenuItem>
 							);
 						})}
@@ -2963,7 +2968,7 @@ function OrchestratorsSection({
 										onOpened={handleRowOpened}
 										onOpenSettings={onOpenSettings}
 										onRemove={handleRowRemove}
-										openOnMount={openOnMount === project.id}
+										openOnMount={openOnMount === key}
 										optimisticActivityAt={orchestratorActivityAt[key]}
 										project={project}
 									/>
@@ -3163,7 +3168,7 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpened: (projectId: string) => void;
-	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
+	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
 	consumeDragClick: (id: string) => boolean;
 	listIsDragging: boolean;
@@ -3224,7 +3229,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpened: (projectId: string) => void;
-	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
+	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
 	consumeDragClick?: (id: string) => boolean;
 	listIsDragging?: boolean;
@@ -3255,7 +3260,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(orchestrator), updated);
 	}, [markRead, orchestrator, sessionOpen]);
 	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
-	const unreadCount = orchestrator ? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread) : 0;
+	const { count: unreadCount, capped: unreadCapped } = orchestrator
+		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)
+		: { count: 0, capped: false };
+	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	const rowKey = sessionUiKey(project.id, project.hostId);
@@ -3274,9 +3282,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	openRef.current = open;
 	useEffect(() => {
 		if (!openOnMount) return;
-		onOpened(project.id);
+		onOpened(rowKey);
 		openRef.current();
-	}, [openOnMount, onOpened, project.id]);
+	}, [openOnMount, onOpened, rowKey]);
 	const activity = busy
 		? t("shell.activityWorking")
 		: !orchestrator
@@ -3411,7 +3419,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
 												data-unread-count=""
 											>
-												{unreadCount > 99 ? "99+" : unreadCount}
+												{unreadBadgeText}
 											</span>
 										) : null}
 									</>
@@ -3436,7 +3444,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
 												data-unread-count=""
 											>
-												{unreadCount > 99 ? "99+" : unreadCount}
+												{unreadBadgeText}
 											</span>
 										) : null}
 									</>
@@ -3466,7 +3474,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end" className="min-w-40">
 									{!project.standaloneAgent ? (
-										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId)}>
+										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 											{t(v2Bot ? "shell.orchestratorSettings" : "shell.projectSettings")}
 										</DropdownMenuItem>
 									) : null}
@@ -3493,7 +3501,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			{contextMenuOpen ? (
 				<ContextMenuContent className="min-w-40">
 					{!project.standaloneAgent ? (
-						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId)}>
+						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 							{t(v2Bot ? "shell.orchestratorSettings" : "shell.projectSettings")}
 						</ContextMenuItem>
 					) : null}

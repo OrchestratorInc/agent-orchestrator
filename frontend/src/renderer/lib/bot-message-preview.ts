@@ -21,6 +21,7 @@ export type BotMessagePreview = {
 	at: string;
 	fromUser: boolean;
 	assistantMessageTimes?: readonly number[];
+	truncated?: boolean;
 };
 
 function shownInBotChat(message: PreviewableMessage): boolean {
@@ -57,9 +58,11 @@ export function countUnreadAssistantMessages(
 	preview: BotMessagePreview | null | undefined,
 	readUntil: number,
 	fallbackUnread: boolean,
-): number {
+): { count: number; capped: boolean } {
 	if (preview?.assistantMessageTimes) {
-		return preview.assistantMessageTimes.filter((at) => at > readUntil).length;
+		const count = preview.assistantMessageTimes.filter((at) => at > readUntil).length;
+		const capped = Boolean(preview.truncated && count > 0 && count === preview.assistantMessageTimes.length);
+		return { count, capped };
 	}
-	return fallbackUnread ? 1 : 0;
+	return { count: fallbackUnread ? 1 : 0, capped: false };
 }
