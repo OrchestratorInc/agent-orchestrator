@@ -654,9 +654,16 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
 }
 
+// harnessDefaultedKey marks a start whose request named no harness, so its
+// failure reports the agent the daemon picked as defaulted.
+type harnessDefaultedKey struct{}
+
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	var project domain.ProjectRecord
 	var err error
+	if cfg.Harness == "" {
+		ctx = context.WithValue(ctx, harnessDefaultedKey{}, true)
+	}
 	if cfg.ProjectID != "" {
 		project, err = s.requireProject(ctx, cfg.ProjectID)
 		if err != nil {
@@ -1010,7 +1017,7 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	apiErr := toSpawnAPIError(err)
 	errorKind, errorCode := telemetrymeta.ErrorKindAndCode(apiErr)
 	trace := f.facts.trace.Facts()
-	harness, defaulted := f.harness, false
+	harness, defaulted := f.harness, f.facts.harnessDefaulted
 	if harness == "" && trace.Harness != "" {
 		harness, defaulted = trace.Harness, true
 	}
