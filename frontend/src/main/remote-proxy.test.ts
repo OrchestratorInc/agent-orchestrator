@@ -12,7 +12,7 @@ import { constants as zlibConstants, createGzip } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import * as agentViewer from "./agent-viewer";
 import { previewCertificate } from "./preview-certificate";
-import { previewTunnelEligible, startRemoteProxy, webSocketTunnelStream, type ActiveProxy } from "./remote-proxy";
+import { loopbackTunnelPath, previewTunnelEligible, startRemoteProxy, webSocketTunnelStream, type ActiveProxy } from "./remote-proxy";
 
 // App previews are HTTPS. Trust exactly the proxy's preview certificate; its
 // "*.localhost" name is a TLD wildcard Node won't match, which Electron's
@@ -459,16 +459,32 @@ describe("startRemoteProxy", () => {
 		const local = await proxy.openLoopbackTunnel(Number(preview.port), preview.hostname);
 		local.destroy();
 		await expect(proxy.openLoopbackTunnel(3001, preview.hostname)).rejects.toThrow();
-		expect(tunnels).toEqual(["/api/v1/loopback-tunnel?port=3001"]);
+		expect(tunnels).toEqual([`/api/v1/loopback-tunnel?port=3001&host=${preview.hostname}`]);
+	});
+
+	it("preserves the requested loopback host when previews share a port", () => {
+		for (const host of ["127.0.0.1", "::1", "localhost"]) {
+			const target = new URL(loopbackTunnelPath(5173, host), "https://daemon.test");
+			expect(target.searchParams.get("host")).toBe(host);
+			expect(target.searchParams.get("port")).toBe("5173");
+		}
 	});
 
 	it("requires the selected preview port when the host reports tunnel eligibility", async () => {
 		const source = "http://localhost:5173/app";
 		const legacyReach = vi.fn(async () => true);
-		const eligible = (port: string) => previewTunnelEligible(source, { "x-ao-preview-tunnel-port": port }, legacyReach);
+		const eligible = (port: string) => previewTunnelEligible(source, {
+			"x-ao-preview-tunnel-port": port, "x-ao-preview-tunnel-host": "localhost",
+		}, legacyReach);
 		expect(await eligible("0")).toBe(false);
 		expect(await eligible("5174")).toBe(false);
 		expect(await eligible("5173")).toBe(true);
+		expect(await previewTunnelEligible("http://[::1]:5173/", {
+			"x-ao-preview-tunnel-port": "5173", "x-ao-preview-tunnel-host": "127.0.0.1",
+		}, legacyReach)).toBe(false);
+		expect(await previewTunnelEligible("http://[::1]:5173/", {
+			"x-ao-preview-tunnel-port": "5173", "x-ao-preview-tunnel-host": "::1",
+		}, legacyReach)).toBe(true);
 		expect(legacyReach).not.toHaveBeenCalled();
 		expect(await previewTunnelEligible(source, {}, legacyReach)).toBe(true);
 	});

@@ -17,12 +17,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
-func echoPreviews(ports ...int) func(context.Context, int) string {
-	return func(_ context.Context, port int) string {
-		if slices.Contains(ports, port) {
-			return "127.0.0.1"
-		}
-		return ""
+func echoPreviews(ports ...int) func(context.Context, string, int) bool {
+	return func(_ context.Context, host string, port int) bool {
+		return host == "127.0.0.1" && slices.Contains(ports, port)
 	}
 }
 
@@ -31,7 +28,7 @@ func startLoopbackLAN(t *testing.T, previews ...int) (*LANManager, int) {
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.NotFoundHandler(), st, 0, slog.Default(), nil)
-	m.SetPreviewHostResolver(echoPreviews(previews...))
+	m.SetPreviewTunnelPolicy(echoPreviews(previews...))
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -64,7 +61,7 @@ func dialLoopbackTunnel(lanPort, port int, password string) (net.Conn, *http.Res
 	if password != "" {
 		header.Set("Authorization", "Bearer "+password)
 	}
-	ws, resp, err := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d", lanPort, loopbackTunnelPath, port), &websocket.DialOptions{HTTPHeader: header})
+	ws, resp, err := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d&host=127.0.0.1", lanPort, loopbackTunnelPath, port), &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		return nil, resp, err
 	}
@@ -154,7 +151,7 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	m := NewMobileLAN(http.NotFoundHandler(), "h_this", 0, slog.Default(), nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
 	echo := startEcho(t)
-	m.SetPreviewHostResolver(echoPreviews(echo))
+	m.SetPreviewTunnelPolicy(echoPreviews(echo))
 	lanPort, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -162,7 +159,7 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	t.Cleanup(func() { _ = m.Stop(context.Background()) })
 	for expected, want := range map[string]int{"h_this": http.StatusSwitchingProtocols, "h_other": http.StatusMisdirectedRequest} {
 		header := http.Header{"Authorization": {"Bearer secret12"}, "X-Ao-Expected-Host-Id": {expected}}
-		ws, resp, _ := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d", lanPort, loopbackTunnelPath, echo), &websocket.DialOptions{HTTPHeader: header})
+		ws, resp, _ := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d&host=127.0.0.1", lanPort, loopbackTunnelPath, echo), &websocket.DialOptions{HTTPHeader: header})
 		if ws != nil {
 			_ = ws.CloseNow()
 		}
@@ -174,26 +171,27 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 
 func TestLoopbackTunnelPreviewPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		registered bool
-		own        bool
-		noRegistry bool
-		wantDials  int
+		name          string
+		registered    bool
+		requestedHost string
+		own           bool
+		noRegistry    bool
+		wantDials     int
 	}{
-		{name: "unregistered"},
-		{name: "no registry", noRegistry: true},
-		{name: "daemon still denied", registered: true, own: true},
-		{name: "registered", registered: true, wantDials: 1},
+		{name: "unregistered", requestedHost: "::1"},
+		{name: "no registry", noRegistry: true, requestedHost: "::1"},
+		{name: "daemon still denied", registered: true, own: true, requestedHost: "::1"},
+		{name: "registered", registered: true, requestedHost: "::1", wantDials: 1},
+		{name: "IPv4 cannot use IPv6 registration", registered: true, requestedHost: "127.0.0.1"},
+		{name: "localhost cannot use IPv6 registration", registered: true, requestedHost: "localhost"},
+		{name: "missing host", registered: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const port = 5173
 			m := &LANManager{}
 			if !tc.noRegistry {
-				m.previewHost = func(_ context.Context, p int) string {
-					if tc.registered && p == port {
-						return "::1"
-					}
-					return ""
+				m.previewAllowed = func(_ context.Context, host string, p int) bool {
+					return tc.registered && host == "::1" && p == port
 				}
 			}
 			if tc.own {
@@ -207,7 +205,7 @@ func TestLoopbackTunnelPreviewPolicy(t *testing.T) {
 				dials++
 				return nil, net.ErrClosed
 			}
-			r := httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s?port=%d", loopbackTunnelPath, port), nil)
+			r := httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s?port=%d&host=%s", loopbackTunnelPath, port, tc.requestedHost), nil)
 			r.Header.Set("Upgrade", "websocket")
 			w := httptest.NewRecorder()
 			m.serveLoopbackTunnel(w, r)

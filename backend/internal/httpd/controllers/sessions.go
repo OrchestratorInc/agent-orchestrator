@@ -955,7 +955,11 @@ func (c *SessionsController) previewApp(w http.ResponseWriter, r *http.Request) 
 		strconv.Itoa(status.Port) != target.Port() || sess.IsTerminated {
 		w.Header().Set("X-AO-Preview-Managed-Required", "1")
 		if c.PreviewTunnels != nil {
-			w.Header().Set("X-AO-Preview-Tunnel-Port", strconv.Itoa(c.PreviewTunnels.selectedPort(sess)))
+			endpoint := c.PreviewTunnels.selectedEndpoint(sess)
+			w.Header().Set("X-AO-Preview-Tunnel-Port", strconv.Itoa(endpoint.port))
+			if endpoint.host != "" {
+				w.Header().Set("X-AO-Preview-Tunnel-Host", endpoint.host)
+			}
 		}
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PREVIEW_MANAGED_REQUIRED", "Run ao preview start in this session to open a remote live preview", nil)
 		return

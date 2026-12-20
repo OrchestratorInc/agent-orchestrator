@@ -100,24 +100,25 @@ func (p *PreviewTunnels) register(ctx context.Context, sess domain.Session, requ
 	}
 }
 
-func (p *PreviewTunnels) selectedPort(rec domain.SessionRecord) int {
+func (p *PreviewTunnels) selectedEndpoint(rec domain.SessionRecord) previewEndpoint {
 	value, _ := p.registrations.Load(previewSlot{id: rec.ID})
 	reg, ok := value.(previewRegistration)
 	if !ok || reg.managed != "" || !reg.current(rec, p.Managed) {
-		return 0
+		return previewEndpoint{}
 	}
-	return reg.endpoint.port
+	return reg.endpoint
 }
 
-// Host checks the session and preview state before returning an eligible loopback host.
-func (p *PreviewTunnels) Host(ctx context.Context, port int) string {
+// Allows checks the exact requested endpoint against current session previews.
+func (p *PreviewTunnels) Allows(ctx context.Context, host string, port int) bool {
 	if p == nil || p.Sessions == nil {
-		return ""
+		return false
 	}
-	var host string
+	target := previewEndpoint{host: host, port: port}
+	allowed := false
 	p.registrations.Range(func(key, value any) bool {
 		reg, ok := value.(previewRegistration)
-		if !ok || reg.endpoint.port != port {
+		if !ok || reg.endpoint != target {
 			return true
 		}
 		slot, ok := key.(previewSlot)
@@ -132,10 +133,10 @@ func (p *PreviewTunnels) Host(ctx context.Context, port int) string {
 			p.registrations.CompareAndDelete(key, reg)
 			return true
 		}
-		host = reg.endpoint.host
+		allowed = true
 		return false
 	})
-	return host
+	return allowed
 }
 
 func (reg previewRegistration) current(rec domain.SessionRecord, managed ManagedPreviewServer) bool {
