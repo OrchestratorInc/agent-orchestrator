@@ -105,10 +105,14 @@ func TestOptedOutFailuresDoNotStartTheDedupeWindow(t *testing.T) {
 	sink, _, suppressed := installCaptureSuppressible(t)
 	*suppressed = true
 	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	if DefaultAccount(domain.HarnessCodex, "signed_out", false) != true ||
+		DefaultAccount(domain.HarnessCodex, "signed_out", false) != false {
+		t.Fatal("an opted-out repeat within the window must report not sent")
+	}
 	*suppressed = false
 	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
 	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
-	if len(sink.events) != 2 {
-		t.Fatalf("got %d events, want the opted-out one plus one after opting in", len(sink.events))
+	if len(sink.events) != 3 {
+		t.Fatalf("got %d events, want two opted-out ones plus one after opting in", len(sink.events))
 	}
 }

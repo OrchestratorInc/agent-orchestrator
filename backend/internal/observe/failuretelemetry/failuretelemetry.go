@@ -73,13 +73,16 @@ type recorder struct {
 	now        func() time.Time
 	mu         sync.Mutex
 	seen       map[string]time.Time
+	// seenSuppressed is a separate window for events sent while export is off,
+	// so callers still report a repeat at most once per window.
+	seenSuppressed map[string]time.Time
 }
 
 var current atomic.Pointer[recorder]
 
 // Install routes events to sink until the returned restore runs. While
-// suppressed reports true (remote export is off), events still reach sink but
-// do not start the dedupe window, so the first failure after an opt-in is sent.
+// suppressed reports true (remote export is off), events are deduplicated in a
+// separate window, so the first failure after an opt-in is still sent.
 func Install(sink ports.EventSink, suppressed func() bool) (restore func()) {
 	return install(sink, suppressed, time.Now)
 }
@@ -91,7 +94,8 @@ func install(sink ports.EventSink, suppressed func() bool, now func() time.Time)
 	if suppressed == nil {
 		suppressed = func() bool { return false }
 	}
-	r := &recorder{sink: sink, suppressed: suppressed, now: now, seen: map[string]time.Time{}}
+	r := &recorder{sink: sink, suppressed: suppressed, now: now,
+		seen: map[string]time.Time{}, seenSuppressed: map[string]time.Time{}}
 	previous := current.Swap(r)
 	return func() { current.CompareAndSwap(r, previous) }
 }
@@ -215,7 +219,7 @@ func ErrorCode(err error) string {
 
 func emit(ctx context.Context, name string, payload map[string]any) bool {
 	r := current.Load()
-	if r == nil || (!r.suppressed() && r.duplicate(name, payload)) {
+	if r == nil || r.duplicate(name, payload) {
 		return false
 	}
 	emitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), emitTimeout)
@@ -235,15 +239,19 @@ func (r *recorder) duplicate(name string, payload map[string]any) bool {
 	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for k, at := range r.seen {
+	seen := r.seen
+	if r.suppressed() {
+		seen = r.seenSuppressed
+	}
+	for k, at := range seen {
 		if now.Sub(at) >= dedupeWindow {
-			delete(r.seen, k)
+			delete(seen, k)
 		}
 	}
-	if at, ok := r.seen[key]; ok && now.Sub(at) < dedupeWindow {
+	if at, ok := seen[key]; ok && now.Sub(at) < dedupeWindow {
 		return true
 	}
-	r.seen[key] = now
+	seen[key] = now
 	return false
 }
 
