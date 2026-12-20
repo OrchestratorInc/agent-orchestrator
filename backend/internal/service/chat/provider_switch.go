@@ -714,7 +714,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if noteInput.UnfinishedRequest, err = s.unfinishedRequest(ctx, conversation.ID, request.ResumeTurnID); err != nil {
 		return err
 	}
-	startCfg, sourceDriver, err := s.branchLaunchConfig(source)
+	startCfg, sourceDriver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
 	}
@@ -863,7 +863,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 // one it can: Kimi in its default, Pi with permissions bypassed, as the picker
 // shows beforehand.
 func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode) {
-	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(source), request)
+	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
 }
 
 // switchPermissionsFrom is switchPermissions for a source whose current mode is
@@ -909,11 +909,11 @@ func (s *Service) latestSwitchMarker(ctx context.Context, conversationID string)
 	return providerSwitchActivityDetail{}, false
 }
 
-func (s *Service) sourcePermissions(source *Controller) ports.PermissionMode {
+func (s *Service) sourcePermissions(ctx context.Context, source *Controller) ports.PermissionMode {
 	s.mu.RLock()
 	launched := s.startConfigs[source.owner()].Permissions
 	s.mu.RUnlock()
-	return ports.NormalizePermissionMode(cmp.Or(source.Settings().ApprovalMode, launched, ports.PermissionModeAuto))
+	return ports.NormalizePermissionMode(cmp.Or(s.releasedSettings(ctx, source).ApprovalMode, launched, ports.PermissionModeAuto))
 }
 
 // adoptTargetsLiveModel saves the model the target runs when its chat does not

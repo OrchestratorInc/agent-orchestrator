@@ -4840,7 +4840,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }

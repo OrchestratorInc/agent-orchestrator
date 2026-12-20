@@ -7881,7 +7881,7 @@ describe("SessionInspector branch summary", () => {
 
     const tree = within(screen.getByTestId("changed-files-list"));
     // One flat line per file: repository-qualified path, counts and change.
-    expect(tree.getByRole("button", { name: /src\/app\/page\.tsx.*\+4.*−2/ })).toBeInTheDocument();
+    expect(tree.getByRole("button", { name: /src\/app\/page\.tsx\s*4 lines added, 2 lines deleted/ })).toBeInTheDocument();
     await userEvent.click(tree.getByRole("button", { name: /page\.tsx/ }));
     expect(onOpenReviewFile).toHaveBeenCalledWith({ path: "src/app/page.tsx" });
 
@@ -9320,5 +9320,174 @@ describe("SessionInspector modular sidebar", () => {
     );
     expect(await screen.findByTestId("pr-tab-pane")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^Pull request #7,/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("hoists browser tabs into the main modular strip and collapses browser chrome into one toolbar row", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const selectTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
+    const closeTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
+    const openTab = vi.fn<() => Promise<void>>(async () => undefined);
+    const muteTab = vi.fn<(tabId: string, muted: boolean) => Promise<void>>(async () => undefined);
+    const reorderTabs = vi.fn<(orderedIds: string[]) => void>();
+    let resolveOpenTab!: () => void;
+    const openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+    type BrowserViewProp = NonNullable<ComponentProps<typeof SessionInspector>["browserView"]>;
+    type AnnotationQueueProp = NonNullable<ComponentProps<typeof SessionInspector>["browserAnnotationQueue"]>;
+    const annotationQueue: AnnotationQueueProp = {
+      status: "idle",
+      error: "",
+      queuedCount: 0,
+      beginPicking: vi.fn(),
+      cancelPicking: vi.fn(),
+      enqueue: vi.fn(),
+      failPicking: vi.fn(),
+      retryQueued: vi.fn(),
+    };
+    const makeBrowserView = (tabs: BrowserViewProp["tabs"], activeTabId: string): BrowserViewProp => ({
+      viewId: "view-1",
+      navState: {
+        viewId: "view-1",
+        url: tabs.find((tab) => tab.id === activeTabId)?.url ?? "",
+        title: tabs.find((tab) => tab.id === activeTabId)?.title ?? "",
+        canGoBack: true,
+        canGoForward: false,
+        isLoading: false,
+      },
+      slotRef: vi.fn(),
+      navigate: vi.fn(async () => undefined),
+      navigateFromAddress: vi.fn(async () => undefined),
+      goBack: vi.fn(async () => undefined),
+      goForward: vi.fn(async () => undefined),
+      reload: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      findState: { viewId: "view-1", tabId: activeTabId, query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true },
+      findOpenRequest: 0,
+      findInPage: vi.fn(async () => undefined),
+      stopFindInPage: vi.fn(async () => undefined),
+      tabs,
+      activeTabId,
+      tabNotice: "",
+      selectTab,
+      closeTab,
+      muteTab,
+      openTab,
+      openLink: vi.fn(async () => undefined),
+      reorderTabs,
+      closedTabs: [],
+      reopenClosedTab: vi.fn(async () => undefined),
+      devtoolsState: { viewId: "view-1", open: false, activeTabId: "", placement: "undocked" },
+      profileState: { viewId: "view-1", profileId: null, temporary: true },
+      openDevTools: vi.fn(async () => undefined),
+      closeDevTools: vi.fn(async () => undefined),
+      setDevToolsPlacement: vi.fn(async () => undefined),
+      agentBrowserActive: false,
+      agentBrowserActivity: null,
+      destroy: vi.fn(),
+      annotationMode: false,
+      annotationState: { count: 0, screenshotCount: 0, hasDraft: false },
+      setAnnotationMode: vi.fn(async () => undefined),
+      annotationAction: vi.fn(async () => undefined),
+    });
+
+    const initialTabs: BrowserViewProp["tabs"] = [
+      { id: "t1", title: "Log in - Calendly", url: "https://calendly.com/login", active: true },
+      { id: "t2", title: "Sign in - Google", url: "https://accounts.google.com", active: false },
+    ];
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().setInspectorOpen(key, true);
+    useUiStore.getState().setInspectorView(key, "browser");
+
+    function Controlled() {
+      const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+      const [browserTabs, setBrowserTabs] = useState(initialTabs);
+      const [activeId, setActiveId] = useState("t1");
+      selectTab.mockImplementation(async (tabId: string) => {
+        setActiveId(tabId);
+        setBrowserTabs((prev) => prev.map((tab) => ({ ...tab, active: tab.id === tabId })));
+      });
+      closeTab.mockImplementation(async (tabId: string) => {
+        setBrowserTabs((prev) => {
+          const next = prev.filter((tab) => tab.id !== tabId);
+          setActiveId((cur) => (cur === tabId ? (next[0]?.id ?? "") : cur));
+          return next;
+        });
+      });
+      openTab.mockImplementation(async () => {
+        await openTabGate;
+        setBrowserTabs((prev) => [
+          ...prev.map((tab) => ({ ...tab, active: false })),
+          { id: "t3", title: "Docs", url: "https://docs.example.test", active: true },
+        ]);
+        setActiveId("t3");
+      });
+      return (
+        <SessionInspector
+          browserAnnotationQueue={annotationQueue}
+          browserView={makeBrowserView(browserTabs, activeId)}
+          isInspectorVisible
+          onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
+          session={session([], { outputType: "pr" })}
+          view={view}
+        />
+      );
+    }
+
+    renderWithQuery(<Controlled />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
+      "Summary",
+      "Log in - Calendly",
+      "Sign in - Google",
+    ]);
+    expect(screen.getByRole("tab", { name: "Log in - Calendly" })).toHaveAttribute("aria-selected", "true");
+    // No nested browser tab row inside BrowserPanel — navigation & URL bar live in the single inspector toolbar.
+    expect(screen.queryByTestId("browser-tab-row")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("browser-tab-bar")).not.toBeInTheDocument();
+    const toolbar = screen.getByTestId("inspector-toolbar");
+    expect(within(toolbar).getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(within(toolbar).getByTestId("browser-address-bar")).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "Browser controls" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Sign in - Google" }));
+    expect(selectTab).toHaveBeenCalledWith("t2");
+    expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(openTab).toHaveBeenCalledTimes(1);
+    // Optimistic tab appears immediately in the strip while openTab() runs, then swaps in-place to t3.
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
+      "Summary",
+      "Log in - Calendly",
+      "Sign in - Google",
+      "New tab",
+    ]);
+    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+    await act(async () => {
+      resolveOpenTab();
+      await openTabGate;
+    });
+    expect(await screen.findByRole("tab", { name: "Docs" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
+      "Summary",
+      "Log in - Calendly",
+      "Sign in - Google",
+      "Docs",
+    ]);
+
+    // Switching away to Summary and back to a browser tab does not steal focus back to the URL input.
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Log in - Calendly" }));
+    expect(document.activeElement).not.toBe(within(screen.getByTestId("inspector-toolbar")).getByRole("textbox", { name: "Browser URL" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Docs" }));
+    expect(closeTab).toHaveBeenCalledWith("t3");
+    await userEvent.click(screen.getByRole("button", { name: "Close Sign in - Google" }));
+    expect(closeTab).toHaveBeenCalledWith("t2");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
+      "Summary",
+      "Log in - Calendly",
+    ]);
+    expect(screen.getByRole("tab", { name: "Log in - Calendly" })).toHaveAttribute("aria-selected", "true");
   });
 });

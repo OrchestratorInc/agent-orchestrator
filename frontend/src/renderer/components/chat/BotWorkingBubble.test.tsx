@@ -22,25 +22,25 @@ describe("workingPhrase", () => {
 });
 
 describe("BotWorkingBubble", () => {
-	it("says the phrase beside the dots, in a bubble beside the face", () => {
-		render(<BotWorkingBubble face={<i data-testid="face" />} phrase="reading" />);
+	it("says the phrase beside the face, outside any bubble", () => {
+		const { container } = render(<BotWorkingBubble face={<i data-testid="face" />} phrase="reading" />);
 		expect(screen.getByRole("status")).toHaveTextContent("Reading the code");
-		expect(screen.getByTestId("bot-working-dots")).toBeInTheDocument();
-		expect(screen.getByTestId("face")).toBeInTheDocument();
+		expect(screen.getByTestId("bot-working-face")).toContainElement(screen.getByTestId("face"));
+		expect(container.querySelector(".chat-reply-bubble")).toBeNull();
 	});
 
-	it("says it is thinking beside the dots", () => {
-		render(<BotWorkingBubble face={null} phrase="thinking" />);
+	it("says it is thinking, with the live row's sweep", () => {
+		const { container } = render(<BotWorkingBubble face={null} phrase="thinking" />);
 		expect(screen.getByRole("status")).toHaveTextContent("Thinking");
-		expect(screen.getByTestId("bot-working-dots")).toBeInTheDocument();
+		expect(container.querySelector(".chat-working-sweep")).not.toBeNull();
 	});
 
-	it("keeps the same dots when the words change", () => {
-		const { rerender } = render(<BotWorkingBubble face={null} />);
-		const dots = screen.getByTestId("bot-working-dots");
-		rerender(<BotWorkingBubble face={null} phrase="thinking" />);
-		rerender(<BotWorkingBubble face={null} phrase="reading" />);
-		expect(screen.getByTestId("bot-working-dots")).toBe(dots);
+	it("keeps the same face when the words change", () => {
+		const { rerender } = render(<BotWorkingBubble face={<i />} />);
+		const face = screen.getByTestId("bot-working-face");
+		rerender(<BotWorkingBubble face={<i />} phrase="thinking" />);
+		rerender(<BotWorkingBubble face={<i />} phrase="reading" />);
+		expect(screen.getByTestId("bot-working-face")).toBe(face);
 	});
 
 	it("keeps the words it left with while it is away", () => {
@@ -51,11 +51,11 @@ describe("BotWorkingBubble", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Reading the code");
 	});
 
-	it("shows only dots, with a name for screen readers, when there is nothing to say", () => {
+	it("shows only the face, with a name for screen readers, when there is nothing to say", () => {
 		render(<BotWorkingBubble face={null} />);
-		const bubble = screen.getByRole("status");
-		expect(bubble).toHaveAttribute("data-working", "quiet");
-		expect(bubble).toHaveAccessibleName("Working on it");
-		expect(bubble).toHaveTextContent("");
+		const row = screen.getByRole("status");
+		expect(row).toHaveAttribute("data-working", "quiet");
+		expect(row).toHaveAccessibleName("Working on it");
+		expect(row).toHaveTextContent("");
 	});
 });

@@ -173,8 +173,18 @@ export function botPixelRuns(character: BotCharacter, instrument = true): readon
 	const key = `${character}:${instrument}`;
 	const cached = cache.get(key);
 	if (cached) return cached;
-	const grid: Grid = BODY.map((row) => row.split(""));
+	const runs = pixelRuns(botGrid(character, instrument));
+	cache.set(key, runs);
+	return runs;
+}
+
+export function botGrid(character: BotCharacter, instrument: boolean): Grid {
+	const grid = BODY.map((row) => row.split(""));
 	if (instrument) INSTRUMENTS[character](grid);
+	return grid;
+}
+
+export function pixelRuns(grid: Grid): PixelRun[] {
 	const runs: PixelRun[] = [];
 	grid.forEach((row, y) => {
 		let x = 0;
@@ -186,6 +196,5 @@ export function botPixelRuns(character: BotCharacter, instrument = true): readon
 			x = end + 1;
 		}
 	});
-	cache.set(key, runs);
 	return runs;
 }

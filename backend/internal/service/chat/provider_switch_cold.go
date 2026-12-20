@@ -185,6 +185,15 @@ func (s *Service) coldSwitchProvider(
 		if err != nil {
 			return err
 		}
+		if conversation.ReplacedApprovalMode != nil {
+			held, err := s.heldByV2(ctx, record, record.Harness)
+			if err != nil {
+				return err
+			}
+			if !held {
+				restoreReplacedMode(&conversation)
+			}
+		}
 		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 		if err != nil {
 			return err

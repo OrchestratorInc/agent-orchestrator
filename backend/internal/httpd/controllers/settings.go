@@ -62,6 +62,8 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
+	r.Patch("/settings/orchestrator-notifications", c.setOrchestratorNotifications)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
@@ -194,19 +196,30 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
 		return
 	}
-	var req UpdateBotsExperienceRequest
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/bots-experience", "BOTS_EXPERIENCE_INVALID",
+		settingssvc.ErrBotsExperienceUnsupported, svc.SetBotsExperience)
+}
+
+// patchOptionalSwitch saves an `{"enabled": bool}` switch whose service setter
+// is optional. unsupported is the setter's error for a store that cannot save it.
+func (c *SettingsController) patchOptionalSwitch(w http.ResponseWriter, r *http.Request, path, invalidCode string, unsupported error,
+	set func(context.Context, bool) (settingssvc.Snapshot, error),
+) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
 	if req.Enabled == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
+			invalidCode, "enabled must be true or false", nil)
 		return
 	}
-	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
-	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
+	snapshot, err := set(r.Context(), *req.Enabled)
+	if errors.Is(err, unsupported) {
 		// The service has the setter but its store cannot save it.
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		apispec.NotImplemented(w, r, "PATCH", path)
 		return
 	}
 	if err != nil {
@@ -214,6 +227,25 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// NotificationsRevampSettings switches the Notifications revamp setting. It is
+// separate from SettingsService so services that predate it need not
+// implement it.
+type NotificationsRevampSettings interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setNotificationsRevamp saves the app's Notifications revamp switch. While it
+// is off the daemon records no session-reply notifications.
+func (c *SettingsController) setNotificationsRevamp(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(NotificationsRevampSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/notifications-revamp")
+		return
+	}
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/notifications-revamp", "NOTIFICATIONS_REVAMP_INVALID",
+		settingssvc.ErrNotificationsRevampUnsupported, svc.SetNotificationsRevamp)
 }
 
 // OrchestratorModeSettings switches the Orchestrator mode. It is separate
@@ -251,6 +283,41 @@ func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.
 	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
 		// The mode is saved; the markers are written even if the client has gone.
 		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// OrchestratorNotificationsSettings switches the orchestrator notifications.
+// It is separate from SettingsService so services that predate it need not
+// implement it.
+type OrchestratorNotificationsSettings interface {
+	SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) setOrchestratorNotifications(w http.ResponseWriter, r *http.Request) {
+	const path = "/api/v1/settings/orchestrator-notifications"
+	svc, ok := c.Svc.(OrchestratorNotificationsSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", path)
+		return
+	}
+	var req UpdateOrchestratorNotificationsRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.NeedsYou == nil && req.Routines == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ORCHESTRATOR_NOTIFICATIONS_INVALID", "needsYou or routines is required", nil)
+		return
+	}
+	snapshot, err := svc.SetOrchestratorNotifications(r.Context(), domain.OrchestratorNotificationsUpdate{NeedsYou: req.NeedsYou, Routines: req.Routines})
+	if errors.Is(err, settingssvc.ErrOrchestratorNotificationsUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", path)
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
@@ -474,13 +541,18 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
 		BotsExperience:         snapshot.BotsExperience,
+		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
-		SessionRetentionDays:   snapshot.SessionRetentionDays,
-		CloudEnabled:           offering.CloudEnabled(),
-		AccountHandoff:         snapshot.AccountHandoff,
-		ArchiveOnMerge:         snapshot.ArchiveOnMerge,
-		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
-		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
+		OrchestratorNotifications: OrchestratorNotificationSettings{
+			NeedsYou: snapshot.OrchestratorNotifications.NeedsYou,
+			Routines: snapshot.OrchestratorNotifications.Routines,
+		},
+		SessionRetentionDays: snapshot.SessionRetentionDays,
+		CloudEnabled:         offering.CloudEnabled(),
+		AccountHandoff:       snapshot.AccountHandoff,
+		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
+		CloudControlPlaneURL: offering.CloudControlPlaneURL,
+		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
 	}
 }
 

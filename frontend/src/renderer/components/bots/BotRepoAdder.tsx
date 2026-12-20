@@ -167,7 +167,7 @@ export function BotRepoAdder({
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild disabled={disabled}>
 					{trigger ?? (
-						<Button variant="ghost" size="sm">
+						<Button type="button" variant="ghost" size="sm">
 							<Plus aria-hidden="true" />
 							{t("bots.repos.add")}
 						</Button>

@@ -509,6 +509,26 @@ func TestGooseWindowsUsesPowerShellInstallerCommand(t *testing.T) {
 	}
 }
 
+func TestGooseInstallersDisableInteractiveConfigure(t *testing.T) {
+	for _, tc := range []struct {
+		goos, shell string
+	}{
+		{"darwin", "bash"},
+		{"linux", "bash"},
+		{"windows", "pwsh.exe"},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			plan := newTestService(tc.goos, tc.shell).planAgent(TargetGoose)
+			if plan.Unsupported || plan.Method != "official-installer" || plan.Script == nil {
+				t.Fatalf("Goose %s plan = %+v, want available official installer", tc.goos, plan)
+			}
+			if !slices.Equal(plan.Script.Env, []string{"CONFIGURE=false"}) {
+				t.Fatalf("Goose %s installer env = %v, want CONFIGURE=false", tc.goos, plan.Script.Env)
+			}
+		})
+	}
+}
+
 func TestHermesPrefersHomebrewAndFallsBackToOfficialInstaller(t *testing.T) {
 	for _, tc := range []struct {
 		goos, shell, url string

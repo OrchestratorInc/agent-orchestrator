@@ -962,6 +962,41 @@ func TestBotSpawnKeepsADefaultOnlyAgentsPermissionMode(t *testing.T) {
 	}
 }
 
+// A bot Chat start skips the saved-catalog check, so an inherited OpenCode
+// effort may not be one the model offers: it is cleared, while an explicit
+// request still reaches the driver.
+func TestBotSpawnClearsInheritedOpenCodeEffort(t *testing.T) {
+	f := newBotFixture(t)
+	got, err := f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2},
+		domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || got.Effort != "" {
+		t.Fatalf("inherited effort = %q, %v; want cleared", got.Effort, err)
+	}
+	got, err = f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2,
+		AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true}, domain.RoleOverride{})
+	if err != nil || got.Effort != "high" {
+		t.Fatalf("explicit effort = %q, %v; want high kept", got.Effort, err)
+	}
+}
+
+// A bot Chat start skips the saved-catalog check, so an inherited OpenCode
+// effort it cannot confirm is cleared; an explicit request keeps it.
+func TestBotAgentConfigClearsInheritedOpenCodeEffort(t *testing.T) {
+	f := newBotFixture(t)
+	got, err := f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessOpenCodeV2},
+		domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || got.Effort != "" {
+		t.Fatalf("inherited effort = %q, %v; want cleared", got.Effort, err)
+	}
+	got, err = f.m.botAgentConfig(context.Background(), ports.SpawnConfig{
+		Harness: domain.HarnessOpenCodeV2, EffortOverride: true,
+		AgentConfig: ports.AgentConfig{Effort: "high"},
+	}, domain.RoleOverride{})
+	if err != nil || got.Effort != "high" {
+		t.Fatalf("requested effort = %q, %v; want high kept", got.Effort, err)
+	}
+}
+
 // A worker whose repo cleanup step failed at kill keeps its folder, and a bot
 // delete runs the step again instead of removing the folder without it.
 func TestBotDeleteRerunsAFailedCleanupStep(t *testing.T) {
@@ -1605,6 +1640,7 @@ func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
 		"Answer only what the user asked, directly and concisely",
 		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
 		"Never paste the error.",
+		"put a line holding only three dashes (---), with a blank line on each side, between them: each shows as its own bubble",
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home prompt lacks %q", want)

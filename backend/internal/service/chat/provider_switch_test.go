@@ -3462,7 +3462,7 @@ func TestFreshSessionRetryAfterMessagePersistenceFailsDoesNotResetAgain(t *testi
 		return wrapped
 	})
 	completeTurn(t, h, "old context", "provider-turn-1")
-	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool { return len(snapshot.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	wrapped.failed = false
 	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, ResetContext: true, IdempotencyKey: "fresh:failed"}
 	message := ports.ChatUserMessage{Text: "fresh after failure", ClientMessageID: "failed", Origin: domain.MessageOriginHuman}
@@ -3536,5 +3536,32 @@ func TestFreshSessionWaitsForAnAdmittedSettingsSave(t *testing.T) {
 	}
 	if cfg := lastStart(driver); cfg.Model != "saved-model" || cfg.Permissions != ports.PermissionModeDefault {
 		t.Fatalf("reset lost the saved settings: %+v", cfg)
+	}
+}
+
+// Back in V1, an orchestrator still running from V2 holds V2's bypass. A switch
+// before it restarts takes the user's mode to the new agent.
+func TestSwitchProviderTakesTheModeV2Replaced(t *testing.T) {
+	ctx := context.Background()
+	h, _, driver := newEditHarness(t, false)
+	completeTurn(t, h, "keep this context", "provider-turn-1")
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions}); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.FixConversationApprovalMode(ctx, conversation.ID, domain.PermissionModeBypassPermissions, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "after-v2"}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAcceptEdits {
+		t.Fatalf("target permissions = %q, want the user's accept-edits", got)
 	}
 }
