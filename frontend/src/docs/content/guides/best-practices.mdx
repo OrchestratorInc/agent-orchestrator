@@ -14,7 +14,7 @@ Every session starts from the project's settings, so fix setup there once instea
 | **General** | The default branch, **Auto review PRs**, and **Workers request a built-in review**. |
 | **Agents** | The agent, model, effort, and approval mode for the worker and orchestrator, and the reviewer agent. |
 | **Scripts** | Under **Setup**, the install command a fresh workspace needs. A failed step stops the agent from starting. |
-| **Environment** | Variables for agents, terminals, setup steps, reviewers, and previews. Values are stored without encryption. |
+| **Environment** | Variables for agents, terminals, setup steps, reviewers, and previews. A local project stores them without encryption; a Cloud project stores them encrypted. |
 
 Ignored files each session needs, such as `.env`, go in a `.worktreeinclude` file at the repository root, and each workspace gets its own copy. See [Setup and rules](/configuration/projects#setup-and-rules).
 
@@ -63,15 +63,15 @@ A [Cloud project](/guides/cloud) runs workers in a remote workspace instead of o
 
 ## Clean up finished sessions
 
-Archive a session from its **⋮** menu or with Cmd+Shift+A (Ctrl+Shift+A). Archiving stops the agent and removes its workspace; a workspace with uncommitted changes is kept. Turn on **Archive on merge** in **Settings → General** to archive workers once their pull requests merge, and set **Delete archived sessions** there to remove them after a while. See [Archive and restore sessions](/dashboard#archive-and-restore-sessions).
+Archive a session from its **⋮** menu or with Cmd+Shift+A (Ctrl+Shift+A). Archiving stops the agent and removes its workspace. For a local session, a workspace with uncommitted changes is kept. For a Cloud session, commit and push important work before you archive it. Turn on **Archive on merge** in **Settings → General** to archive workers once their pull requests merge, and set **Delete archived sessions** there to remove them after a while. See [Archive and restore sessions](/dashboard#archive-and-restore-sessions).
 
 Ask agents for [artifacts](/guides/artifacts) only for files someone needs to read, such as a report or a page, not for drafts or logs.
 
 ## Control access and cost
 
 - Choose the approval mode for each role in **Project settings → Agents**. **Bypass permissions** runs tools without their approval prompts; use it only where you accept that.
-- Keep secret files out of **Environment**, which stores values without encryption. Copy them into each workspace with `.worktreeinclude` instead.
-- Set **Sessions start in** to **Temporary browser** in **Project settings → General** so a session's browser starts signed out and is cleared when the session ends.
+- In a local project, keep secret files out of **Environment**, which stores values without encryption. Copy them into each workspace with `.worktreeinclude` instead.
+- For a project on this computer, set **Sessions start in** to **Temporary browser** in **Project settings → General** so a session's browser starts signed out and is cleared when the session ends.
 - Choose a stronger model or higher effort for planning, reviews, and hard bugs, and a faster one for routine work. Hide models you never use in **Settings → Agents → Models**.
 
 ## When something goes wrong
