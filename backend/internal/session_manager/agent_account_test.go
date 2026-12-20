@@ -644,28 +644,51 @@ func TestAccountPreflightEnvLeavesOtherLaunchesOnTheBoundAccount(t *testing.T) {
 	}
 }
 
-func TestAccountPreflightUsesSavedCodexSQLiteHome(t *testing.T) {
+func TestAccountPreflightKeepsConfiguredCodexSQLiteHome(t *testing.T) {
 	manager, store, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
-	record, _, err := store.GetSession(context.Background(), "session-1")
+	record, _, err := store.GetSession(t.Context(), "session-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.Harness = domain.HarnessCodex
-	accounts.homeKey = "CODEX_SQLITE_HOME"
-	projectSQLiteHome := t.TempDir()
-	env, err := manager.runtimeEnvOnAccount(record, map[string]string{"CODEX_SQLITE_HOME": projectSQLiteHome}, "acct-b")
-	if err != nil {
-		t.Fatal(err)
+	const key = "CODEX_SQLITE_HOME"
+	t.Setenv(key, t.TempDir())
+	accounts.homeKey = key
+	accounts.homes["acct-a"], accounts.homes["acct-b"] = t.TempDir(), t.TempDir()
+	projectHome := t.TempDir()
+	for _, tc := range []struct {
+		name           string
+		project        map[string]string
+		source, target string
+	}{
+		{"project override", map[string]string{key: projectHome}, projectHome, projectHome},
+		{"private defaults", nil, accounts.homes["acct-a"], accounts.homes["acct-b"]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkLaunch := func(want string) {
+				t.Helper()
+				env, _, err := manager.launchRuntimeEnvForHarness(record.ID, record.ProjectID, record.IssueID, tc.project, record.Harness)
+				if err != nil || env[key] != want {
+					t.Errorf("launch %s = %q, %v, want %q", key, env[key], err, want)
+				}
+			}
+			if err := accounts.BindSession(t.Context(), record.ID, record.Harness, "acct-a"); err != nil {
+				t.Fatal(err)
+			}
+			checkLaunch(tc.source)
+			env, err := manager.runtimeEnvOnAccount(record, tc.project, "acct-b")
+			if err != nil || env[key] != tc.target {
+				t.Errorf("preflight %s = %q, %v, want %q", key, env[key], err, tc.target)
+			}
+			if err := accounts.CommitSession(t.Context(), record.ID, record.Harness, "acct-b"); err != nil {
+				t.Fatal(err)
+			}
+			checkLaunch(tc.target)
+		})
 	}
-	if got := env["CODEX_SQLITE_HOME"]; got != accounts.homes["acct-b"] {
-		t.Fatalf("CODEX_SQLITE_HOME = %q, want saved account directory", got)
-	}
-	env, err = manager.runtimeEnvOnAccount(record, map[string]string{"CODEX_SQLITE_HOME": projectSQLiteHome}, "device-codex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := env["CODEX_SQLITE_HOME"]; got != projectSQLiteHome {
-		t.Fatalf("CODEX_SQLITE_HOME = %q, want project directory %q", got, projectSQLiteHome)
+	env, err := manager.runtimeEnvOnAccount(record, map[string]string{key: projectHome}, "device-codex")
+	if err != nil || env[key] != projectHome {
+		t.Fatalf("device preflight %s = %q, %v, want %q", key, env[key], err, projectHome)
 	}
 }
 
