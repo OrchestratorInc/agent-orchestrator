@@ -579,10 +579,6 @@ func TestActionServiceResolveComments_NothingToResolve(t *testing.T) {
 	}
 }
 
-// A merge refused on what the daemon just read (a conflicting change on the
-// base, a new head, a queue) or by the provider asks the observer for a fresh
-// look, so the card stops offering the merge that failed. Refusals on AO's own
-// stored row learn nothing new and ask for nothing.
 func TestActionServiceMerge_RefusalAfterFreshReadRequestsRefresh(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
