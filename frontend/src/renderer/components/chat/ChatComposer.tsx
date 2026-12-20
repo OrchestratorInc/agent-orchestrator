@@ -988,19 +988,29 @@ export const ChatComposer = memo(function ChatComposer({
  const [appliedAcceptanceSequence, setAppliedAcceptanceSequence] = useState(0);
 	const composerRevision = useRef(persistedDraft?.composer.revision ?? 0);
 	const unsavedText = useRef<{ text: string; revision: number } | undefined>(undefined);
+	const deferredHasText = useRef<boolean | undefined>(undefined);
+	const deferredPersistenceError = useRef<string | null | undefined>(undefined);
 	const activeDraftScopeKeyRef = useRef(draftScopeKey);
 	activeDraftScopeKeyRef.current = draftScopeKey;
 	const mountedRef = useRef(true);
 	const pendingDraftPersist = useRef<{ scope: ChatDraftScope | undefined; scopeKey: string | undefined; text: string; mentions: readonly ComposerMention[] } | null>(null);
 	const pendingDraftPersistTimer = useRef<number | undefined>(undefined);
-	const persistComposerTextForScope = useCallback((scope: ChatDraftScope | undefined, text: string, updateState: boolean) => {
+	const persistComposerTextForScope = useCallback((scope: ChatDraftScope | undefined, text: string, updateRefs: boolean, updateState: boolean) => {
 		if (!scope) return;
 		const result = writeChatComposerText(scope, text);
-		if (!updateState) return;
+		if (!updateRefs) return;
 		if (result.ok) composerRevision.current = result.draft.composer.revision;
 		unsavedText.current = result.ok ? undefined : { text, revision: composerRevision.current };
 		if (!result.ok || !result.draft.composer.delivery) {
-			setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+			const nextError = result.ok ? null : "chat.draft.saveFailed";
+			if (updateState) {
+				deferredPersistenceError.current = undefined;
+				setTextDraftPersistenceError(nextError);
+			} else {
+				deferredPersistenceError.current = nextError;
+			}
+		} else if (deferredPersistenceError.current === "chat.draft.saveFailed") {
+			deferredPersistenceError.current = undefined;
 		}
 	}, []);
 	const flushPendingDraftPersistRef = useRef<() => void>(() => {});
@@ -1013,8 +1023,9 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!pending) return;
 		pendingDraftPersist.current = null;
 		if (pending.scopeKey) unregisterPendingDraftFlush(pending.scopeKey, registeredDraftFlush);
-		const updateState = allowStateUpdate && mountedRef.current && pending.scopeKey === activeDraftScopeKeyRef.current;
-		persistComposerTextForScope(pending.scope, pending.text, updateState);
+		const updateRefs = pending.scopeKey === activeDraftScopeKeyRef.current;
+		const updateState = allowStateUpdate && mountedRef.current && updateRefs;
+		persistComposerTextForScope(pending.scope, pending.text, updateRefs, updateState);
 		if (pending.scopeKey) writeDraftMentions(pending.scopeKey, pending.mentions);
 	}, [persistComposerTextForScope, registeredDraftFlush]);
 	flushPendingDraftPersistRef.current = flushPendingDraftPersist;
@@ -1059,11 +1070,24 @@ export const ChatComposer = memo(function ChatComposer({
 			writeDraftMentions(pending.scopeKey, pending.mentions);
 		}
 		cancelPendingDraftPersist();
-		persistComposerTextForScope(draftScope, text, true);
+		persistComposerTextForScope(draftScope, text, true, mountedRef.current);
 	}, [cancelPendingDraftPersist, draftScope, persistComposerTextForScope]);
 	const onEditorBlur = useCallback(() => flushPendingDraftPersist(true, false), [flushPendingDraftPersist]);
 	useLayoutEffect(() => {
 		mountedRef.current = true;
+		if (deferredHasText.current !== undefined) {
+			const nextHasText = deferredHasText.current;
+			deferredHasText.current = undefined;
+			setHasText(nextHasText);
+		}
+		if (deferredPersistenceError.current !== undefined) {
+			const nextError = deferredPersistenceError.current;
+			deferredPersistenceError.current = undefined;
+			setTextDraftPersistenceError((current) => {
+				if (nextError === null) return current === "chat.draft.saveFailed" ? null : current;
+				return current ?? nextError;
+			});
+		}
 		return () => { mountedRef.current = false; };
 	}, []);
 	useLayoutEffect(() => () => flushPendingDraftPersist(false), [draftScopeKey, flushPendingDraftPersist]);
@@ -1142,6 +1166,8 @@ export const ChatComposer = memo(function ChatComposer({
 		const currentDraft = draftScope ? readChatSessionDraft(draftScope) : undefined;
 		composerRevision.current = currentDraft?.composer.revision ?? 0;
 		unsavedText.current = undefined;
+		deferredHasText.current = undefined;
+		deferredPersistenceError.current = undefined;
 		setResetContext(Boolean(currentDraft?.composer.resetContext));
 		setDurableDelivery(currentDraft?.composer.delivery);
 		setUnsent(currentDraft?.unsent);
@@ -1784,6 +1810,7 @@ export const ChatComposer = memo(function ChatComposer({
 		historyBrowse.current = null;
 		textRef.current = "";
 		hasTextRef.current = false;
+		deferredHasText.current = undefined;
 		setHasText(false);
 		setTrigger(undefined);
 		triggerRef.current = undefined;
@@ -1852,7 +1879,10 @@ export const ChatComposer = memo(function ChatComposer({
 			const saved = unsavedText.current
 				? writeChatComposerText(draftScope, unsavedText.current.text, undefined, unsavedText.current.revision)
 				: undefined;
-			if (saved?.ok && saved.draft.composer.text === unsavedText.current?.text) unsavedText.current = undefined;
+			if (saved?.ok && saved.draft.composer.text === unsavedText.current?.text) {
+				unsavedText.current = undefined;
+				deferredPersistenceError.current = undefined;
+			}
 			const result: DraftClearResult = saved?.ok === false
 				? { ok: false, cleared: false, draft: saved.draft }
 				: clearAcceptedChatComposer(draftScope, acceptedRevision, undefined,
@@ -2268,7 +2298,15 @@ export const ChatComposer = memo(function ChatComposer({
 	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
 		if (!mountedRef.current || draftScopeKey !== activeDraftScopeKeyRef.current) {
 			if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
+			const sameScope = draftScopeKey === activeDraftScopeKeyRef.current;
 			if (snapshot.text !== textRef.current && !historyBrowse.current) {
+				if (sameScope) {
+					textRef.current = snapshot.text;
+					if (hasTextRef.current !== snapshot.hasText) {
+						hasTextRef.current = snapshot.hasText;
+						deferredHasText.current = snapshot.hasText;
+					}
+				}
 				scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
 				if (!draftScopeKey) onQueuedDraftChange?.(snapshot.text);
 			}
@@ -2991,6 +3029,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!prepared.recovered) {
 			composerRevision.current = prepared.draft.composer.revision;
 			unsavedText.current = undefined;
+			deferredPersistenceError.current = undefined;
 		}
 		setDurableDelivery(delivery);
 		setTextDraftPersistenceError(null);

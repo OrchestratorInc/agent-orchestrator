@@ -4915,6 +4915,66 @@ describe("debounced draft persistence", () => {
 		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
 		expect(pendingDraftFlushCountForTest()).toBe(0);
 	});
+
+	it("preserves a follow-up draft whose hidden Activity flush hits storage quota when the earlier optimistic send resolves", async () => {
+		const sessionId = "debounce-hidden-quota-optimistic-send";
+		const firstSend = deferred<void>();
+		const onSend = vi.fn().mockReturnValueOnce(firstSend.promise).mockResolvedValue(undefined);
+		const surface = (mode: "hidden" | "visible") => (
+			<Activity mode={mode}>
+				<ChatComposer onSend={onSend} draftSessionId={sessionId} />
+			</Activity>
+		);
+		const view = render(surface("visible"));
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "original request");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+
+		const followUp = "unsaved follow-up draft";
+		const storage = window.localStorage;
+		const write = storage.setItem.bind(storage);
+		let failWrite = true;
+		const setItem = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+			if (failWrite && JSON.parse(value).composer?.text === followUp) {
+				throw new DOMException("full", "QuotaExceededError");
+			}
+			write(key, value);
+		});
+		try {
+			await typeInComposer(field, followUp);
+			expect(composerWireText(field)).toBe(followUp);
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("");
+
+			view.rerender(surface("hidden"));
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("");
+
+			await act(async () => {
+				firstSend.resolve();
+				await firstSend.promise;
+			});
+
+			view.rerender(surface("visible"));
+			const resumedField = screen.getByLabelText("Message the agent");
+			expect(composerWireText(resumedField)).toBe(followUp);
+			expect(screen.getByRole("alert")).toHaveTextContent("couldn’t be cleared");
+
+			failWrite = false;
+			await userEvent.click(screen.getByRole("button", { name: "Finish clearing accepted message" }));
+			await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
+			expect(composerWireText(resumedField)).toBe(followUp);
+			expect(readChatSessionDraft(sessionId).composer.text).toBe(followUp);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+			fireEvent.keyDown(resumedField, { key: "Enter" });
+			await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+			expect(onSend.mock.calls.map(([text]) => text)).toEqual(["original request", followUp]);
+		} finally {
+			setItem.mockRestore();
+			view.unmount();
+		}
+	});
 });
 
 describe("post-paint snapshot deferral", () => {
