@@ -285,8 +285,9 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
 			if pause != nil && implicitChat(cfg.Kind, requested, key.mode) && chatFallbackCode(pause.ErrorCode) {
 				// The manager falls back to Terminal for this failure, so the start
-				// runs, uncounted, instead of being refused by the Chat pause.
-				pause = nil
+				// is admitted and counted as the Terminal launch it becomes.
+				key.mode = domain.SessionModeTUI
+				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
 			}
 			if pause != nil && byAgent {
 				// The agent reads this, so it says what to fix and not to retry.
