@@ -8095,11 +8095,12 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			}
 			cfg.V2 = m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 		}
-		parentID, err := m.reportingParent(ctx, sessionID)
+		parentID, isAutomation, err := m.workerReportingContext(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
 		cfg.ParentSessionID = string(parentID)
+		cfg.Automation = isAutomation
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -8311,16 +8312,20 @@ func (m *Manager) activeOrchestratorSessionID(ctx context.Context, project domai
 	return "", false, nil
 }
 
-func (m *Manager) reportingParent(ctx context.Context, id domain.SessionID) (domain.SessionID, error) {
+func (m *Manager) workerReportingContext(ctx context.Context, id domain.SessionID) (domain.SessionID, bool, error) {
 	rec, found, err := m.store.GetSession(ctx, id)
-	if err != nil || !found || rec.ParentSessionID == "" {
-		return "", err
+	if err != nil || !found {
+		return "", false, err
+	}
+	isAutomation := rec.AutomationRunID != nil
+	if rec.ParentSessionID == "" {
+		return "", isAutomation, nil
 	}
 	parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
 	if err != nil || !found || parent.Kind == domain.KindOrchestrator || parent.IsTerminated {
-		return "", err
+		return "", isAutomation, err
 	}
-	return parent.ID, nil
+	return parent.ID, isAutomation, nil
 }
 
 func (m *Manager) writeSystemPromptFile(id domain.SessionID, systemPrompt string) (string, error) {
@@ -8426,7 +8431,7 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 	return "## Session Artifacts\n\n" +
 		"Create a deliverable only when the user asks for a durable output or needs one to make a decision. " +
 		"An orchestrator instruction counts as a user request only when it says the human asked for that output. " +
-		"Keep routine summaries, final answers, plans, status notes and test evidence in your chat or terminal reply." + inThread + "\n\n" +
+		"Keep routine summaries, final answers, plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files." + inThread + "\n\n" +
 		"Write deliverables outside a pull request to `" + dir + "`, never into the git workspace. " +
 		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory.\n\n" +
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +

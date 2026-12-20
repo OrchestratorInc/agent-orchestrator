@@ -47,6 +47,7 @@ type systemPromptConfig struct {
 	Project               promptProject
 	OrchestratorSessionID string
 	ParentSessionID       string
+	Automation            bool
 	ProjectRules          string
 	OrchestratorRules     string
 	V2                    bool
@@ -140,7 +141,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		parentID := strings.TrimSpace(cfg.ParentSessionID)
 		v2Worker := cfg.V2 && orchestratorID != "" && (parentID == "" || parentID == orchestratorID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, cfg.V2, v2Worker))
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, cfg.Automation, cfg.V2, v2Worker))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
@@ -555,7 +556,7 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, v2, v2Reports bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, isAutomation, v2, v2Reports bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
@@ -567,10 +568,13 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	if parentID != "" {
 		reportsTo = "the session that started you (`" + parentID + "`)"
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
+	} else if isAutomation && !hasOrchestrator {
+		reportsTo = "Orchestrator"
+		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 	}
 	return workerPromptText(workerScope{
 		owner:       "project",
-		reports:     hasOrchestrator || parentID != "",
+		reports:     hasOrchestrator || parentID != "" || isAutomation,
 		reportsTo:   reportsTo,
 		v2Reports:   v2Reports,
 		links:       true,

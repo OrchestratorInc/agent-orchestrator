@@ -8148,7 +8148,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"Create a deliverable only when the user asks for a durable output or needs one to make a decision",
 		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"chat or terminal reply",
-		"plans, status notes and test evidence",
+		"plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files",
 		"never into the git workspace",
 		"system temp directory",
 		"registering only the entry file",
@@ -8182,6 +8182,34 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	}
 	if !strings.Contains(chatPrompt, inThread) {
 		t.Fatalf("chat session prompt missing %q", inThread)
+	}
+}
+
+func TestSystemPrompt_AutomationWorkerIncludesWorkerReportsWithoutOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	runID := domain.AutomationRunID("run-1")
+	st.sessions["mer-auto"] = domain.SessionRecord{ID: "mer-auto", ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID}
+	st.sessions["mer-solo"] = domain.SessionRecord{ID: "mer-solo", ProjectID: "mer", Kind: domain.KindWorker}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	autoPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-auto", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt automation: %v", err)
+	}
+	for _, want := range []string{"## Worker Reports", "ao report --done --note <text>", "ao report --needs-input --note <text>"} {
+		if !strings.Contains(autoPrompt, want) {
+			t.Fatalf("automation worker prompt missing %q:\n%s", want, autoPrompt)
+		}
+	}
+
+	soloPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-solo", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt solo: %v", err)
+	}
+	if strings.Contains(soloPrompt, "## Worker Reports") {
+		t.Fatalf("solo worker prompt unexpectedly included Worker Reports:\n%s", soloPrompt)
 	}
 }
 

@@ -292,6 +292,33 @@ func TestBuildSystemPrompt_SoloWorkerOmitsWorkerReports(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_AutomationWorkerPreservesWorkerReports(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		got := buildSystemPromptText(systemPromptConfig{
+			Role:       sessionPromptRoleWorker,
+			Project:    promptProject{ID: "mer", Name: "Mercury"},
+			Automation: true,
+			V2:         v2,
+		})
+		for _, want := range []string{
+			"## Worker Reports",
+			"Report meaningful progress to Orchestrator:",
+			"ao report --needs-input --note <text>",
+			"ao report --stuck --note <text>",
+			"ao report --done --note <text>",
+			"send your final report (`ao report --done`)",
+			"on your own after your final report",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("v2=%v: automation worker prompt missing %q:\n%s", v2, want, got)
+			}
+		}
+		if strings.Contains(got, "the active project orchestrator") {
+			t.Fatalf("v2=%v: automation worker without orchestrator named active project orchestrator:\n%s", v2, got)
+		}
+	}
+}
+
 func TestBuildProjectRules_ReadsInlineAndFileRules(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte("File rule.\n"), 0o644); err != nil {
