@@ -41,8 +41,6 @@ type AppSettings struct {
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app. Off by default.
-	BotsExperience bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
@@ -80,7 +78,6 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		CommitAttribution:   row.CommitAttribution,
 		SkillSharing:        row.SkillSharing,
 		Canvas:              row.Canvas,
-		BotsExperience:      row.BotsExperience,
 		NotificationsRevamp: row.NotificationsRevamp,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
@@ -220,19 +217,6 @@ func (s *Store) SetNotificationsRevamp(ctx context.Context, enabled bool, now ti
 		_, err := q.DismissNotificationsByType(ctx, domain.NotificationTurnFinished)
 		return err
 	})
-}
-
-// SetBotsExperience persists whether the app shows the bot UI.
-func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
-		BotsExperience: enabled,
-		UpdatedAt:      now,
-	}); err != nil {
-		return errors.Errorf("set bots experience: %w", err)
-	}
-	return nil
 }
 
 // SetOrchestratorMode persists which interface the app shows.

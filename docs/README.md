@@ -23,6 +23,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [backend-code-structure.md](backend-code-structure.md) | Package ownership rules for the Go backend: domain, services, ports, adapters, storage, HTTP, CLI, and daemon wiring. |
 | [cli/README.md](cli/README.md)                         | CLI commands and daemon control surface.                                                                              |
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
+| [bots-retirement.md](bots-retirement.md)               | What the bots retirement removes, what to save before upgrading, and how to recreate a bot as an Orchestrator V2 project. |
 | [development.md](development.md)                       | Prerequisites, build steps, running tests, and troubleshooting for local development.                                 |
 | [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |
 | [harnesses/mimo-code.md](harnesses/mimo-code.md)       | MiMo Code TUI setup, permissions, activity hooks, exact restore, and current limits.                                 |

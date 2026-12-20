@@ -36,26 +36,29 @@ describe("BotWorkingBubble", () => {
 	});
 
 	it("keeps the same face when the words change", () => {
-		const { rerender } = render(<BotWorkingBubble face={<i />} />);
+		const { rerender } = render(<BotWorkingBubble face={<i />} phrase="checking" />);
 		const face = screen.getByTestId("bot-working-face");
 		rerender(<BotWorkingBubble face={<i />} phrase="thinking" />);
 		rerender(<BotWorkingBubble face={<i />} phrase="reading" />);
 		expect(screen.getByTestId("bot-working-face")).toBe(face);
 	});
 
-	it("keeps the words it left with while it is away", () => {
-		const { rerender } = render(<BotWorkingBubble face={null} phrase="thinking" />);
-		rerender(<BotWorkingBubble away face={null} />);
-		expect(screen.getByRole("status")).toHaveTextContent("Thinking");
+	it("swaps its words in place at once, on one truncated line", () => {
+		const { container, rerender } = render(<BotWorkingBubble face={null} phrase="thinking" />);
+		const words = container.querySelector(".chat-working-sweep-host")!;
+		expect(words).toHaveClass("truncate");
 		rerender(<BotWorkingBubble face={null} phrase="reading" />);
-		expect(screen.getByRole("status")).toHaveTextContent("Reading the code");
+		// The same element, so nothing fades or enters again.
+		expect(container.querySelector(".chat-working-sweep-host")).toBe(words);
+		expect(words).toHaveTextContent("Reading the code");
+		expect(container.querySelector(".chat-live-label, .bot-typing-enter")).toBeNull();
 	});
 
-	it("shows only the face, with a name for screen readers, when there is nothing to say", () => {
+	it("always has words: with nothing more specific it says it is working", () => {
 		render(<BotWorkingBubble face={null} />);
 		const row = screen.getByRole("status");
-		expect(row).toHaveAttribute("data-working", "quiet");
+		expect(row).toHaveAttribute("data-working", "working");
 		expect(row).toHaveAccessibleName("Working on it");
-		expect(row).toHaveTextContent("");
+		expect(row).toHaveTextContent("Working on it");
 	});
 });

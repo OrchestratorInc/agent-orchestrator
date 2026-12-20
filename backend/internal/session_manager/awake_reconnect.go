@@ -40,9 +40,6 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	defer release()
-	if m.isBotSession(rec) {
-		return m.reconnectBot(ctx, "awake reconnect", rec, &target)
-	}
 	if rec.BorrowsWorkspace() {
 		_, err := m.resumeSubagent(ctx, "awake reconnect", rec, false, true, "", target)
 		return err

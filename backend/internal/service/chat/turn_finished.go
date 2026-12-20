@@ -95,9 +95,8 @@ func turnFinishedNotifies(rec domain.SessionRecord, start domain.TurnStart) bool
 	if !start.UserSent() || rec.IsTerminated {
 		return false
 	}
-	// A subagent answers the session that started it, and a bot answers where
-	// it was asked.
-	if rec.Kind == domain.KindSubagent || rec.BotID != "" {
+	// A subagent answers the session that started it.
+	if rec.Kind == domain.KindSubagent {
 		return false
 	}
 	// A spawned or automated session's first message is the task it was given.
