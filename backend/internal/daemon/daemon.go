@@ -1623,6 +1623,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
+	previewTunnels := &controllers.PreviewTunnels{Sessions: sessionSvc, Managed: managedPreview}
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
@@ -1743,6 +1744,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,
 		PreviewServer:            managedPreview,
+		PreviewTunnels:           previewTunnels,
 		Devices:                  deviceSvc,
 		SessionCapabilities:      browserAuthority,
 		ShellPreviewCapabilities: shellTermSvc,
@@ -1807,6 +1809,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Late-bind: the LAN listener shares the exact loopback router instance so
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
+	lan.SetPreviewPortCheck(previewTunnels.Allows)
 	lan.SetLender(lender)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
 	lan.UseAgentTokens(agentTokens)

@@ -46,7 +46,9 @@ type LANManager struct {
 	bound        int
 	bindHost     string
 
-	daemonPort atomic.Int64
+	daemonPort         atomic.Int64
+	previewPortAllowed func(context.Context, int) bool
+	dialLoopback       func(context.Context, int) (net.Conn, error)
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware
@@ -56,13 +58,14 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	lock := newLockout(time.Now)
 	auth := authMiddleware(state, lock, newMobileConnectReporter(sink, time.Now))
 	m := &LANManager{
-		handler:     lanControlBlock(auth(remoteJSONCompression(handler))),
-		defaultPort: defaultPort,
-		log:         loggerOrDefault(log),
-		state:       state,
-		lock:        lock,
-		auth:        auth,
-		guard:       func(h http.Handler) http.Handler { return h },
+		handler:      lanControlBlock(auth(remoteJSONCompression(handler))),
+		dialLoopback: dialLoopback,
+		defaultPort:  defaultPort,
+		log:          loggerOrDefault(log),
+		state:        state,
+		lock:         lock,
+		auth:         auth,
+		guard:        func(h http.Handler) http.Handler { return h },
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.hooks = lanControlBlock(handler)

@@ -229,6 +229,7 @@ type SessionsController struct {
 	Usage                    UsageHookRecorder
 	Attachments              *attachmentstore.Store
 	PreviewServer            ManagedPreviewServer
+	PreviewTunnels           *PreviewTunnels
 	Capabilities             SessionCapabilityValidator
 	ShellPreviewCapabilities ShellPreviewCapabilityValidator
 	// AgentBrowser is the host's agent browser and its credential
@@ -2078,6 +2079,7 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.PreviewTunnels.register(r.Context(), updated, strings.TrimSpace(in.URL), "")
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
@@ -2162,12 +2164,14 @@ func (c *SessionsController) startPreviewServer(w http.ResponseWriter, r *http.R
 		return
 	}
 	if status.TargetKind == previewserver.TargetApp {
-		if _, err := c.Svc.SetPreview(r.Context(), sessionID(r), status.URL); err != nil {
+		sess, err = c.Svc.SetPreview(r.Context(), sessionID(r), status.URL)
+		if err != nil {
 			_, _ = c.PreviewServer.Stop(context.Background(), sessionID(r))
 			envelope.WriteError(w, r, err)
 			return
 		}
 	}
+	c.PreviewTunnels.register(r.Context(), sess, status.URL, status.TargetKind)
 	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(status))
 }
 

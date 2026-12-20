@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,11 +17,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
-func startLoopbackLAN(t *testing.T) (*LANManager, int) {
+func startLoopbackLAN(t *testing.T, previews ...int) (*LANManager, int) {
 	t.Helper()
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.NotFoundHandler(), st, 0, slog.Default(), nil)
+	m.SetPreviewPortCheck(func(_ context.Context, port int) bool { return slices.Contains(previews, port) })
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -60,8 +63,8 @@ func dialLoopbackTunnel(lanPort, port int, password string) (net.Conn, *http.Res
 }
 
 func TestLoopbackTunnelCarriesBytesForAnAuthorizedClient(t *testing.T) {
-	_, lanPort := startLoopbackLAN(t)
 	echo := startEcho(t)
+	_, lanPort := startLoopbackLAN(t, echo)
 
 	if _, resp, err := dialLoopbackTunnel(lanPort, echo, ""); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("tunnel without a password: err=%v resp=%v, want 401", err, resp)
@@ -115,8 +118,9 @@ func TestLoopbackTunnelRefusesBeforeTheUpgrade(t *testing.T) {
 }
 
 func TestLoopbackTunnelClosesWhenThePasswordIsRotated(t *testing.T) {
-	m, lanPort := startLoopbackLAN(t)
-	conn, _, err := dialLoopbackTunnel(lanPort, startEcho(t), "secret12")
+	echo := startEcho(t)
+	m, lanPort := startLoopbackLAN(t, echo)
+	conn, _, err := dialLoopbackTunnel(lanPort, echo, "secret12")
 	if err != nil {
 		t.Fatalf("tunnel: %v", err)
 	}
@@ -140,6 +144,8 @@ func TestLoopbackTunnelClosesWhenThePasswordIsRotated(t *testing.T) {
 func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	m := NewMobileLAN(http.NotFoundHandler(), "h_this", 0, slog.Default(), nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	echo := startEcho(t)
+	m.SetPreviewPortCheck(func(_ context.Context, port int) bool { return port == echo })
 	lanPort, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -147,12 +153,53 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	t.Cleanup(func() { _ = m.Stop(context.Background()) })
 	for expected, want := range map[string]int{"h_this": http.StatusSwitchingProtocols, "h_other": http.StatusMisdirectedRequest} {
 		header := http.Header{"Authorization": {"Bearer secret12"}, "X-Ao-Expected-Host-Id": {expected}}
-		ws, resp, _ := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d", lanPort, loopbackTunnelPath, startEcho(t)), &websocket.DialOptions{HTTPHeader: header})
+		ws, resp, _ := websocket.Dial(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d%s?port=%d", lanPort, loopbackTunnelPath, echo), &websocket.DialOptions{HTTPHeader: header})
 		if ws != nil {
 			_ = ws.CloseNow()
 		}
 		if resp == nil || resp.StatusCode != want {
 			t.Errorf("%s: resp=%v, want %d", expected, resp, want)
 		}
+	}
+}
+
+func TestLoopbackTunnelPreviewPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		registered bool
+		own        bool
+		noRegistry bool
+		wantDials  int
+	}{
+		{name: "unregistered"},
+		{name: "no registry", noRegistry: true},
+		{name: "daemon still denied", registered: true, own: true},
+		{name: "registered", registered: true, wantDials: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const port = 5173
+			m := &LANManager{}
+			if !tc.noRegistry {
+				m.previewPortAllowed = func(_ context.Context, p int) bool { return tc.registered && p == port }
+			}
+			if tc.own {
+				m.SetDaemonPort(port)
+			}
+			dials := 0
+			m.dialLoopback = func(_ context.Context, p int) (net.Conn, error) {
+				if p != port {
+					t.Fatalf("unexpected dial target %d", p)
+				}
+				dials++
+				return nil, net.ErrClosed
+			}
+			r := httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s?port=%d", loopbackTunnelPath, port), nil)
+			r.Header.Set("Upgrade", "websocket")
+			w := httptest.NewRecorder()
+			m.serveLoopbackTunnel(w, r)
+			if w.Code != http.StatusForbidden || w.Header().Get(loopbackRefusedHeader) != "1" || dials != tc.wantDials {
+				t.Fatalf("status %d, refusal %q, mock dials %d, want 403, 1, %d", w.Code, w.Header().Get(loopbackRefusedHeader), dials, tc.wantDials)
+			}
+		})
 	}
 }
