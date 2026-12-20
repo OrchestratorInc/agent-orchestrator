@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, 
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import "./pilot-workspace.css";
+import { SidebarUsageSummary } from "./usage/SidebarUsageSummary";
 
 const Machines = createContext<{ remoteId: string; online: boolean } | null>(null);
 
@@ -155,6 +156,7 @@ export function PilotWorkspace({ remoteId, local, remote, connected, activeId, a
 							<span>{session.title || session.id}</span>
 							<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}</small>
 						</button>)}</nav>
+					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: online ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {online ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
 					</footer>

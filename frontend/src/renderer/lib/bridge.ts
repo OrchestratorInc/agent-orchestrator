@@ -455,6 +455,7 @@ export const aoBridge: AoBridge =
 		// which is the truth there.
 		remotes: {
 			pilot: async () => null,
+			localUsage: async () => ({ gemini: [], muse: null, checked: 0 }),
 			taskTree: async () => { throw new Error("Desktop required"); },
 			taskDetails: async () => { throw new Error("Desktop required"); },
 			changePlan: async () => { throw new Error("Desktop required"); },

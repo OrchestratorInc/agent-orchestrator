@@ -984,6 +984,7 @@ const api = {
 	// renderer -> main on add or credential edit. Account host tokens stay in main.
 	remotes: {
 		pilot: () => ipcRenderer.invoke("remotes:pilot") as Promise<RemoteHostView | null>,
+		localUsage: () => ipcRenderer.invoke("usage:local") as Promise<import("./main/subscription-usage").LocalUsage>,
 		taskTree: () => ipcRenderer.invoke("pilot:tree") as Promise<import("./shared/pilot-tree").PilotTree>,
 		taskDetails: (id: string) => ipcRenderer.invoke("pilot:details", id) as Promise<import("./shared/pilot-tree").TaskDetails>,
 		changePlan: (change: import("./shared/pilot-tree").PlanChange) =>

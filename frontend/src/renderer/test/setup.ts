@@ -506,6 +506,7 @@ if (typeof window !== "undefined") {
 		},
 		remotes: {
 			pilot: async () => null,
+			localUsage: async () => ({ gemini: [], muse: null, checked: 0 }),
 			taskTree: async () => ({ actor: "pc-worker", tasks: [], progress: { done: 0, total: 0 } }),
 			taskDetails: async () => { throw new Error("Mock taskDetails"); },
 			changePlan: async () => { throw new Error("Mock changePlan"); },

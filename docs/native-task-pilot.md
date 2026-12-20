@@ -172,3 +172,20 @@ reached the closed-task check. Both were rejected. The ordinary worker was
 denied at the permission check. All task and dependency rows matched the
 pre-deployment backup. Successful edits of open agent-created tasks were
 tested on an isolated queue.
+
+## Subscription usage
+
+The sidebar shows the percentage used for each five-hour and weekly window.
+Hover over a reading for the account, last check and reset time when available.
+An asterisk marks readings older than 15 minutes. A dash means no current
+reading is available. The usage host picker is independent of the chat target.
+
+Claude and Codex use the selected host's account readings. On the PC, Gemini
+uses the Gemini Models group from the signed-in Antigravity CLI (agy 1.5.22+
+with usage --json). The Windows pilot looks in the worker configuration
+directory under bin/agy.exe and then in the local app data agy/bin directory.
+
+Muse shows estimated USD for this calendar month in local time. AO sums
+unique model completions from local Muse Code session logs at published
+token rates. A ≥ marks incomplete pricing. Other API clients, tools and
+billing adjustments are excluded. Only totals go to the renderer.

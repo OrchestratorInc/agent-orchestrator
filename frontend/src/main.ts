@@ -89,6 +89,7 @@ import {
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type TaskDetails } from "./shared/pilot-tree";
 import { buildTree, planArgs, taskId } from "./main/pilot-plan";
+import { readLocalUsage } from "./main/subscription-usage";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -3187,6 +3188,10 @@ registerCliShadowIpc({
 });
 
 let treeRead: Promise<PilotTree> | undefined;
+ipcMain.handle("usage:local", event => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	return readLocalUsage();
+});
 async function pilotCommand<T>(args: string[]): Promise<T> {
 	const worker = process.env.AO_QUEUE_WORKER_CONFIG;
 	if (!pilotHostId || !worker || !path.isAbsolute(worker)) throw new Error("Pilot not configured");

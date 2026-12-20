@@ -460,6 +460,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					getActive: async () => null,
 				},
 				remotes: {
+					pilot: async () => null,
+					localUsage: async () => ({ gemini: [], muse: null, checked: 0 }),
+					taskTree: async () => ({ actor: "principal", tasks: [], progress: { done: 0, total: 0 } }),
+					taskDetails: async () => { throw new Error("No test task"); },
+					changePlan: async () => { throw new Error("No test plan"); },
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
 					linkAccountHost: async () => undefined,
@@ -1455,6 +1460,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					getActive: async () => null,
 				},
 				remotes: {
+					pilot: async () => null,
+					localUsage: async () => ({ gemini: [], muse: null, checked: 0 }),
+					taskTree: async () => ({ actor: "principal", tasks: [], progress: { done: 0, total: 0 } }),
+					taskDetails: async () => { throw new Error("No test task"); },
+					changePlan: async () => { throw new Error("No test plan"); },
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
 					linkAccountHost: async () => undefined,
