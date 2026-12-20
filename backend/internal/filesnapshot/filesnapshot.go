@@ -130,17 +130,268 @@ type cleanSnapshotKey struct {
 	head string
 }
 
+// PreparedClean holds a precomputed clean snapshot commit and its HEAD/index fingerprint.
+type PreparedClean struct {
+	Top         string
+	Head        string
+	Snapshot    string
+	headPath    string
+	headRef     string
+	headRefPath string
+	indexPath   string
+	indexInfo   os.FileInfo
+}
+
 var (
 	cleanSnapshotsMu sync.Mutex
 	cleanSnapshots   = map[cleanSnapshotKey]string{}
+	preparedClean    = map[string]*PreparedClean{}
 )
 
 type captureTarget struct {
-	top       string
-	realIndex string
-	head      string
-	headTree  string
-	detached  bool
+	top          string
+	realIndex    string
+	gitDir       string
+	gitCommonDir string
+	head         string
+	headTree     string
+	detached     bool
+}
+
+type worktreeProbe struct {
+	clean        bool
+	statusErr    error
+	hasUntracked bool
+	assumeMarked []string
+	assumeValid  bool
+	indexInfo    os.FileInfo
+}
+
+func canonicalWorkspacePath(workspace string) string {
+	clean := filepath.Clean(workspace)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func probeCleanWorktree(ctx context.Context, target captureTarget) worktreeProbe {
+	indexBefore, indexBeforeErr := os.Stat(target.realIndex)
+	var statusOut, assumeOut string
+	var statusErr, assumeErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		statusOut, statusErr = git(ctx, target.top, nil, nil,
+			"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
+	}()
+	go func() {
+		defer wg.Done()
+		assumeOut, assumeErr = git(ctx, target.top, nil, nil, "ls-files", "-v", "-z")
+	}()
+	wg.Wait()
+	indexAfter, indexAfterErr := os.Stat(target.realIndex)
+	indexUnchanged := indexBeforeErr == nil && indexAfterErr == nil &&
+		os.SameFile(indexBefore, indexAfter) &&
+		indexBefore.Size() == indexAfter.Size() &&
+		indexBefore.ModTime().Equal(indexAfter.ModTime())
+	var assumeMarked []string
+	if assumeErr == nil && indexUnchanged {
+		assumeMarked = assumeUnchangedPaths(assumeOut)
+	}
+	statusOID, dirty, hasUntracked := parseStatusV2(statusOut)
+	clean := false
+	if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && indexUnchanged && len(assumeMarked) == 0 {
+		if headNow, headErr := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD"); headErr == nil && headNow == target.head {
+			clean = true
+		}
+	}
+	return worktreeProbe{
+		clean:        clean,
+		statusErr:    statusErr,
+		hasUntracked: hasUntracked,
+		assumeMarked: assumeMarked,
+		assumeValid:  assumeErr == nil && indexUnchanged,
+		indexInfo:    indexAfter,
+	}
+}
+
+func recordCleanSnapshot(ctx context.Context, target captureTarget, refs ...string) (string, error) {
+	key := cleanSnapshotKey{top: target.top, head: target.head}
+	cleanSnapshotsMu.Lock()
+	cached := cleanSnapshots[key]
+	cleanSnapshotsMu.Unlock()
+	if cached != "" {
+		if len(refs) == 0 {
+			return cached, nil
+		}
+		if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
+			return cached, nil
+		}
+	}
+	snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
+	if err != nil {
+		return "", err
+	}
+	cleanSnapshotsMu.Lock()
+	if len(cleanSnapshots) >= 256 {
+		clear(cleanSnapshots)
+	}
+	cleanSnapshots[key] = snapshot
+	cleanSnapshotsMu.Unlock()
+	return snapshot, nil
+}
+
+// PrecomputeClean caches an immutable clean snapshot commit for workspace without writing refs.
+func PrecomputeClean(ctx context.Context, workspace string) error {
+	target, err := resolveCapture(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if target.detached || target.headTree == "" {
+		return nil
+	}
+	probe := probeCleanWorktree(ctx, target)
+	if !probe.clean {
+		return nil
+	}
+	snapshot, err := recordCleanSnapshot(ctx, target)
+	if err != nil {
+		return err
+	}
+	entry := buildPreparedClean(target, snapshot, probe.indexInfo)
+	if entry == nil {
+		return nil
+	}
+	cleanSnapshotsMu.Lock()
+	if len(preparedClean) >= 256 {
+		clear(preparedClean)
+	}
+	preparedClean[target.top] = entry
+	cleanSnapshotsMu.Unlock()
+	return nil
+}
+
+func buildPreparedClean(target captureTarget, snapshot string, indexInfo os.FileInfo) *PreparedClean {
+	if target.gitDir == "" || target.gitCommonDir == "" || indexInfo == nil {
+		return nil
+	}
+	headPath := filepath.Join(target.gitDir, "HEAD")
+	headBytes, err := os.ReadFile(headPath)
+	if err != nil {
+		return nil
+	}
+	headLine := strings.TrimSpace(string(headBytes))
+	var headRef, headRefPath string
+	if ref, ok := strings.CutPrefix(headLine, "ref: "); ok {
+		headRef = strings.TrimSpace(ref)
+		if headRef == "" {
+			return nil
+		}
+		headRefPath = filepath.Join(target.gitCommonDir, filepath.FromSlash(headRef))
+		refBytes, refErr := os.ReadFile(headRefPath)
+		if refErr != nil || strings.TrimSpace(string(refBytes)) != target.head {
+			return nil
+		}
+	} else if headLine != target.head {
+		return nil
+	}
+	return &PreparedClean{
+		Top:         target.top,
+		Head:        target.head,
+		Snapshot:    snapshot,
+		headPath:    headPath,
+		headRef:     headRef,
+		headRefPath: headRefPath,
+		indexPath:   target.realIndex,
+		indexInfo:   indexInfo,
+	}
+}
+
+// MatchesUntouched reports whether HEAD and the git index stat still match the prepared state.
+func (p *PreparedClean) MatchesUntouched() bool {
+	if p == nil || p.Snapshot == "" || p.indexInfo == nil {
+		return false
+	}
+	curIndex, err := os.Stat(p.indexPath)
+	if err != nil || !os.SameFile(p.indexInfo, curIndex) ||
+		curIndex.Size() != p.indexInfo.Size() ||
+		!curIndex.ModTime().Equal(p.indexInfo.ModTime()) {
+		return false
+	}
+	headBytes, err := os.ReadFile(p.headPath)
+	if err != nil {
+		return false
+	}
+	headLine := strings.TrimSpace(string(headBytes))
+	if p.headRef != "" {
+		if headLine != "ref: "+p.headRef {
+			return false
+		}
+		refBytes, refErr := os.ReadFile(p.headRefPath)
+		if refErr != nil || strings.TrimSpace(string(refBytes)) != p.Head {
+			return false
+		}
+		return true
+	}
+	return headLine == p.Head
+}
+
+// VerifyClean reports whether the worktree is still clean at the prepared HEAD and index.
+func (p *PreparedClean) VerifyClean(ctx context.Context) bool {
+	if !p.MatchesUntouched() {
+		return false
+	}
+	out, err := git(ctx, p.Top, nil, nil,
+		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
+	if err != nil {
+		return false
+	}
+	oid, dirty, _ := parseStatusV2(out)
+	if dirty || oid != p.Head {
+		return false
+	}
+	return p.MatchesUntouched()
+}
+
+// InvalidatePreparedClean drops any precomputed clean snapshot for workspace.
+func InvalidatePreparedClean(workspace string) {
+	if strings.TrimSpace(workspace) == "" {
+		return
+	}
+	clean := filepath.Clean(workspace)
+	canonical := canonicalWorkspacePath(workspace)
+	cleanSnapshotsMu.Lock()
+	delete(preparedClean, clean)
+	delete(preparedClean, canonical)
+	cleanSnapshotsMu.Unlock()
+}
+
+// ConsumePreparedClean pops the precomputed clean snapshot for workspace if HEAD and index match.
+func ConsumePreparedClean(workspace string) (*PreparedClean, bool) {
+	if strings.TrimSpace(workspace) == "" {
+		return nil, false
+	}
+	clean := filepath.Clean(workspace)
+	canonical := canonicalWorkspacePath(workspace)
+	cleanSnapshotsMu.Lock()
+	entry := preparedClean[canonical]
+	if entry == nil {
+		entry = preparedClean[clean]
+	}
+	delete(preparedClean, clean)
+	delete(preparedClean, canonical)
+	cleanSnapshotsMu.Unlock()
+	if entry == nil || !entry.MatchesUntouched() {
+		return nil, false
+	}
+	return entry, true
+}
+
+// WriteRefs points every ref in top at the precomputed immutable snapshot commit.
+func WriteRefs(ctx context.Context, top, snapshot string, refs ...string) error {
+	return updateRefs(ctx, top, snapshot, refs...)
 }
 
 // Capture records the workspace's files and points every ref at the snapshot. It
@@ -151,62 +402,23 @@ func Capture(ctx context.Context, workspace string, refs ...string) error {
 	if err != nil {
 		return err
 	}
+	cleanSnapshotsMu.Lock()
+	delete(preparedClean, target.top)
+	cleanSnapshotsMu.Unlock()
 	if !target.detached && target.headTree != "" {
-		indexBefore, indexBeforeErr := os.Stat(target.realIndex)
-		var statusOut, assumeOut string
-		var statusErr, assumeErr error
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			statusOut, statusErr = git(ctx, target.top, nil, nil,
-				"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=normal", "--ignore-submodules=none", "--no-renames")
-		}()
-		go func() {
-			defer wg.Done()
-			assumeOut, assumeErr = git(ctx, target.top, nil, nil, "ls-files", "-v", "-z")
-		}()
-		wg.Wait()
-		indexAfter, indexAfterErr := os.Stat(target.realIndex)
-		indexUnchanged := indexBeforeErr == nil && indexAfterErr == nil &&
-			os.SameFile(indexBefore, indexAfter) &&
-			indexBefore.Size() == indexAfter.Size() &&
-			indexBefore.ModTime().Equal(indexAfter.ModTime())
-		var assumeMarked []string
-		if assumeErr == nil && indexUnchanged {
-			assumeMarked = assumeUnchangedPaths(assumeOut)
-		}
-		statusOID, dirty, hasUntracked := parseStatusV2(statusOut)
-		if statusErr == nil && !dirty && statusOID == target.head && assumeErr == nil && indexUnchanged && len(assumeMarked) == 0 {
-			if headNow, headErr := git(ctx, target.top, nil, nil, "rev-parse", "--verify", "HEAD"); headErr == nil && headNow == target.head {
-				key := cleanSnapshotKey{top: target.top, head: target.head}
-				cleanSnapshotsMu.Lock()
-				cached := cleanSnapshots[key]
-				cleanSnapshotsMu.Unlock()
-				if cached != "" {
-					if err := updateRefs(ctx, target.top, cached, refs...); err == nil {
-						return nil
-					}
-				}
-				snapshot, err := recordSnapshot(ctx, target.top, target.head, state{worktree: target.headTree, index: target.headTree}, refs...)
-				if err != nil {
-					return err
-				}
-				cleanSnapshotsMu.Lock()
-				if len(cleanSnapshots) >= 256 {
-					clear(cleanSnapshots)
-				}
-				cleanSnapshots[key] = snapshot
-				cleanSnapshotsMu.Unlock()
-				return nil
+		probe := probeCleanWorktree(ctx, target)
+		if probe.clean {
+			if _, err := recordCleanSnapshot(ctx, target, refs...); err != nil {
+				return err
 			}
+			return nil
 		}
-		if statusErr != nil || hasUntracked {
+		if probe.statusErr != nil || probe.hasUntracked {
 			if err := checkUntracked(ctx, target.top); err != nil {
 				return err
 			}
 		}
-		current, err := captureWith(ctx, target.top, target.realIndex, nil, assumeMarked, assumeErr == nil && indexUnchanged)
+		current, err := captureWith(ctx, target.top, target.realIndex, nil, probe.assumeMarked, probe.assumeValid)
 		if err != nil {
 			return err
 		}
@@ -251,9 +463,9 @@ func resolveCapture(ctx context.Context, workspace string) (captureTarget, error
 		target.head = head
 		return target, err
 	}
-	out, err := git(ctx, workspace, nil, nil, "rev-parse", "--show-toplevel", "--git-path", "index", "HEAD^{commit}", "HEAD^{tree}")
+	out, err := git(ctx, workspace, nil, nil, "rev-parse", "--show-toplevel", "--git-path", "index", "--git-dir", "--git-common-dir", "HEAD^{commit}", "HEAD^{tree}")
 	if err == nil {
-		if lines := strings.Split(out, "\n"); len(lines) == 4 && lines[0] != "" && lines[1] != "" && lines[2] != "" && lines[3] != "" {
+		if lines := strings.Split(out, "\n"); len(lines) == 6 && lines[0] != "" && lines[1] != "" && lines[2] != "" && lines[3] != "" && lines[4] != "" && lines[5] != "" {
 			top := filepath.Clean(lines[0])
 			topInfo, topErr := os.Stat(top)
 			workspaceInfo, wsErr := os.Stat(workspace)
@@ -266,15 +478,19 @@ func resolveCapture(ctx context.Context, workspace string) (captureTarget, error
 			if !os.SameFile(topInfo, workspaceInfo) {
 				return captureTarget{}, errors.Errorf("%w: %s is inside the repository at %s", ErrNotRepository, workspace, top)
 			}
-			idx := lines[1]
-			if !filepath.IsAbs(idx) {
-				idx = filepath.Join(top, idx)
+			resolveGitPath := func(p string) string {
+				if filepath.IsAbs(p) {
+					return filepath.Clean(p)
+				}
+				return filepath.Join(top, p)
 			}
 			return captureTarget{
-				top:       top,
-				realIndex: idx,
-				head:      lines[2],
-				headTree:  lines[3],
+				top:          top,
+				realIndex:    resolveGitPath(lines[1]),
+				gitDir:       resolveGitPath(lines[2]),
+				gitCommonDir: resolveGitPath(lines[3]),
+				head:         lines[4],
+				headTree:     lines[5],
 			}, nil
 		}
 	}

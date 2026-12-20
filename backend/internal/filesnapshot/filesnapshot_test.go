@@ -605,6 +605,88 @@ func TestDeleteAllRemovesOnlyThatSessionsSnapshots(t *testing.T) {
 	}
 }
 
+func TestPrecomputeCleanReusesUntouchedAndRejectsMutations(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "wt", worktree)
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean: %v", err)
+	}
+	prepared, ok := ConsumePreparedClean(worktree)
+	if !ok || prepared == nil || prepared.Snapshot == "" {
+		t.Fatalf("ConsumePreparedClean = (%+v, %v), want valid prepared snapshot", prepared, ok)
+	}
+	if _, second := ConsumePreparedClean(worktree); second {
+		t.Fatal("second ConsumePreparedClean unexpectedly succeeded")
+	}
+	ref := Ref("s1", "turn-1")
+	if err := WriteRefs(ctx, prepared.Top, prepared.Snapshot, ref); err != nil {
+		t.Fatalf("WriteRefs: %v", err)
+	}
+	write(t, worktree, "a.txt", "changed\n")
+	write(t, worktree, "extra.txt", "extra\n")
+	restore, err := Plan(ctx, worktree, ref)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if err := restore.Apply(ctx); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if got := read(t, worktree, "a.txt"); got != "a\n" {
+		t.Fatalf("a.txt = %q, want original", got)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "extra.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("extra.txt survived restore: %v", err)
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(index): %v", err)
+	}
+	write(t, worktree, "staged.txt", "staged\n")
+	runGit(t, worktree, "add", "staged.txt")
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after index changed")
+	}
+
+	runGit(t, worktree, "commit", "-q", "-m", "staged")
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(head): %v", err)
+	}
+	write(t, worktree, "another.txt", "another\n")
+	runGit(t, worktree, "add", "another.txt")
+	runGit(t, worktree, "commit", "-q", "-m", "another")
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after HEAD changed")
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(invalidate): %v", err)
+	}
+	InvalidatePreparedClean(worktree)
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after InvalidatePreparedClean")
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(tracked edit): %v", err)
+	}
+	entry, ok := ConsumePreparedClean(worktree)
+	if !ok || !entry.VerifyClean(ctx) {
+		t.Fatalf("VerifyClean on clean worktree = %v (consumed=%v), want true", ok && entry.VerifyClean(ctx), ok)
+	}
+	write(t, worktree, "a.txt", "unstaged edit\n")
+	if entry.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded after unstaged tracked file edit")
+	}
+	write(t, worktree, "a.txt", "a\n")
+	write(t, worktree, "notes.txt", "untracked before send\n")
+	if entry.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded with untracked file present")
+	}
+}
+
 func newRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
