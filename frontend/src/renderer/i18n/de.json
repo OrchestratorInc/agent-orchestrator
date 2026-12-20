@@ -2797,6 +2797,7 @@
 	"shell.noProject": "Kein Projekt",
 	"shell.orchestrators": "Orchestratoren",
 	"shell.orchestratorsOptions": "Orchestrator-Optionen",
+	"shell.resizeSections": "Größe von Orchestratoren und Sitzungen anpassen",
 	"shell.sortBy": "Sortieren nach",
 	"shell.sortRecent": "Zuletzt aktiv",
 	"shell.sortName": "Name",

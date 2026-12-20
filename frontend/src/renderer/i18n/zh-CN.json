@@ -2781,6 +2781,7 @@
 	"shell.noProject": "无项目",
 	"shell.orchestrators": "编排器",
 	"shell.orchestratorsOptions": "编排器选项",
+	"shell.resizeSections": "调整编排器和会话的大小",
 	"shell.sortBy": "排序方式",
 	"shell.sortRecent": "最近",
 	"shell.sortName": "名称",
