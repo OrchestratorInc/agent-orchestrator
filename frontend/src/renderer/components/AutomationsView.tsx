@@ -824,60 +824,58 @@ function AutomationDetails({ item, projectName, busy, runNowPending, onClose, on
 					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
 					<p className="text-sm text-foreground">{t(item.continueSession ? "automations.eachRun.continue" : "automations.eachRun.fresh")}</p>
 				</section>
-				<section className="flex flex-col gap-1">
-					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-					{runs.isLoading ? (
-						<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
-					) : runs.error ? (
-						<p role="alert" className="py-2 text-xs text-destructive">{runs.error.message}</p>
-					) : runs.data?.length ? (
-						<>
-							<ul className="divide-y divide-border">
-								{runs.data.slice(0, visibleRuns).map((run) => {
-									const failed = run.status === "failed";
-									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-									return (
-										<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
-											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
-												{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
-												{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
-											</p>
-											{run.errorMessage ? (
-												// The error stays one hover or focus away, so a long message never stretches the row.
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<Pressable type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-															{status}
-															<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
-														</Pressable>
-													</TooltipTrigger>
-													<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
-												</Tooltip>
-											) : (
-												<span className={statusClass}>{status}</span>
-											)}
-											{run.sessionId ? (
-												<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: run.sessionId! } })}>
-													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-												</Button>
-											) : null}
-										</li>
-									);
-								})}
-							</ul>
-							{runs.data.length > visibleRuns ? (
-								<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-									{t("automations.runs.showMore")}
-								</Button>
-							) : null}
-						</>
-					) : (
-						<p className="py-2 text-xs text-muted-foreground">{t("automations.runs.empty")}</p>
-					)}
-				</section>
+				{runs.error || runs.data?.length ? (
+					<section className="flex flex-col gap-1">
+						<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
+						{runs.error ? (
+							<p role="alert" className="py-2 text-xs text-destructive">{runs.error.message}</p>
+						) : runs.data?.length ? (
+							<>
+								<ul className="divide-y divide-border">
+									{runs.data.slice(0, visibleRuns).map((run) => {
+										const failed = run.status === "failed";
+										const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+										const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+										const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
+										return (
+											<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
+												<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
+												<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+													{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+													{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+												</p>
+												{run.errorMessage ? (
+													// The error stays one hover or focus away, so a long message never stretches the row.
+													<Tooltip>
+														<TooltipTrigger asChild>
+															<Pressable type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+																{status}
+																<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
+															</Pressable>
+														</TooltipTrigger>
+														<TooltipContent side="left" className="max-w-72">{run.errorMessage}</TooltipContent>
+													</Tooltip>
+												) : (
+													<span className={statusClass}>{status}</span>
+												)}
+												{run.sessionId ? (
+													<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: run.sessionId! } })}>
+														<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+													</Button>
+												) : null}
+											</li>
+										);
+									})}
+								</ul>
+								{runs.data.length > visibleRuns ? (
+									<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
+										{t("automations.runs.showMore")}
+									</Button>
+								) : null}
+							</>
+						) : null}
+					</section>
+				) : null}
 				<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);
@@ -1008,68 +1006,66 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					<p className="text-sm text-foreground">{t(item.deleteSessionOnComplete ? "automations.eachRun.fresh" : "automations.eachRun.continue")}</p>
 				</section>
 			)}
-			<section className="flex flex-col gap-1">
-				<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-				{runs.isLoading ? (
-					<p role="status" className="py-2 text-xs text-muted-foreground">{t("automations.runs.loading")}</p>
-				) : runs.error ? (
-					<p role="alert" className="py-2 text-xs text-destructive">{cloudAutomationErrorMessage(runs.error, t)}</p>
-				) : runs.data?.length ? (
-					<>
-						<ul className="divide-y divide-border">
-							{runs.data.slice(0, visibleRuns).map((run) => {
-								const failed = cloudRunFailed(run.status);
-								const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-								const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-								const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-								const runError = cloudRunErrorMessage(run, t);
-								const sessionId = run.sessionId;
-								// An ended session is still readable (and restorable), never live. The
-								// session list says which have ended; one it does not carry ended with
-								// its settled run only when the automation deletes its runs' sessions.
-								// Otherwise the session stays, paused, and the next run continues in it.
-								const sessionEnded = Boolean(sessionId) && (sessionTerminated.get(sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete));
-								return (
-									<li key={run.id} data-testid="automation-run" data-session={sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
-										<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-										<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
-											{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
-											{run.trigger === "manual" ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
-											{sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
-										</p>
-										{runError ? (
-											// The reason stays one hover or focus away, so a long message never stretches the row.
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<Pressable type="button" aria-label={runStatusLabel(status, runError)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-														{status}
-														<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
-													</Pressable>
-												</TooltipTrigger>
-												<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
-											</Tooltip>
-										) : (
-											<span className={statusClass}>{status}</span>
-										)}
-										{sessionId ? (
-											<Button type="button" size="icon-xs" variant="quiet" aria-label={t(sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => void navigate(sessionNavigateTarget(item.projectId, sessionId))}>
-												<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-											</Button>
-										) : null}
-									</li>
-								);
-							})}
-						</ul>
-						{runs.data.length > visibleRuns ? (
-							<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-								{t("automations.runs.showMore")}
-							</Button>
-						) : null}
-					</>
-				) : (
-					<p className="py-2 text-xs text-muted-foreground">{t("automations.runs.empty")}</p>
-				)}
-			</section>
+			{runs.error || runs.data?.length ? (
+				<section className="flex flex-col gap-1">
+					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
+					{runs.error ? (
+						<p role="alert" className="py-2 text-xs text-destructive">{cloudAutomationErrorMessage(runs.error, t)}</p>
+					) : runs.data?.length ? (
+						<>
+							<ul className="divide-y divide-border">
+								{runs.data.slice(0, visibleRuns).map((run) => {
+									const failed = cloudRunFailed(run.status);
+									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
+									const runError = cloudRunErrorMessage(run, t);
+									const sessionId = run.sessionId;
+									// An ended session is still readable (and restorable), never live. The
+									// session list says which have ended; one it does not carry ended with
+									// its settled run only when the automation deletes its runs' sessions.
+									// Otherwise the session stays, paused, and the next run continues in it.
+									const sessionEnded = Boolean(sessionId) && (sessionTerminated.get(sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete));
+									return (
+										<li key={run.id} data-testid="automation-run" data-session={sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
+											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
+											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+												{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+												{run.trigger === "manual" ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+												{sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
+											</p>
+											{runError ? (
+												// The reason stays one hover or focus away, so a long message never stretches the row.
+												<Tooltip>
+													<TooltipTrigger asChild>
+														<Pressable type="button" aria-label={runStatusLabel(status, runError)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+															{status}
+															<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
+														</Pressable>
+													</TooltipTrigger>
+													<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
+												</Tooltip>
+											) : (
+												<span className={statusClass}>{status}</span>
+											)}
+											{sessionId ? (
+												<Button type="button" size="icon-xs" variant="quiet" aria-label={t(sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => void navigate(sessionNavigateTarget(item.projectId, sessionId))}>
+													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+												</Button>
+											) : null}
+										</li>
+									);
+								})}
+							</ul>
+							{runs.data.length > visibleRuns ? (
+								<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
+									{t("automations.runs.showMore")}
+								</Button>
+							) : null}
+						</>
+					) : null}
+				</section>
+			) : null}
 			<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);

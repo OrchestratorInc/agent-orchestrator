@@ -1811,7 +1811,8 @@ textarea,
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
-		[data-sidebar="menu-sub-button"]
+		[data-sidebar="menu-sub-button"],
+		a.chat-agent-card[href]
 	) {
 		cursor: default;
 	}
@@ -1839,12 +1840,15 @@ textarea,
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"],
-		[data-pointer-control]
+		[data-pointer-control],
+		a.chat-agent-card[href]
 	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
 		cursor: pointer;
 	}
 
-	a[href]:not([aria-disabled="true"]) {
+	/* Links in text always point; a link drawn as a control (a worker's card in a
+	   bot's chat) follows the pointer setting above, like a button. */
+	a[href]:not([aria-disabled="true"], .chat-agent-card) {
 		cursor: pointer;
 	}
 }
@@ -4954,39 +4958,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	pointer-events: none;
 }
 
-/* While a bot works its face is its working mark: it hops twice and rests, and
-   now and then blinks. Both move whole art pixels (the mascot's SVG units), so
-   the pixel art stays crisp, and both are transform and opacity only. */
-.bot-working-face [data-part="figure"] {
-	animation: bot-working-hop 1.6s steps(1, end) infinite;
-}
-
-.bot-working-face [data-part="lid"] {
-	animation: bot-working-blink 3.8s steps(1, end) infinite;
-}
-
-.bot-typing-presence[data-away] .bot-working-face * {
-	animation-play-state: paused;
-}
-
-@keyframes bot-working-hop {
-	0%, 30%, 55%, 100% {
-		transform: none;
-	}
-	20%, 45% {
-		transform: translateY(-1px);
-	}
-}
-
-@keyframes bot-working-blink {
-	0%, 96%, 100% {
-		opacity: 1;
-	}
-	92% {
-		opacity: 0;
-	}
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -4996,9 +4967,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.bot-typing-enter,
-	.chat-reply-enter,
-	.bot-working-face [data-part="figure"],
-	.bot-working-face [data-part="lid"] {
+	.chat-reply-enter {
 		animation: none;
 	}
 }

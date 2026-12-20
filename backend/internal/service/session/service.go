@@ -851,10 +851,10 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 }
 
 // claimsFirstSession reports whether a session with this requested output
-// can be the install's first: the first-run onboarding chat's own agent is
-// not (docs/onboarding.md), so it neither takes nor blocks the claim.
+// can be the install's first: a routine worker or a stored session of the
+// removed onboarding chat is not, so it neither takes nor blocks the claim.
 func claimsFirstSession(output domain.RequestedOutput) bool {
-	return output != domain.RequestedOutputOnboarding && output != domain.RequestedOutputRoutine
+	return output != domain.RequestedOutputRoutine && output != domain.RequestedOutputLegacyOnboarding
 }
 
 // finishFirstSession is firstSession.finish for a spawn that takes part in the
@@ -941,9 +941,7 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	if facts.createdBy.Valid() {
 		payload["created_by"] = string(facts.createdBy)
 	}
-	// onboarding marks the first-run chat's own agent, which the chat-first
-	// test must not count as a session the person started. Only the known
-	// kinds are sent: an imported session's stored value is not checked.
+	// Only the known kinds are sent: an imported session's stored value is not checked.
 	if rec.RequestedOutput != "" && rec.RequestedOutput.Valid() {
 		payload["requested_output"] = string(rec.RequestedOutput)
 	}
@@ -1233,6 +1231,8 @@ func (s *Service) spawnOrchestratorLocked(
 			return newestSession(existing), nil
 		}
 	}
+	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
+	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1248,6 +1248,9 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
+	}
+	if greet {
+		s.greetOrchestrator(ctx, projectID, project, sess.ID)
 	}
 	return sess, nil
 }

@@ -709,9 +709,13 @@ func (s *Service) settleStrandedActivities(ctx context.Context, session domain.S
 // Best-effort by design: a failure here must not stop a session from coming back,
 // because a session the user cannot reopen is worse than a stale row. Both
 // failures are logged rather than swallowed.
-func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string) {
+func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string, sameProviderBranch bool) {
 	now := s.now()
-	if err := s.store.SettleOrphanedTurns(ctx, session, now); err != nil {
+	resumedConversationID := ""
+	if sameProviderBranch {
+		resumedConversationID = conversationID
+	}
+	if err := s.store.SettleOrphanedTurns(ctx, session, resumedConversationID, now); err != nil {
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
 	s.failOrphanedRequests(ctx, session, conversationID, now)
@@ -1128,7 +1132,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// would settle the chat's queued messages as work a dead controller left. The
 	// switch says when they are not that: they are what a failed turn's queue hold
 	// kept waiting (a usage limit), and they go on to the new agent with the chat.
-	// Only the switch decides this, after reading the hold; no other start does.
+	// The switch decides this before starting a new provider branch.
 	switchKeepsQueue := sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue
 	if switchKeepsQueue {
 		preserveUndispatchedQueue = true
@@ -1218,6 +1222,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, errors.Errorf("record initial conversation settings: %w", err)
 		}
 	}
+	branchHandle := cmp.Or(activeBranch.ProviderConversationID, sessionRecord.Metadata.ProviderConversationID)
+	resumingActiveBranch := providerBoundaryID == "" && cfg.Harness == sessionRecord.Harness &&
+		cfg.ProviderConversationID != "" && cfg.ProviderConversationID == branchHandle
 	// Conversation settings are durable user choices. Restore the selected
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
@@ -1251,7 +1258,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			if cfg.ReconnectOnly {
 				// The provider it would reconnect to is gone; the next start launches
 				// one. Close what the stopped provider left open first.
-				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, resumingActiveBranch)
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
@@ -1516,24 +1523,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
 	}
-	// Whatever the previous controller left in flight is not this controller's, and
-	// it is not evidence that any work finished.
-	//
-	// The graceful path settles this when the event stream ends, but a daemon that
-	// was killed never got there — so on a crash the timeline was left claiming a
-	// turn was still running and a queued message was still waiting to be sent,
-	// behind a controller that no longer existed. Nothing would ever have corrected
-	// it. Settling here covers every way a controller can come up, and is a no-op
-	// for a session that has none of it.
-	//
-	// A session whose first controller this is has no previous controller and so
-	// no orphaned work — only the intake an asynchronous spawn queued ahead of
-	// it. Settling that would fail the user's opening prompt the moment the agent
-	// it was waiting for finally arrived.
+	// Reconcile in-flight work in case the previous controller never cleaned up.
+	// First-start intake and queues owned by a wake or switch survive by design.
+	// On the same provider branch, intake still waiting behind a usage limit also
+	// survives so the replacement can use the normal queue release path.
 	if !liveReconnect && cfg.ProviderHandoff == nil &&
 		owner.Kind != domain.ConversationOwnerReview &&
 		!queuedBeforeFirstController && !preserveUndispatchedQueue {
-		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, resumingActiveBranch && !freshReplacement)
 	} else if switchKeepsQueue {
 		// The queued messages go on to the new agent, but the approvals and
 		// questions the old one left cannot be answered there. A forced switch
@@ -1546,6 +1543,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	if switchKeepsQueue {
+		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
+	}
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
@@ -1668,7 +1668,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 					// Settle the retired owner's work in the publication transaction.
 					// A failed replay must leave it untouched; a successful handoff
 					// must not dispatch its queue into an independent native context.
-					if err := s.store.SettleOrphanedTurns(commitCtx, handoff.PreviousSessionID, s.now()); err != nil {
+					if err := s.store.SettleOrphanedTurns(commitCtx, handoff.PreviousSessionID, "", s.now()); err != nil {
 						return err
 					}
 					if err := s.store.FailPendingApprovals(commitCtx, conversation.ID, s.now()); err != nil {
