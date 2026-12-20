@@ -1912,11 +1912,12 @@ const ProjectItem = memo(function ProjectItem({
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
 	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	const hasSessions = sessions.length > 0;
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
 		const scroller = header?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!activeProjectMatches || !expanded || !header || !content || !scroller) return;
+		if (!activeProjectMatches || !expanded || !hasSessions || !header || !content || !scroller) return;
 		// Keep the sticky header clear while preventing session rows from painting
 		// through it. Scroll/resize only changes the clip, not the list's layout.
 		const wrapper = scroller.parentElement;
@@ -1950,7 +1951,7 @@ const ProjectItem = memo(function ProjectItem({
 			content.style.removeProperty("clip-path");
 			setFadeOffset(null);
 		};
-	}, [activeProjectMatches, expanded, showAllSessions]);
+	}, [activeProjectMatches, expanded, hasSessions, showAllSessions]);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	const commitSessionOrder = useCallback(
