@@ -12,7 +12,13 @@ import { invalidateCloudPlan, loadCloudPlan, setCloudPlanCreditOverflow } from "
  * metering credits (404 CREDITS_DISABLED) has the plan read again too, so
  * the credits rows go away.
  */
+// The latest change asked for, by organization, so an answer that arrives
+// after a newer change's never puts the older setting back in the plan.
+const changes = new Map<string, number>();
+
 export async function setCreditOverflow(client: CloudClient, orgId: string, enabled: boolean): Promise<boolean> {
+	const change = (changes.get(orgId) ?? 0) + 1;
+	changes.set(orgId, change);
 	let saved: { enabled?: unknown } | undefined;
 	try {
 		saved = await client.setCreditOverflow(orgId, enabled);
@@ -23,6 +29,12 @@ export async function setCreditOverflow(client: CloudClient, orgId: string, enab
 	// The setting as stored, which a change from another device made at the
 	// same moment can make differ from the one asked for.
 	const stored = typeof saved?.enabled === "boolean" ? saved.enabled : enabled;
+	// A newer change was asked for meanwhile: which one Cloud kept is for a
+	// fresh read of the plan to say, not this answer.
+	if (changes.get(orgId) !== change) {
+		invalidateCloudPlan();
+		return stored;
+	}
 	setCloudPlanCreditOverflow(orgId, stored);
 	void loadCloudPlan(client, orgId).catch(() => {});
 	return stored;

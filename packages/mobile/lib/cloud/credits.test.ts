@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudClient } from "./client";
 import { setCreditOverflow, useCreditOverflow, useWakeOnCredits } from "./credits";
-import { setCloudPlanCreditOverflow } from "./planStore";
+import { invalidateCloudPlan, setCloudPlanCreditOverflow } from "./planStore";
 
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("./planStore", () => ({ invalidateCloudPlan: vi.fn(), loadCloudPlan: vi.fn(async () => {}), setCloudPlanCreditOverflow: vi.fn() }));
@@ -144,6 +144,21 @@ describe("setCreditOverflow", () => {
 		const client = { setCreditOverflow: vi.fn(async () => ({ enabled: false })) } as unknown as CloudClient;
 		await setCreditOverflow(client, "o", true);
 		expect(setCloudPlanCreditOverflow).toHaveBeenLastCalledWith("o", false);
+	});
+
+	it("doesn't let an older change's late answer replace a newer one's in the plan", async () => {
+		vi.mocked(setCloudPlanCreditOverflow).mockClear();
+		vi.mocked(invalidateCloudPlan).mockClear();
+		const older = deferred();
+		const answers: Promise<unknown>[] = [older.promise.then(() => ({ enabled: false })), Promise.resolve({ enabled: true })];
+		const client = { setCreditOverflow: vi.fn(() => answers.shift()!) } as unknown as CloudClient;
+		const first = setCreditOverflow(client, "race", false);
+		await setCreditOverflow(client, "race", true);
+		older.resolve();
+		await first;
+		expect(setCloudPlanCreditOverflow).toHaveBeenCalledTimes(1);
+		expect(setCloudPlanCreditOverflow).toHaveBeenLastCalledWith("race", true);
+		expect(invalidateCloudPlan).toHaveBeenCalledTimes(1);
 	});
 
 	it("falls back to the asked-for setting when the answer has none", async () => {
