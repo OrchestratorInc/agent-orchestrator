@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Recursos integrados"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Recursos"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Escolha um idioma"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Copiar link para esta seção"
 
-msgid "Copy Markdown"
-msgstr "Copiar Markdown"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Copiar página"
 
 msgid "Docs"
 msgstr "Documentação"
 
+msgctxt "header"
+msgid "Download"
+msgstr "Baixar"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Editar esta página"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "Primeiros passos"
 
 msgctxt "sidebar section"
@@ -82,12 +95,36 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Ocultar barra lateral"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Última atualização: {date}"
+
 msgid "Main site"
 msgstr "Site principal"
+
+msgctxt "header"
+msgid "More"
+msgstr "Mais"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Mais ações da página"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Mais páginas"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Próxima"
 
 msgctxt "pagination"
 msgid "Next"
 msgstr "Próximo"
+
+msgctxt "bottom bar"
+msgid "Next page"
+msgstr "Próxima página"
 
 msgctxt "table of contents"
 msgid "No headings"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Nesta página"
 
-msgid "Open in"
-msgstr "Abrir no"
-
 msgid "Open in {name}"
 msgstr "Abrir no {name}"
 
@@ -119,12 +153,24 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Abrir barra lateral"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Visão geral"
+
 msgid "Page not found"
 msgstr "Página não encontrada"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Anterior"
 
 msgctxt "pagination"
 msgid "Previous"
 msgstr "Anterior"
+
+msgctxt "bottom bar"
+msgid "Previous page"
+msgstr "Página anterior"
 
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Leia {markdownUrl} e responda às minhas perguntas sobre ele."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Pesquisar"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Pesquisar na documentação"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Seções"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Mostrar barra lateral"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Alternar tema"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "Rastreadores"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Como usar o Orchestrator"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Ver como Markdown"
 
 msgid "View on GitHub"
 msgstr "Ver no GitHub"

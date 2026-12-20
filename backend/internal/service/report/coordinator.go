@@ -116,6 +116,8 @@ type DueEvent struct {
 type WakeTrigger struct {
 	Kind domain.WakeTriggerKind
 	Ref  string
+	// Routines are the names of the routines that opened it.
+	Routines []string
 	// Why says in one line why the orchestrator woke; Text is the event's own message.
 	Why  string
 	Text string

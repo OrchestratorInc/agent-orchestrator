@@ -312,6 +312,14 @@ describe("NotificationRuntime", () => {
 		expect(renderRuntime()()).toBeUndefined();
 	});
 
+	it("reports nothing while Settings covers the session", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" }, settingsModal: { scope: "global" } as never });
+
+		expect(renderRuntime()()).toBeUndefined();
+		useUiStore.setState({ settingsModal: null });
+	});
+
 	it("reports nothing off a session route", () => {
 		paramsMock.mockReturnValue({});
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
@@ -348,7 +356,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight]):not([data-bell-ring])");
 
 		expect(bell?.classList.contains("size-icon-md")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);

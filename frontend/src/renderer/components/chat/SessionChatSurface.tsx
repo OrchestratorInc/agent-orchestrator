@@ -1,5 +1,6 @@
 import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCard";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSessionAccountSwitch } from "../SessionAccountSummary";
@@ -28,6 +29,7 @@ import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/r
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -57,6 +59,7 @@ import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
 import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -68,7 +71,7 @@ import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } 
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
-import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -518,6 +521,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
+	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;
+	// until the agent's modes are known it is taken to (nearly every agent can).
+	// The daemon that runs the chat fixes its permissions, so read that daemon's mode,
+	// not this desktop's, for a session on another host.
+	const ownerSettings = useSettings(hostId, session.kind === "orchestrator" && !session.cloud).settings;
+	const fixedPermissionsCandidate = ownerSettings?.orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
+	const orchestratorAgentModes = useChatPermissionModes(hostId, fixedPermissionsCandidate ? currentHarness : undefined);
+	const orchestratorModesKnown = currentHarness ? orchestratorAgentModes?.modes.get(currentHarness) : undefined;
+	const permissionsFixed = fixedPermissionsCandidate && (!orchestratorModesKnown || orchestratorModesKnown.includes("bypass-permissions"));
 	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
@@ -798,7 +810,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			const state = sent?.providerSwitchState;
 			// The agent was still working, so the message queued and the chat has not moved yet.
 			// The pick stands for the messages sent after it, until the chat runs the picked agent.
+			// A queued switch counts once the chat's history records it (ChatWorkspace), not here.
 			if (sent?.providerSwitchPending) return sent;
+			markAgentSwitched(session.id);
 			dropSentPick();
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
@@ -1057,6 +1071,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				orchestratorV2={orchestratorMode === "v2"}
+				permissionsFixed={permissionsFixed}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
 				reviewerTerminal={reviewerTerminal}
@@ -1118,6 +1133,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						}
 						// The main transcript keeps the reader's place: /btw is for asking aside.
 						return SENT_OUTSIDE_TRANSCRIPT;
+					}
+					if (isOrchestratorSession(session)) {
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId));
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {

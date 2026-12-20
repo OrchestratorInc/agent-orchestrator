@@ -8,7 +8,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 `ao` is a thin CLI over the local Orchestrator daemon. Every command is `ao <command> --help` for the authoritative flag list.
 
-**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then `ao task wait <task-id> --until done --json` to wait for its result (or `ao task status <task-id> --json` to check once). Use `ao spawn` and `ao send` only for what these don't cover.
+**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then, for a Chat orchestrator, `ao task wait <task-id> --until done --json` to wait for its result (it exits `2` for a terminal (TUI) task or on Orchestrator Cloud; use `ao task status <task-id> --json` to check once). Use `ao spawn` and `ao send` only for what these don't cover.
 
 | Command | What it does | When to use | Details |
 |---|---|---|---|
@@ -30,12 +30,10 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
 | `report` | Persist a meaningful worker report | Completion, blockers, waits and outputs (V2: done, blocked, waiting; V1 also checkpoints) | [commands/report.md](commands/report.md) |
 | `follow-up` | Be woken later or when a worker reports (V2 orchestrators) | Checking back on a worker or a PR at a set time | [commands/follow-up.md](commands/follow-up.md) |
-| `wake` | End a wake with one outcome: silent, digest, tell or act (V2 orchestrators) | At the end of every turn Orchestrator woke you for | [commands/wake.md](commands/wake.md) |
 | `routine` | Add, list or remove scheduled orchestrator wakes (V2) | Only when the user asks for a recurring check, such as a morning brief | [commands/routine.md](commands/routine.md) |
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
 | `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |
 | `cloud` | Check whether this computer is strained and ask the desktop app to suggest Orchestrator Cloud | Before starting several workers or one long task (orchestrators) | [commands/cloud.md](commands/cloud.md) |
-| `app highlight` | Outline a named part of the desktop app (add project, new session, new chat, board, agent settings, mobile pairing, sign in) for 10 seconds | Showing the user where something is instead of describing it | [commands/app.md](commands/app.md) |
 | `pane` | Split this session's tabs in the desktop window and run commands in its terminal tabs (Developer Mode preview) | Putting a terminal, file or reviewer beside the chat, or running a command in a terminal the user can see | [commands/pane.md](commands/pane.md) |
 | `render` | Show a self-contained HTML page inline in a chat thread | Answering with a chart, table, diagram, mockup, or visual/UI options instead of text questions | [commands/render.md](commands/render.md) |
 | `media` | Post a photo or video inline in a chat thread | Showing a screenshot, photo, or video recording in chat | [commands/media.md](commands/media.md) |

@@ -101,6 +101,18 @@ export async function placeLexicalCaretAtEnd(field: HTMLElement): Promise<void> 
 	});
 }
 
+/** Selects the text of the first draft line, as a drag or Cmd/Ctrl+A over it would. */
+export async function selectFirstLineText(field: HTMLElement): Promise<void> {
+	const editor = lexicalEditor(field);
+	await act(async () => {
+		editor.update(() => {
+			const node = $getRoot().getFirstDescendant();
+			if (!$isTextNode(node)) throw new Error("Expected composer text");
+			node.select(0, node.getTextContentSize());
+		}, { discrete: true });
+	});
+}
+
 export function lexicalEditorText(field: HTMLElement): string {
 	return lexicalEditor(field)
 		.getEditorState()
@@ -122,7 +134,7 @@ export function drawnComposerPlaceholder(field: HTMLElement): string | null {
 	if (!box) return null;
 	const suggestion = box.querySelector('[data-testid="prompt-suggestion"]');
 	if (suggestion) return `suggestion: ${suggestion.textContent}`;
-	const hint = box.querySelector<HTMLElement>('span[aria-hidden="false"] > span');
+	const hint = box.querySelector<HTMLElement>('[data-slot="composer-placeholder"]');
 	if (!hint) return null;
 	return hint.style.opacity === "0" ? `fading: ${hint.textContent}` : hint.textContent;
 }

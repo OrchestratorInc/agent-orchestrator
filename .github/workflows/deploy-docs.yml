@@ -6,6 +6,8 @@ on:
     paths:
       - "frontend/src/docs/**"
       - "backend/cmd/docsref/**"
+      - "backend/internal/cli/**"
+      - "backend/internal/skillassets/**"
       - "backend/internal/adapters/agent/**"
       - "backend/internal/adapters/chatdriver/**"
       - "backend/internal/adapters/reviewer/**"
