@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudClient } from "./client";
-import { useCreditOverflow, useWakeOnCredits } from "./credits";
+import { setCreditOverflow, useCreditOverflow, useWakeOnCredits } from "./credits";
+import { setCloudPlanCreditOverflow } from "./planStore";
 
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("./planStore", () => ({ invalidateCloudPlan: vi.fn(), loadCloudPlan: vi.fn(async () => {}), setCloudPlanCreditOverflow: vi.fn() }));
@@ -107,5 +108,19 @@ describe("useCreditOverflow", () => {
 			await done;
 		});
 		expect(latest().pending).toBe(false);
+	});
+});
+
+describe("setCreditOverflow", () => {
+	it("shows the setting the control plane stored, not just the one asked for", async () => {
+		const client = { setCreditOverflow: vi.fn(async () => ({ enabled: false })) } as unknown as CloudClient;
+		await setCreditOverflow(client, "o", true);
+		expect(setCloudPlanCreditOverflow).toHaveBeenLastCalledWith("o", false);
+	});
+
+	it("falls back to the asked-for setting when the answer has none", async () => {
+		const client = { setCreditOverflow: vi.fn(async () => ({})) } as unknown as CloudClient;
+		await setCreditOverflow(client, "o", true);
+		expect(setCloudPlanCreditOverflow).toHaveBeenLastCalledWith("o", true);
 	});
 });

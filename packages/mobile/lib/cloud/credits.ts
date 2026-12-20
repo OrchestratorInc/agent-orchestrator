@@ -13,13 +13,16 @@ import { invalidateCloudPlan, loadCloudPlan, setCloudPlanCreditOverflow } from "
  * the credits rows go away.
  */
 export async function setCreditOverflow(client: CloudClient, orgId: string, enabled: boolean): Promise<void> {
+	let saved: { enabled?: unknown } | undefined;
 	try {
-		await client.setCreditOverflow(orgId, enabled);
+		saved = await client.setCreditOverflow(orgId, enabled);
 	} catch (cause) {
 		if (isCloudError(cause, "CREDITS_DISABLED")) invalidateCloudPlan();
 		throw cause;
 	}
-	setCloudPlanCreditOverflow(orgId, enabled);
+	// The setting as stored, which a change from another device made at the
+	// same moment can make differ from the one asked for.
+	setCloudPlanCreditOverflow(orgId, typeof saved?.enabled === "boolean" ? saved.enabled : enabled);
 	void loadCloudPlan(client, orgId).catch(() => {});
 }
 
