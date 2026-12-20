@@ -858,11 +858,8 @@ function $textBefore(container: LexicalNode, target: LexicalNode): number {
 	return count;
 }
 
-/** Where the selection's focus sits in $serializeComposer's text. */
-function $caretOffset(): number | undefined {
-	const selection = $getSelection();
-	if (!$isRangeSelection(selection)) return undefined;
-	const point = selection.focus;
+/** Where a point sits in $serializeComposer's text. */
+function $pointOffset(point: RangeSelection["anchor"]): number | undefined {
 	const node = point.getNode();
 	let offset = 0;
 	for (const paragraph of $getRoot().getChildren()) {
@@ -875,6 +872,12 @@ function $caretOffset(): number | undefined {
 		offset += paragraph.getTextContent().length + 1;
 	}
 	return undefined;
+}
+
+/** Where the selection's focus sits in $serializeComposer's text. */
+function $caretOffset(): number | undefined {
+	const selection = $getSelection();
+	return $isRangeSelection(selection) ? $pointOffset(selection.focus) : undefined;
 }
 
 function $nodeOffset(target: LexicalNode): number | undefined {
@@ -895,6 +898,17 @@ function $caretInDictation(run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
 	if (start === undefined) return false;
 	const length = run.keys.reduce((sum, key) => sum + ($getNodeByKey(key)?.getTextContent().length ?? 0), 0);
 	return caret >= start && caret <= start + length;
+}
+
+function $joinsPreviousWordAfterCleanup(point: RangeSelection["anchor"], run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	const offset = $pointOffset(point);
+	const anchor = $getNodeByKey(run.anchor);
+	const start = anchor ? $nodeOffset(anchor) : undefined;
+	if (offset === undefined || start === undefined) return $joinsPreviousWord(point);
+	const length = run.keys.reduce((sum, key) => sum + ($getNodeByKey(key)?.getTextContent().length ?? 0), 0);
+	const text = $serializeComposer();
+	const before = offset <= start ? text.slice(0, offset) : text.slice(0, start) + text.slice(start + length, offset);
+	return /\S$/.test(before);
 }
 
 /**
@@ -1383,7 +1397,7 @@ const EditorBridge = forwardRef<
 					if (text && $isRangeSelection(selection) && (moved || !anchor)) {
 						const body = run.prefix && text.startsWith(run.prefix) ? text.slice(run.prefix.length) : text;
 						const start = selection.isBackward() ? selection.focus : selection.anchor;
-						const prefix = $joinsPreviousWord(start) && !/^\s/.test(body) ? " " : "";
+						const prefix = $joinsPreviousWordAfterCleanup(start, run) && !/^\s/.test(body) ? " " : "";
 						selection.insertText(prefix + body);
 					} else if (text && anchor) {
 						const plain = $createTextNode(text);
