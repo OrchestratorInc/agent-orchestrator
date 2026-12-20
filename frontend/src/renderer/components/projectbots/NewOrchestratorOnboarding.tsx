@@ -162,6 +162,8 @@ export function NewOrchestratorOnboarding() {
 	const navigate = useNavigate();
 	const close = useUiStore((state) => state.closeNewOrchestrator);
 	const projects = useWorkspaceQuery().data ?? [];
+	const projectsRef = useRef(projects);
+	projectsRef.current = projects;
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
 	const createLocal = useCreateOrchestratorProject();
@@ -221,6 +223,7 @@ export function NewOrchestratorOnboarding() {
 			if (!projectId) {
 				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
 				setMade({ id: projectId, cloud, name: shownName.trim() });
+				useSidebarViewStore.getState().addOrchestrator(projectId, recentOrchestratorProjectIds(projectsRef.current));
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
 			writeBotSetup(projectId, {
@@ -232,7 +235,6 @@ export function NewOrchestratorOnboarding() {
 			// so it opens on the orchestrator, not on an empty chat still starting.
 			// A start that fails still opens it: the chat page says why and offers Retry.
 			if (!cloud) await startChat(projectId).catch(() => undefined);
-			useSidebarViewStore.getState().addOrchestrator(projectId, recentOrchestratorProjectIds(projects));
 			close();
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch (err) {
@@ -240,7 +242,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, projects, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, shownName, startChat, t]);
 
 	if (step === "repos") {
 		return (
