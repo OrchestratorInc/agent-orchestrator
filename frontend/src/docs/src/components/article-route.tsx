@@ -59,9 +59,14 @@ export function articleRoute(locale: SupportedLocale) {
         <LocalizedTitle source={page.data.title} />
         <article className="docs-article">
           {full ? (
-            <div lang={locale} className="docs-prose prose">
-              <MDX components={components} />
-            </div>
+            <>
+              <div className="docs-full-actions">
+                <PageActions markdownPath={markdown} sourceUrl={githubUrl} />
+              </div>
+              <div lang={locale} className="docs-prose prose">
+                <MDX components={components} />
+              </div>
+            </>
           ) : (
             <>
               <header className="docs-article-header">

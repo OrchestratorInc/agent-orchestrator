@@ -5,7 +5,7 @@ description: Every public ao command, subcommand and flag, generated from the CL
 
 This page is generated at build time from the `ao` binary's command definitions, so it lists exactly the commands and flags of the release the docs were built from. For workflows, JSON shapes and exit codes, read the [CLI guide](/cli). On your own machine, `ao <command> --help` is the final word for the version you have installed.
 
-Exit codes are the same for every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (for example a session waits for an answer), `4` still going when a wait ended (don't start it again), `5` refused by the caller's token limit.
+Commands share one table of exit codes: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (for example a session waits for an answer), `4` still going when a wait ended (don't start it again), `5` refused by the caller's token limit. A few codes belong to one command or the daemon: `ao setup` exits `10` when a person must act first (read `next_actions`), `65` means a newer Orchestrator already migrated the database (the daemon or `ao import`), and `75` means another Orchestrator process holds the data directory lock (the daemon).
 
 ## Commands
 

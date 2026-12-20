@@ -14,8 +14,8 @@ export type NavTab = { id: TabId; url: string; groups: NavGroup[] };
 // labelled group of pages, and the reference pages as the last group. Guides
 // and Capabilities each open one folder of the manual.
 const GUIDES_FOLDER = "/guides";
-const CAPABILITIES_SECTION = "Built-in capabilities";
-const REFERENCE_SECTION = "Reference";
+export const CAPABILITIES_SECTION = "Built-in capabilities";
+export const REFERENCE_SECTION = "Reference";
 
 function pagesOf(node: Node, overview: string): NavPage[] {
   if (node.type === "page") return [{ type: "page", name: node.name, url: node.url, external: node.external }];
@@ -36,7 +36,7 @@ function folderUrl(node: Node): string | undefined {
 }
 
 /** Splits the manual's tree into the header's tabs and their sidebars. */
-export function buildNav(tree: PageTree.Root, overview: string): NavTab[] {
+export function buildNav(tree: PageTree.Root, overview: string, homeUrl = "/"): NavTab[] {
   const sections: { name: string; nodes: Node[] }[] = [];
   for (const node of tree.children) {
     if (node.type === "separator") sections.push({ name: typeof node.name === "string" ? node.name : "", nodes: [] });
@@ -85,14 +85,14 @@ export function buildNav(tree: PageTree.Root, overview: string): NavTab[] {
 
   const firstUrl = (entries: NavEntry[]) => {
     const first = entries[0];
-    if (!first) return "/";
-    return first.type === "page" ? first.url : (first.children[0]?.url ?? "/");
+    if (!first) return homeUrl;
+    return first.type === "page" ? first.url : (first.children[0]?.url ?? homeUrl);
   };
 
   return [
     {
       id: "docs",
-      url: "/",
+      url: homeUrl,
       groups: [
         ...sectionGroups,
         ...(reference.length > 0 ? [{ title: REFERENCE_SECTION, entries: reference }] : []),
@@ -128,6 +128,22 @@ export function locate(tabs: NavTab[], pathname: string) {
     }
   }
   return { tab: tabs[0], group: undefined, category: undefined };
+}
+
+/** The pages before and after `pathname`, in sidebar order across the tabs. */
+export function pageNeighbours(tabs: NavTab[], pathname: string): { previous?: NavPage; next?: NavPage } {
+  const pages: NavPage[] = [];
+  for (const tab of tabs) {
+    for (const group of tab.groups) {
+      for (const entry of group.entries) {
+        for (const page of entry.type === "folder" ? entry.children : [entry]) {
+          if (!page.external && !pages.some((known) => known.url === page.url)) pages.push(page);
+        }
+      }
+    }
+  }
+  const index = pages.findIndex((page) => isActiveUrl(page.url, pathname));
+  return { previous: index > 0 ? pages[index - 1] : undefined, next: index >= 0 ? pages[index + 1] : undefined };
 }
 
 export { entryHas };

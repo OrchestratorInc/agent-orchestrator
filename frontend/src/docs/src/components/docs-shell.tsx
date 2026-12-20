@@ -8,10 +8,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "fumadocs-ui/components/
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
-import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, type TabId } from "@/lib/nav";
+import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, pageNeighbours, type TabId } from "@/lib/nav";
 import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Sun } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
@@ -41,19 +41,9 @@ export function usePageNeighbours() {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   return useMemo(() => {
-    const pages: NavPage[] = [];
-    for (const tab of tabs) {
-      for (const group of tab.groups) {
-        for (const entry of group.entries) {
-          for (const page of entry.type === "folder" ? entry.children : [entry]) {
-            if (!page.external && !pages.some((known) => known.url === page.url)) pages.push(page);
-          }
-        }
-      }
-    }
-    const index = pages.findIndex((page) => isActiveUrl(page.url, pathname));
+    const { previous, next } = pageNeighbours(tabs, pathname);
     const named = (page?: NavPage) => (page ? { url: page.url, name: labelOf(i18n, page.name) } : undefined);
-    return { previous: named(index > 0 ? pages[index - 1] : undefined), next: named(index >= 0 ? pages[index + 1] : undefined) };
+    return { previous: named(previous), next: named(next) };
   }, [tabs, pathname, i18n]);
 }
 
@@ -113,17 +103,19 @@ function MoreMenu() {
 }
 
 function Logo({ homeUrl }: { homeUrl: string }) {
+  const { i18n } = useLingui();
+  const docs = i18n._(msg`Docs`);
   return (
-    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} Docs`}>
+    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
       <span>{COMPANY.NAME}</span>
-      <span className="docs-wordmark-section">Docs</span>
+      <span className="docs-wordmark-section">{docs}</span>
     </Link>
   );
 }
 
-function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
+function Header({ homeUrl, installUrl, onMenu }: { homeUrl: string; installUrl: string; onMenu: () => void }) {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
@@ -148,7 +140,7 @@ function Header({ homeUrl, onMenu }: { homeUrl: string; onMenu: () => void }) {
           ))}
         </nav>
         <div className="docs-header-actions">
-          <Link href="/installation" className="docs-cta">
+          <Link href={installUrl} className="docs-cta">
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
           <MoreMenu />
@@ -239,6 +231,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   const [tabId, setTabId] = useState<TabId>(locate(tabs, pathname).tab.id);
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) setTabId(locate(tabs, pathname).tab.id);
   }, [open, tabs, pathname]);
@@ -247,11 +240,51 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
     // Close after every navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = document.querySelector<HTMLElement>(".docs-frame");
+    frame?.setAttribute("inert", "");
+    panel.querySelector<HTMLElement>("button, a[href]")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A language popover opened from the menu handles its own keys.
+      if (!panel.contains(document.activeElement)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = [...panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      frame?.removeAttribute("inert");
+      opener?.focus();
+    };
+  }, [open, onClose]);
   if (!open) return null;
   const tab = tabs.find((item) => item.id === tabId) ?? tabs[0];
 
   return (
-    <div className="docs-mobile-menu">
+    <div
+      ref={panelRef}
+      className="docs-mobile-menu"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n._(msg({ message: "Sections", context: "header" }))}
+    >
       <div className="flex items-center justify-between gap-2 px-5 pt-3">
         <div className="flex flex-wrap gap-1">
           {tabs.map((item) => (
@@ -278,19 +311,30 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-export function DocsShell({ tree, homeUrl, children }: { tree: PageTree.Root; homeUrl: string; children: ReactNode }) {
+export function DocsShell({
+  tree,
+  homeUrl,
+  installUrl,
+  children,
+}: {
+  tree: PageTree.Root;
+  homeUrl: string;
+  installUrl: string;
+  children: ReactNode;
+}) {
   const { i18n } = useLingui();
   const pathname = usePathname();
   const overview = i18n._(msg({ message: "Overview", context: "sidebar" }));
-  const tabs = useMemo(() => buildNav(tree, overview), [tree, overview]);
+  const tabs = useMemo(() => buildNav(tree, overview, homeUrl), [tree, overview, homeUrl]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const value = useMemo(() => ({ tabs, pathname }), [tabs, pathname]);
   const active = locate(tabs, pathname).tab;
 
   return (
     <NavContext.Provider value={value}>
-      <Header homeUrl={homeUrl} onMenu={() => setMenuOpen((open) => !open)} />
-      <MobileMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <Header homeUrl={homeUrl} installUrl={installUrl} onMenu={() => setMenuOpen((open) => !open)} />
+      <MobileMenu open={menuOpen} onClose={closeMenu} />
       <div className="docs-frame">
         <aside className="docs-sidebar" aria-label={tabLabel(i18n, active.id)}>
           <div className="docs-sidebar-scroll">

@@ -48,7 +48,11 @@ export function siteLayout(locale: SupportedLocale) {
         </head>
         <body className="min-h-screen bg-background text-foreground antialiased">
           <Providers urlLocale={isEnglish ? undefined : locale} translations={translated}>
-            <DocsShell tree={docsTree(locale)} homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}>
+            <DocsShell
+              tree={docsTree(locale)}
+              homeUrl={source.getPage([], locale) ? localePath("/", locale) : "/"}
+              installUrl={source.getPage(["installation"], locale) ? localePath("/installation", locale) : "/installation"}
+            >
               {children}
             </DocsShell>
           </Providers>
