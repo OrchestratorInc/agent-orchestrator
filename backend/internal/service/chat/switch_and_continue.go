@@ -79,9 +79,11 @@ func (s *Service) SwitchAndContinue(
 
 	outcomeKey := string(id) + "\x00" + key
 	if cached, ok := s.switchContinueOutcomes.Load(outcomeKey); ok {
-		res := cloneSwitchContinueResult(cached.(SwitchAndContinueResult))
-		res.AlreadyApplied = true
-		return res, nil
+		if cachedRes, valid := cached.(SwitchAndContinueResult); valid {
+			res := cloneSwitchContinueResult(cachedRes)
+			res.AlreadyApplied = true
+			return res, nil
+		}
 	}
 
 	clientMessageID := switchContinueClientPrefix + key
@@ -127,7 +129,7 @@ func (s *Service) SwitchAndContinue(
 
 	targetHarness := cmp.Or(req.TargetHarness, record.Harness)
 	if targetHarness != record.Harness {
-		res, switchErr := s.switchAgentAndContinue(ctx, id, record, conversation, req, targetHarness, clientMessageID)
+		res, switchErr := s.switchAgentAndContinue(ctx, id, conversation, req, targetHarness, clientMessageID)
 		if switchErr == nil {
 			s.switchContinueOutcomes.Store(outcomeKey, cloneSwitchContinueResult(res))
 		}
@@ -144,7 +146,6 @@ func (s *Service) SwitchAndContinue(
 func (s *Service) switchAgentAndContinue(
 	ctx context.Context,
 	id domain.SessionID,
-	record domain.SessionRecord,
 	conversation domain.ConversationRecord,
 	req SwitchAndContinueRequest,
 	targetHarness domain.AgentHarness,
@@ -288,32 +289,32 @@ func (s *Service) switchModelAndContinueSameAgent(
 	controller.sendMu.Unlock()
 
 	if pendingProviderTurnID != "" {
-		if !controller.awaitTurnAcknowledged(ctx, pendingProviderTurnID) {
-			// Turn finished before provider acknowledged start, or exited.
-		} else if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
-			if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
-				controller.sendMu.Lock()
-				stillPending := controller.pendingTurnID == pendingProviderTurnID
-				if stillPending {
-					latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-					if listErr != nil {
-						controller.sendMu.Unlock()
-						return SwitchAndContinueResult{}, listErr
+		if controller.awaitTurnAcknowledged(ctx, pendingProviderTurnID) {
+			if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
+				if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
+					controller.sendMu.Lock()
+					stillPending := controller.pendingTurnID == pendingProviderTurnID
+					if stillPending {
+						latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
+						if listErr != nil {
+							controller.sendMu.Unlock()
+							return SwitchAndContinueResult{}, listErr
+						}
+						if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
+							controller.sendMu.Unlock()
+							return SwitchAndContinueResult{}, recErr
+						}
 					}
-					if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-						controller.sendMu.Unlock()
-						return SwitchAndContinueResult{}, recErr
-					}
+					controller.sendMu.Unlock()
+				} else {
+					return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
 				}
-				controller.sendMu.Unlock()
-			} else {
-				return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
-			}
-		} else if doneCh != nil {
-			select {
-			case <-doneCh:
-			case <-ctx.Done():
-				return SwitchAndContinueResult{}, ctx.Err()
+			} else if doneCh != nil {
+				select {
+				case <-doneCh:
+				case <-ctx.Done():
+					return SwitchAndContinueResult{}, ctx.Err()
+				}
 			}
 		}
 	} else if len(visibleRunning) > 0 {
@@ -527,40 +528,26 @@ func (s *Service) applySameAgentSwitchSettings(
 		// Sync ACP "model" / "thought_level" config options when the caller updated
 		// native fields on an ACP-backed harness.
 		if listed, listErr := configurer.ListConfigOptions(ctx); listErr == nil {
-			if req.Model != "" {
-				for _, opt := range listed {
-					if (opt.Category == "model" || opt.ID == "model") && opt.Type == ports.ChatConfigOptionSelect &&
-						slices.ContainsFunc(opt.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.Value == req.Model }) &&
-						opt.Current.Select != req.Model {
-						if setOpts, setErr := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: req.Model}); setErr != nil {
-							return domain.ConversationSettings{}, nil, setErr
-						} else {
-							opts = setOpts
-							updated = controller.Settings()
-						}
-						break
-					}
-				}
+			var changed bool
+			opts, updated, changed, err = s.syncSelectConfigOption(ctx, record, controller, listed, req.Model, func(opt ports.ChatConfigOption) bool {
+				return opt.Category == "model" || opt.ID == "model"
+			})
+			if err != nil {
+				return domain.ConversationSettings{}, nil, err
 			}
-			if req.ReasoningEffort != "" {
-				currentOpts := opts
-				if len(currentOpts) == 0 {
-					currentOpts = listed
-				}
-				for _, opt := range currentOpts {
-					if (opt.Category == "thought_level" || opt.ID == "thought_level" || opt.ID == "reasoning_effort") &&
-						opt.Type == ports.ChatConfigOptionSelect &&
-						slices.ContainsFunc(opt.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.Value == req.ReasoningEffort }) &&
-						opt.Current.Select != req.ReasoningEffort {
-						if setOpts, setErr := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: req.ReasoningEffort}); setErr != nil {
-							return domain.ConversationSettings{}, nil, setErr
-						} else {
-							opts = setOpts
-							updated = controller.Settings()
-						}
-						break
-					}
-				}
+			currentOpts := listed
+			if changed && len(opts) > 0 {
+				currentOpts = opts
+			}
+			effortOpts, effortUpdated, effortChanged, effortErr := s.syncSelectConfigOption(ctx, record, controller, currentOpts, req.ReasoningEffort, func(opt ports.ChatConfigOption) bool {
+				return opt.Category == "thought_level" || opt.ID == "thought_level" || opt.ID == "reasoning_effort"
+			})
+			if effortErr != nil {
+				return domain.ConversationSettings{}, nil, effortErr
+			}
+			if effortChanged {
+				opts = effortOpts
+				updated = effortUpdated
 			}
 			if len(opts) == 0 {
 				opts = composerConfigOptions(record.Harness, listed)
@@ -568,6 +555,33 @@ func (s *Service) applySameAgentSwitchSettings(
 		}
 	}
 	return updated, opts, nil
+}
+
+func (s *Service) syncSelectConfigOption(
+	ctx context.Context,
+	record domain.SessionRecord,
+	controller *Controller,
+	listed []ports.ChatConfigOption,
+	targetValue string,
+	matches func(ports.ChatConfigOption) bool,
+) ([]ports.ChatConfigOption, domain.ConversationSettings, bool, error) {
+	if targetValue == "" {
+		return nil, controller.Settings(), false, nil
+	}
+	for _, opt := range listed {
+		if !matches(opt) || opt.Type != ports.ChatConfigOptionSelect || opt.Current.Select == targetValue {
+			continue
+		}
+		if !slices.ContainsFunc(opt.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.Value == targetValue }) {
+			continue
+		}
+		opts, err := s.setConfigOptionLocked(ctx, record, controller, opt.ID, ports.ChatConfigOptionValue{Select: targetValue})
+		if err != nil {
+			return nil, domain.ConversationSettings{}, false, err
+		}
+		return opts, controller.Settings(), true, nil
+	}
+	return nil, controller.Settings(), false, nil
 }
 
 func (s *Service) countQueuedTurns(ctx context.Context, conversationID string) int {

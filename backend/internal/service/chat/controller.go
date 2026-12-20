@@ -50,12 +50,12 @@ var nativeHistoryLoadAttemptLimit = 30 * time.Second
 
 var errNativeHistoryLoadAttemptTimeout = errors.New("native history load attempt exceeded its time limit")
 
-// Store is the durable conversation surface the controller needs. Implemented by
-// the SQLite store.
 type turnDispatchedSettingsStore interface {
 	SetTurnDispatchedSettings(ctx context.Context, conversationID, turnID, model, reasoningEffort string) error
 }
 
+// Store is the durable conversation surface the controller needs. Implemented by
+// the SQLite store.
 type Store interface {
 	CreateConversation(ctx context.Context, id string, scope domain.ConversationScope, project domain.ProjectID, session domain.SessionID, now time.Time) (domain.ConversationRecord, error)
 	CreateReviewConversation(ctx context.Context, id, reviewID string, project domain.ProjectID, session domain.SessionID, now time.Time) (domain.ConversationRecord, error)

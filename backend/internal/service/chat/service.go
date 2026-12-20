@@ -168,23 +168,23 @@ type Service struct {
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
-	handoffInterrupted map[domain.SessionID]string
-	gateMu             sync.Mutex
-	gates              map[domain.ConversationOwner]controllerGate
-	probeMu            sync.Mutex
-	probeLocks         map[domain.AgentHarness]*sync.Mutex
-	probed             map[domain.AgentHarness]ports.ChatCapabilities
-	prewarming         sync.Map // domain.AgentHarness -> struct{}
+	handoffInterrupted     map[domain.SessionID]string
+	gateMu                 sync.Mutex
+	gates                  map[domain.ConversationOwner]controllerGate
+	probeMu                sync.Mutex
+	probeLocks             map[domain.AgentHarness]*sync.Mutex
+	probed                 map[domain.AgentHarness]ports.ChatCapabilities
+	prewarming             sync.Map // domain.AgentHarness -> struct{}
 	providerSwitches       sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	switchContinueOutcomes sync.Map // "<sessionID>\x00<idempotencyKey>" -> SwitchAndContinueResult
-	terminalSwitcher   TerminalProviderSwitcher
-	agentChoices       AgentChoiceRecorder
-	targetEnv          TargetEnvPreparer
-	botHomeSync        BotHomeSync
-	mcpOrigins         MCPServerOrigins
-	mcpOriginsMu       sync.Mutex
-	mcpOriginsGen      uint64
-	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+	terminalSwitcher       TerminalProviderSwitcher
+	agentChoices           AgentChoiceRecorder
+	targetEnv              TargetEnvPreparer
+	botHomeSync            BotHomeSync
+	mcpOrigins             MCPServerOrigins
+	mcpOriginsMu           sync.Mutex
+	mcpOriginsGen          uint64
+	mcpOriginsCache        map[mcpOriginsKey]mcpOriginsEntry
 }
 
 // MCPServerOrigins resolves configured remote MCP server origins by server name.

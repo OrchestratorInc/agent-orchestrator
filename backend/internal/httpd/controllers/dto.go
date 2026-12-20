@@ -4200,16 +4200,16 @@ type SwitchAndContinueConversationRequest struct {
 // SwitchAndContinueConversationResponse describes the applied settings and any
 // continuation turn dispatched ahead of preserved queued messages.
 type SwitchAndContinueConversationResponse struct {
-	Status               string                              `json:"status"`
-	Harness              string                              `json:"harness"`
-	Outcome              string                              `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed"`
-	AlreadyApplied       bool                                `json:"alreadyApplied,omitempty"`
-	Continued            bool                                `json:"continued"`
-	PreservedQueuedCount int                                 `json:"preservedQueuedCount"`
-	Turn                 *SendConversationMessageResponse    `json:"turn,omitempty"`
-	Settings             ConversationTurnSettingsPayload     `json:"settings"`
-	ConfigOptions        []ConversationConfigOptionResponse  `json:"configOptions,omitempty"`
-	Warnings             []string                            `json:"warnings,omitempty"`
+	Status               string                             `json:"status"`
+	Harness              string                             `json:"harness"`
+	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed"`
+	AlreadyApplied       bool                               `json:"alreadyApplied,omitempty"`
+	Continued            bool                               `json:"continued"`
+	PreservedQueuedCount int                                `json:"preservedQueuedCount"`
+	Turn                 *SendConversationMessageResponse   `json:"turn,omitempty"`
+	Settings             ConversationTurnSettingsPayload    `json:"settings"`
+	ConfigOptions        []ConversationConfigOptionResponse `json:"configOptions,omitempty"`
+	Warnings             []string                           `json:"warnings,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
