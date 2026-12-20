@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -20,6 +20,7 @@ import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
+import type { ComposerMachineState } from "../machineFreshness";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
@@ -207,6 +208,8 @@ function Composer({
 	fileUploads,
 	attachmentsUnavailable,
 	cloud = false,
+	machineState,
+	onRetryMachine,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
@@ -351,6 +354,14 @@ function Composer({
 	attachmentsUnavailable?: boolean;
 	/** An Orchestrator Cloud chat, which has no Ultracode, as on desktop. */
 	cloud?: boolean;
+	/**
+	 * The chat's machine is not answering (see composerMachineState): the pill
+	 * shimmers while it reconnects, and dims once it is down or the phone is
+	 * offline, keeping the draft but not sending it into a machine known gone.
+	 */
+	machineState?: ComposerMachineState | null;
+	/** Checks the machine again now: the round button's face while it can't be reached. */
+	onRetryMachine?(): void;
 }) {
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
@@ -969,12 +980,21 @@ function Composer({
 		modelWheel.slider.setOpen(false);
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, closePermissions, modelWheel.slider, showPRList]);
-	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	// Down, the machine's state outranks the agent's: what the chat last heard
+	// from the agent ("stopped") is as old as everything else on the page.
+	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
+	const machineReconnecting = machineState?.kind === "reconnecting";
+	// The placeholder is hidden behind a draft, so a change is also said aloud.
+	const machineText = machineState?.text;
+	useEffect(() => {
+		if (machineText) AccessibilityInfo?.announceForAccessibility?.(machineText);
+	}, [machineText]);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
+	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
-		if (!canSubmit || nothingToSend) return;
+		if (!canSubmit || nothingToSend || machineDown) return;
 		settle(() => { void latestSubmit.current(intent, from); });
 	};
 	// A full touch target around a compact tinted disc, so the controls row keeps
@@ -1008,7 +1028,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1022,7 +1042,13 @@ function Composer({
 	// A lock that lands mid-dictation still lets the mic be stopped, so what was
 	// said is kept in the draft; it only keeps a new dictation from starting.
 	const micBlocked = (locked && primary !== "stopDictation") || stopped || submitting;
-	const roundButton = primary === "stopTurn"
+	// Down, the round button checks the machine again instead: a send would only
+	// fail a minute later as "delivery uncertain". A dictation already running
+	// keeps its stop, so what was said still lands in the draft.
+	const retryFace = machineState?.kind === "unreachable" && onRetryMachine && primary !== "stopDictation" && primary !== "transcribing";
+	const roundButton = retryFace
+		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}><AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} /></View></Pressable>
+		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
 			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
@@ -1275,7 +1301,7 @@ function Composer({
 				if (prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
-				{starting && !stopped ? <ComposerStartingShimmer /> : null}
+				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
@@ -1489,6 +1515,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
 	roundStop: { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
+	// Retry while the machine can't be reached: the danger tint, so the one
+	// thing that can be done reads at once.
+	roundRetry: { backgroundColor: t.tintRed },
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
 	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },

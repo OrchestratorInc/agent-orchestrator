@@ -13,7 +13,6 @@ import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingA
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
 import { useApp } from "../store";
-import { FreshnessLine } from "../FreshnessLine";
 import { useRefreshActions } from "../useRefreshActions";
 import {
 	mobileInterfaceTransitionIsActive,
@@ -36,6 +35,7 @@ import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
+import { useComposerMachineState } from "./useComposerMachineState";
 import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { usePushSettled } from "../usePushSettled";
@@ -253,6 +253,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// misses a transition. See useChatKeyboard.
 	const chatKeyboard = useChatKeyboard({ underHeader: CLEAR_HEADER, floating: true });
 	const headerOverlap = useGlassHeaderOverlap();
+	// The machine's status lives in the composer, not over the conversation:
+	// hidden while it answers, a shimmer while it reconnects, and Retry once it
+	// can't be reached, over the saved transcript. A read it did not answer
+	// raises nothing else (see useConversation).
+	const machineState = useComposerMachineState(currentHostId ?? undefined);
 	// On iOS 26 the banners float under the header, over the list's top, and the
 	// list starts below them.
 	const [bannersHeight, setBannersHeight] = useState(0);
@@ -1212,10 +1217,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
 	const statusBanners = switchCardShown ? null : (
 		<>
-			{/* The machine's status, as on the board: hidden while it answers; "Can't
-			    reach <machine>" with Retry while it is off, over the saved transcript.
-			    A read it did not answer raises nothing else (see useConversation). */}
-			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
 			{interfaceTransitionActive ? (
 				<InlineBanner
 					tone="warning"
@@ -1413,6 +1414,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					sessionId={session.id}
 					config={config}
 					machine={machine}
+					machineState={machineState}
+					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
