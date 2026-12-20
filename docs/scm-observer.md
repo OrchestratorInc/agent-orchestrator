@@ -90,7 +90,8 @@ identity resolution and alias collapse:
    Claude Code and Cursor), a session-local PATH alias forwards to the real
    `gh`. It reports a successful, non-interactive GitHub.com create only
    when stdout is a single PR URL. Direct binary paths and interactive stdout
-   bypass capture. The alias posts one activity hint with the URL, without
+   bypass capture. A PATH with relative entries is left alone so local tools
+   keep their precedence. The alias posts one activity hint with the URL, without
    setting an activity state or retrying daemon failures. Only the existing
    background claim retries provider lookups (logged and reported to Sentry).
    All three sources use the same `ClaimPR`, so a PR another active

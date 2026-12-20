@@ -57,6 +57,7 @@ func TestPostToolUseHookReportsCreatedPRs(t *testing.T) {
 		name, event, command, result string
 		want                         []string
 	}{
+		{"literal argv", "post-tool-use", `["printf","%s\n","gh","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, nil},
 		{"global repo argv", "post-tool-use", `["gh","--repo","acme/repo","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, []string{pr7}},
 		{"claude result", "post-tool-use", `"gh pr create --draft --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n","stderr":"","interrupted":false}`, []string{pr7}},
 		{"shell wrapper with a variable", "post-tool-use", `"bash -lc \"gh pr create --title \\\"$T\\\" --fill\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, []string{pr7}},

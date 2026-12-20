@@ -128,6 +128,8 @@ func TestGHCreateArguments(t *testing.T) {
 		{[]string{"--repo"}, false},
 		{[]string{"alias", "set", "new", "pr create"}, false},
 		{[]string{"pr", "create", "--web"}, false},
+		{[]string{"pr", "create", "--title", "--web", "-b", "--help"}, true},
+		{[]string{"pr", "create", "-t", "--web", "--dry-run=true"}, false},
 		{[]string{"pr", "create", "--help"}, false},
 	} {
 		if got := ghCreatesPR(tt.args); got != tt.want {
@@ -190,5 +192,25 @@ func TestGHProxyPreservesProcessExitCode(t *testing.T) {
 	}
 	if errOut.Len() != 0 {
 		t.Fatalf("added stderr: %s", &errOut)
+	}
+}
+
+func TestGHProxyDaemonStoppedReportsRecovery(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	t.Setenv("AO_REVIEW_SESSION_ID", "")
+	var stderr bytes.Buffer
+	const ref = "https://github.com/example/frontend/pull/123"
+	c := commandContext{deps: Deps{Err: &stderr, Out: io.Discard, RunInteractiveCommand: func(_ context.Context, _, _ string, _ []string, _ io.Reader, stdout, _ io.Writer) error {
+		_, err := io.WriteString(stdout, ref)
+		return err
+	}}.withDefaults()}
+	if code := c.runGH(t.Context(), "gh", []string{"pr", "create"}); code != 0 {
+		t.Fatalf("exit=%d", code)
+	}
+	log, err := os.ReadFile(filepath.Join(cfg.dataDir, hooksLogName))
+	const recovery = "ao session claim-pr worker-1 " + ref
+	if err != nil || !strings.Contains(stderr.String(), recovery) || !strings.Contains(string(log), recovery) {
+		t.Fatalf("stderr=%s log=%s err=%v", &stderr, log, err)
 	}
 }

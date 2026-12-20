@@ -19,6 +19,13 @@ const ghWrapperMarker = ".ao-gh-wrapper"
 // and other shells. Do not advertise gh to an agent that doesn't have it.
 func PinGH(env map[string]string, exe, dataDir string) error {
 	path := env["PATH"]
+	// A relative component (including an empty one) can resolve differently
+	// in each command's working directory. Leave lookup to the shell.
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			return nil
+		}
+	}
 	if _, err := RealGH(path); err != nil {
 		return nil
 	}

@@ -55,6 +55,11 @@ func TestGHDelegationPreservesAOWithoutReenteringWrapper(t *testing.T) {
 	if err := PinGH(env, exe, data); err != nil || env["PATH"] != install {
 		t.Fatalf("missing gh should leave PATH alone: %v, %v", env, err)
 	}
+	relative := "./tools" + string(os.PathListSeparator) + path
+	env["PATH"] = relative
+	if err := PinGH(env, exe, data); err != nil || env["PATH"] != relative {
+		t.Fatalf("relative tools must retain precedence: %v, %v", env, err)
+	}
 	env["PATH"] = path
 	if err := PinGH(env, exe, data); err != nil {
 		t.Fatal(err)
