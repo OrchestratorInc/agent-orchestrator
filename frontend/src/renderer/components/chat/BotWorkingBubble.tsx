@@ -54,7 +54,7 @@ export function BotWorkingBubble({ face, phrase, label, away }: {
 	if (!away) left.current = current;
 	const text = away ? left.current : current;
 	return (
-		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
+		<div className="bot-typing-enter flex min-w-0 items-center gap-3" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
 			<span aria-hidden="true" className="bot-working-face flex w-5 shrink-0 justify-center" data-testid="bot-working-face">{face}</span>
 			{/* The reply bubble's type and vertical padding (styles.css), so this line and a
 			    line of reply stand the same height; the line is kept with nothing to say. */}

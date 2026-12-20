@@ -4806,10 +4806,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	display: none;
 }
 
-/* The lines of a bubble break evenly, so the longest one is not far past the
-   rest and the bubble (shrunk to it, chatBubble.ts) sits close round its text.
-   Text still streaming wraps plainly: balancing it every frame makes words hop. */
-[data-bubble-turn] :is(.chat-reply-bubble, .cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-part="table"], [data-bubble-streaming]) {
+/* The user's bubble breaks its lines evenly, so the longest one is not far past
+   the rest and the bubble (shrunk to it, chatBubble.ts) sits close round its
+   text. A reply wraps plainly throughout: balanced only once it stopped
+   streaming, its lines re-broke and the bubble changed shape the moment it was done. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-streaming]) {
 	text-wrap: balance;
 }
 
@@ -4898,22 +4899,44 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* The typing bubble fades in where it will sit. */
+/* The typing row opens from nothing: it grows to its line's height as it fades
+   and scales in from its top left, so the chat above makes room for it rather
+   than jumping. It plays each time the row comes back between replies (it
+   returns from display: none). Nothing is clipped while it grows: its face and
+   words fade and scale in whole as the room opens under them. */
 .bot-typing-enter {
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
+	interpolate-size: allow-keywords;
+	transform-origin: 0 0;
+	animation: bot-typing-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* A bubble arriving in a bubbles chat fades in where it will sit. It does not
-   move: the view's own glide to the end (shared with every chat) brings it into
-   sight, and a rise on top of that read as two motions at once. */
-@keyframes chat-bubble-in {
+@keyframes bot-typing-in {
 	from {
+		height: 0;
 		opacity: 0;
+		transform: scale(0.96);
 	}
 }
 
-/* The user's own message arrives the same way. */
+/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
+   will sit, from the corner nearest its sender: the bot's top left, the
+   user's top right. It does not rise: the view's own glide to the end (shared
+   with every chat) brings it into sight, and a rise on top of that read as two
+   motions at once. */
+@keyframes chat-bubble-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
+.chat-reply-enter {
+	transform-origin: 0 0;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
+}
+
 [data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 0;
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
@@ -4973,6 +4996,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.bot-typing-enter,
+	.chat-reply-enter,
 	.bot-working-face [data-part="figure"],
 	.bot-working-face [data-part="lid"] {
 		animation: none;
