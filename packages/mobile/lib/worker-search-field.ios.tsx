@@ -72,7 +72,8 @@ export function OpenSearchField({ search, style }: OpenSearchFieldProps) {
 						<Button
 							label="Clear search"
 							systemImage="xmark.circle.fill"
-							onPress={() => change("", true)}
+							// As the system field's clear does: the field takes the keys again.
+							onPress={() => { change("", true); search.field.current?.focus(); }}
 							modifiers={[
 								buttonStyle("plain"),
 								labelStyle("iconOnly"),

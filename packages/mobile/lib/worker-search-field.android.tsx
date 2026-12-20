@@ -51,7 +51,7 @@ export function OpenSearchField({ search, style }: OpenSearchFieldProps) {
 					</TextField.LeadingIcon>
 					{hasText ? (
 						<TextField.TrailingIcon>
-							<IconButton onClick={() => change("", true)} modifiers={[semantics({ contentDescription: "Clear search" }), testTag("worker-search-clear")]}>
+							<IconButton onClick={() => { change("", true); search.field.current?.focus(); }} modifiers={[semantics({ contentDescription: "Clear search" }), testTag("worker-search-clear")]}>
 								<Icon source={materialDrawable("close")} size={ICON} tint={t.textSecondary} />
 							</IconButton>
 						</TextField.TrailingIcon>
