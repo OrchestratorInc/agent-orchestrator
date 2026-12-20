@@ -8,6 +8,7 @@ import { userFacingError } from "../connectionError";
 import { rowDividerWidth } from "../divider";
 import { FreshnessLine } from "../FreshnessLine";
 import { haptics } from "../haptics";
+import { InlineBanner } from "../InlineBanner";
 import { openGitHub } from "../openGitHub";
 import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { canRestore } from "../sessionStatus";
@@ -23,6 +24,7 @@ import { sessionLink } from "./automationMessages";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { useChatPushTiming } from "./chatPushTiming";
+import { errorBanner } from "./conversationBanners";
 import { ConversationTitle } from "./ConversationTitle";
 import { conversationProjectLabel } from "./conversationHeaderModel";
 import { useMobileConversation } from "./useConversation";
@@ -136,17 +138,23 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		</View>
 	);
 
+	const loadError = conversation.error ? errorBanner("load", conversation.error) : undefined;
+	const [dismissedError, setDismissedError] = useState<string>();
+
 	let content: ReactNode;
 	if (conversation.unavailable) {
 		content = <Centered><EmptyState icon="warning" title="Conversation unavailable" message={conversation.unavailable.message} /></Centered>;
-	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
-		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
+	// Offline before loading: with no saved history the conversation stays
+	// "loading" until a machine answers, so an archived row opened offline would
+	// spin for good.
 	} else if (!snapshot && linkHealth === "phone-offline") {
 		content = <Centered><EmptyState icon="offline" title="You're offline" message="This conversation loads once this phone is back online." /></Centered>;
 	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
 	} else if (!snapshot && unreachable) {
 		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
+		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
 	} else if (!snapshot && conversation.errorUnreachable) {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
 	} else if (!snapshot) {
@@ -174,6 +182,12 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	return (
 		<View style={styles.screen} testID="archived-chat">
 			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
+			{/* A refresh that failed over saved history, as the live chat shows it:
+			    the machine can answer the board and still fail this conversation. */}
+			{snapshot && loadError && dismissedError !== loadError.key ? (
+				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry"
+					onPress={() => void conversation.refresh()} onDismiss={() => setDismissedError(loadError.key)} />
+			) : null}
 			<View style={styles.conversation}>{content}</View>
 			{bar}
 		</View>

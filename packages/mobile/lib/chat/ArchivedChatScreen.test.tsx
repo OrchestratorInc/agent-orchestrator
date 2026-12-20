@@ -21,7 +21,7 @@ const fixtures = vi.hoisted(() => ({
 		loading: false,
 		loadingOlder: false,
 		olderError: undefined,
-		error: undefined,
+		error: undefined as string | undefined,
 		errorUnreachable: false,
 		unavailable: undefined,
 		liveReplies: {},
@@ -53,6 +53,7 @@ vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../divider", () => ({ rowDividerWidth: 1 }));
 vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
 vi.mock("../AppSymbol", async () => ({ AppSymbol: await host("AppSymbol") }));
+vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
 vi.mock("../ui", async () => ({ Button: await host("Button"), EmptyState: await host("EmptyState") }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
@@ -177,6 +178,41 @@ describe("ArchivedChatScreen", () => {
 		} finally {
 			fixtures.conversation.snapshot = shown;
 			fixtures.conversation.loading = false;
+		}
+	});
+
+	// With no saved history the conversation stays "loading" until a machine
+	// answers, so an archived row opened offline spun for good.
+	it("says the machine is offline, not loading, when it opens offline with no saved history", () => {
+		const shown = fixtures.conversation.snapshot;
+		Object.assign(fixtures.conversation, { snapshot: undefined, loading: true });
+		Object.assign(fixtures.app, { connection: "closed", unreachable: true, linkHealth: "unreachable" });
+		try {
+			const tree = render();
+			const states = tree.root.findAllByType("EmptyState" as never).map((node) => node.props.title);
+			expect(states).toEqual(["This machine is offline"]);
+			expect(restoreButton(tree)!.props.disabled).toBe(true);
+		} finally {
+			Object.assign(fixtures.conversation, { snapshot: shown, loading: false });
+			Object.assign(fixtures.app, { connection: "open", unreachable: false, linkHealth: "ok" });
+		}
+	});
+
+	// The machine can answer the board and still fail this conversation.
+	it("shows a refresh that failed over saved history, with Retry, and keeps the history", () => {
+		fixtures.conversation.error = "Request failed (500)";
+		fixtures.conversation.refresh.mockClear();
+		try {
+			const tree = render();
+			expect(tree.root.findAllByType("ChatTimeline" as never)).toHaveLength(1);
+			const banner = tree.root.findByType("InlineBanner" as never);
+			expect(banner.props).toMatchObject({ title: "Couldn't refresh the conversation", body: "Request failed (500)", action: "Retry" });
+			act(() => banner.props.onPress());
+			expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+			act(() => banner.props.onDismiss());
+			expect(tree.root.findAllByType("InlineBanner" as never)).toHaveLength(0);
+		} finally {
+			fixtures.conversation.error = undefined;
 		}
 	});
 });
