@@ -2609,7 +2609,7 @@
 	"settings.project.repo": "repo",
 	"settings.project.orchestratorStateUnavailable": "No se puede leer el orquestador en ejecución. Actualiza los ajustes del proyecto antes de cambiar su agente o modelo.",
 	"settings.project.orchestratorBusyTitle": "El orquestador está trabajando",
-	"settings.project.orchestratorBusyDescription": "Cambiarlo a {{agent}} ahora detiene su turno actual. Déjalo trabajar para guardar tus otros cambios y cambia más tarde, cuando esté libre.",
+	"settings.project.orchestratorBusyDescription": "Cambiarlo a {{agent}} ahora detiene su turno actual, cancela sus mensajes en cola y rechaza cualquier aprobación pendiente. Déjalo trabajar para guardar tus otros cambios y cambia más tarde, cuando esté libre.",
 	"settings.project.orchestratorBusyStop": "Detener y cambiar",
 	"settings.project.orchestratorBusyKeep": "Seguir trabajando",
 	"settings.orchestrator.stateUnavailable": "No se puede leer el orquestador en ejecución. Actualiza los ajustes del orquestador antes de cambiar su agente o modelo.",

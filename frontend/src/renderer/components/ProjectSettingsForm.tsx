@@ -288,7 +288,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			} catch (error) {
 				if (!(error instanceof OrchestratorBusyError)) throw error;
 				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
-					return persist({ ...values, orchestratorAgent: baseline.orchestratorAgent, orchestratorModel: baseline.orchestratorModel }, baseline);
+					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
 				}
 				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true);
 			}
@@ -414,4 +414,9 @@ function buildRoleAgentConfig(
 	if (permissions) next.permissions = permissions as components["schemas"]["AgentConfig"]["permissions"];
 	else delete next.permissions;
 	return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function orchestratorChoice(draft: ProjectSettingsDraft) {
+	const { orchestratorAgent, orchestratorModel, orchestratorMode, orchestratorEffort, orchestratorPermissions } = draft;
+	return { orchestratorAgent, orchestratorModel, orchestratorMode, orchestratorEffort, orchestratorPermissions };
 }

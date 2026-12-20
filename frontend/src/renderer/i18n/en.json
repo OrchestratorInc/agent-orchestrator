@@ -3080,7 +3080,7 @@
 	"settings.project.repo": "Repository",
 	"settings.project.orchestratorStateUnavailable": "Unable to read the running orchestrator. Refresh Project Settings before changing its agent or model.",
 	"settings.project.orchestratorBusyTitle": "The orchestrator is working",
-	"settings.project.orchestratorBusyDescription": "Switching it to {{agent}} now stops its current turn. Keep it working to save your other changes and switch later, when it is idle.",
+	"settings.project.orchestratorBusyDescription": "Switching it to {{agent}} now stops its current turn, cancels its queued messages and declines any approval it is waiting on. Keep it working to save your other changes and switch later, when it is idle.",
 	"settings.project.orchestratorBusyStop": "Stop and switch",
 	"settings.project.orchestratorBusyKeep": "Keep working",
 	"settings.orchestrator.stateUnavailable": "Unable to read the running orchestrator. Refresh Orchestrator settings before changing its agent or model.",

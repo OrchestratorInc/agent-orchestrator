@@ -2930,7 +2930,8 @@ describe("ProjectSettingsForm", () => {
 	});
 
 	it("saves the other changes and keeps the agent when the busy orchestrator keeps working", async () => {
-		mockProject(projectForSync());
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, orchestrator: { agent: "claude-code", agentConfig: { effort: "max" } } } });
 		applySelectionMock.mockRejectedValue(new OrchestratorBusyError(new Error("the provider is still working")));
 		renderSettings("proj-1", runningWorkspace(), "agents");
 		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
@@ -2938,7 +2939,7 @@ describe("ProjectSettingsForm", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Keep working" }));
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(applySelectionMock).toHaveBeenCalledTimes(1);
-		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "claude-code" });
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "claude-code", agentConfig: { effort: "max" } });
 		await screen.findByText("Saved");
 		expect(applySelectionMock).toHaveBeenCalledTimes(1);
 	});

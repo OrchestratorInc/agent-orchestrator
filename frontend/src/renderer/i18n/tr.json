@@ -3041,7 +3041,7 @@
 	"settings.project.repo": "Depo",
 	"settings.project.orchestratorStateUnavailable": "Çalışan düzenleyici okunamadı. Aracısını veya modelini değiştirmeden önce Proje Ayarlarını yenileyin.",
 	"settings.project.orchestratorBusyTitle": "Orkestratör çalışıyor",
-	"settings.project.orchestratorBusyDescription": "Şimdi {{agent}} ajanına geçmek mevcut turunu durdurur. Diğer değişikliklerini kaydetmek için çalışmaya devam etsin, boşta olduğunda sonra geç.",
+	"settings.project.orchestratorBusyDescription": "Şimdi {{agent}} ajanına geçmek mevcut turunu durdurur, sıradaki mesajlarını iptal eder ve bekleyen onayları reddeder. Diğer değişikliklerini kaydetmek için çalışmaya devam etsin, boşta olduğunda sonra geç.",
 	"settings.project.orchestratorBusyStop": "Durdur ve geç",
 	"settings.project.orchestratorBusyKeep": "Çalışmaya devam etsin",
 	"settings.orchestrator.stateUnavailable": "Çalışan orkestratör okunamadı. Aracısını veya modelini değiştirmeden önce Orkestratör ayarlarını yenileyin.",

@@ -2536,7 +2536,7 @@
 	"settings.project.repo": "仓库",
 	"settings.project.orchestratorStateUnavailable": "无法读取正在运行的编排器。更改其智能体或模型前，请刷新项目设置。",
 	"settings.project.orchestratorBusyTitle": "编排器正在工作",
-	"settings.project.orchestratorBusyDescription": "现在切换到 {{agent}} 会停止它当前的轮次。让它继续工作则只保存你的其他更改，等它空闲时再切换。",
+	"settings.project.orchestratorBusyDescription": "现在切换到 {{agent}} 会停止它当前的轮次、取消排队的消息，并拒绝正在等待的审批。让它继续工作则只保存你的其他更改，等它空闲时再切换。",
 	"settings.project.orchestratorBusyStop": "停止并切换",
 	"settings.project.orchestratorBusyKeep": "继续工作",
 	"settings.orchestrator.stateUnavailable": "无法读取正在运行的编排器。更改其智能体或模型前，请刷新编排器设置。",
