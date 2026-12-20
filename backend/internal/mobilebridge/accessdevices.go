@@ -209,6 +209,14 @@ func (r *AccessDevices) LinkInstall(id, installID string) error {
 	return nil
 }
 
+// Has reports whether a device ID is registered.
+func (r *AccessDevices) Has(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.devices[id]
+	return ok
+}
+
 // Revoke removes a device and reports whether it existed.
 func (r *AccessDevices) Revoke(id string) (AccessDevice, bool, error) {
 	r.mu.Lock()

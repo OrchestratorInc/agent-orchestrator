@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
@@ -1267,5 +1268,32 @@ func TestStatusNamesTheAccountHoldingTheToken(t *testing.T) {
 		if got := bridge.Status().AccountOwner; got != tc.want {
 			t.Errorf("%s: accountOwner = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestDeviceRevocationConfigFailureIsRetryable(t *testing.T) {
+	dir := t.TempDir()
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, _, err := devices.Issue("Phone", "ios", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := mobilebridge.State{Enabled: true, Password: "old-test"}
+	hash := mobilebridge.HashPassword(state.Password)
+	b := &BridgeService{ConfigPath: mobilebridge.Path(dir), LAN: &fakeLAN{running: true, hash: hash}, Devices: devices}
+	if err := os.WriteFile(b.ConfigPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.RevokeDevice(phone.ID); err == nil || len(devices.List()) != 1 || b.LAN.PasswordHash() != hash {
+		t.Fatal("unreadable config must leave the device and password intact for retry")
+	}
+	if err := mobilebridge.Save(b.ConfigPath, state); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := b.RevokeDevice(phone.ID); err != nil || !found || b.LAN.PasswordHash() == hash {
+		t.Fatalf("retry failed: found=%t err=%v", found, err)
 	}
 }

@@ -212,6 +212,18 @@ func (m *LANManager) SetPasswordHash(hash string) {
 	}
 }
 
+// SetPairingPasswordHash retires only password connections during a single device revocation.
+func (m *LANManager) SetPairingPasswordHash(hash string) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	previous := m.state.currentHash()
+	if previous == hash {
+		return
+	}
+	m.state.setHash(hash)
+	m.DisconnectCredential(previous)
+}
+
 // SetAccountTokenHash rotates the separate account credential without changing
 // the password used for direct/mobile pairing. Only connections authenticated
 // with the retired account token are closed; the pairing request must survive.

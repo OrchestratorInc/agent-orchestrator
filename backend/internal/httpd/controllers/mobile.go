@@ -108,7 +108,7 @@ func (c *MobileController) NewPairingCode(w http.ResponseWriter, r *http.Request
 // pairing code or the pairing password and receives its own token.
 func (c *MobileController) PairDevice(w http.ResponseWriter, r *http.Request) {
 	pairing, ok := c.Bridge.(interface {
-		PairDevice(code, name, platform string) (PairDeviceResponse, error)
+		PairDevice(kind requestscope.CredentialKind, secret, name, platform string) (PairDeviceResponse, error)
 	})
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "DEVICE_PAIRING", "device pairing is unavailable", nil)
@@ -127,12 +127,12 @@ func (c *MobileController) PairDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	code := ""
-	if credential.Kind == requestscope.CredentialPairingCode {
-		code = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	}
-	result, err := pairing.PairDevice(code, req.Name, req.Platform)
+	secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	result, err := pairing.PairDevice(credential.Kind, secret, req.Name, req.Platform)
 	switch {
+	case errors.Is(err, errPairingPasswordChanged):
+		envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_CREDENTIAL_REQUIRED", err.Error(), nil)
+		return
 	case errors.Is(err, errPairingCodeUsed):
 		envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "PAIRING_CODE_USED", err.Error(), nil)
 		return
@@ -1207,8 +1207,9 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 }
 
 var (
-	errRemoteAccessOff = errors.New("remote access is off; turn it on before pairing a device")
-	errPairingCodeUsed = errors.New("the pairing code is used or expired; make a new one")
+	errRemoteAccessOff        = errors.New("remote access is off; turn it on before pairing a device")
+	errPairingPasswordChanged = errors.New("the pairing password is no longer accepted; use a new pairing code")
+	errPairingCodeUsed        = errors.New("the pairing code is used or expired; make a new one")
 )
 
 func (b *BridgeService) applyPasswordLogin(st mobilebridge.State) {
@@ -1260,23 +1261,34 @@ func (b *BridgeService) NewPairingCode() (PairingCodeResponse, error) {
 	return PairingCodeResponse{Code: code, ExpiresAt: expiresAt.UTC()}, nil
 }
 
-// PairDevice gives a device its own token. An empty code means it presented the password.
-func (b *BridgeService) PairDevice(code, name, platform string) (PairDeviceResponse, error) {
+// PairDevice gives a device its own token.
+func (b *BridgeService) PairDevice(kind requestscope.CredentialKind, secret, name, platform string) (PairDeviceResponse, error) {
 	if b.Codes == nil || b.Devices == nil {
 		return PairDeviceResponse{}, errors.New("device pairing is unavailable")
 	}
-	credential := string(requestscope.CredentialPassword)
-	if code != "" {
-		if !b.Codes.Consume(code) {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	switch kind {
+	case requestscope.CredentialPairingCode:
+		if !b.Codes.Consume(secret) {
 			return PairDeviceResponse{}, errPairingCodeUsed
 		}
-		credential = string(requestscope.CredentialPairingCode)
+	case requestscope.CredentialPassword:
+		st, err := mobilebridge.Load(b.ConfigPath)
+		if err != nil {
+			return PairDeviceResponse{}, err
+		}
+		if !st.Enabled || st.RequireDeviceCredentials || !mobilebridge.PasswordMatches(b.LAN.PasswordHash(), secret) {
+			return PairDeviceResponse{}, errPairingPasswordChanged
+		}
+	default:
+		return PairDeviceResponse{}, errPairingCodeUsed
 	}
 	device, token, err := b.Devices.Issue(name, platform, time.Now())
 	if err != nil {
 		return PairDeviceResponse{}, err
 	}
-	return PairDeviceResponse{HostID: b.HostID, DeviceID: device.ID, Token: token, Credential: credential}, nil
+	return PairDeviceResponse{HostID: b.HostID, DeviceID: device.ID, Token: token, Credential: string(kind)}, nil
 }
 
 // SetRequireDeviceCredentials turns the pairing password off or on.
@@ -1324,8 +1336,31 @@ func (b *BridgeService) AccountDevices() (tokenHash string, lastUsed time.Time) 
 
 // RevokeDevice revokes a device and returns its push install ID.
 func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, err error) {
-	if b.Devices == nil {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	if b.Devices == nil || !b.Devices.Has(id) {
 		return "", false, nil
+	}
+	st, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return "", true, err
+	}
+	if st.Password != "" {
+		pw, err := mobilebridge.GeneratePassword()
+		if err != nil {
+			return "", true, err
+		}
+		st.RetiredPasswordHash = mobilebridge.HashPassword(st.Password)
+		st.Password = pw
+		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+			return "", true, err
+		}
+		hash := mobilebridge.HashPassword(pw)
+		if lan, ok := b.LAN.(interface{ SetPairingPasswordHash(string) }); ok {
+			lan.SetPairingPasswordHash(hash)
+		} else {
+			b.LAN.SetPasswordHash(hash)
+		}
 	}
 	device, found, err := b.Devices.Revoke(id)
 	if err != nil || !found {
