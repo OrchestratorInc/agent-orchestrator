@@ -111,21 +111,26 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
-	it("opens down from the upper right below the workspace toolbar", () => {
+	it("opens below the toolbar and leaves Quick Details clear", () => {
 		const panel = document.createElement("div");
 		panel.className = "center-panel-surface";
 		panel.getBoundingClientRect = () => new DOMRect(240, 8, 720, 780);
 		const toolbar = document.createElement("div");
 		toolbar.className = "workspace-topbar-container";
 		toolbar.getBoundingClientRect = () => new DOMRect(240, 8, 720, 40);
-		panel.append(toolbar);
+		const details = document.createElement("aside");
+		details.dataset.slot = "quick-details-card";
+		details.dataset.state = "expanded";
+		details.getBoundingClientRect = () => new DOMRect(534, 58, 296, 260);
+		panel.append(toolbar, details);
 		document.body.append(panel);
 		try {
 			const { showGlobalToast } = useUiStore.getState();
 			showGlobalToast("First", undefined, { durationMs: 0 });
 			showGlobalToast("Second", undefined, { durationMs: 0 });
 			render(<GlobalToast />);
-			expect(deck()).toHaveClass("right-3");
+			expect(deck()).toHaveClass("left-3");
+			expect(deck().parentElement?.style.width).toBe("294px");
 			expect(deck().style.top).toBe("52px");
 			expect(screen.getByText("First").closest(".toast-slot")).toHaveClass("origin-bottom");
 		} finally {

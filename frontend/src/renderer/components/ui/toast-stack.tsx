@@ -50,7 +50,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	onPausedChange?: (paused: boolean) => void;
 	onDismissAll: () => void;
 }) {
-	const panel = useCenterPanelBox();
+	const panel = useCenterPanelBox(true);
 	const notice = useHarnessUpdateNoticeRect();
 	const [hovered, setHovered] = useState(false);
 	// Keyboard focus inside the deck holds the timers as hover does, so a focused
@@ -82,7 +82,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const fullHeight = open ? offset - GAP_PX : frontHeight + peeking * peek;
 	const space = area.bottom - area.top - INSET_PX - top;
 	// Closed, the deck swipes away as one; open, each card swipes on its own.
-	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false });
+	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: "left" });
 	const room = Math.max(frontHeight, space);
 	const scrolls = open && fullHeight > room;
 	const deckHeight = scrolls ? room : fullHeight;
@@ -93,7 +93,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 			style={panel ? { left: panel.left, top: panel.top, width: panel.right - panel.left, height: panel.bottom - panel.top, borderRadius: panel.radius } : { inset: 0 }}>
 			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
-				className="toast-stack pointer-events-auto absolute right-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
+				className="toast-stack pointer-events-auto absolute left-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
 				style={{ WebkitAppRegion: "no-drag", height: deckHeight, top } as CSSProperties}
 				onPointerEnter={() => setHovered(true)}
 				onPointerLeave={() => {
@@ -202,7 +202,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 	const ref = useRef<HTMLElement>(null);
 	// Opaque all the way out, like the agent update notice: the card floats over
 	// the chat, and the frame's clip is what hides it.
-	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false });
+	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "left" });
 	const error = item.tone === "error";
 	const action = item.action;
 	// Compact, the action is the × itself: pressing it acknowledges the notice.
