@@ -32,7 +32,7 @@
 		"premake": "node ./scripts/prepare-package.mjs",
 		"make": "electron-forge make",
 		"publish": "node ./scripts/prepare-package.mjs && electron-forge publish",
-		"typecheck": "node scripts/typecheck.mjs",
+		"typecheck": "tsgo --noEmit",
 		"typecheck:e2e": "tsgo --noEmit -p tsconfig.e2e.json",
 		"lint:design": "node scripts/design-lint.mjs",
 		"test": "vitest run --config vite.renderer.config.ts",
