@@ -3,7 +3,6 @@ import { Children, isValidElement, useEffect, useMemo, useRef, useState, type Re
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 import type { StepIcon } from "../../../shared/chat/activity-step";
-import { rowDividerWidth } from "../divider";
 import { fileIconSvg } from "../files/fileTypeIcon";
 import { haptics } from "../haptics";
 import { Feather } from "../icons";
@@ -162,7 +161,7 @@ function makeStyles(t: Theme) {
 		chip: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: t.bgSubtle, borderRadius: radius.xs, borderCurve: "continuous", paddingVertical: space.hair, paddingLeft: space.xxs, paddingRight: space.xs },
 		chipText: { flexShrink: 1, minWidth: 0, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		chipCode: { fontFamily: t.fontMono },
-		box: { borderWidth: rowDividerWidth, borderColor: t.borderDefault, borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgBase, overflow: "hidden" },
+		box: { borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgSubtle, overflow: "hidden" },
 		boxHeader: { minHeight: 30, flexDirection: "row", alignItems: "center", paddingLeft: space.md, paddingRight: space.sm },
 		boxLabel: { flex: 1, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
 		boxCopy: { padding: space.xxs },
