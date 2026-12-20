@@ -6535,14 +6535,14 @@ func prOperations() []operation {
 }
 
 func awakeOperations() []operation {
-	common := func(method, path, id string, body any, params []any) operation {
-		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, pathParams: params, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
+	common := func(method, path, id string, body any) operation {
+		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
 	}
 	return []operation{
-		common(http.MethodGet, "/api/v1/awake", "getAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil, nil),
+		common(http.MethodGet, "/api/v1/awake", "getAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}),
+		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil),
 	}
 }
 
