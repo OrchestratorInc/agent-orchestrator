@@ -9690,6 +9690,8 @@ export interface components {
              * @description The transcript and the subagent transcripts and saved tool output that move with it.
              */
             bytes: number;
+            /** @description Older embedded images replaced to fit the upload limits. */
+            imagesOmitted?: number;
             /**
              * @description The sidecar folder is over AO Cloud's limits, so the transcript moves without it.
              * @enum {string}
@@ -9705,6 +9707,8 @@ export interface components {
         };
         ControllersMoveTranscriptResponse: {
             agentSessionId: string;
+            /** @description Older embedded images replaced to fit the upload limits. */
+            imagesOmitted?: number;
             /**
              * Format: base64
              * @description The transcript's sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, base64-encoded, paths replaced the same way. Absent when there is none or it is over 64 MiB.

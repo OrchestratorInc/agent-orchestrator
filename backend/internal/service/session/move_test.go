@@ -1247,3 +1247,48 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 		t.Fatalf("move_started = %q, want the newer move-b kept", got)
 	}
 }
+
+func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
+	prev := cloudUploadMaxBytes
+	cloudUploadMaxBytes = 4096
+	t.Cleanup(func() { cloudUploadMaxBytes = prev })
+	noise := make([]byte, 12000)
+	_, _ = rand.Read(noise)
+	old := hex.EncodeToString(noise)
+	fresh := old[:500]
+	for _, tc := range []struct {
+		harness  domain.AgentHarness
+		raw      string
+		marker   string
+		original string
+	}{
+		{domain.HarnessClaudeCode, `{"uuid":"a","message":{"content":[{"type":"tool_use","id":"read","input":{"path":"sample.png"}}]}}
+{"uuid":"b","parentUuid":"a","message":{"content":[{"type":"tool_result","tool_use_id":"read","content":[{"type":"image","source":{"type":"base64","data":"` + old + `"}},{"type":"text","text":"keep this"}]},{"type":"image","source":{"type":"base64","data":"` + fresh + `"}}]}}`, `{"type":"text","text":"[Image omitted during move]"}`, `{"type":"image","source":{"type":"base64","data":"` + old + `"}}`},
+		{domain.HarnessCodex, `{"type":"response_item","payload":{"type":"message","content":[{"type":"input_image","image_url":"data:image/png;base64,` + old + `"},{"type":"input_text","text":"keep this"},{"type":"input_image","image_url":"data:image/png;base64,` + fresh + `"}]}}`, `{"type":"input_text","text":"[Image omitted during move]"}`, `{"type":"input_image","image_url":"data:image/png;base64,` + old + `"}`},
+	} {
+		t.Run(string(tc.harness), func(t *testing.T) {
+			c := transcriptCommander{size: int64(len(tc.raw)), data: tc.raw, id: "sample"}
+			svc := transcriptService(c, domain.ActivityExited)
+			svc.dataDir = t.TempDir()
+			rec := domain.SessionRecord{Harness: tc.harness}
+			if info := svc.moveTranscriptInfo(t.Context(), rec, domain.ProjectRecord{}); info.Unavailable != "" || info.ImagesOmitted != 1 {
+				t.Fatalf("preview %+v", info)
+			}
+			out, err := svc.packMoveTranscript(t.Context(), c, rec, domain.ProjectRecord{}, false)
+			if err != nil || out.ImagesOmitted != 1 || len(out.Gzip) > cloudUploadMaxBytes {
+				t.Fatalf("export omitted %d, %v", out.ImagesOmitted, err)
+			}
+			zr, err := gzip.NewReader(bytes.NewReader(out.Gzip))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(zr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != strings.Replace(tc.raw, tc.original, tc.marker, 1) {
+				t.Fatal("changed more than the oldest image")
+			}
+		})
+	}
+}

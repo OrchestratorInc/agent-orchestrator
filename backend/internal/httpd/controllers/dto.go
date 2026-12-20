@@ -5947,6 +5947,7 @@ type MovePreviewResponse struct {
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
 // to AO Cloud, which resumes it, or only the handoff note.
 type MoveTranscriptInfo struct {
+	ImagesOmitted      int    `json:"imagesOmitted,omitempty" description:"Older embedded images replaced to fit the upload limits."`
 	Bytes              int64  `json:"bytes" description:"The transcript and the subagent transcripts and saved tool output that move with it."`
 	Subagents          int    `json:"subagents,omitempty" description:"Subagent transcripts that move with the conversation."`
 	Unavailable        string `json:"unavailable,omitempty" enum:"unsupported,not_found,too_large" description:"Why the conversation would not move: an agent AO Cloud cannot resume, no saved conversation, or over 64 MiB (or AO Cloud's 32 MiB upload limit once gzipped)."`
@@ -5955,6 +5956,7 @@ type MoveTranscriptInfo struct {
 
 // MoveTranscriptResponse is a stopped session's agent conversation for AO Cloud.
 type MoveTranscriptResponse struct {
+	ImagesOmitted  int    `json:"imagesOmitted,omitempty" description:"Older embedded images replaced to fit the upload limits."`
 	AgentSessionID string `json:"agentSessionId"`
 	TranscriptGzip []byte `json:"transcriptGzip" description:"The transcript, gzipped and base64-encoded, with this machine's working directory (and Claude Code's project folder) replaced by placeholders AO Cloud's worker fills in."`
 	SidecarGzip    []byte `json:"sidecarGzip,omitempty" description:"The transcript's sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, base64-encoded, paths replaced the same way. Absent when there is none or it is over 64 MiB."`

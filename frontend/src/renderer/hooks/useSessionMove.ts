@@ -118,7 +118,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, imagesOmitted: saved.imagesOmitted, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -299,9 +299,10 @@ export function useSessionMove(session: WorkspaceSession) {
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed, artifacts }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, artifacts, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, imagesOmitted: cloudRequest.imagesOmitted, projectId: createdProject.current, accountId: userId,
 						});
 					},
+					transcriptUnavailable: offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) ? transcript?.unavailable ?? "empty" : "cloud_unsupported",
 					...(carriesTranscript
 						? {
 							uploadTranscript: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => uploadCloudTranscript(cloudBaseUrl, target.orgId, importId, harness, agentSessionId, gzip),
@@ -325,7 +326,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, imagesOmitted: cloudRequest.imagesOmitted, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));

@@ -220,6 +220,7 @@ func (s *Service) artifactTotals(ctx context.Context, rec domain.SessionRecord) 
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation.
 type MoveTranscriptInfo struct {
+	ImagesOmitted int
 	// Bytes counts the transcript and the sidecar folder that moves with it.
 	Bytes int64
 	// Subagents counts the subagent transcripts in the sidecar folder.
@@ -721,16 +722,14 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 		return MoveTranscriptInfo{Unavailable: "unsupported"}
 	case err != nil:
 		return MoveTranscriptInfo{Unavailable: "not_found"}
-	case size > CloudTranscriptMaxBytes:
+	case size > CloudTranscriptMaxBytes && rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex:
 		return MoveTranscriptInfo{Bytes: size, Unavailable: "too_large"}
 	}
-	// AO Cloud takes the conversation gzipped, up to its upload limit.
-	var gz countingWriter
-	zw := gzip.NewWriter(&gz)
-	if _, err := t.WriteCloudTranscript(ctx, rec, project, zw, CloudTranscriptMaxBytes); err == nil && zw.Close() == nil && gz.n > int64(cloudUploadMaxBytes) {
+	packed, err := s.packMoveTranscript(ctx, t, rec, project, true)
+	if errors.Is(err, nativetransfer.ErrTooLarge) {
 		return MoveTranscriptInfo{Bytes: size, Unavailable: "too_large"}
 	}
-	info := MoveTranscriptInfo{Bytes: size}
+	info := MoveTranscriptInfo{Bytes: size, ImagesOmitted: packed.ImagesOmitted}
 	// A sidecar folder that cannot move leaves the transcript moving alone,
 	// which the app says before the move.
 	if sidecar, err := t.CloudSidecarInfo(ctx, rec, project); err == nil && sidecar.Bytes > 0 {
@@ -747,6 +746,7 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 
 // MoveTranscript is a stopped session's conversation for AO Cloud.
 type MoveTranscript struct {
+	ImagesOmitted  int
 	AgentSessionID string
 	// Gzip is the transcript, gzipped, with this machine's paths replaced by
 	// the placeholders AO Cloud's worker fills in.
@@ -770,27 +770,17 @@ func (s *Service) MoveTranscript(ctx context.Context, id domain.SessionID) (Move
 	if !ok {
 		return MoveTranscript{}, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot read agent conversations")
 	}
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	nativeID, err := t.WriteCloudTranscript(ctx, rec, project, zw, CloudTranscriptMaxBytes)
-	if err == nil {
-		err = zw.Close()
-	}
+	out, err := s.packMoveTranscript(ctx, t, rec, project, false)
 	switch {
 	case errors.Is(err, sessionmanager.ErrCloudTranscriptUnsupported):
 		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_UNSUPPORTED", "Orchestrator Cloud can resume only Claude Code, Codex, OpenCode 2 and Cursor conversations.", nil)
 	case errors.Is(err, nativetransfer.ErrSegmented):
 		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_UNSUPPORTED", "The Codex conversation continues in segment files, which a move does not carry yet.", nil)
 	case errors.Is(err, nativetransfer.ErrTooLarge):
-		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_TOO_LARGE", "The conversation is over Orchestrator Cloud's 64 MiB limit.", map[string]any{"detail": err.Error()})
+		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_TOO_LARGE", "The conversation is over Orchestrator Cloud's size limit.", map[string]any{"detail": err.Error()})
 	case err != nil:
 		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_UNAVAILABLE", "The agent's conversation could not be read.", map[string]any{"detail": err.Error()})
 	}
-	if buf.Len() > cloudUploadMaxBytes {
-		return MoveTranscript{}, apierr.Conflict("MOVE_TRANSCRIPT_TOO_LARGE",
-			fmt.Sprintf("The conversation is over Orchestrator Cloud's %d MiB upload limit once compressed.", cloudUploadMaxBytes>>20), nil)
-	}
-	out := MoveTranscript{AgentSessionID: nativeID, Gzip: buf.Bytes()}
 	var sidecar bytes.Buffer
 	switch ok, err := t.WriteCloudSidecar(ctx, rec, project, &sidecar, CloudTranscriptMaxBytes); {
 	case errors.Is(err, nativetransfer.ErrTooLarge), err == nil && sidecar.Len() > cloudUploadMaxBytes:

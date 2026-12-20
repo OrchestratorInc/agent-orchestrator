@@ -20,7 +20,9 @@ export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string;
 							? t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
+								: warning.kind === "images"
+									? t("move.warnImages")
+									: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
 					</li>
 				))}
 			</ul>
