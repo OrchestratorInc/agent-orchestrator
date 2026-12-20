@@ -84,6 +84,9 @@ type Coordinator struct {
 	generation uint64
 	decisions  map[domain.SessionID]recordedDecision
 	failures   map[domain.SessionID]*triggerStreak
+	// resets counts ResetTriggerFailures per session, so a start already in
+	// flight when automatic review was turned off cannot count afterwards.
+	resets map[domain.SessionID]uint64
 }
 
 // triggerStreak counts consecutive failed starts for one set of PR heads and
@@ -248,6 +251,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		c.recordDecision(id, eval.fingerprint, pausedDecision(paused, c.clock()))
 		return Result{Reason: "trigger_paused"}, nil
 	}
+	resetGen := c.resetGeneration(id)
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
 		if internalTriggerFailure(err) {
@@ -258,7 +262,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 			fp = postEval.fingerprint
 		}
 		reason := sanitizeTriggerError(err)
-		if paused := c.noteTriggerFailure(id, eval.triggerKey, reason); paused != nil {
+		if paused := c.noteTriggerFailure(id, eval.triggerKey, reason, resetGen); paused != nil {
 			c.logger.Warn("auto-review: paused after repeated failed starts", "session_id", id, "failures", paused.count, "err", err)
 			c.recordDecision(id, fp, pausedDecision(paused, c.clock()))
 		} else {
@@ -385,6 +389,11 @@ func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
 			delete(c.failures, id)
 		}
 	}
+	for id := range c.resets {
+		if _, ok := live[id]; !ok {
+			delete(c.resets, id)
+		}
+	}
 }
 
 // pausedTrigger returns the pause in force for id and key, or nil when a start
@@ -409,9 +418,12 @@ func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *trig
 
 // noteTriggerFailure counts a failed start and returns the pause it caused, or
 // nil while retries remain. A failed probe pauses again at once.
-func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string) *triggerStreak {
+func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string, resetGen uint64) *triggerStreak {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.resets[id] != resetGen {
+		return nil
+	}
 	if c.failures == nil {
 		c.failures = make(map[domain.SessionID]*triggerStreak)
 	}
@@ -433,7 +445,20 @@ func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string
 // ResetTriggerFailures ends a session's failed-start streak and its paused
 // decision. The daemon calls it when automatic review is turned off.
 func (c *Coordinator) ResetTriggerFailures(id domain.SessionID) {
-	c.deleteDecision(id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.decisions, id)
+	delete(c.failures, id)
+	if c.resets == nil {
+		c.resets = make(map[domain.SessionID]uint64)
+	}
+	c.resets[id]++
+}
+
+func (c *Coordinator) resetGeneration(id domain.SessionID) uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.resets[id]
 }
 
 func (c *Coordinator) clearTriggerFailures(id domain.SessionID) {

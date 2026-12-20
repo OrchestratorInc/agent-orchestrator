@@ -463,6 +463,46 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	}
 }
 
+type resettingTrigger struct {
+	coord      *Coordinator
+	calls      int
+	resetOnRun int
+}
+
+func (r *resettingTrigger) TriggerAuto(context.Context, domain.SessionID, domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	r.calls++
+	if r.calls == r.resetOnRun {
+		r.coord.ResetTriggerFailures("s1")
+	}
+	return reviewcore.TriggerResult{}, errors.New("reviewer workspace setup failed")
+}
+
+func TestResetDuringATriggerDoesNotCountItsFailure(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	trigger := &resettingTrigger{resetOnRun: 2}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	trigger.coord = coord
+	// The second failure lands after the reset, so it starts nothing: the
+	// streak needs three more failures and the fifth sweep still tries.
+	for i := 0; i < triggerFailureLimit+2; i++ {
+		now = now.Add(DefaultSweepInterval)
+		if res, _ := coord.EvaluateSession(context.Background(), "s1"); res.Reason == "trigger_paused" {
+			t.Fatalf("sweep %d paused; the failure in flight during the reset must not count", i+1)
+		}
+	}
+	if trigger.calls != triggerFailureLimit+2 {
+		t.Fatalf("trigger calls = %d, want %d", trigger.calls, triggerFailureLimit+2)
+	}
+}
+
 func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
