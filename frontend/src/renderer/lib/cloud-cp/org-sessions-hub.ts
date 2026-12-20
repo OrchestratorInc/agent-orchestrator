@@ -6,7 +6,9 @@
 // shown but nobody touched the computer for a while (idle), the stream stays
 // and the list is read at most once a minute. While nobody can see the app
 // (away) nothing is read: the stream closes after a while, and the list is
-// read once when someone is back.
+// read once when someone is back. A change that comes from time alone (a
+// session going silent, a hold that resets) moves no stream version; the list
+// says when the next one is due (X-AO-List-Changes-In) and is read again then.
 
 import type { CloudCpError } from "./errors";
 import { subscribeOrgSessionEventsBridged, type CloudCpStreamBridge } from "./stream-bridge";
@@ -27,6 +29,10 @@ export const SESSION_LIST_IDLE_POLL_MIN_MS = 120_000;
 export const SESSION_LIST_AWAY_CLOSE_MS = 5 * 60_000;
 /** How long a control plane without the stream is read on the timer before the stream is tried again. */
 export const SESSION_LIST_STREAM_RETRY_MS = 30 * 60_000;
+/** X-AO-List-Changes-In is honoured up to this many seconds; reading sooner than the list changes costs one read. */
+export const SESSION_LIST_CHANGES_IN_MAX_SECONDS = 24 * 60 * 60;
+/** The read for a change by time alone comes up to this much after it, so apps do not read together. */
+export const SESSION_LIST_CHANGES_IN_JITTER_MS = 2_000;
 /** How long a hub outlives its last reader, so a view that remounts keeps the stream. */
 const LINGER_MS = 1_000;
 /** Open failures that mean the control plane has no such stream. */
@@ -59,6 +65,8 @@ export interface OrgSessionsReadFacts {
 	token: number;
 	/** The control plane's X-AO-Poll-Interval in seconds, unclamped. */
 	pollIntervalSeconds?: number;
+	/** The control plane's X-AO-List-Changes-In: seconds until the list changes by time alone. */
+	listChangesInSeconds?: number;
 	/** Whether a listed session is starting or waking. */
 	starting: boolean;
 }
@@ -90,6 +98,8 @@ interface Hub {
 	pollTimer?: Timer;
 	/** The read that follows the stream's newest version once the gap since the last read has passed. */
 	followTimer?: Timer;
+	/** Fires when the newest read said the list changes by time alone (X-AO-List-Changes-In). */
+	clockTimer?: Timer;
 	awayTimer?: Timer;
 	lingerTimer?: Timer;
 	/** The newest version the stream sent, and the clock when it first came. */
@@ -99,6 +109,9 @@ interface Hub {
 	syncedVersion?: string;
 	/** The stream sent a version no successful read has covered yet. */
 	behind: boolean;
+	/** The list changed by time alone since the newest successful read began, at clock tick clockDueAt. */
+	clockDue: boolean;
+	clockDueAt: number;
 	reading: boolean;
 	readAgain: boolean;
 	/** Date.now() when the hub last started a read. */
@@ -111,6 +124,8 @@ interface LastRead {
 	token: number;
 	hintSeconds?: number;
 	starting: boolean;
+	/** Date.now() when the list it read changes by time alone, jitter included. */
+	changesAt?: number;
 }
 
 // A logical clock orders reads against stream events exactly, where two
@@ -136,7 +151,7 @@ function streamOpen(hub: Hub): boolean {
 /** Arms the fallback read while someone can see the app and the stream does not keep the list current. */
 function schedulePoll(hub: Hub): void {
 	hub.pollTimer = clear(hub.pollTimer);
-	if (hub.level === "away" || hub.readers.size === 0 || (streamOpen(hub) && !hub.behind)) return;
+	if (hub.level === "away" || hub.readers.size === 0 || (streamOpen(hub) && !hub.behind && !hub.clockDue)) return;
 	const last = lastReads.get(hub.key);
 	const ms = sessionListPollMs(last?.hintSeconds, last?.starting ?? false);
 	hub.pollTimer = setTimeout(() => {
@@ -146,13 +161,14 @@ function schedulePoll(hub: Hub): void {
 }
 
 /**
- * Reads for the stream's newest version: now if the gap since the hub last
- * started a read has passed, else when it has. Versions that come meanwhile
- * share that read, so the newest one is always read, once.
+ * Reads for the stream's newest version, or for a change by time alone: now
+ * if the gap since the hub last started a read has passed, else when it has.
+ * Changes that come meanwhile share that read, so the newest one is always
+ * read, once.
  */
 function follow(hub: Hub): void {
 	hub.followTimer = clear(hub.followTimer);
-	if (!hub.behind || hub.reading || hub.level === "away") return;
+	if (!(hub.behind || hub.clockDue) || hub.reading || hub.level === "away") return;
 	const gap = hub.level === "idle" ? SESSION_LIST_IDLE_EVENT_READ_GAP_MS : SESSION_LIST_EVENT_READ_GAP_MS;
 	const wait = hub.readStartedAt + gap - Date.now();
 	if (wait <= 0) {
@@ -163,6 +179,24 @@ function follow(hub: Hub): void {
 		hub.followTimer = undefined;
 		follow(hub);
 	}, wait);
+}
+
+/**
+ * Arms the read for the newest list's change by time alone, if it has one:
+ * not while away (coming back reads the list anyway) or without a reader.
+ */
+function armClock(hub: Hub): void {
+	hub.clockTimer = clear(hub.clockTimer);
+	const at = lastReads.get(hub.key)?.changesAt;
+	if (at === undefined || hub.level === "away" || hub.readers.size === 0) return;
+	hub.clockTimer = setTimeout(() => {
+		hub.clockTimer = undefined;
+		if (hub.level === "away") return;
+		// A read must start after this moment; one under way is followed by another.
+		hub.clockDue = true;
+		hub.clockDueAt = tick();
+		follow(hub);
+	}, Math.max(0, at - Date.now()));
 }
 
 /**
@@ -187,7 +221,7 @@ function read(hub: Hub): void {
 	void reader.read().catch(() => undefined).then(() => {
 		hub.reading = false;
 		if (hub.readAgain) read(hub);
-		else if (hub.behind && hub.notedAt > since) follow(hub);
+		else if ((hub.behind || hub.clockDue) && hub.notedAt > since) follow(hub);
 		else schedulePoll(hub);
 	});
 }
@@ -275,6 +309,7 @@ function onPresence(hub: Hub): void {
 	if (level === "away") {
 		hub.pollTimer = clear(hub.pollTimer);
 		hub.followTimer = clear(hub.followTimer);
+		hub.clockTimer = clear(hub.clockTimer);
 		hub.awayTimer = setTimeout(() => {
 			hub.awayTimer = undefined;
 			closeStream(hub);
@@ -296,6 +331,7 @@ function teardown(hub: Hub): void {
 	closeStream(hub);
 	hub.pollTimer = clear(hub.pollTimer);
 	hub.followTimer = clear(hub.followTimer);
+	hub.clockTimer = clear(hub.clockTimer);
 	hub.awayTimer = clear(hub.awayTimer);
 	hub.lingerTimer = clear(hub.lingerTimer);
 	hub.stopPresence();
@@ -330,6 +366,8 @@ export function subscribeOrgSessions(
 			unsupportedUntil: 0,
 			seenAt: 0,
 			behind: false,
+			clockDue: false,
+			clockDueAt: 0,
 			reading: false,
 			readAgain: false,
 			readStartedAt: Number.NEGATIVE_INFINITY,
@@ -343,6 +381,8 @@ export function subscribeOrgSessions(
 	current.lingerTimer = clear(current.lingerTimer);
 	current.readers.add(reader);
 	connect(current);
+	// A change by time alone an earlier read named, if it is still ahead.
+	if (current.clockTimer === undefined && (lastReads.get(key)?.changesAt ?? 0) > Date.now()) armClock(current);
 	let subscribed = true;
 	return () => {
 		if (!subscribed) return;
@@ -359,12 +399,22 @@ export function beginOrgSessionsRead(): number {
 	return tick();
 }
 
-/** Records a successful read of the list: what it covered, the poll hint, and whether a session is starting. */
+/**
+ * Records a successful read of the list: what it covered, the poll hint,
+ * whether a session is starting, and when the list changes by time alone.
+ * The newest read replaces the time an older one named; one without it
+ * cancels it.
+ */
 export function noteOrgSessionsRead(target: OrgSessionsTarget, facts: OrgSessionsReadFacts): void {
 	const key = hubKey(target);
 	const previous = lastReads.get(key);
-	if (previous === undefined || facts.token >= previous.token) {
-		lastReads.set(key, { token: facts.token, hintSeconds: facts.pollIntervalSeconds, starting: facts.starting });
+	const newest = previous === undefined || facts.token >= previous.token;
+	if (newest) {
+		const seconds = facts.listChangesInSeconds;
+		const changesAt = seconds === undefined
+			? undefined
+			: Date.now() + Math.min(seconds, SESSION_LIST_CHANGES_IN_MAX_SECONDS) * 1000 + Math.round(Math.random() * SESSION_LIST_CHANGES_IN_JITTER_MS);
+		lastReads.set(key, { token: facts.token, hintSeconds: facts.pollIntervalSeconds, starting: facts.starting, changesAt });
 	}
 	const hub = hubs.get(key);
 	if (!hub) return;
@@ -374,6 +424,8 @@ export function noteOrgSessionsRead(target: OrgSessionsTarget, facts: OrgSession
 		hub.behind = false;
 		hub.followTimer = clear(hub.followTimer);
 	}
+	if (hub.clockDue && facts.token > hub.clockDueAt) hub.clockDue = false;
+	if (newest) armClock(hub);
 	// The fallback timer counts from the newest read, whoever made it.
 	if (!hub.reading) schedulePoll(hub);
 }

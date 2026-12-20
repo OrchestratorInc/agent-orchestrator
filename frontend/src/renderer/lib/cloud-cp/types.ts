@@ -1580,10 +1580,12 @@ export interface CloudCpSessionListResponse {
  * listSessionsIfChanged: the page with the ETag to send next time, or
  * notModified when the If-None-Match ETag still matches (HTTP 304).
  * pollIntervalSeconds is the control plane's X-AO-Poll-Interval, unclamped.
+ * listChangesInSeconds is its X-AO-List-Changes-In: seconds until the list
+ * changes by time alone, which moves no session-events version.
  */
 export type CloudCpSessionListConditionalResult =
-	| { notModified: true; etag: string; pollIntervalSeconds?: number }
-	| { notModified: false; etag: string | null; pollIntervalSeconds?: number; page: CloudCpSessionListResponse };
+	| { notModified: true; etag: string; pollIntervalSeconds?: number; listChangesInSeconds?: number }
+	| { notModified: false; etag: string | null; pollIntervalSeconds?: number; listChangesInSeconds?: number; page: CloudCpSessionListResponse };
 
 /** The data of a GET /orgs/{orgId}/session-events `sessions` event. */
 export type CloudCpOrgSessionsEvent = OrgSessionsEvent;

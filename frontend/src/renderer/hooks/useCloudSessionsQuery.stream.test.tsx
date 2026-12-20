@@ -9,14 +9,17 @@ import { resetOrgSessionsHubsForTests, sessionListPollMs } from "../lib/cloud-cp
 import { useCloudSessionsQuery } from "./useWorkspaceQuery";
 
 // A control plane that counts session list reads: it answers If-None-Match
-// with 304 while the list is unchanged and can send X-AO-Poll-Interval. Each
-// test uses its own organization, so no ETag or stream carries over.
+// with 304 while the list is unchanged and can send X-AO-Poll-Interval and
+// X-AO-List-Changes-In. Each test uses its own organization, so no ETag or
+// stream carries over.
 const cp = vi.hoisted(() => ({
 	orgId: "org-0",
 	userId: "u-1",
 	version: 1,
 	items: [] as Record<string, unknown>[],
 	hint: undefined as string | undefined,
+	/** X-AO-List-Changes-In on every answer while set. */
+	changesIn: undefined as string | undefined,
 	/** The If-None-Match of each list read, null when unconditional. */
 	reads: [] as (string | null)[],
 }));
@@ -28,7 +31,12 @@ vi.mock("./useCloudCp", async () => {
 		const ifNoneMatch = new Headers(input instanceof Request ? input.headers : init?.headers).get("If-None-Match");
 		cp.reads.push(ifNoneMatch);
 		const etag = `W/"v${cp.version}"`;
-		const headers: Record<string, string> = { ETag: etag, "Cache-Control": "private, no-cache", ...(cp.hint === undefined ? {} : { "X-AO-Poll-Interval": cp.hint }) };
+		const headers: Record<string, string> = {
+			ETag: etag,
+			"Cache-Control": "private, no-cache",
+			...(cp.hint === undefined ? {} : { "X-AO-Poll-Interval": cp.hint }),
+			...(cp.changesIn === undefined ? {} : { "X-AO-List-Changes-In": cp.changesIn }),
+		};
 		const body = ifNoneMatch === etag ? null : JSON.stringify({ items: cp.items, page: { hasMore: false } });
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		if (body === null) return new Response(null, { status: 304, headers });
@@ -116,6 +124,7 @@ beforeEach(() => {
 	cp.version = 1;
 	cp.items = [session("s-1")];
 	cp.hint = undefined;
+	cp.changesIn = undefined;
 	cp.reads = [];
 	stream.mode = "up";
 	stream.connectDelayMs = 0;
@@ -404,6 +413,85 @@ describe("the cloud session list follows the organization's stream", () => {
 		const reads = await readsDuring(HOUR);
 		expect(reads).toBeGreaterThanOrEqual(29);
 		expect(reads).toBeLessThanOrEqual(30);
+	});
+});
+
+// A change that comes from time alone (a session going silent, a hold that
+// resets) moves no stream version; the list says when it is due. Math.random
+// is 0.5, so each such read comes 1 s after the time the list names.
+describe("a list that changes by time alone", () => {
+	it("is read once when the control plane says, and shows the change", async () => {
+		cp.changesIn = "40";
+		const { result } = await mount();
+		// Both reads while mounting named it; the newer one (3 s in) counts.
+		cp.changesIn = undefined;
+		expect(await readsDuring(30 * SECOND)).toBe(0);
+		// The list changes by time alone: a new ETag, and no stream event.
+		cp.version = 2;
+		cp.items = [session("s-1"), session("s-2")];
+		expect(await readsDuring(5 * SECOND)).toBe(1);
+		expect(cp.reads.at(-1)).toBe('W/"v1"');
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-1", "s-2"]);
+		// That list names no time: nothing more.
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("lets a newer list replace the time an older one named", async () => {
+		cp.changesIn = "40";
+		await mount();
+		// A change the stream sends, 10 s in; the list it reads changes by time 100 s later.
+		cp.changesIn = "100";
+		cp.version = 2;
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(1);
+		cp.changesIn = undefined;
+		expect(await readsDuring(95 * SECOND)).toBe(0);
+		expect(await readsDuring(10 * SECOND)).toBe(1);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("drops the read when a newer list names no time", async () => {
+		cp.changesIn = "40";
+		await mount();
+		cp.changesIn = undefined;
+		cp.version = 2;
+		send("v2");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads nothing for it while away, and once on return", async () => {
+		cp.changesIn = "40";
+		await mount();
+		presenceListener?.("away");
+		expect(await readsDuring(2 * MINUTE)).toBe(0);
+		cp.changesIn = undefined;
+		presenceListener?.("active");
+		expect(await readsDuring(SECOND)).toBe(1);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads at most once every 3 s however soon the list changes", async () => {
+		cp.changesIn = "0";
+		await mount();
+		const reads = await readsDuring(30 * SECOND);
+		expect(reads).toBeGreaterThanOrEqual(9);
+		expect(reads).toBeLessThanOrEqual(11);
+		cp.changesIn = undefined;
+		await advance(5 * SECOND);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
+	it("reads at most once a minute while idle", async () => {
+		cp.changesIn = "0";
+		await mount();
+		presenceListener?.("idle");
+		const reads = await readsDuring(5 * MINUTE);
+		expect(reads).toBeGreaterThanOrEqual(4);
+		expect(reads).toBeLessThanOrEqual(6);
+		cp.changesIn = undefined;
+		await advance(2 * MINUTE);
+		expect(await readsDuring(HOUR)).toBe(0);
 	});
 });
 

@@ -1055,6 +1055,17 @@ describe("Cloud control-plane conditional session list", () => {
 			expect(await client.listSessionsIfChanged("o")).not.toHaveProperty("pollIntervalSeconds");
 		}
 	});
+
+	it("returns when the list changes by time alone, zero included, and ignores anything else", async () => {
+		const changed = listClient({ ETag: 'W/"v7"', "X-AO-List-Changes-In": "42" });
+		await expect(changed.client.listSessionsIfChanged("o")).resolves.toEqual({ notModified: false, etag: 'W/"v7"', listChangesInSeconds: 42, page });
+		const now = listClient({ "X-AO-List-Changes-In": "0" });
+		expect(await now.client.listSessionsIfChanged("o")).toHaveProperty("listChangesInSeconds", 0);
+		for (const value of ["-5", "1.5", "soon", ""]) {
+			const { client } = listClient({ "X-AO-List-Changes-In": value });
+			expect(await client.listSessionsIfChanged("o")).not.toHaveProperty("listChangesInSeconds");
+		}
+	});
 });
 
 describe("move export", () => {

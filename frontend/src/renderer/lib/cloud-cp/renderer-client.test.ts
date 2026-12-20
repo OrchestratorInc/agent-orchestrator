@@ -125,6 +125,19 @@ describe("cloudCpFetch", () => {
 		}
 	});
 
+	it("carries a 304's time-only change to the client through the main process", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { headers?: Record<string, string> }) => Promise<unknown> } } };
+		const before = w.ao;
+		const request = vi.fn(async () => ({ status: 304, headers: { etag: 'W/"v7"', "x-ao-list-changes-in": "30" }, body: "" }));
+		w.ao = { ...before, cloudCp: { request } };
+		try {
+			const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl: cloudCpFetch });
+			await expect(client.listSessionsIfChanged("o", { limit: 100 }, { etag: 'W/"v7"' })).resolves.toEqual({ notModified: true, etag: 'W/"v7"', listChangesInSeconds: 30 });
+		} finally {
+			w.ao = before;
+		}
+	});
+
 	it("carries a 304's ETag and poll hint to the client, which reports the list unchanged", async () => {
 		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { headers?: Record<string, string> }) => Promise<unknown> } } };
 		const before = w.ao;

@@ -1065,6 +1065,13 @@ function pollIntervalSecondsOf(header: string | null): number | undefined {
 	return seconds > 0 && Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
+/** X-AO-List-Changes-In: whole seconds, zero or more. */
+function listChangesInSecondsOf(header: string | null): number | undefined {
+	if (header === null || !/^\d+$/.test(header.trim())) return undefined;
+	const seconds = Number(header.trim());
+	return Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
 function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 	let url = `${baseUrl.replace(/\/+$/, "")}${API_PREFIX}${path}`;
 	if (query !== undefined) {
@@ -1438,7 +1445,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			});
 			const etag = response.headers.get("ETag");
 			const pollIntervalSeconds = pollIntervalSecondsOf(response.headers.get("X-AO-Poll-Interval"));
-			const hint = pollIntervalSeconds === undefined ? {} : { pollIntervalSeconds };
+			const listChangesInSeconds = listChangesInSecondsOf(response.headers.get("X-AO-List-Changes-In"));
+			const hint = {
+				...(pollIntervalSeconds === undefined ? {} : { pollIntervalSeconds }),
+				...(listChangesInSeconds === undefined ? {} : { listChangesInSeconds }),
+			};
 			if (response.status === 304) return { notModified: true, etag: etag ?? o?.etag ?? "", ...hint };
 			return { notModified: false, etag, ...hint, page: await response.json() };
 		},

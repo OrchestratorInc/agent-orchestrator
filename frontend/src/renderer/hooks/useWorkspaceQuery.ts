@@ -1019,6 +1019,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 			noteOrgSessionsRead({ baseUrl, orgId }, {
 				token,
 				pollIntervalSeconds: response.pollIntervalSeconds,
+				listChangesInSeconds: response.listChangesInSeconds,
 				starting: items.some((session) => cloudSessionStarting(session, now)),
 			});
 			// Sessions an earlier build started ahead of a brief and never used.
