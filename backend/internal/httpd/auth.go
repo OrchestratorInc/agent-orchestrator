@@ -379,7 +379,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 			credential, authenticated, passwordRefused := state.authenticate(tok, isDevicePairing(r))
 			if conn != nil {
 				if authenticated {
-					conn.tokenHash = mobilebridge.HashPassword(tok)
+					conn.recordCredentialLocked(mobilebridge.HashPassword(tok))
 				}
 				conn.owner.mu.Unlock()
 			}

@@ -310,16 +310,31 @@ func TestDeviceRevocationEnrollmentPolicy(t *testing.T) {
 			}
 
 			lan.ln = &lanListener{conns: make(map[*lanConn]struct{})}
-			for _, hash := range []string{phone.TokenHash, laptop.TokenHash, oldHash, st.AccountTokenHash} {
+			track := func(hashes ...string) net.Conn {
 				client, server := net.Pipe()
 				t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
-				lan.ln.conns[&lanConn{Conn: server, owner: lan.ln, tokenHash: hash}] = struct{}{}
+				conn := &lanConn{Conn: server, owner: lan.ln}
+				for _, hash := range hashes {
+					conn.recordCredentialLocked(hash)
+				}
+				lan.ln.conns[conn] = struct{}{}
+				return client
+			}
+			track(phone.TokenHash)
+			track(laptop.TokenHash)
+			track(st.AccountTokenHash)
+			shared := track(oldHash, laptop.TokenHash)
+			if !lan.ConnectedCredentials()[oldHash] {
+				t.Error("expected the shared connection to retain its password association")
 			}
 			if _, found, err := b.RevokeDevice("unknown"); err != nil || found || lan.PasswordHash() != oldHash {
 				t.Fatalf("unknown device changed access: found=%t err=%v", found, err)
 			}
 			if _, found, err := b.RevokeDevice(phone.ID); err != nil || !found {
 				t.Fatalf("revoke: found=%t err=%v", found, err)
+			}
+			if !closedByHost(shared) {
+				t.Error("expected the shared connection to close on password rotation")
 			}
 			connected := lan.ConnectedCredentials()
 			if len(connected) != 2 || !connected[laptop.TokenHash] || !connected[st.AccountTokenHash] {
