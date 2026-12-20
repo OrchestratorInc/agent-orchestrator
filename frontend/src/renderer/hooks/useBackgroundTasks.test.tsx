@@ -122,6 +122,40 @@ describe("background task queries", () => {
 		}
 	});
 
+	it("does not redraw its readers when a new sample reports the same tasks", async () => {
+		let sample = 0;
+		getMock.mockImplementation(async () => ({ data: {
+			sessionId: "s", availability: "ready", controllerGeneration: "g", watching: true,
+			observedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, ++sample)).toISOString(),
+			tasks: [{ id: "dev", kind: "shell", state: "running" }],
+		} }));
+		const readings: unknown[] = [];
+		function Consumer() {
+			const { data } = useBackgroundTasks("s", true);
+			readings.push(data);
+			return <span>{data ? data.tasks.map((task) => task.id).join(",") : "loading"}</span>;
+		}
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = render(<QueryClientProvider client={client}><Consumer /></QueryClientProvider>);
+		try {
+			expect(await screen.findByText("dev")).toBeVisible();
+			const rendersAfterFirstRead = readings.length;
+			const first = readings.at(-1);
+			await act(() => client.refetchQueries({ queryKey: ["background-tasks", "s"] }));
+			await act(() => client.refetchQueries({ queryKey: ["background-tasks", "s"] }));
+			// Query notifies its readers on a timer after the fetch settles.
+			await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+			expect(getMock).toHaveBeenCalledTimes(3);
+			expect(readings.length).toBe(rendersAfterFirstRead);
+			expect(readings.at(-1)).toBe(first);
+			// The cache keeps the sample time the next read is scheduled from.
+			expect(client.getQueryData<{ observedAt?: string }>(["background-tasks", "s"])?.observedAt).toBe(new Date(Date.UTC(2026, 0, 1, 0, 0, 3)).toISOString());
+		} finally {
+			view.unmount();
+			client.clear();
+		}
+	});
+
 	it("rechecks a host that has no background task endpoint once a minute", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		getMock.mockResolvedValue({ error: { message: "not found" }, response: { status: 404 } });

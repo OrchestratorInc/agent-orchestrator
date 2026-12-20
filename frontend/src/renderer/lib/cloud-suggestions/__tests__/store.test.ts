@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { boundHistory, emptyHistory, historyScope, historyStorageKey, loadHistory, loadUserEnabled, LOCAL_SCOPE, parseHistory, saveHistory, USER_ENABLED_KEY } from "../history";
+import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG } from "../config";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../store";
 import { NOW, suggestion } from "./fixtures";
 
@@ -78,6 +79,23 @@ describe("store", () => {
 		useCloudSuggestionsStore.getState().markShown(s, NOW);
 		expect(useCloudSuggestionsStore.getState().appShown).toEqual({ "app:parallel_sessions": 1 });
 		expect(useCloudSuggestionsStore.getState().history.shown).toEqual({});
+	});
+
+	it("keeps the suggestions and signals on screen when an evaluation finds them unchanged", () => {
+		const store = useCloudSuggestionsStore.getState();
+		store.publish({ visible: [suggestion()], signals: { runningLocalSessions: 3, config: { ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG } }, now: NOW });
+		const first = useCloudSuggestionsStore.getState();
+		store.publish({ visible: [suggestion()], signals: { runningLocalSessions: 3, config: { ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG } }, now: NOW + 5_000 });
+		const second = useCloudSuggestionsStore.getState();
+		expect(second.visible).toBe(first.visible);
+		expect(second.signals).toBe(first.signals);
+		expect(second.evaluatedAt).toBe(NOW + 5_000);
+		store.publish({ visible: [suggestion()], signals: { runningLocalSessions: 4, config: { ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG } }, now: NOW + 10_000 });
+		const third = useCloudSuggestionsStore.getState();
+		expect(third.visible).toBe(first.visible);
+		expect(third.signals).not.toBe(first.signals);
+		expect(third.signals.runningLocalSessions).toBe(4);
+		expect(third.signals.config).toBe(first.signals.config);
 	});
 
 	it("answers take the suggestion off screen; a snooze quiets every suggestion", () => {

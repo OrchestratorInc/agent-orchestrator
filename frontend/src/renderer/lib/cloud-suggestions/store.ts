@@ -2,6 +2,7 @@
 // and the per-user history. Surfaces read it through the hooks in hooks.ts;
 // the host (CloudSuggestionsHost) writes evaluations into it.
 
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { create } from "zustand";
 import { capKey, instanceKey } from "./gates";
 import { emptyHistory, loadHistory, loadUserEnabled, LOCAL_SCOPE, OPEN_SUGGESTION_TTL_MS, saveHistory, saveUserEnabled } from "./history";
@@ -91,7 +92,9 @@ export const useCloudSuggestionsStore = create<CloudSuggestionsState>((set, get)
 		set({ userEnabled: enabled });
 	},
 	publish({ visible, signals, now }) {
-		set({ visible, signals, evaluatedAt: now });
+		// Keep unchanged references so the surfaces do not redraw on every evaluation.
+		const previous = get();
+		set({ visible: replaceEqualDeep(previous.visible, visible), signals: replaceEqualDeep(previous.signals, signals), evaluatedAt: now });
 	},
 	markShown(suggestion, now) {
 		const { history, scope, appShown } = get();

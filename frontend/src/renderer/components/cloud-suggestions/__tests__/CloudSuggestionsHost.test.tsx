@@ -253,6 +253,35 @@ describe("CloudSuggestionsHost", () => {
 		await waitFor(() => expect(systemLoad.read).toHaveBeenCalled());
 	});
 
+	it("does not re-evaluate on each poll that returns the same agent requests", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+			await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1_000);
+			});
+			const polls = () => api.GET.mock.calls.filter(([path]) => path === "/api/v1/desktop/cloud-suggestions/requests").length;
+			const pollsBefore = polls();
+			let evaluations = 0;
+			const unsubscribe = useCloudSuggestionsStore.subscribe((state, previous) => {
+				if (state.evaluatedAt !== previous.evaluatedAt) evaluations++;
+			});
+			try {
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(20_000);
+				});
+			} finally {
+				unsubscribe();
+			}
+			expect(polls() - pollsBefore).toBeGreaterThanOrEqual(3);
+			// Two 10 s cycles; a poll landing beside one may add a third.
+			expect(evaluations).toBeLessThanOrEqual(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("drops an evaluation that an account switch overtook", async () => {
 		// The account switched to has snoozed suggestions; the one before has not.
 		const next = "https://cp.test|u2";
