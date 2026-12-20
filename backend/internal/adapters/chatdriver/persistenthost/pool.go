@@ -45,6 +45,12 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 	enc := json.NewEncoder(hash)
 	_ = enc.Encode(cfg.Argv)
 	_ = enc.Encode(cfg.Env)
+	workdir := dir
+	if protocol == protocolCodexPool {
+		// Fresh Codex threads inherit their workspace from the app-server.
+		workdir = cfg.Workdir
+		_ = enc.Encode(workdir)
+	}
 	files := []string{os.Args[0], cfg.Argv[0]}
 	if protocol == protocolClaudePool && len(cfg.Argv) > 1 {
 		files = append(files, cfg.Argv[1])
@@ -56,7 +62,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 	}
 	key := fmt.Sprintf("%x", hash.Sum(nil))
 	pool := Config{
-		SessionID: key, DataDir: dir, Workdir: dir, Argv: cfg.Argv, Env: cfg.Env,
+		SessionID: key, DataDir: dir, Workdir: workdir, Argv: cfg.Argv, Env: cfg.Env,
 		Protocol: protocol, OwnershipFingerprint: key, newSession: req,
 	}
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
