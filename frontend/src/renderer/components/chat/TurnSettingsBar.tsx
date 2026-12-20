@@ -400,7 +400,6 @@ export function TurnSettingsBar({
 	// The unified bar keeps the permission picker beside the Plan chip.
 	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
-	const planOn = planning || Boolean(settings.planMode);
 	const showPlanPill = unified && (Boolean(settings.planMode) || (planning && !(standaloneExecutionMode && onChangeConfigOption)));
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
 	const leavePlan = () => {

@@ -1843,12 +1843,7 @@ describe("Cursor's live Agent/Plan/Ask mode catalog", () => {
 	});
 
 	it("does not render a duplicate Plan pill in unified mode when the standalone picker is on Plan", () => {
-		const agentSwitch = {
-			options: [{ harness: "cursor", label: "Cursor" }],
-			pending: null,
-			onPendingChange: vi.fn(),
-			chatPermissionMode: "default" as const,
-		};
+		const agentSwitch = { projectId: "p", onPendingChange: vi.fn() };
 		const { rerender } = render(
 			<TurnSettingsBar
 				harness="cursor"
