@@ -163,6 +163,9 @@ type Service struct {
 	controllers      map[domain.SessionID]*Controller
 	taskMu           sync.Mutex
 	taskSubscribers  map[chan domain.SessionID]struct{}
+	deltaMu          sync.Mutex
+	deltaSubscribers map[chan domain.ChatDeltaEvent]struct{}
+	onUrgentWrite    func()
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
@@ -1558,6 +1561,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
+		controller.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(controller, delta) }
+		controller.onUrgentWrite = s.notifyUrgentWrite
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error

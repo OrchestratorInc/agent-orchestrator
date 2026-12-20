@@ -140,3 +140,41 @@ func TestPollerWithWakeCoalescesAWriteStorm(t *testing.T) {
 		t.Fatalf("%d polls for %d writes in %v, want at most %d", reads, writes, stormed, limit)
 	}
 }
+
+func TestPollerUrgentWakeCutsExhaustedBurstSleep(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	got := make(chan int64, 32)
+	bc.Subscribe(func(e Event) { got <- e.Seq })
+	wake := make(chan struct{}, 1)
+	urgent := make(chan struct{}, 1)
+	p := NewPoller(src, bc, PollerConfig{Interval: 10 * time.Second, Wake: wake, UrgentWake: urgent})
+	p.fallback = time.Hour
+	p.gap = time.Millisecond
+	p.burst = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	src.add(1)
+	wake <- struct{}{}
+	select {
+	case seq := <-got:
+		if seq != 1 {
+			t.Fatalf("seq = %d, want 1", seq)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event 1 not delivered")
+	}
+
+	src.add(2)
+	urgent <- struct{}{}
+	select {
+	case seq := <-got:
+		if seq != 2 {
+			t.Fatalf("seq = %d, want 2", seq)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event 2 stalled behind exhausted burst sleep despite urgent wake")
+	}
+}

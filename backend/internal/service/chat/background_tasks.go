@@ -77,6 +77,53 @@ func (s *Service) publishBackgroundTasksChanged(id domain.SessionID) {
 	}
 }
 
+func (s *Service) SetUrgentWriteNotifier(fn func()) {
+	s.deltaMu.Lock()
+	s.onUrgentWrite = fn
+	s.deltaMu.Unlock()
+}
+
+func (s *Service) notifyUrgentWrite() {
+	s.deltaMu.Lock()
+	fn := s.onUrgentWrite
+	s.deltaMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (s *Service) SubscribeChatDeltas() (<-chan domain.ChatDeltaEvent, func()) {
+	deltas := make(chan domain.ChatDeltaEvent, 256)
+	s.deltaMu.Lock()
+	if s.deltaSubscribers == nil {
+		s.deltaSubscribers = make(map[chan domain.ChatDeltaEvent]struct{})
+	}
+	s.deltaSubscribers[deltas] = struct{}{}
+	s.deltaMu.Unlock()
+	return deltas, func() {
+		s.deltaMu.Lock()
+		delete(s.deltaSubscribers, deltas)
+		s.deltaMu.Unlock()
+	}
+}
+
+func (s *Service) notifyChatDelta(c *Controller, delta domain.ChatDeltaEvent) {
+	s.mu.RLock()
+	current := s.controllers[c.sessionID] == c
+	s.mu.RUnlock()
+	if !current {
+		return
+	}
+	s.deltaMu.Lock()
+	defer s.deltaMu.Unlock()
+	for ch := range s.deltaSubscribers {
+		select {
+		case ch <- delta:
+		default:
+		}
+	}
+}
+
 // BackgroundTasks never starts a controller or wakes a hibernated session.
 func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (BackgroundTaskSnapshot, error) {
 	out := BackgroundTaskSnapshot{SessionID: id, Availability: "unavailable", Tasks: []ports.ChatBackgroundTask{}}

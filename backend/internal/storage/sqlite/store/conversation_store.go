@@ -3659,10 +3659,19 @@ func (s *Store) AppendAssistantDelta(
 	conversationID, providerItemID, providerTurnID, delta, messageID string,
 	now time.Time,
 ) error {
+	_, err := s.AppendAssistantDeltaResult(ctx, conversationID, providerItemID, providerTurnID, delta, messageID, now)
+	return err
+}
+
+func (s *Store) AppendAssistantDeltaResult(
+	ctx context.Context,
+	conversationID, providerItemID, providerTurnID, delta, messageID string,
+	now time.Time,
+) (domain.AssistantDeltaResult, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 
-	_, err := q.SelectConversationMessageByProviderItem(ctx,
+	existing, err := q.SelectConversationMessageByProviderItem(ctx,
 		gen.SelectConversationMessageByProviderItemParams{
 			ConversationID: conversationID,
 			ProviderItemID: providerItemID,
@@ -3676,9 +3685,16 @@ func (s *Store) AppendAssistantDelta(
 				ConversationID: conversationID,
 				ProviderItemID: providerItemID,
 			}); appendErr != nil {
-			return errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
+			return domain.AssistantDeltaResult{}, errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
 		}
-		return nil
+		return domain.AssistantDeltaResult{
+			MessageID: existing.ID,
+			TurnID:    existing.TurnID.String,
+			Sequence:  existing.Sequence,
+			Revision:  existing.Revision + 1,
+			Streaming: existing.Streaming != 0,
+			CreatedAt: existing.CreatedAt,
+		}, nil
 
 	case errors.Is(err, sql.ErrNoRows):
 		var turnID sql.NullString
@@ -3694,11 +3710,13 @@ func (s *Store) AppendAssistantDelta(
 					streaming = 0
 				}
 			} else if !errors.Is(turnErr, sql.ErrNoRows) {
-				return errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
+				return domain.AssistantDeltaResult{}, errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
 			}
 		}
-		return s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
-			sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
+		var sequence int64
+		if txErr := s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
+			var seqErr error
+			sequence, seqErr = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 				UpdatedAt: now,
 				ID:        conversationID,
 			})
@@ -3718,10 +3736,20 @@ func (s *Store) AppendAssistantDelta(
 				CreatedAt:      now,
 				UpdatedAt:      now,
 			})
-		})
+		}); txErr != nil {
+			return domain.AssistantDeltaResult{}, txErr
+		}
+		return domain.AssistantDeltaResult{
+			MessageID: messageID,
+			TurnID:    turnID.String,
+			Sequence:  sequence,
+			Revision:  0,
+			Streaming: streaming != 0,
+			CreatedAt: now,
+		}, nil
 
 	default:
-		return errors.Errorf("lookup message %s: %w", providerItemID, err)
+		return domain.AssistantDeltaResult{}, errors.Errorf("lookup message %s: %w", providerItemID, err)
 	}
 }
 

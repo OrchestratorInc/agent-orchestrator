@@ -1022,6 +1022,7 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 		}
 	}));
 	if (!fresh.size) return;
+	if (!hostId) bumpConversationNonDeltaEpoch(queryClient, sessionId);
 	// Another refresh may have committed a newer revision while these reads ran,
 	// so a read row only replaces an older revision of what the cache holds now.
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
@@ -1052,6 +1053,9 @@ function settleAnsweredRequest(
 	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
 ): void {
 	acceptedAnswers.set(hashKey(key), (acceptedAnswers.get(hashKey(key)) ?? 0) + 1);
+	if (key.length === 2 && key[0] === conversationQueryRoot[0] && typeof key[1] === "string") {
+		bumpConversationNonDeltaEpoch(queryClient, key[1]);
+	}
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
 		...current,
 		pages: current.pages.map((page) => ({
@@ -1069,21 +1073,60 @@ function settleAnsweredRequest(
  * one read updates the chat without reading its older history again.
  */
 function applyLiveConversationPage(queryClient: QueryClient, key: QueryKey, latest: ConversationSnapshot): void {
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (previous) => {
-		if (previous?.pages.length && previous.pages[0].conversationId === latest.conversationId && previous.pages[0].activeBranchId === latest.activeBranchId && latest.latestSequence < previous.pages[0].latestSequence) return previous;
-		if (!previous?.pages.length || !latest.hasMoreBefore || previous.pages[0].conversationId !== latest.conversationId || previous.pages[0].activeBranchId !== latest.activeBranchId) return { pages: [latest], pageParams: [undefined] };
-		const priorLive = previous.pages[0];
+	if (key.length === 2 && key[0] === conversationQueryRoot[0] && typeof key[1] === "string") {
+		bumpConversationNonDeltaEpoch(queryClient, key[1]);
+	}
+	const latestOrigin = liveDeltaOrigin.get(latest);
+	const durableLatest = latestOrigin ?? latest;
+	let applied = false;
+	let nextOrigin: ConversationSnapshot | undefined;
+	const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (previous) => {
+		const priorLive = previous?.pages[0];
+		const priorOrigin = priorLive ? (liveDeltaOrigin.get(priorLive) ?? priorLive) : undefined;
+		if (
+			priorLive &&
+			priorOrigin &&
+			priorLive.conversationId === latest.conversationId &&
+			priorLive.activeBranchId === latest.activeBranchId &&
+			durableLatest.latestSequence < priorOrigin.latestSequence
+		) {
+			applied = false;
+			return previous;
+		}
+		applied = true;
+		if (
+			!previous?.pages.length ||
+			!latest.hasMoreBefore ||
+			priorLive!.conversationId !== latest.conversationId ||
+			priorLive!.activeBranchId !== latest.activeBranchId
+		) {
+			nextOrigin = latestOrigin;
+			return { pages: [latest], pageParams: [undefined] };
+		}
 		// The rows between these pages are unknown. Scrolling up reads them from here.
-		if (latest.oldestSequence > priorLive.latestSequence + 1) return { pages: [latest], pageParams: [undefined] };
-		const slidOut = latest.oldestSequence > priorLive.oldestSequence
-			? priorLive.items.filter((item) => item.sequence < latest.oldestSequence)
+		if (latest.oldestSequence > priorOrigin!.latestSequence + 1) {
+			nextOrigin = latestOrigin;
+			return { pages: [latest], pageParams: [undefined] };
+		}
+		const slidOut = latest.oldestSequence > priorOrigin!.oldestSequence
+			? priorOrigin!.items.filter((item) => item.sequence < latest.oldestSequence)
 			: [];
 		const slidTurnIds = new Set(slidOut.map((item) => item.turnId));
-		const live = slidOut.length
-			? mergeConversationPages([latest, { ...priorLive, items: slidOut, turns: priorLive.turns.filter((turn) => slidTurnIds.has(turn.id)) }]) ?? latest
-			: latest;
+		if (!slidOut.length) {
+			nextOrigin = latestOrigin;
+			return { ...previous, pages: [latest, ...previous.pages.slice(1)] };
+		}
+		const slidSlice = { ...priorOrigin!, items: slidOut, turns: priorOrigin!.turns.filter((turn) => slidTurnIds.has(turn.id)) };
+		const live = mergeConversationPages([latest, slidSlice]) ?? latest;
+		nextOrigin = latestOrigin
+			? (mergeConversationPages([latestOrigin, slidSlice]) ?? latestOrigin)
+			: undefined;
 		return { ...previous, pages: [live, ...previous.pages.slice(1)] };
 	});
+	if (applied && written?.pages[0]) {
+		if (nextOrigin) liveDeltaOrigin.set(written.pages[0], nextOrigin);
+		else liveDeltaOrigin.delete(written.pages[0]);
+	}
 }
 
 /**
@@ -1117,13 +1160,15 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	const key = conversationQueryKey(sessionId);
 	const loaded = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages;
 	const prior = loaded?.[0];
-	const floor = prior ? remoteConversationFloor(prior) : 0;
-	if (!prior || floor < 1) return false;
+	const priorOrigin = prior ? (liveDeltaOrigin.get(prior) ?? prior) : undefined;
+	const floor = priorOrigin ? remoteConversationFloor(priorOrigin) : 0;
+	if (!prior || !priorOrigin || floor < 1) return false;
+	const priorEpoch = conversationNonDeltaEpoch(queryClient, sessionId);
 	// The tail holds only rows above the live page's floor. A turn long enough to
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
-	if (!tailCoversHistory(loaded, prior, floor)) return false;
-	const settled = settledConversationRows(prior, floor);
+	if (!tailCoversHistory(loaded, priorOrigin, floor)) return false;
+	const settled = settledConversationRows(priorOrigin, floor);
 	let wire: WireSnapshot;
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
@@ -1140,15 +1185,330 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// A refetch or an optimistic edit that landed during the read is newer than
 	// this tail's view of the page, so the tail must not overwrite it. A full reload
 	// still running owns the page; anything else is read again.
-	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
-	const merged = mergeConversationTailRead(prior, wire, floor, settled);
+	const currentLive = current.pages[0];
+	const currentOrigin = liveDeltaOrigin.get(currentLive) ?? currentLive;
+	const onlyDeltaMutated =
+		conversationNonDeltaEpoch(queryClient, sessionId) === priorEpoch &&
+		currentOrigin === priorOrigin &&
+		currentLive.conversationId === prior.conversationId &&
+		currentLive.activeBranchId === prior.activeBranchId;
+	if (currentLive !== prior && !onlyDeltaMutated) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
+	const merged = mergeConversationTailRead(priorOrigin, wire, floor, settled);
 	if (!merged) return false;
+	const mergedWithLive = applyLiveDeltaOverlayToPage(queryClient, sessionId, merged);
 	// A settings pick whose write is still pending is newer than the daemon's answer.
 	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
 		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
-	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
+	const live = picking ? { ...mergedWithLive, settings: currentLive.settings } : mergedWithLive;
+	bumpConversationNonDeltaEpoch(queryClient, sessionId);
+	const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
+	if (written?.pages[0]) {
+		if (mergedWithLive !== merged) {
+			liveDeltaOrigin.set(written.pages[0], picking ? { ...merged, settings: currentLive.settings } : merged);
+		} else {
+			liveDeltaOrigin.delete(written.pages[0]);
+		}
+	}
 	return true;
+}
+
+export interface LiveChatDelta {
+	sessionId: string;
+	conversationId: string;
+	branchId?: string;
+	turnId?: string;
+	messageId: string;
+	sequence: number;
+	revision: number;
+	delta: string;
+	streaming: boolean;
+	createdAt: string;
+}
+
+interface LiveDeltaOverlayEntry {
+	conversationId: string;
+	branchId?: string;
+	turnId?: string;
+	messageId: string;
+	sequence: number;
+	firstRevision: number;
+	revision: number;
+	chunks: string[];
+	streaming: boolean;
+	createdAt: string;
+	updatedAtMs: number;
+}
+
+const LIVE_DELTA_OVERLAY_TTL_MS = 15_000;
+const LIVE_DELTA_OVERLAY_MAX_ENTRIES = 8;
+const liveDeltaOverlays = new WeakMap<QueryClient, Map<string, Map<string, LiveDeltaOverlayEntry>>>();
+const liveDeltaOrigin = new WeakMap<ConversationSnapshot, ConversationSnapshot>();
+const conversationNonDeltaEpochs = new WeakMap<QueryClient, Map<string, number>>();
+
+function conversationNonDeltaEpoch(queryClient: QueryClient, sessionId: string): number {
+	return conversationNonDeltaEpochs.get(queryClient)?.get(sessionId) ?? 0;
+}
+
+function bumpConversationNonDeltaEpoch(queryClient: QueryClient, sessionId: string): void {
+	let bySession = conversationNonDeltaEpochs.get(queryClient);
+	if (!bySession) {
+		bySession = new Map();
+		conversationNonDeltaEpochs.set(queryClient, bySession);
+	}
+	bySession.set(sessionId, (bySession.get(sessionId) ?? 0) + 1);
+}
+
+function sessionLiveDeltas(queryClient: QueryClient, sessionId: string, create: boolean): Map<string, LiveDeltaOverlayEntry> | undefined {
+	let bySession = liveDeltaOverlays.get(queryClient);
+	if (!bySession) {
+		if (!create) return undefined;
+		bySession = new Map();
+		liveDeltaOverlays.set(queryClient, bySession);
+	}
+	let byMessage = bySession.get(sessionId);
+	if (!byMessage && create) {
+		byMessage = new Map();
+		bySession.set(sessionId, byMessage);
+	}
+	return byMessage;
+}
+
+export function clearLiveChatDeltas(queryClient: QueryClient, sessionId?: string): void {
+	const bySession = liveDeltaOverlays.get(queryClient);
+	if (!bySession) return;
+	if (sessionId !== undefined) {
+		bySession.delete(sessionId);
+		return;
+	}
+	bySession.clear();
+}
+
+function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
+	const now = Date.now();
+	const byMessage = sessionLiveDeltas(queryClient, delta.sessionId, true)!;
+	const deltaBranchId = delta.branchId ?? "";
+	for (const [id, entry] of byMessage) {
+		if (
+			entry.conversationId !== delta.conversationId ||
+			(entry.branchId ?? "") !== deltaBranchId ||
+			now - entry.updatedAtMs > LIVE_DELTA_OVERLAY_TTL_MS
+		) {
+			byMessage.delete(id);
+		}
+	}
+	const existing = byMessage.get(delta.messageId);
+	if (!existing) {
+		if (byMessage.size >= LIVE_DELTA_OVERLAY_MAX_ENTRIES) {
+			const oldestKey = byMessage.keys().next().value;
+			if (oldestKey !== undefined) byMessage.delete(oldestKey);
+		}
+		byMessage.set(delta.messageId, {
+			conversationId: delta.conversationId,
+			...(delta.branchId ? { branchId: delta.branchId } : {}),
+			...(delta.turnId ? { turnId: delta.turnId } : {}),
+			messageId: delta.messageId,
+			sequence: delta.sequence,
+			firstRevision: delta.revision,
+			revision: delta.revision,
+			chunks: [delta.delta],
+			streaming: delta.streaming,
+			createdAt: delta.createdAt,
+			updatedAtMs: now,
+		});
+		return;
+	}
+	if (delta.revision <= existing.revision) return;
+	if (delta.revision === existing.revision + 1) {
+		existing.chunks.push(delta.delta);
+		existing.revision = delta.revision;
+		existing.streaming = delta.streaming;
+		existing.updatedAtMs = now;
+		return;
+	}
+	byMessage.delete(delta.messageId);
+}
+
+function insertMessageBySequence(items: readonly ConversationItem[], created: ConversationMessage): ConversationItem[] {
+	if (items.length === 0 || created.sequence > items[items.length - 1]!.sequence) {
+		return [...items, created];
+	}
+	const next = [...items];
+	let idx = next.length;
+	while (idx > 0 && next[idx - 1]!.sequence > created.sequence) idx -= 1;
+	next.splice(idx, 0, created);
+	return next;
+}
+
+function applyLiveDeltaToSnapshot(
+	snapshot: ConversationSnapshot,
+	delta: LiveChatDelta,
+): { snapshot: ConversationSnapshot; needsRefresh: boolean } {
+	if (
+		snapshot.conversationId !== delta.conversationId ||
+		(delta.branchId ?? "") !== (snapshot.activeBranchId ?? "")
+	) {
+		return { snapshot, needsRefresh: false };
+	}
+	if (delta.turnId && snapshot.turns.some((turn) => turn.id === delta.turnId && turn.rolledBack)) {
+		return { snapshot, needsRefresh: false };
+	}
+	const existingIndex = snapshot.items.findIndex(
+		(item): item is ConversationMessage => item.kind === "message" && item.id === delta.messageId,
+	);
+	if (existingIndex >= 0) {
+		const existing = snapshot.items[existingIndex] as ConversationMessage;
+		if (delta.revision <= existing.revision) {
+			return { snapshot, needsRefresh: false };
+		}
+		if (delta.revision === existing.revision + 1) {
+			const updatedMessage: ConversationMessage = {
+				...existing,
+				text: existing.text + delta.delta,
+				revision: delta.revision,
+				streaming: delta.streaming,
+			};
+			const items = [...snapshot.items];
+			items[existingIndex] = updatedMessage;
+			return {
+				snapshot: {
+					...snapshot,
+					items,
+					latestSequence: Math.max(snapshot.latestSequence, delta.sequence),
+				},
+				needsRefresh: false,
+			};
+		}
+		return { snapshot, needsRefresh: true };
+	}
+	if (delta.revision !== 0) {
+		return { snapshot, needsRefresh: true };
+	}
+	if (snapshot.items.some((item) => item.sequence === delta.sequence)) {
+		return { snapshot, needsRefresh: true };
+	}
+	const created: ConversationMessage = {
+		kind: "message",
+		id: delta.messageId,
+		...(delta.turnId ? { turnId: delta.turnId } : {}),
+		sequence: delta.sequence,
+		revision: delta.revision,
+		role: "assistant",
+		origin: "provider",
+		text: delta.delta,
+		streaming: delta.streaming,
+		createdAt: delta.createdAt,
+	};
+	return {
+		snapshot: {
+			...snapshot,
+			items: insertMessageBySequence(snapshot.items, created),
+			latestSequence: Math.max(snapshot.latestSequence, delta.sequence),
+			oldestSequence: snapshot.oldestSequence === 0 ? delta.sequence : Math.min(snapshot.oldestSequence, delta.sequence),
+		},
+		needsRefresh: false,
+	};
+}
+
+function applyLiveDeltaOverlayToPage(
+	queryClient: QueryClient,
+	sessionId: string,
+	page: ConversationSnapshot,
+): ConversationSnapshot {
+	const byMessage = sessionLiveDeltas(queryClient, sessionId, false);
+	if (!byMessage || byMessage.size === 0) return page;
+	const now = Date.now();
+	let next = page;
+	const pageBranchId = next.activeBranchId ?? "";
+	for (const [messageId, entry] of [...byMessage.entries()]) {
+		if (
+			entry.conversationId !== next.conversationId ||
+			(entry.branchId ?? "") !== pageBranchId ||
+			now - entry.updatedAtMs > LIVE_DELTA_OVERLAY_TTL_MS
+		) {
+			byMessage.delete(messageId);
+			continue;
+		}
+		if (entry.turnId) {
+			const turn = next.turns.find((t) => t.id === entry.turnId);
+			if (turn && (turn.rolledBack || (turn.state !== "running" && turn.state !== "queued"))) {
+				byMessage.delete(messageId);
+				continue;
+			}
+		}
+		const existingIndex = next.items.findIndex(
+			(item): item is ConversationMessage => item.kind === "message" && item.id === entry.messageId,
+		);
+		if (existingIndex >= 0) {
+			const existing = next.items[existingIndex] as ConversationMessage;
+			if (!existing.streaming || existing.revision >= entry.revision) {
+				byMessage.delete(messageId);
+				continue;
+			}
+			let mergedText: string | undefined;
+			const offset = existing.revision + 1 - entry.firstRevision;
+			if (offset >= 0 && offset < entry.chunks.length) {
+				mergedText = existing.text + entry.chunks.slice(offset).join("");
+			}
+			if (mergedText !== undefined) {
+				const items = [...next.items];
+				items[existingIndex] = {
+					...existing,
+					text: mergedText,
+					revision: entry.revision,
+					streaming: entry.streaming,
+				};
+				next = {
+					...next,
+					items,
+					latestSequence: Math.max(next.latestSequence, entry.sequence),
+				};
+			}
+			continue;
+		}
+		if (entry.firstRevision === 0 && entry.sequence > next.latestSequence) {
+			const created: ConversationMessage = {
+				kind: "message",
+				id: entry.messageId,
+				...(entry.turnId ? { turnId: entry.turnId } : {}),
+				sequence: entry.sequence,
+				revision: entry.revision,
+				role: "assistant",
+				origin: "provider",
+				text: entry.chunks.join(""),
+				streaming: entry.streaming,
+				createdAt: entry.createdAt,
+			};
+			next = {
+				...next,
+				items: insertMessageBySequence(next.items, created),
+				latestSequence: Math.max(next.latestSequence, entry.sequence),
+				oldestSequence: next.oldestSequence === 0 ? entry.sequence : Math.min(next.oldestSequence, entry.sequence),
+			};
+		}
+	}
+	if (byMessage.size === 0) liveDeltaOverlays.get(queryClient)?.delete(sessionId);
+	return next;
+}
+
+export function applyLiveChatDelta(queryClient: QueryClient, delta: LiveChatDelta): boolean {
+	recordLiveDelta(queryClient, delta);
+	const key = conversationQueryKey(delta.sessionId);
+	if (!queryClient.getQueryCache().find({ queryKey: key, type: "active" })) return false;
+	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	const live = current?.pages[0];
+	if (!current || !live) return false;
+	const { snapshot, needsRefresh } = applyLiveDeltaToSnapshot(live, delta);
+	if (snapshot !== live) {
+		const origin = liveDeltaOrigin.get(live) ?? live;
+		const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
+			...current,
+			pages: [snapshot, ...current.pages.slice(1)],
+		});
+		if (written?.pages[0]) {
+			liveDeltaOrigin.set(written.pages[0], origin);
+		}
+	}
+	return needsRefresh;
 }
 
 const remoteConversationRefreshes = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
@@ -1252,19 +1612,21 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const earlierReload = query?.state.fetchStatus === "fetching" && !query.state.fetchMeta?.fetchMore ? query.promise : undefined;
 				const loaded = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages;
 				const before = loaded?.[0];
-				const floor = before ? remoteConversationFloor(before) : 0;
+				const beforeOrigin = before ? (liveDeltaOrigin.get(before) ?? before) : undefined;
+				const floor = beforeOrigin ? remoteConversationFloor(beforeOrigin) : 0;
 				const tailCovered = Boolean(
-					before &&
+					loaded &&
+					beforeOrigin &&
 					floor >= 1 &&
-					tailCoversHistory(loaded, before, floor),
+					tailCoversHistory(loaded, beforeOrigin, floor),
 				);
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
-				if (tailCovered && before) {
+				if (tailCovered && beforeOrigin) {
 					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT });
 					const tail = toSnapshot(wire);
 					if (wire.afterSequence === floor) {
-						const merged = mergeRemoteConversationTail(before, tail, floor);
+						const merged = mergeRemoteConversationTail(beforeOrigin, tail, floor);
 						if (merged) {
 							latest = merged;
 							mergedTail = { tail, floor };
@@ -1288,19 +1650,24 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				// chat on its new branch; this page shows the one it left.
 				const now = cachedLivePage(queryClient, key);
 				if (now?.conversationId !== before?.conversationId || now?.activeBranchId !== before?.activeBranchId) continue;
-				if (mergedTail && now && now !== before) {
-					if (mergedTail.tail.latestSequence < now.latestSequence) continue;
-					const remerged = mergeRemoteConversationTail(now, mergedTail.tail, mergedTail.floor);
-					if (remerged) {
-						latest = remerged;
-					} else {
-						latest = await fetchConversationPage(sessionId);
-						const afterFallback = cachedLivePage(queryClient, key);
-						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
+				const nowOrigin = now ? (liveDeltaOrigin.get(now) ?? now) : undefined;
+				if (mergedTail && now && nowOrigin && now !== before) {
+					if (mergedTail.tail.latestSequence < nowOrigin.latestSequence) continue;
+					if (nowOrigin !== beforeOrigin) {
+						const remerged = mergeRemoteConversationTail(nowOrigin, mergedTail.tail, mergedTail.floor);
+						if (remerged) {
+							latest = remerged;
+						} else {
+							latest = await fetchConversationPage(sessionId);
+							const afterFallback = cachedLivePage(queryClient, key);
+							if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
+						}
 					}
 				}
 				if (acceptedAnswers.get(hash) !== answers) continue;
-				applyLiveConversationPage(queryClient, key, latest);
+				const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, latest);
+				if (overlaid !== latest) liveDeltaOrigin.set(overlaid, latest);
+				applyLiveConversationPage(queryClient, key, overlaid);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
 			if (missed) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
@@ -1334,7 +1701,10 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
 		queryFn: async ({ client, pageParam }) => {
-			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			const fetched = await fetchConversationPage(sessionId, hostId, pageParam);
+			if (!hostId && pageParam === undefined) bumpConversationNonDeltaEpoch(client, sessionId);
+			const page = !hostId && pageParam === undefined ? applyLiveDeltaOverlayToPage(client, sessionId, fetched) : fetched;
+			if (page !== fetched) liveDeltaOrigin.set(page, fetched);
 			touchConversationLru(client, sessionId, hostId);
 			return page;
 		},
@@ -1894,13 +2264,15 @@ export function useConversationCommands(
 	// The picker stays usable while a pick is being saved, so picks can overlap. Each is
 	// written after the one before it, and only the newest one's answer is kept.
 	const settingsWrites = useRef({ queue: Promise.resolve() as Promise<unknown>, latest: 0 });
-	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings) =>
-		queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId), (current) =>
+	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings) => {
+		if (!hostId) bumpConversationNonDeltaEpoch(queryClient, targetSessionId);
+		return queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId), (current) =>
 			current ? {
 				...current,
 				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings } : page),
 			} : current,
 		);
+	};
 	const chooseSettings = useMutation({
 		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
@@ -2065,6 +2437,7 @@ export function useConversationCommands(
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey);
 			if (previous) {
+				if (!hostId) bumpConversationNonDeltaEpoch(queryClient, sessionId);
 				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(
 					queryKey,
 					applyQueuedTurnOrderToPages(previous, turnIds),
@@ -2074,6 +2447,7 @@ export function useConversationCommands(
 		},
 		onError: (_error, _turnIds, context) => {
 			if (!sessionId || !context?.previous) return;
+			if (!hostId) bumpConversationNonDeltaEpoch(queryClient, sessionId);
 			queryClient.setQueryData(conversationQueryKey(sessionId, hostId), context.previous);
 		},
 		onSettled: () => {
@@ -2095,7 +2469,13 @@ export function useConversationCommands(
 			if (error) throw error;
 			return data;
 		},
-		onSuccess: invalidate,
+		onSuccess: () => {
+			if (!hostId && sessionId) {
+				clearLiveChatDeltas(queryClient, sessionId);
+				bumpConversationNonDeltaEpoch(queryClient, sessionId);
+			}
+			invalidate();
+		},
 	});
 
 	const retryTurn = useMutation({
@@ -2163,6 +2543,10 @@ export function useConversationCommands(
 			return data;
 		},
 		onSuccess: (data, variables) => {
+			if (!hostId) {
+				clearLiveChatDeltas(queryClient, variables.targetSessionId);
+				bumpConversationNonDeltaEpoch(queryClient, variables.targetSessionId);
+			}
 			if (data?.turnId) {
 				acceptConversationDispatch(
 					queryClient,
@@ -2192,6 +2576,12 @@ export function useConversationCommands(
 			);
 			if (error) throw error;
 			return data;
+		},
+		onSuccess: () => {
+			if (!hostId && sessionId) {
+				clearLiveChatDeltas(queryClient, sessionId);
+				bumpConversationNonDeltaEpoch(queryClient, sessionId);
+			}
 		},
 		onSettled: invalidate,
 	});

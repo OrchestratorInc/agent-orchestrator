@@ -1,11 +1,21 @@
-import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { QueryClient, InfiniteQueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationItem, ConversationSnapshot, ConversationTurn } from "../types/conversation";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: () => undefined, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, fetchActivityOutput, refreshLocalConversationTail } from "./useConversation";
+import {
+	applyLiveChatDelta,
+	clearLiveChatDeltas,
+	conversationQueryKey,
+	conversationQueryOptions,
+	fetchActivityOutput,
+	isLocalConversationRefreshing,
+	refreshLocalConversationOnce,
+	refreshLocalConversationTail,
+	subscribeLocalConversationRefresh,
+} from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"]): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` }) as ConversationTurn;
@@ -188,5 +198,233 @@ describe("refreshLocalConversationTail", () => {
 		getMock.mockResolvedValueOnce({ error: { code: "INTERNAL" } });
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 		expect(cached()).toBe(before);
+	});
+});
+
+describe("applyLiveChatDelta", () => {
+	let client: QueryClient;
+	const key = conversationQueryKey("s1");
+	const cached = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+
+	beforeEach(() => {
+		getMock.mockReset();
+		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	});
+
+	it("creates and appends streaming assistant messages with revision dedup and detects gaps", () => {
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
+			pages: [page([turn("t1", "running")], [message("m1", "t1", 1, "hi")], { latestSequence: 1, oldestSequence: 1 })],
+			pageParams: [undefined],
+		});
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		try {
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 0, delta: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({
+				kind: "message", id: "a1", sequence: 2, revision: 0, text: "Hello", streaming: true, role: "assistant",
+			});
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 0, delta: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a1", revision: 0, text: "Hello" });
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 1, delta: " world", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a1", revision: 1, text: "Hello world" });
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 3, delta: "!", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(true);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a1", revision: 1, text: "Hello world" });
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
+	});
+
+	it("preserves live deltas that arrived while the initial conversation fetch was in flight", async () => {
+		expect(applyLiveChatDelta(client, {
+			sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+			sequence: 2, revision: 0, delta: "First", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+		})).toBe(false);
+		expect(applyLiveChatDelta(client, {
+			sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+			sequence: 2, revision: 1, delta: " word", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+		})).toBe(false);
+
+		getMock.mockResolvedValueOnce(wire({
+			latestSequence: 1, oldestSequence: 1,
+			turns: [wireTurn("t1", "running")],
+			messages: [wireMessage("m1", "t1", 1, "hi")],
+		}));
+		const result = await client.fetchInfiniteQuery(conversationQueryOptions("s1"));
+		expect(result.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1"]);
+		expect(result.pages[0].items[1]).toMatchObject({ id: "a1", revision: 1, text: "First word", streaming: true });
+
+		getMock.mockResolvedValueOnce(wire({
+			latestSequence: 2, oldestSequence: 1,
+			turns: [wireTurn("t1", "completed")],
+			messages: [
+				wireMessage("m1", "t1", 1, "hi"),
+				{ kind: "message", id: "a1", turnId: "t1", sequence: 2, revision: 2, role: "assistant", origin: "provider", text: "First word done.", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+			],
+		}));
+		const settled = await client.fetchInfiniteQuery({ ...conversationQueryOptions("s1"), staleTime: 0 });
+		expect(settled.pages[0].items[1]).toMatchObject({ id: "a1", revision: 2, text: "First word done.", streaming: false });
+	});
+
+	it("ignores cross-branch live deltas and evicts Branch A overlay when switching to a shorter Branch B", async () => {
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
+			pages: [page([turn("t1", "running")], [message("m1", "t1", 1, "hi")], { activeBranchId: "branch-b", latestSequence: 1, oldestSequence: 1 })],
+			pageParams: [undefined],
+		});
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		try {
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "branch-a", turnId: "t9", messageId: "a-branch-a",
+				sequence: 5, revision: 0, delta: "Wrong branch", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+			expect(cached()?.pages[0].latestSequence).toBe(1);
+
+			getMock.mockResolvedValueOnce(wire({
+				activeBranchId: "branch-b",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "completed")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const branchB = await client.fetchInfiniteQuery({ ...conversationQueryOptions("s1"), staleTime: 0 });
+			expect(branchB.pages[0].activeBranchId).toBe("branch-b");
+			expect(branchB.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+			expect(branchB.pages[0].latestSequence).toBe(1);
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
+	});
+
+	it("does not treat live chat_delta updates during an in-flight tail read as a race", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[
+				message("m1", "t1", 1),
+				tool("a1", "t1", 2),
+				message("r1", "t1", 3),
+				message("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 0, role: "assistant", origin: "provider", text: "Hel", streaming: true, createdAt: "2026-12-18T12:00:00Z" },
+			],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 5, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive, older], pageParams: [undefined, 1] });
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		let resolveTail!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((done) => { resolveTail = done; }));
+		try {
+			const tailPromise = refreshLocalConversationTail(client, "s1");
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 1, delta: "lo", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 2, delta: " world", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+
+			resolveTail(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [
+					wireMessage("m2", "t2", 4),
+					{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z" },
+				],
+			}));
+			await expect(tailPromise).resolves.toBe(true);
+			expect(getMock).toHaveBeenCalledTimes(1);
+			expect(cached()?.pages[1]).toBe(older);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello world",
+				streaming: true,
+			});
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
+	});
+
+	it("keeps in-flight refreshLocalConversationOnce catch-up rows when live chat_delta advances latestSequence mid-read", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[message("m1", "t1", 1), tool("a1", "t1", 2), message("r1", "t1", 3), message("m2", "t2", 4)],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 4, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive, older], pageParams: [undefined, 1] });
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		let resolveRefresh!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((done) => { resolveRefresh = done; }));
+		const waitDone = () => new Promise<void>((resolve) => {
+			if (!isLocalConversationRefreshing(client, "s1")) {
+				resolve();
+				return;
+			}
+			const stop = subscribeLocalConversationRefresh(client, () => {
+				if (!isLocalConversationRefreshing(client, "s1")) {
+					stop();
+					resolve();
+				}
+			});
+		});
+		try {
+			refreshLocalConversationOnce(client, "s1");
+
+			// Live assistant delta lands at seq 6 while durable tail catch-up (up to seq 5) is in flight.
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 6, revision: 0, delta: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].latestSequence).toBe(6);
+
+			const done = waitDone();
+			resolveRefresh(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [wireMessage("m2", "t2", 4)],
+				activities: [{ kind: "activity", id: "a2", turnId: "t2", sequence: 5, revision: 1, activityKind: "command", status: "completed", summary: "a2", createdAt: "" }],
+			}));
+			await done;
+
+			expect(getMock).toHaveBeenCalledTimes(1);
+			expect(cached()?.pages[1]).toBe(older);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2"]);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 0,
+				text: "Hello",
+				streaming: true,
+			});
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
 	});
 });

@@ -39,16 +39,17 @@ type Source interface {
 // offset). A restart re-seeks to head, so the poller never re-broadcasts history
 // to a freshly-started broadcaster.
 type Poller struct {
-	src      Source
-	bcast    *Broadcaster
-	interval time.Duration
-	wake     <-chan struct{}
-	fallback time.Duration
-	gap      time.Duration
-	burst    int
-	batch    int
-	logger   *slog.Logger
-	lastSeq  int64
+	src        Source
+	bcast      *Broadcaster
+	interval   time.Duration
+	wake       <-chan struct{}
+	urgentWake <-chan struct{}
+	fallback   time.Duration
+	gap        time.Duration
+	burst      int
+	batch      int
+	logger     *slog.Logger
+	lastSeq    int64
 }
 
 // PollerConfig holds optional knobs; zero values fall back to defaults. StartSeq
@@ -58,25 +59,27 @@ type PollerConfig struct {
 	Interval time.Duration
 	// Wake signals a committed write. When set, the poller polls on it and once
 	// a second without it, instead of every Interval.
-	Wake     <-chan struct{}
-	Batch    int
-	Logger   *slog.Logger
-	StartSeq int64
+	Wake       <-chan struct{}
+	UrgentWake <-chan struct{}
+	Batch      int
+	Logger     *slog.Logger
+	StartSeq   int64
 }
 
 // NewPoller constructs a Poller over src, fanning out through bcast.
 func NewPoller(src Source, bcast *Broadcaster, cfg PollerConfig) *Poller {
 	p := &Poller{
-		src:      src,
-		bcast:    bcast,
-		interval: cfg.Interval,
-		wake:     cfg.Wake,
-		fallback: wakeFallbackInterval,
-		gap:      burstGap,
-		burst:    burstPolls,
-		batch:    cfg.Batch,
-		logger:   cfg.Logger,
-		lastSeq:  cfg.StartSeq,
+		src:        src,
+		bcast:      bcast,
+		interval:   cfg.Interval,
+		wake:       cfg.Wake,
+		urgentWake: cfg.UrgentWake,
+		fallback:   wakeFallbackInterval,
+		gap:        burstGap,
+		burst:      burstPolls,
+		batch:      cfg.Batch,
+		logger:     cfg.Logger,
+		lastSeq:    cfg.StartSeq,
 	}
 	if p.interval <= 0 {
 		p.interval = DefaultPollInterval
@@ -114,6 +117,7 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		full := false
+		woken := false
 		budget, refilled := float64(p.burst), time.Now()
 		for {
 			// Reads are not cancellable (see poll), so a backlog of full batches
@@ -121,20 +125,22 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 			if ctx.Err() != nil {
 				return
 			}
-			if !full {
+			if !full && !woken {
 				select {
 				case <-ctx.Done():
 					return
 				case <-t.C:
 				case <-p.wake:
+				case <-p.urgentWake:
 				}
 			}
+			woken = false
 			n, err := p.poll(ctx)
 			if err != nil {
 				p.logger.Error("cdc poller: poll failed", "err", err)
 			}
 			full = err == nil && n == p.batch
-			if p.wake != nil {
+			if p.wake != nil && (err != nil || n > 0) {
 				// Space polls during a burst of writes.
 				now := time.Now()
 				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval)) - 1
@@ -143,10 +149,15 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 				if budget < 1 {
 					wait = max(wait, time.Duration((1-budget)*float64(p.interval)))
 				}
+				timer := time.NewTimer(wait)
 				select {
 				case <-ctx.Done():
+					timer.Stop()
 					return
-				case <-time.After(wait):
+				case <-timer.C:
+				case <-p.urgentWake:
+					timer.Stop()
+					woken = true
 				}
 			}
 		}

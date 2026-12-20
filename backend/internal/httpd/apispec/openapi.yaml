@@ -7356,6 +7356,16 @@ paths:
           type:
           - "null"
           - string
+      - description: Set to 1 to also stream live assistant chat_delta frames without
+          advancing the CDC cursor.
+        in: query
+        name: deltas
+        schema:
+          description: Set to 1 to also stream live assistant chat_delta frames without
+            advancing the CDC cursor.
+          type:
+          - "null"
+          - string
       responses:
         "200":
           content:
