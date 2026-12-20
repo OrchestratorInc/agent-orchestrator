@@ -11,7 +11,7 @@ import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
+import { $getRoot, $isTextNode, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatComposer, pendingDraftFlushCountForTest } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
@@ -4991,6 +4991,113 @@ describe("post-paint snapshot deferral", () => {
 			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length);
 			expect(onSend).toHaveBeenCalledTimes(1);
 			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("flushes an edited recalled message on unmount before paint while keeping an unedited recall out of draft storage", async () => {
+		const editedSessionId = "post-paint-recall-edited";
+		writeChatComposerText(editedSessionId, "saved draft");
+		const editedView = render(<ChatComposer onSend={vi.fn()} draftSessionId={editedSessionId} sentMessages={["earlier question"]} />);
+		const editedField = screen.getByLabelText("Message the agent");
+		await placeLexicalCaret(editedField, 0);
+		fireEvent.keyDown(editedField, { key: "ArrowUp" });
+		expect(composerWireText(editedField)).toBe("earlier question");
+		expect(readChatSessionDraft(editedSessionId).composer.text).toBe("saved draft");
+
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			frames.length = 0;
+			await insertCharactersWithoutPaint(editedField, " edited");
+			expect(composerWireText(editedField)).toBe("earlier question edited");
+			expect(frames).toHaveLength(1);
+			expect(readChatSessionDraft(editedSessionId).composer.text).toBe("saved draft");
+
+			editedView.unmount();
+			expect(readChatSessionDraft(editedSessionId).composer.text).toBe("earlier question edited");
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
+
+		const uneditedSessionId = "post-paint-recall-unedited";
+		writeChatComposerText(uneditedSessionId, "saved draft");
+		const uneditedView = render(<ChatComposer onSend={vi.fn()} draftSessionId={uneditedSessionId} sentMessages={["earlier question"]} />);
+		const uneditedField = screen.getByLabelText("Message the agent");
+		await placeLexicalCaret(uneditedField, 0);
+		fireEvent.keyDown(uneditedField, { key: "ArrowUp" });
+		expect(composerWireText(uneditedField)).toBe("earlier question");
+
+		vi.useFakeTimers();
+		frames.length = 0;
+		const uneditedRafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const uneditedCancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			await insertCharactersWithoutPaint(uneditedField, "!");
+			const editor = (uneditedField as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+			await act(async () => {
+				editor.update(() => {
+					const last = $getRoot().getLastDescendant();
+					if ($isTextNode(last)) last.setTextContent("earlier question");
+				}, { discrete: true });
+			});
+			expect(composerWireText(uneditedField)).toBe("earlier question");
+			expect(frames).toHaveLength(1);
+
+			uneditedView.unmount();
+			expect(readChatSessionDraft(uneditedSessionId).composer.text).toBe("saved draft");
+		} finally {
+			uneditedRafSpy.mockRestore();
+			uneditedCancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("flushes a pending queued-edit keystroke to onQueuedDraftChange on unmount before paint", async () => {
+		const onQueuedDraftChange = vi.fn();
+		const view = render(
+			<ChatComposer
+				onSend={vi.fn()}
+				editingQueuedTurnId="queued-unmount"
+				draftSeed={{ id: "queued-unmount", text: "queued draft" }}
+				onQueuedDraftChange={onQueuedDraftChange}
+			/>,
+		);
+		const field = screen.getByLabelText("Message the agent");
+		expect(composerWireText(field)).toBe("queued draft");
+
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			frames.length = 0;
+			onQueuedDraftChange.mockClear();
+
+			await insertCharactersWithoutPaint(field, "!");
+			expect(composerWireText(field)).toBe("queued draft!");
+			expect(frames).toHaveLength(1);
+			expect(onQueuedDraftChange).not.toHaveBeenCalled();
+
+			view.unmount();
+			expect(onQueuedDraftChange).toHaveBeenCalledTimes(1);
+			expect(onQueuedDraftChange).toHaveBeenCalledWith("queued draft!");
 		} finally {
 			rafSpy.mockRestore();
 			cancelSpy.mockRestore();

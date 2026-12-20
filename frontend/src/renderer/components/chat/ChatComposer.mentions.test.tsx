@@ -375,10 +375,12 @@ describe("a refused send with chips", () => {
 
 	it("skips redundant localStorage writes for repeated empty mention lists", () => {
 		const scope = "mentions-empty-cache";
-		const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
-		const setSpy = vi.spyOn(Storage.prototype, "setItem");
+		const removeSpy = vi.spyOn(window.localStorage, "removeItem");
+		const setSpy = vi.spyOn(window.localStorage, "setItem");
 		try {
 			writeDraftMentions(scope, []);
+			expect(removeSpy).toHaveBeenCalledTimes(1);
+			expect(setSpy).not.toHaveBeenCalled();
 			removeSpy.mockClear();
 			setSpy.mockClear();
 			writeDraftMentions(scope, []);
