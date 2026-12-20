@@ -1640,11 +1640,12 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 			"CHAT_PROVIDER_REFUSED", err.Error(), nil)
 
 	case errors.Is(err, ports.ErrChatReplyUndelivered):
-		// The answer is committed and saved; only its delivery to the agent's
-		// process failed. A retry is not possible, so say what actually happened.
+		// The answer was committed locally; only its delivery to the agent's
+		// process failed, so a retry is not possible. Do not claim it was saved:
+		// the row may already have been failed by a stopped-controller cleanup.
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_REPLY_UNDELIVERED",
-			"the answer was saved, but the agent's process did not receive it", nil)
+			"the agent's process did not receive the answer", nil)
 
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.

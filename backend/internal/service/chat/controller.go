@@ -3293,15 +3293,21 @@ func (c *Controller) ResolveInput(
 		return errors.Errorf("resolve input %s: %w", requestID, err)
 	}
 	undelivered := err
+	persistCtx := ctx
+	if undelivered != nil {
+		// The provider already committed the answer; a cancelled caller must not
+		// keep it out of history.
+		persistCtx = context.WithoutCancel(ctx)
+	}
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
+	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
 	if undelivered != nil {
 		return errors.Errorf("resolve input %s: %w", requestID, undelivered)
 	}

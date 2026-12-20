@@ -237,7 +237,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		}
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Errorf("%w: %w", ports.ErrChatReplyUndelivered, ctx.Err())
 	}
 }
 

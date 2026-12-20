@@ -504,6 +504,26 @@ func TestUserInputCancelledContextKeepsRequestPending(t *testing.T) {
 	}
 }
 
+// A committed answer must survive caller cancellation: the service still records
+// it, so the adapter reports the post-commit cancellation as undelivered.
+func TestUserInputCommittedAnswerSurvivesCallerCancellation(t *testing.T) {
+	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-parked.result
+		cancel()
+	}()
+	err = c.ResolveInput(ctx, c.scopedID("1"), ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUndelivered) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("committed answer cancellation = %v", err)
+	}
+}
+
 func TestUserInputRequestContextCancellation(t *testing.T) {
 	c := &conversation{events: make(chan ports.ChatEvent, eventBuffer)}
 	ctx, cancel := context.WithCancel(context.Background())
