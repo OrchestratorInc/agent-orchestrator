@@ -5377,7 +5377,7 @@ describe("Chat launch with an agent too old for Chat", () => {
 			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
 			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
 		});
-		const install = vi.fn(async () => ({ data: { target: "copilot", status: "running" } }));
+		const install = vi.fn(async (_options: unknown) => ({ data: { target: "copilot", status: "running" } }));
 		h.post.mockImplementation(async (path: string, options) => {
 			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93", installedVersion: "1.0.80" } } };
 			if (path === "/api/v1/agents/{agent}/install") return install(options);
