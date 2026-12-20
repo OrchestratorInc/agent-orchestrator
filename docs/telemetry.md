@@ -262,8 +262,10 @@ PostHog identifies it with `version_channel: rc`.
 
 ### Sampling and daily caps
 
-Sentry quota is shared by every install, so desktop and daemon errors are
-sampled by install rather than by event:
+Published stable, release candidate and nightly builds send non-fatal errors
+from every install, tagged `sample_rate` `1`, within the daily caps below.
+Other builds that still report (a development run with a DSN override) sample
+by install rather than by event:
 
 - An install is in the error sample when `sha256(install_id)`, read as a
   big-endian 32-bit integer, modulo 10 is 0. Electron main and the daemon use
@@ -286,17 +288,17 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
-- A published nightly build sends non-fatal errors from every install, outside
-  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+- A published nightly build uses separate `ao-electron` and
   `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
   `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
   Sentry. The limits bound how much of the shared error quota nightly can use;
   accepted nightly events still count against that quota, so the limits do not
-  reserve capacity for stable. Stable and release candidates keep the sample. The daily
-  caps below still apply.
+  reserve capacity for stable. Stable and release candidates use the default
+  client keys.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
-  and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
-  events by 10 to estimate the real volume.
+  and `1` for always-sent events. Older stable and release candidate builds
+  sent `sample_rate:0.1`; multiply those counts by 10 to estimate
+  the real volume.
 - Electron main caps every desktop event (main and renderer) after scrubbing,
   keyed on its final Sentry fingerprint: at most 3 events per fingerprint and 25
   events in total per install per UTC day. The counters are saved in
@@ -2043,9 +2045,7 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 Onboarding errors go to the desktop Sentry project under **Share error
 events**, not the analytics choice, so they are sent with analytics off and
 stop when error sharing is off. A failed install or sign-in is sent from every
-install, not just the one in ten in the error sample (`sample_rate` `1`); the
-daily caps above still apply. The flow tag on other errors follows the usual
-sampling.
+install (`sample_rate` `1`); the daily caps above still apply.
 
 - An install or sign-in started during onboarding that breaks is one Sentry
   issue per attempt, titled `Onboarding <action> failed (<reason>)` and grouped
@@ -2696,7 +2696,7 @@ The daemon admits the first five
 reportable errors per fingerprint each minute and at most 200 per day. Its
 in process budget tracks at most 1,024 distinct fingerprints per day, then
 uses one overflow group per operation. On top of that, the daemon sends
-non-fatal errors only from sampled installs and at most 25 per install per UTC
+non-fatal errors only from sampled installs (every install on a published build) and at most 25 per install per UTC
 day; panics always send.
 Model discovery failures (a missing, outdated or misconfigured agent CLI,
 including a non-zero exit) and an unfinished Codex account setup
