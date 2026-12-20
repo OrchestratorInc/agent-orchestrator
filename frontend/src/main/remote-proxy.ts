@@ -57,6 +57,12 @@ export type ActiveProxy = {
 	close: () => Promise<void>;
 };
 
+export async function previewTunnelEligible(source: string, headers: IncomingHttpHeaders, legacyReach: () => Promise<boolean>): Promise<boolean> {
+	const port = headers["x-ao-preview-tunnel-port"];
+	if (port === undefined) return legacyReach();
+	return port !== "0" && port === (new URL(source).port || "80");
+}
+
 const UNUSED_PORT = 1;
 
 // "agent" is the host's agent browser (the Chromium the session's agent drives),
@@ -600,11 +606,11 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			return true;
 		}, (error: unknown) => error instanceof AoError && error.code === "LOOPBACK_PORT_REFUSED");
 
-	const unmanagedPreview = async (res: ProxyResponse, path: string): Promise<string | undefined> => {
+	const unmanagedPreview = async (res: ProxyResponse, path: string, headers: IncomingHttpHeaders): Promise<string | undefined> => {
 		if (!(res.socket as Partial<TLSSocket> | null | undefined)?.encrypted) return undefined;
 		const [, sessionId, tail] = /\/sessions\/([^/]+)\/preview\/app(\/.*)$/.exec(path) ?? [];
 		const source = sessionId && previewSessions.get(decodeURIComponent(sessionId))?.sourceHref;
-		return source && await loopbackReach() ? new URL(tail!, source).href : undefined;
+		return source && await previewTunnelEligible(source, headers, loopbackReach) ? new URL(tail!, source).href : undefined;
 	};
 
 	const relayResponse = (
@@ -627,7 +633,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		}
 		if (kind === "app" && status === 409 && upstreamHeaders["x-ao-preview-managed-required"] === "1") {
 			body.resume();
-			void unmanagedPreview(res, path).then((location) => {
+			void unmanagedPreview(res, path, upstreamHeaders).then((location) => {
 				if (location) {
 					res.writeHead(302, { location, "cache-control": "no-store" });
 					res.end();

@@ -954,6 +954,9 @@ func (c *SessionsController) previewApp(w http.ResponseWriter, r *http.Request) 
 		!isPreviewLoopback(target.Hostname()) || target.User != nil || target.Port() == "" ||
 		strconv.Itoa(status.Port) != target.Port() || sess.IsTerminated {
 		w.Header().Set("X-AO-Preview-Managed-Required", "1")
+		if c.PreviewTunnels != nil {
+			w.Header().Set("X-AO-Preview-Tunnel-Port", strconv.Itoa(c.PreviewTunnels.selectedPort(sess)))
+		}
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PREVIEW_MANAGED_REQUIRED", "Run ao preview start in this session to open a remote live preview", nil)
 		return
 	}
@@ -2079,7 +2082,7 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
-	c.PreviewTunnels.register(r.Context(), updated, strings.TrimSpace(in.URL), "")
+	c.PreviewTunnels.register(r.Context(), updated, strings.TrimSpace(in.URL), previewserver.Status{})
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
@@ -2171,7 +2174,7 @@ func (c *SessionsController) startPreviewServer(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	c.PreviewTunnels.register(r.Context(), sess, status.URL, status.TargetKind)
+	c.PreviewTunnels.register(r.Context(), sess, status.URL, status)
 	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(status))
 }
 

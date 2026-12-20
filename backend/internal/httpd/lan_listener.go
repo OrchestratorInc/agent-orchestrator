@@ -46,9 +46,9 @@ type LANManager struct {
 	bound        int
 	bindHost     string
 
-	daemonPort         atomic.Int64
-	previewPortAllowed func(context.Context, int) bool
-	dialLoopback       func(context.Context, int) (net.Conn, error)
+	daemonPort   atomic.Int64
+	previewHost  func(context.Context, int) string
+	dialLoopback func(context.Context, string, int) (net.Conn, error)
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware

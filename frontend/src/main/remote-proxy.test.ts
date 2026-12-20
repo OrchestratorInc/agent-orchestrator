@@ -12,7 +12,7 @@ import { constants as zlibConstants, createGzip } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import * as agentViewer from "./agent-viewer";
 import { previewCertificate } from "./preview-certificate";
-import { startRemoteProxy, webSocketTunnelStream, type ActiveProxy } from "./remote-proxy";
+import { previewTunnelEligible, startRemoteProxy, webSocketTunnelStream, type ActiveProxy } from "./remote-proxy";
 
 // App previews are HTTPS. Trust exactly the proxy's preview certificate; its
 // "*.localhost" name is a TLD wildcard Node won't match, which Electron's
@@ -460,6 +460,17 @@ describe("startRemoteProxy", () => {
 		local.destroy();
 		await expect(proxy.openLoopbackTunnel(3001, preview.hostname)).rejects.toThrow();
 		expect(tunnels).toEqual(["/api/v1/loopback-tunnel?port=3001"]);
+	});
+
+	it("requires the selected preview port when the host reports tunnel eligibility", async () => {
+		const source = "http://localhost:5173/app";
+		const legacyReach = vi.fn(async () => true);
+		const eligible = (port: string) => previewTunnelEligible(source, { "x-ao-preview-tunnel-port": port }, legacyReach);
+		expect(await eligible("0")).toBe(false);
+		expect(await eligible("5174")).toBe(false);
+		expect(await eligible("5173")).toBe(true);
+		expect(legacyReach).not.toHaveBeenCalled();
+		expect(await previewTunnelEligible(source, {}, legacyReach)).toBe(true);
 	});
 
 	it("sends an unmanaged preview to its own address on a host with the tunnel", async () => {

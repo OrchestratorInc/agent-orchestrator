@@ -17,12 +17,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
+func echoPreviews(ports ...int) func(context.Context, int) string {
+	return func(_ context.Context, port int) string {
+		if slices.Contains(ports, port) {
+			return "127.0.0.1"
+		}
+		return ""
+	}
+}
+
 func startLoopbackLAN(t *testing.T, previews ...int) (*LANManager, int) {
 	t.Helper()
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.NotFoundHandler(), st, 0, slog.Default(), nil)
-	m.SetPreviewPortCheck(func(_ context.Context, port int) bool { return slices.Contains(previews, port) })
+	m.SetPreviewHostResolver(echoPreviews(previews...))
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -145,7 +154,7 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	m := NewMobileLAN(http.NotFoundHandler(), "h_this", 0, slog.Default(), nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
 	echo := startEcho(t)
-	m.SetPreviewPortCheck(func(_ context.Context, port int) bool { return port == echo })
+	m.SetPreviewHostResolver(echoPreviews(echo))
 	lanPort, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -180,15 +189,20 @@ func TestLoopbackTunnelPreviewPolicy(t *testing.T) {
 			const port = 5173
 			m := &LANManager{}
 			if !tc.noRegistry {
-				m.previewPortAllowed = func(_ context.Context, p int) bool { return tc.registered && p == port }
+				m.previewHost = func(_ context.Context, p int) string {
+					if tc.registered && p == port {
+						return "::1"
+					}
+					return ""
+				}
 			}
 			if tc.own {
 				m.SetDaemonPort(port)
 			}
 			dials := 0
-			m.dialLoopback = func(_ context.Context, p int) (net.Conn, error) {
-				if p != port {
-					t.Fatalf("unexpected dial target %d", p)
+			m.dialLoopback = func(_ context.Context, host string, p int) (net.Conn, error) {
+				if host != "::1" || p != port {
+					t.Fatalf("unexpected dial target %s %d", host, p)
 				}
 				dials++
 				return nil, net.ErrClosed

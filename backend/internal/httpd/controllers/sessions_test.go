@@ -2550,6 +2550,42 @@ func TestSessionsAPI_PreviewRejectsSessionIDTooLongForHostname(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusUnprocessableEntity, "PREVIEW_SESSION_ID_UNSUPPORTED")
 }
 
+type reorderedPreviewService struct {
+	*fakeSessionService
+	afterWrite func()
+}
+
+func (s *reorderedPreviewService) SetPreview(ctx context.Context, id domain.SessionID, target string) (domain.Session, error) {
+	snapshot, err := s.fakeSessionService.SetPreview(ctx, id, target)
+	if next := s.afterWrite; next != nil {
+		s.afterWrite = nil
+		next()
+	}
+	return snapshot, err
+}
+
+func TestSessionPreviewTunnelSelectionOrder(t *testing.T) {
+	svc := &reorderedPreviewService{fakeSessionService: newFakeSessionService()}
+	tunnels := &controllers.PreviewTunnels{Sessions: svc}
+	controller := &controllers.SessionsController{Svc: svc, PreviewTunnels: tunnels}
+	router := chi.NewRouter()
+	controller.Register(router)
+	selectPort := func(port int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"url":"http://localhost:%d/"}`, port)
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/ao-1/preview", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("preview update returned %d", w.Code)
+		}
+	}
+	svc.afterWrite = func() { selectPort(5174) }
+	selectPort(5173)
+	if tunnels.Host(t.Context(), 5174) != "localhost" || tunnels.Host(t.Context(), 5173) != "" {
+		t.Fatal("late completion displaced the newer preview selection")
+	}
+}
+
 func TestSessionPreviewTunnelRegistration(t *testing.T) {
 	svc := newFakeSessionService()
 	managed := &fakeManagedPreviewServer{status: previewserver.Status{
@@ -2563,6 +2599,16 @@ func TestSessionPreviewTunnelRegistration(t *testing.T) {
 	router := chi.NewRouter()
 	controller.Register(router)
 	ctx := t.Context()
+	allows := func(port int) bool { return tunnels.Host(ctx, port) != "" }
+	fallbackPort := func() string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sessions/ao-1/preview/app/", nil))
+		if w.Code != http.StatusConflict {
+			t.Fatalf("unexpected preview status %d", w.Code)
+		}
+		return w.Header().Get("X-AO-Preview-Tunnel-Port")
+	}
 	update := func(ctx context.Context, id, method, suffix, body string) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, method, "/sessions/"+id+"/preview"+suffix, strings.NewReader(body))
@@ -2577,47 +2623,51 @@ func TestSessionPreviewTunnelRegistration(t *testing.T) {
 	svc.sessions[second.ID] = second
 	const local = `{"url":"http://localhost:5173/"}`
 	update(requestscope.WithLAN(ctx), "ao-1", http.MethodPost, "", local)
-	if tunnels.Allows(ctx, 5173) {
+	if allows(5173) {
 		t.Fatal("remote selection registered a host port")
 	}
 	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerToken}), "ao-1", http.MethodPost, "", local)
-	if tunnels.Allows(ctx, 5173) {
+	if allows(5173) {
 		t.Fatal("agent token registered a host port")
 	}
+	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "ao-2"}), "ao-1", http.MethodPost, "", local)
+	if allows(5173) {
+		t.Error("another session registered a host port")
+	}
 	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://localhost/"}`)
-	if !tunnels.Allows(ctx, 443) || tunnels.Allows(ctx, 80) {
+	if !allows(443) || allows(80) {
 		t.Fatal("expected only the selected scheme's default port")
 	}
 	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://example.test:5173/"}`)
-	if tunnels.Allows(ctx, 5173) || tunnels.Allows(ctx, 443) {
+	if allows(5173) || allows(443) {
 		t.Fatal("external preview left a host port registered")
 	}
-	update(ctx, "ao-1", http.MethodPost, "", local)
-	if !tunnels.Allows(ctx, 5173) || tunnels.Allows(ctx, 5174) {
+	update(access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: "ao-1"}), "ao-1", http.MethodPost, "", local)
+	if !allows(5173) || allows(5174) {
 		t.Fatal("expected only the selected preview port")
 	}
 	update(ctx, "ao-2", http.MethodPost, "", `{"url":"http://127.0.0.1:4000/"}`)
-	if !tunnels.Allows(ctx, 5173) || !tunnels.Allows(ctx, 4000) || tunnels.Allows(ctx, 4001) {
+	if !allows(5173) || !allows(4000) || allows(4001) {
 		t.Fatal("only the two independently registered previews should be allowed")
 	}
 	delete(svc.sessions, second.ID)
-	if tunnels.Allows(ctx, 4000) {
+	if allows(4000) {
 		t.Fatal("missing session still allowed")
 	}
 	update(ctx, "ao-1", http.MethodPost, "", `{"url":"https://[::1]:5174/"}`)
-	if tunnels.Allows(ctx, 5173) || !tunnels.Allows(ctx, 5174) {
+	if allows(5173) || tunnels.Host(ctx, 5174) != "::1" || fallbackPort() != "5174" {
 		t.Fatal("registration did not follow replacement")
 	}
 	update(ctx, "ao-1", http.MethodDelete, "", "")
-	if tunnels.Allows(ctx, 5174) {
+	if allows(5174) || fallbackPort() != "0" {
 		t.Fatal("cleared preview still allowed")
 	}
 	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"web"}`)
-	if !tunnels.Allows(ctx, managed.status.Port) {
+	if !allows(managed.status.Port) {
 		t.Fatal("ready managed preview refused")
 	}
 	managed.status.State = previewserver.StateStopped
-	if tunnels.Allows(ctx, managed.status.Port) {
+	if allows(managed.status.Port) {
 		t.Fatal("stopped preview still allowed")
 	}
 	update(ctx, "ao-1", http.MethodPost, "", local)
@@ -2626,17 +2676,22 @@ func TestSessionPreviewTunnelRegistration(t *testing.T) {
 		URL: "http://localhost:4000/", Port: 4000,
 	}
 	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"api"}`)
-	if !tunnels.Allows(ctx, 5173) || !tunnels.Allows(ctx, 4000) || tunnels.Allows(ctx, 4001) {
+	if !allows(5173) || !allows(4000) || allows(4001) {
 		t.Error("expected the app and its separately registered managed API only")
 	}
+	managed.status.StartedAt = time.Now()
+	if allows(4000) {
+		t.Error("a different managed API run inherited an old registration")
+	}
+	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"api"}`)
 	managed.status.State = previewserver.StateStopped
-	if !tunnels.Allows(ctx, 5173) || tunnels.Allows(ctx, 4000) {
+	if !allows(5173) || allows(4000) {
 		t.Fatal("stopping the managed API should leave only the app")
 	}
 	session := svc.sessions["ao-1"]
 	session.IsTerminated = true
 	svc.sessions["ao-1"] = session
-	if tunnels.Allows(ctx, 5173) {
+	if allows(5173) {
 		t.Fatal("terminated session still allowed")
 	}
 }
