@@ -23,7 +23,8 @@ describe("BotMascot", () => {
 	it("leaves the instrument out and takes a size and name", () => {
 		const { container: withInstrument } = render(<BotMascot color="teal.pianist" />);
 		const { container } = render(<BotMascot color="teal.pianist" baton={false} size="xl" label="Bot 1" />);
-		expect(container.querySelectorAll("rect").length).toBeLessThan(withInstrument.querySelectorAll("rect").length);
+		expect(withInstrument.querySelectorAll('[data-part="instrument"]').length).toBeGreaterThan(0);
+		expect(container.querySelectorAll('[data-part="instrument"]')).toHaveLength(0);
 		expect(screen.getByRole("img", { name: "Bot 1" })).toHaveClass("size-24");
 	});
 });
