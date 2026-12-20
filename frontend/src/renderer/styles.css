@@ -1811,7 +1811,8 @@ textarea,
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
-		[data-sidebar="menu-sub-button"]
+		[data-sidebar="menu-sub-button"],
+		a.chat-agent-card[href]
 	) {
 		cursor: default;
 	}
