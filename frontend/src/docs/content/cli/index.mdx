@@ -135,7 +135,7 @@ Updates an `ao` that was installed without the desktop app, on macOS or Linux:
 ao update
 ```
 
-It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z`. The installer keeps only the new release, the previous one and any release still running in `~/.ao/host/releases`, and deletes older ones; to roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
+It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z`. In `~/.ao/host/releases` the installer keeps the new release, the previous one, any release still running and any release a launchd or systemd service file names, and deletes older ones. When it can't tell which release the running daemon uses, it deletes none. To roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
 
 ### `ao setup`
 
@@ -384,7 +384,7 @@ Use `--done`, `--blocked` (a question, or you cannot proceed) or `--waiting` (an
 
 In V1, needs-input reports are sent immediately, and stuck reports may interrupt or combine with other reports. A done report is delivered about 15 seconds after no other worker of the project is still working, and at most five minutes after it was filed. Ordinary checkpoints can wait up to one hour. In V2, `--blocked` and `--done` wake the orchestrator after a gather window of up to 20 seconds.
 
-Include `--note` with a state flag. `--note` and free-form text are each limited to 1000 characters. Attach reviewable deliverables with `--artifact`, `--pr-created`, or `--pr-reviewed`; pull-request flags require full URLs. Do not combine free-form text with structured state or output flags.
+Include `--note` with a state flag. `--note` and free-form text are each limited to 1000 characters. Attach reviewable deliverables with `--artifact`, `--pr-created`, or `--pr-reviewed`; pull-request flags require full URLs. In V2, outputs go with `--done`, `--blocked` or `--waiting`: a report with outputs and no state flag is refused with `REPORT_STATE_REQUIRED`. Do not combine free-form text with structured state or output flags.
 
 ```bash
 ao report --done --note "Focused tests passed"

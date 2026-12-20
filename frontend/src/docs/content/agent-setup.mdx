@@ -52,7 +52,7 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
 
    It returns when the task and the workers it started have finished, and prints the orchestrator's final reply as `reply`. It waits up to 30 minutes by default; set `--timeout` for longer work. `ao task status <task-id> --json` reads the state once: `starting`, `queued`, `running`, `done`, `failed` or `needs_input`.
 
-   To find the pull request, run `ao session get <id> --json` for each id in `sessionIds`: `session.prs[]` has each PR's `url`, `state`, `ci` and `review`. `ao session ls --json` lists every worker with its `prs[]` (`number`, `ci`, `review`, `threads`) but no URL.
+   To find the pull request, run `ao session get <id> --json` for each id in `sessionIds`: `session.prs[]` has each PR's `url`, `state`, `ci` and `review`. `ao session ls --json` lists workers with their `prs[]` (`number`, `ci`, `review`, `threads`) but no URL. It hides terminated sessions, and a task's workers may have ended by then; add `--include-terminated` to list them (`meta.hint` says how many were hidden).
 
 `ao setup --start "<brief>" --json` does steps 2 and 3 in one call.
 
