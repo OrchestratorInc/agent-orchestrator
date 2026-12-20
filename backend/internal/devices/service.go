@@ -71,10 +71,13 @@ type Status struct {
 	Leases    []Lease
 }
 
-// OpenRequest narrows what a session wants; both fields are optional.
+// OpenRequest narrows what a session wants; every field is optional.
 type OpenRequest struct {
 	Platform ports.DevicePlatform
 	DeviceID string
+	// Own asks for a device made for this session, Model for one of that model.
+	Own   bool
+	Model string
 }
 
 // SessionInfo is what the service needs to know about a session.
@@ -110,7 +113,10 @@ type Config struct {
 	// on macOS only.
 	DerivedDataDir string
 	ReapStartDelay time.Duration
-	Now            func() time.Time
+	// DiskSpace reads the free and total bytes of the disk a path is on; nil
+	// reads the OS.
+	DiskSpace func(path string) (free, total int64, err error)
+	Now       func() time.Time
 }
 
 // Service is the device service.
@@ -138,6 +144,11 @@ type Service struct {
 	// and nobody did, retireParked powers it off, so a simulator AO started
 	// does not run on for nobody.
 	parked map[string]parkedDevice
+	// made is the record of devices made for sessions (made.go), and makeMu
+	// keeps finding, making and deleting them one at a time. makeMu is taken
+	// before mu.
+	made   []madeRecord
+	makeMu sync.Mutex
 	// listed caches the provider's device list for LiveLease, which viewers
 	// poll every couple of seconds.
 	listed   []ports.DeviceInfo
@@ -575,8 +586,11 @@ func New(cfg Config) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.DiskSpace == nil {
+		cfg.DiskSpace = diskSpace
+	}
 	leases, owned, ownedBoot, parked := loadLeases(cfg.DataDir, cfg.Now())
-	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked}
+	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked, made: loadMade(cfg.DataDir, cfg.Now(), cfg.Log)}
 	s.forgetOrphansLocked()
 	// When each device was last used is not saved: a restart (an app update)
 	// counts as a look, so it does not put every device in use to sleep. Not
@@ -621,6 +635,7 @@ func (s *Service) reap(ctx context.Context, every, startDelay time.Duration) {
 			timer.Reset(every)
 			pass, cancel := context.WithTimeout(ctx, every)
 			s.pruneEnded(pass)
+			s.noteMadeSessions(pass)
 			cancel()
 			suspend, cancel := context.WithTimeout(ctx, retireTimeout)
 			s.suspendIdle(suspend)
@@ -1105,18 +1120,10 @@ func (s *Service) awaitReady(ctx context.Context) error {
 	return nil
 }
 
-// Open leases a device to a session, booting it when needed. A session holds
-// one device per platform: opening the other platform adds a lease, and
-// reopening returns the existing lease of that platform unless the request
-// names a different device. With no platform named, it reopens the session's
-// only device; with two it asks which.
-func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest) (Lease, error) {
-	return s.open(ctx, id, req, nil)
-}
-
-// open is Open, and when expect is set, a wake of that lease only: if the
-// session no longer holds it (released meanwhile), it fails rather than open
-// another device the caller did not ask for.
+// open is Open for the devices there are: it makes none. When expect is set,
+// it is a wake of that lease only: if the session no longer holds it (released
+// meanwhile), it fails rather than open another device the caller did not ask
+// for.
 func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest, expect *Lease) (Lease, error) {
 	if err := s.awaitReady(ctx); err != nil {
 		return Lease{}, err
@@ -1323,6 +1330,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		if !s.releaseIfGone(ctx, sl, existing) {
 			return Lease{}, apierr.Unavailable("DEVICE_BOOT_FAILED", err.Error())
 		}
+		s.mu.Lock()
+		made := slices.ContainsFunc(s.made, func(r madeRecord) bool { return r.Session == id && r.key() == deviceKey(existing.Device) })
+		s.mu.Unlock()
+		if made {
+			return Lease{}, apierr.NotFound(codeDeviceGone, "This session's "+existing.Device.Name+" was deleted. Run `ao device open` for a new one.")
+		}
 	}
 	var workspace string
 	if s.cfg.Sessions != nil {
@@ -1493,11 +1506,11 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.mu.Lock()
 	if owner, clash := s.ownerOfLocked(key); clash && owner != sl {
 		s.mu.Unlock()
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" was just taken by session "+string(owner.session)+".", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" was just taken by session "+string(owner.session)+".", nil)
 	}
 	if s.releasing[key] > 0 {
 		s.mu.Unlock()
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" is being released by another session. Try again in a moment.", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" is being released by another session. Try again in a moment.", nil)
 	}
 	previous, hadPrevious := s.leases[sl]
 	// Bound under s.mu, after the checks, like a reopen's rebind: the two
@@ -1636,6 +1649,10 @@ func (s *Service) pickLocked(devices []ports.DeviceInfo, platform, requested por
 	for key := range s.booting {
 		busy[key] = true
 	}
+	if wantID == "" {
+		kept := s.keptLocked(id)
+		devices = slices.DeleteFunc(slices.Clone(devices), func(d ports.DeviceInfo) bool { return kept[deviceKey(d)] })
+	}
 	return pickDevice(devices, platform, wantID, taken, s.owned, busy)
 }
 
@@ -1654,7 +1671,7 @@ func (s *Service) confirmReopen(ctx context.Context, sl slot, existing Lease, de
 		return Lease{}, apierr.Conflict("DEVICE_LEASE_CHANGED", "This session's device was released while it was starting. Open it again.", nil)
 	}
 	if owner, clash := s.ownerOfLocked(deviceKey(device)); (clash && owner != sl) || s.releasing[deviceKey(device)] > 0 {
-		return Lease{}, apierr.Conflict("DEVICE_IN_USE", device.Name+" is in use by another session.", nil)
+		return Lease{}, apierr.Conflict(codeDeviceInUse, device.Name+" is in use by another session.", nil)
 	}
 	if device.ID != existing.Device.ID {
 		// A restarted emulator runs under a new serial: the agent's command is
@@ -1782,10 +1799,10 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 				continue
 			}
 			if owner, ok := taken[deviceKey(d)]; ok {
-				return ports.DeviceInfo{}, apierr.Conflict("DEVICE_IN_USE", d.Name+" is in use by session "+string(owner)+".", nil)
+				return ports.DeviceInfo{}, apierr.Conflict(codeDeviceInUse, d.Name+" is in use by session "+string(owner)+".", nil)
 			}
 			if busy[deviceKey(d)] {
-				return ports.DeviceInfo{}, apierr.Conflict("DEVICE_IN_USE", d.Name+" is busy with another session (starting or being released). Try again in a moment.", nil)
+				return ports.DeviceInfo{}, apierr.Conflict(codeDeviceInUse, d.Name+" is busy with another session (starting or being released). Try again in a moment.", nil)
 			}
 			if d.Physical && (d.Problem != "" || !d.Booted) {
 				return ports.DeviceInfo{}, phoneNotReady(d)
@@ -1822,6 +1839,7 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 			}
 		}
 	}
+	var details map[string]any
 	hint := "Create an iOS Simulator in Xcode (Window → Devices and Simulators)."
 	if platform == ports.DevicePlatformAndroid {
 		hint = "Create a virtual device in Android Studio's Device Manager."
@@ -1829,13 +1847,15 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 		for _, d := range devices {
 			if d.Platform == platform && d.Physical && d.Problem == "" && d.Booted {
 				if _, ok := taken[deviceKey(d)]; !ok {
-					hint = "Or use the connected " + d.Name + ": `ao device open --device " + d.ID + "`. " + hint
+					phone := "Or use the connected " + d.Name + ": `ao device open --device " + d.ID + "`."
+					details = map[string]any{"connectedPhone": phone}
+					hint = phone + " " + hint
 					break
 				}
 			}
 		}
 	}
-	return ports.DeviceInfo{}, apierr.Conflict("NO_FREE_DEVICE", "No free "+platformLabel(platform)+" device. "+hint, nil)
+	return ports.DeviceInfo{}, apierr.Conflict(codeNoFreeDevice, "No free "+platformLabel(platform)+" device. "+hint, details)
 }
 
 // Lease returns the session's lease of platform; with none named, its only
