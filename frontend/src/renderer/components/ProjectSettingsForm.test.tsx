@@ -2944,6 +2944,18 @@ describe("ProjectSettingsForm", () => {
 		expect(applySelectionMock).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps an approval change when the busy orchestrator keeps working", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValue(new OrchestratorBusyError(new Error("the provider is still working")));
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent approval" }), "Accept edits");
+		await chooseOption(screen.getByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Keep working" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "claude-code", agentConfig: { permissions: "accept-edits" } });
+	});
+
 	it("keeps a failed switch visible and does not save requested defaults", async () => {
 		mockProject(projectForSync());
 		applySelectionMock.mockRejectedValue(new Error("target failed to start"));
