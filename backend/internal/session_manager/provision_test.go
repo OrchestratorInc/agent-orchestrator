@@ -727,7 +727,7 @@ func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
 		}
 
 		// The harness takes no effort at all.
-		cfg.Harness = domain.HarnessAgy
+		cfg.Harness = domain.HarnessAider
 		cfg.AgentConfig = ports.AgentConfig{Effort: "high"}
 		resolved, err = m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
 		if err != nil || resolved.Effort != "" {
