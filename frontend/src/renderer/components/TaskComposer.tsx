@@ -1472,7 +1472,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// A saved pick the installed agent no longer offers starts on the
 				// agent's default instead of failing; a pick made now still fails.
 				const code = err instanceof TaskCreateError ? err.code : undefined;
-				const savedModelRefused = !replay && !modelTouched && code === "UNSUPPORTED_MODEL" && createRequest.model !== undefined;
+				const savedModelRefused = !replay && !modelTouched && (code === "UNSUPPORTED_MODEL" || code === "MODEL_UNAVAILABLE") && createRequest.model !== undefined;
 				const savedEffortRefused = !replay && !effortTouched && code === "UNSUPPORTED_EFFORT" && createRequest.effort !== undefined;
 				if (!savedModelRefused && !savedEffortRefused) throw err;
 				droppedModel = savedModelRefused ? createRequest.model : undefined;
