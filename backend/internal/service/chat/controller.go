@@ -66,7 +66,7 @@ type Store interface {
 	ClaimChatControllerGeneration(ctx context.Context, session domain.SessionID, generation string) error
 	ClaimReviewChatController(ctx context.Context, reviewID, providerID, generation string, now time.Time) (bool, error)
 	ConversationBranch(ctx context.Context, conversationID, branchID string) (domain.ConversationBranch, error)
-	CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity) error
+	CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity, request domain.ProviderSwitchRequest) error
 	ListTerminalTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error)
 	ConversationEditAnchor(ctx context.Context, conversationID, replacedTurnID string) (domain.ConversationEditAnchor, error)
 	RepairIncompleteConversationEdit(ctx context.Context, sessionID domain.SessionID, conversationID string, now time.Time) (domain.ConversationBranch, bool, error)
@@ -92,9 +92,9 @@ type Store interface {
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
-	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
+	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
-	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, keepHeldQueue bool, now time.Time) (bool, error)
 	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
@@ -376,6 +376,7 @@ type Controller struct {
 	switchContinueDone  chan struct{}
 	activeTurnModel     string
 	activeTurnEffort    string
+	pendingResume       *switchResume
 	// queuedSwitchAsked is set when the last drain asked for the switch the head of
 	// the queue waits for. A child turn that ends later asks again.
 	queuedSwitchAsked bool
@@ -385,6 +386,7 @@ type Controller struct {
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	terminating            bool
 	quitStop               bool
 	failedWorkOnStop       bool
 
@@ -1800,7 +1802,7 @@ func (c *Controller) sendLocked(
 	handoff := c.handoff != controllerHandoffNone
 	pauseDrain := c.pauseDrainForSwitch
 	c.mu.Unlock()
-	if handoff {
+	if handoff || c.waitingForResume(ctx) {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
 	// A retry of a message AO already recorded gets its usual answer; anything
@@ -1897,6 +1899,9 @@ func (c *Controller) sendLocked(
 		return domain.ConversationTurn{}, nil
 	}
 
+	// Intake is durable. Clear the handoff under sendMu so a fast completion
+	// can drain the next batch even while the switch call reads its result.
+	c.pendingResume = nil
 	if shouldQueue {
 		// AppendUserMessage wrote it as queued, which is exactly where it belongs
 		// until the running turn ends. drain picks it up from there.
@@ -2748,7 +2753,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if handoff != controllerHandoffNone && handoff != controllerHandoffInterfaceDrain {
 		return nil
 	}
-	if !allowDispatch {
+	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
 	if held, err := c.queueHeld(ctx); err != nil || held {
@@ -3990,6 +3995,7 @@ func (c *Controller) Close(ctx context.Context) error {
 func (c *Controller) Terminate(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
+	c.terminating = true
 	if c.forkCancel != nil {
 		c.forkCancel()
 	}
@@ -4224,6 +4230,7 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 	c.mu.Lock()
 	keepQueued := c.keepQueuedThroughHandoff
 	quitStop := c.quitStop
+	keepHeldQueue := !c.terminating
 	c.mu.Unlock()
 	if keepQueued {
 		// An idle provider switch admitted nothing running; what is queued behind a failed
@@ -4235,7 +4242,7 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 		return err
 	}
 	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
-	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, keepHeldQueue, now)
 	if err == nil && owned && hadRunningWork {
 		c.mu.Lock()
 		c.failedWorkOnStop = true
