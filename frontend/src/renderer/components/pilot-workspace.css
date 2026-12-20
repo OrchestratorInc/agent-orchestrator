@@ -42,7 +42,24 @@
 	gap: 8px;
 }
 .pilot-rail > div { justify-content: space-between; margin-top: 12px; }
-.pilot-rail .pilot-project, .pilot-machines button[aria-pressed=true] {
+.pilot-projects { overflow-y: auto; max-height: 24vh; flex-shrink: 0; }
+.pilot-projects button { width: 100%; }
+.pilot-projects span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pilot-projects svg { flex-shrink: 0; }
+.pilot-views, .pilot-graph-tools { display: flex; align-items: center; font-size: 12px; }
+.pilot-views { align-self: start; margin: 12px 14px 0; padding: 3px; background: var(--muted); border-radius: 9px; }
+.pilot-views button[aria-pressed=true] { background: var(--background); font-weight: 600; box-shadow: 0 1px 3px #0001; }
+.pilot-graph-tools { padding: 6px 14px; border-block: 1px solid var(--border); flex-wrap: wrap; }
+.pilot-graph-tools span { flex: 1; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pilot-graph { flex: 1; overflow: auto; background: radial-gradient(var(--border) .8px, transparent 1px) 0 0 / 16px 16px; }
+.pilot-tree .pilot-graph button {
+	position: absolute; flex-direction: column; align-items: stretch; background: var(--background);
+	border: 1px solid var(--border); padding: 10px 12px; text-align: left; box-shadow: 0 2px 5px #00000009;
+}
+.pilot-graph button span { display: flex; justify-content: space-between; }
+.pilot-graph strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; }
+.pilot-graph button[aria-pressed=true] { outline: 2px solid var(--pilot-accent); }
+.pilot-rail .pilot-project[aria-current=true], .pilot-machines button[aria-pressed=true] {
 	background: var(--pilot-tint);
 	color: var(--pilot-accent);
 	font-weight: 600;

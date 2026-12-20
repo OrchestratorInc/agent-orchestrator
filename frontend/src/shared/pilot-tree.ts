@@ -1,5 +1,9 @@
 export const PILOT_PROJECT = "ao-native-pilot";
 
+export function isSharedProject(id?: string | null): id is string {
+	return typeof id === "string" && (id === PILOT_PROJECT || /^aoq-[a-z0-9][a-z0-9_-]{0,58}$/.test(id));
+}
+
 type Progress = { done: number; total: number };
 export type PilotTask = {
 	id: string;
@@ -18,6 +22,7 @@ export type PilotTask = {
 	result?: string | null;
 	evidence?: string | null;
 	progress?: Progress;
+	dependencies?: string[];
 	children?: PilotTask[];
 };
 export type PilotTree = { tasks: PilotTask[]; progress: Progress; actor: string };

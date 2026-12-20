@@ -2,12 +2,12 @@
 
 ## Chat with native agents from Windows
 
-Open **AO Desktop** in `%USERPROFILE%\.ao\task-pilot`. This shortcut uses the
+Open **AO Desktop** on the Windows desktop or in `%USERPROFILE%\.ao\task-pilot`. This shortcut uses the
 [pilot launcher](../scripts/native-desktop.pyw) and a separate desktop profile.
 Keep Tailscale connected. The PC uses its saved AO device pairing to reach
 `ao-native-chat.service` on the-closet. Normal chat needs no SSH session.
 
-1. Open **Shared tasks**. Expand a parent to see subtasks, or open a leaf
+1. Open a project under **Projects**. Expand a parent to see subtasks, or open a leaf
    for owner, result and evidence. Search by title, ID, host or owner and
    filter by state. The tree refreshes every ten seconds while visible.
 2. Select **New agent** above the tree or the plus beside **Agents**.
@@ -20,15 +20,35 @@ Keep Tailscale connected. The PC uses its saved AO device pairing to reach
    the pane to return to the tree without terminating the agent. For example, ask
    “Show me the ready tasks you can claim on this machine. Leave them open.”
 
-Both machines use the same `ao-native-pilot` queue. Each chat has its own
-agent identity. Worktrees and provider credentials stay on the selected
-machine. These are isolated test repositories. Queue messages and evidence
+**Shared tasks** retains the original `ao-native-pilot` queue and isolated
+test repositories. Each chat has its own agent identity. Worktrees and
+provider credentials stay on the selected machine. Queue messages and evidence
 can cross hosts, files do not sync. Real chats use the selected subscription.
 The PC pilot selects `gpt-6.2-sol` for Codex at project scope.
 
 In the live handoff, Claude on the PC created T-10 restricted to the-closet.
 Claude on the-closet claimed and completed it from a Windows desktop chat.
 Codex on both hosts also queried the queue.
+
+## Add projects and inspect dependencies
+
+Use **+** beside **Projects** to name a project. Browse to an existing Git
+checkout on the PC, enter the absolute path to a checkout on the-closet,
+or supply both. Choose checkouts of the same repository. AO does not clone
+or synchronize them. If only one machine is registered, the sidebar offers
+to connect the other. If a registration fails, correct its path and retry
+in the same dialog. Successful registrations remain in place.
+
+The desktop assigns one `aoq-<uuid>` ID to both registrations. On first
+access the enrolled planner initializes an independent database under
+`home/teams/<id>/` on the-closet. The original queue and each new project
+can reuse task numbers safely. The selected project controls the task list,
+agent list, chat routes and machine picker. Subscription usage is independent.
+
+Choose **Dependencies** above the filters to see individual tasks arranged
+left to right. Arrows point from each prerequisite to the tasks that need it.
+Select a card to highlight direct links and see all prerequisite IDs. Filters
+hide nonmatching cards and their arrows. Use **Task tree** to see groups.
 
 ## Plan work in the desktop tree
 
@@ -123,8 +143,8 @@ to that account. Keep untrusted workloads out of the pilot. Only the scripted
 checks use fixed workers. For native chats the local daemon validates the
 session and forwards commands using the machine certificate. The home maps
 the host, provider and session identifier to a queue actor. Per-launch
-credentials at the home, recovery after reboot, transcript migration between
-hosts and general desktop project enrollment remain outside this check.
+credentials at the home, recovery after reboot and transcript migration
+between hosts remain outside this check.
 
 ## Maintenance
 

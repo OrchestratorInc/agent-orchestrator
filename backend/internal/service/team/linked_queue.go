@@ -39,6 +39,10 @@ type linkedQueue struct {
 	client  *http.Client
 }
 
+func (q *linkedQueue) matches(id domain.ProjectID) bool {
+	return id == q.project || SharedProject.MatchString(string(id))
+}
+
 // LinkQueue runs during daemon startup. Never silently fall back to a local DB
 // when a linked project cannot reach its authoritative queue.
 func (s *Service) LinkQueue(path string) error {
@@ -68,12 +72,12 @@ func (s *Service) LinkQueue(path string) error {
 		return err
 	}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}, IdleConnTimeout: 30 * time.Second}
-	s.linked = &linkedQueue{project: domain.ProjectID(cfg.Project), base: "https://" + cfg.Address + "/worker/v1/" + cfg.Project + "/sessions/",
+	s.linked = &linkedQueue{project: domain.ProjectID(cfg.Project), base: "https://" + cfg.Address + "/worker/v1/",
 		client: &http.Client{Timeout: 40 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	return nil
 }
 
-func (s *Service) forwardQueue(ctx context.Context, r Request) (json.RawMessage, error) {
+func (s *Service) forwardQueue(ctx context.Context, project domain.ProjectID, r Request) (json.RawMessage, error) {
 	if r.SessionID == "" {
 		return nil, apierr.Forbidden("TASK_FORBIDDEN", "A native agent session is required")
 	}
@@ -81,11 +85,11 @@ func (s *Service) forwardQueue(ctx context.Context, r Request) (json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
-	if record.ProjectID != s.linked.project || record.IsTaskPreparation || record.Mode != domain.SessionModeChat || (record.Harness != domain.HarnessClaudeCode && record.Harness != domain.HarnessCodex) {
+	if record.ProjectID != project || !s.linked.matches(project) || record.IsTaskPreparation || record.Mode != domain.SessionModeChat || (record.Harness != domain.HarnessClaudeCode && record.Harness != domain.HarnessCodex) {
 		return nil, apierr.Forbidden("TASK_FORBIDDEN", "Only Codex and Claude chats in the linked project can use this queue")
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", record.ProjectID, record.ID, record.CreatedAt.UnixNano())))
-	url := fmt.Sprintf("%s%s/%x/queue", s.linked.base, record.Harness, sum[:16])
+	url := fmt.Sprintf("%s%s/sessions/%s/%x/queue", s.linked.base, project, record.Harness, sum[:16])
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(r.Arguments))
 	if err != nil {
 		return nil, err

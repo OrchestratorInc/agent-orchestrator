@@ -5,7 +5,7 @@ import { aoBridge } from "../lib/bridge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 export type PlanTarget = { edit?: PilotTask; parent?: string };
-type Props = { target: PlanTarget; tree: PilotTree; close: () => void; saved: (task: PilotTask) => void };
+type Props = { project: string; target: PlanTarget; tree: PilotTree; close: () => void; saved: (task: PilotTask) => void };
 
 function flatten(tasks: PilotTask[]): PilotTask[] {
 	return tasks.flatMap(t => [t, ...flatten(t.children ?? [])]);
@@ -16,7 +16,7 @@ export function PlanDialog(props: Props) {
 	const [busy, setBusy] = useState(false);
 	const id = target.edit?.id;
 	const details = useQuery({
-		queryKey: ["pilot-plan", id], enabled: !!id, queryFn: () => aoBridge.remotes.taskDetails(id!),
+		queryKey: ["pilot-plan", props.project, id], enabled: !!id, queryFn: () => aoBridge.remotes.taskDetails(id!, props.project),
 		gcTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
 	});
 	return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
@@ -28,7 +28,7 @@ export function PlanDialog(props: Props) {
 	</Dialog>;
 }
 
-function PlanForm({ tree, target, details, saved, close, busy, setBusy }: Props & {
+function PlanForm({ project, tree, target, details, saved, close, busy, setBusy }: Props & {
 	details?: TaskDetails; busy: boolean; setBusy: (busy: boolean) => void;
 }) {
 	const [current, setCurrent] = useState(details?.task);
@@ -60,7 +60,7 @@ function PlanForm({ tree, target, details, saved, close, busy, setBusy }: Props 
 		setBusy(true);
 		setError("");
 		try {
-			const result = await aoBridge.remotes.changePlan(change);
+			const result = await aoBridge.remotes.changePlan(change, project);
 			if ("error" in result) {
 				setRetry(["UNKNOWN", "TASK_HOME_UNAVAILABLE"].includes(result.code) ? change : undefined);
 				setError(result.code === "TASK_STALE" ? "This task has changed. Reopen it to see the latest version." : result.error);

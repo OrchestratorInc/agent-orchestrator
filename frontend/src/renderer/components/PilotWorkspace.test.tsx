@@ -6,12 +6,45 @@ import { PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import type { WorkspaceSummary } from "../types/workspace";
 import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspace";
 
+import { dependencyLayout } from "./PilotDependencies";
+
+it("lays out prerequisites left to right without duplicating a shared node", () => {
+	const root = { ...leaf, id: "T-1" };
+	const first = { ...leaf, dependencies: [root.id] };
+	const other = { ...first, id: "T-3" };
+	const join = { ...leaf, id: "T-4", dependencies: [first.id, other.id] };
+	const { nodes, edges } = dependencyLayout([join, first, other, root]);
+	expect(nodes).toHaveLength(4);
+	expect(edges).toHaveLength(4);
+	const x = (id: string) => nodes.find(n => n.task.id === id)!.position.x;
+	for (const edge of edges) expect(x(edge.v)).toBeLessThan(x(edge.w));
+});
+
+it("switches project queues and scopes the chat target and details by project", async () => {
+	const read = vi.spyOn(aoBridge.remotes, "taskTree").mockImplementation(async id => ({
+		actor: "principal", progress: { done: 0, total: 1 }, tasks: [{ ...leaf, title: id!, parent: null }],
+	}));
+	const details = vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task: leaf, dependencies: [], dependents: [] });
+	const local = [PILOT_PROJECT, "aoq-notes"].map(id => ({ id, name: id === PILOT_PROJECT ? "Shared tasks" : "Notes", sessions: [] } as unknown as WorkspaceSummary));
+	render(<QueryClientProvider client={new QueryClient()}>
+		<PilotWorkspace remoteId="paired" local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}>{null}</PilotWorkspace>
+	</QueryClientProvider>);
+	await screen.findByText(PILOT_PROJECT);
+	fireEvent.click(screen.getByText("Notes"));
+	fireEvent.click(await screen.findByText("aoq-notes"));
+	expect(read).toHaveBeenCalledWith("aoq-notes");
+	expect(details).toHaveBeenCalledWith("T-2", "aoq-notes");
+	expect(screen.queryByText(PILOT_PROJECT)).toBeNull();
+	fireEvent.click(screen.getByText("New agent"));
+	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
+});
+
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("./ui/resizable", () => ({
 	ResizablePanelGroup: "div", ResizablePanel: "div", ResizableHandle: () => null,
 }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
+afterEach(() => { localStorage.removeItem("ao.pilot.project"); cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
 
 const leaf: PilotTask = { id: "T-2", seq: 2, creator: "pc-worker", revision: 1, parent: "T-1", summary: false, title: "Run native check", state: "running", priority: "P2", owner: "claude", hosts: ["any"], execution_host: "the-closet" };
 const group = { ...leaf, id: "T-1", seq: 1, parent: null, summary: true, state: "open", title: "Parent", progress: { done: 1, total: 2 }, children: [leaf, { ...leaf, id: "T-3", state: "done" }] };
@@ -82,7 +115,7 @@ it("creates a restricted subtask with a prerequisite from the group row", async 
 	fireEvent.click(screen.getByRole("checkbox", { name: /T-2/ }));
 	fireEvent.click(screen.getByRole("button", { name: "Create subtask" }));
 	expect(await screen.findByText("T-4 saved")).toBeTruthy();
-	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", title: "Verify result", parent: "T-1", hosts: ["the-closet"], after: ["T-2"], priority: "P1" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", title: "Verify result", parent: "T-1", hosts: ["the-closet"], after: ["T-2"], priority: "P1" }), PILOT_PROJECT);
 });
 
 it("reuses the request ID on an uncertain save and guards group edits by revision", async () => {

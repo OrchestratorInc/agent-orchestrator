@@ -126,6 +126,15 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	request(w.Peer, path, `{"action":"dep_add","task":"T-2","revision":2,"prerequisite":"T-1"}`, planner, 200)
 	request(w.Peer, path, `{"action":"dep_remove","task":"T-2","revision":3,"prerequisite":"T-1"}`, planner, 200)
 	request(w.Peer, path, `{"action":"move","task":"T-2","revision":4,"parent":null}`, planner, 200)
+	const otherPath = "/worker/v1/aoq-second/queue"
+	request(w.Peer, otherPath, `{"action":"list"}`, cert, 404)
+	request(w.Peer, otherPath, `{"action":"list"}`, planner, 200)
+	request(w.Peer, otherPath, `{"action":"show","task":"T-1"}`, planner, 404)
+	request(w.Peer, otherPath, `{"action":"create","title":"Other project"}`, cert, 200)
+	if strings.Contains(request(w.Peer, path, `{"action":"list"}`, planner, 200), "Other project") {
+		t.Fatal("cross-project leak")
+	}
+	request(w.Peer, "/worker/v1/unlinked/queue", ready, planner, 404)
 	w.Agent = "someone-else"
 	if _, err = team.OpenPilot(t.Context(), dir, "demo", []team.PilotWorker{w}); err == nil {
 		t.Fatal("existing host ID changed hands")

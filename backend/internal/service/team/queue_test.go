@@ -42,7 +42,7 @@ func TestTeamLinkedQueueSessionScope(t *testing.T) {
 	s := Service{sessions: f, linked: &linkedQueue{project: "demo", base: server.URL + "/", client: server.Client()}}
 	call := func(id string, allowed bool) {
 		t.Helper()
-		out, err := s.forwardQueue(context.Background(), Request{SessionID: id, Arguments: json.RawMessage(`{}`)})
+		out, err := s.forwardQueue(context.Background(), "demo", Request{SessionID: id, Arguments: json.RawMessage(`{}`)})
 		if allowed && (err != nil || string(out) != `{"actor":"test"}`) || !allowed && err == nil {
 			t.Fatalf("session %q allowed=%v got %s, %v", id, allowed, out, err)
 		}
@@ -69,6 +69,12 @@ func TestTeamLinkedQueueSessionScope(t *testing.T) {
 	if first != retry || first == other || first == claude || strings.Contains(first, "session-one") {
 		t.Fatalf("unexpected routes %v", []string{first, retry, other, claude})
 	}
+	f.record.ProjectID = "aoq-second"
+	call("wrong-project", false)
+	if _, err := s.forwardQueue(t.Context(), "aoq-second", Request{SessionID: "second", Arguments: json.RawMessage("{}")}); err != nil || !strings.HasPrefix(<-paths, "/aoq-second/sessions/") {
+		t.Fatal("wrong project route", err)
+	}
+	f.record.ProjectID = "demo"
 	server.Close()
 	call("session-one", false)
 }
