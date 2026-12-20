@@ -1573,7 +1573,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description A page of the organization's sessions the caller can see. The response may carry a weak ETag that covers everything in it for this caller and query: the sessions, their pull request and board facts, their artifact counts and the caller's pins. Send it back in If-None-Match and an unchanged page answers 304 with no body. A client keeps the page it already has on a 304. X-AO-Poll-Interval is the number of seconds the control plane suggests between two reads by a client that is not following streamOrgSessionEvents; clients clamp it to [15, 600] and read every 60 seconds when it is absent. A control plane without conditional reads sends none of these headers and always answers 200, which a client handles as a changed page. */
+        /** @description A page of the organization's sessions the caller can see. The response may carry a weak ETag that covers everything in it for this caller and query: the sessions, their pull request and board facts, their artifact counts and the caller's pins. Send it back in If-None-Match and an unchanged page answers 304 with no body. A client keeps the page it already has on a 304. X-AO-Poll-Interval is the number of seconds the control plane suggests between two reads by a client that is not following streamOrgSessionEvents; clients clamp it to [15, 600] and read every 60 seconds when it is absent. X-AO-List-Changes-In is the number of seconds until something in the list changes by time passing alone, such as a session that reads as silent once its worker has been gone a while, a hold that resets or a key that expires. Such a change moves no streamOrgSessionEvents version, so a client following the stream reads the list again then. A control plane without conditional reads sends none of these headers and always answers 200, which a client handles as a changed page. */
         get: operations["listSessions"];
         put?: never;
         post: operations["createSession"];
@@ -1592,7 +1592,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description A server-sent event stream that tells a client when the organization's session list changed, so it reads the list (listSessions, with If-None-Match) after a change instead of on a timer. Request it with Accept text/event-stream. On connect the stream sends one `sessions` event with the list's current version, then one `sessions` event per change, coalesced to at most about one per second for the organization. Each event's id is its version and its data is an OrgSessionsEvent. The stream sends a keepalive comment every 15 seconds and a retry hint. A version is opaque and compared only for equality; it is not the list's ETag. A client that reads the list after every event and after each reconnect misses no change, and ignores events with any other name. A control plane without the route answers 404 or 501; a client then reads the list every X-AO-Poll-Interval seconds instead. */
+        /** @description A server-sent event stream that tells a client when the organization's session list changed, so it reads the list (listSessions, with If-None-Match) after a change instead of on a timer. Request it with Accept text/event-stream. On connect the stream sends one `sessions` event with the list's current version, then one `sessions` event per change, coalesced to at most about one per second for the organization. Each event's id is its version and its data is an OrgSessionsEvent. The stream sends a keepalive comment every 15 seconds and a retry hint. A version is opaque and compared only for equality; it is not the list's ETag. A change that comes only from time passing moves no version and sends no event; listSessions' X-AO-List-Changes-In says when the next one is due. A client that reads the list after every event, after each reconnect and when X-AO-List-Changes-In comes due misses no change, and ignores events with any other name. A control plane without the route answers 404 or 501; a client then reads the list every X-AO-Poll-Interval seconds instead. */
         get: operations["streamOrgSessionEvents"];
         put?: never;
         post?: never;
@@ -9478,7 +9478,7 @@ export interface components {
             items: components["schemas"]["Session"][];
             page: components["schemas"]["PageInfo"];
         };
-        /** @description The data of a streamOrgSessionEvents `sessions` event. version changes whenever anything listSessions returns could change, for any caller in the organization. A session's updatedAt, and the order it gives, may lag by up to about a minute, and a change that comes only from time passing (such as an expiry) by up to 15 seconds; every other field follows writes at once. */
+        /** @description The data of a streamOrgSessionEvents `sessions` event. version changes whenever a write could change anything listSessions returns, for any caller in the organization. A session's updatedAt, and the order it gives, may lag by up to about a minute; every other field follows writes at once. A change that comes only from time passing (such as a session reading as silent, a hold that resets or a key that expires) moves no version and sends no event: clients read the list again when listSessions' X-AO-List-Changes-In comes due. */
         OrgSessionsEvent: {
             /** @description Opaque; compare for equality only. */
             version: string;
@@ -14565,12 +14565,14 @@ export interface operations {
             /** @description A page of sessions in the tenant. */
             200: {
                 headers: {
-                    /** @description W/"<opaque>". Changes whenever anything in this response could change for this caller and query. A session's updatedAt, and the order it gives, may lag by up to about a minute, and a change that comes only from time passing (such as an expiry) by up to 15 seconds; every other field follows writes at once. Absent on a control plane without conditional reads. */
+                    /** @description W/"<opaque>". Changes whenever anything in this response could change for this caller and query. A session's updatedAt, and the order it gives, may lag by up to about a minute, and a change that comes only from time passing (such as an expiry) shows on a read within a few seconds; every other field follows writes at once. Absent on a control plane without conditional reads. */
                     ETag?: string;
                     /** @description private, no-cache */
                     "Cache-Control"?: string;
                     /** @description Suggested seconds between reads for a client that is not following streamOrgSessionEvents. Clients clamp it to [15, 600]. */
                     "X-AO-Poll-Interval"?: number;
+                    /** @description Whole seconds until something in this list changes by time passing alone. That change moves no streamOrgSessionEvents version and sends no event, so a client following the stream reads the list again then. It may come early, never late. It is relative, so a client's clock does not need to agree with the control plane's. Absent when nothing in the list changes with time. */
+                    "X-AO-List-Changes-In"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -14586,6 +14588,8 @@ export interface operations {
                     "Cache-Control"?: string;
                     /** @description As on 200. */
                     "X-AO-Poll-Interval"?: number;
+                    /** @description As on 200. */
+                    "X-AO-List-Changes-In"?: number;
                     [name: string]: unknown;
                 };
                 content?: never;
