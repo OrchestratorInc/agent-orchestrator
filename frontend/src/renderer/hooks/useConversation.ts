@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { markAgentSwitched } from "../lib/agent-switch-coachmark";
-import { agentReadinessQueryKeyForHost } from "./useAgentReadinessQuery";
+import { cacheAgentReadiness, ensureAgentReadiness } from "./useAgentReadinessQuery";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
@@ -125,10 +125,12 @@ export class ProviderSwitchFailed extends Error {
 
 const TARGET_UNAVAILABLE_CODES = new Set(["CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE", "PROVIDER_SWITCH_unavailable"]);
 
-function refreshUnavailableSwitchTarget(queryClient: QueryClient, error: unknown, hostId?: string) {
-	if (!TARGET_UNAVAILABLE_CODES.has(String((error as { code?: unknown } | undefined)?.code ?? ""))) return;
-	void queryClient.invalidateQueries({ queryKey: agentReadinessQueryKeyForHost(hostId) });
+function refreshUnavailableSwitchTarget(queryClient: QueryClient, error: unknown, target: string | undefined, hostId?: string) {
+	if (!target || !TARGET_UNAVAILABLE_CODES.has(String((error as { code?: unknown } | undefined)?.code ?? ""))) return;
 	void queryClient.invalidateQueries({ queryKey: ["chat-unavailable-agents", hostId ?? ""] });
+	void ensureAgentReadiness([target], "display", hostId)
+		.then((next) => cacheAgentReadiness(queryClient, next, hostId))
+		.catch(() => {});
 }
 
 // A reset can queue a message before a server error. Explicit switch refusals precede intake.
@@ -1512,7 +1514,7 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 				body: { ...request, idempotencyKey: crypto.randomUUID() },
 			});
 			if (error) {
-				refreshUnavailableSwitchTarget(queryClient, error, hostId);
+				refreshUnavailableSwitchTarget(queryClient, error, request.targetHarness, hostId);
 				throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
 			}
 			return data;
@@ -1665,7 +1667,7 @@ export function useConversationCommands(
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error, resetContext);
 				if (error) {
-					refreshUnavailableSwitchTarget(queryClient, error, hostId);
+					refreshUnavailableSwitchTarget(queryClient, error, targetHarness, hostId);
 					if (!refused) refresh();
 					if (refused && resetContext) throw Object.assign(apiErrorException(error), { code: "CHAT_SESSION_RESET_FAILED" });
 					throw refused ? new ProviderSwitchFailed(error) : error;

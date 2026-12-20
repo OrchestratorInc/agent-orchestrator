@@ -1,0 +1,24 @@
+package chat
+
+import (
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+func TestAgentSwitchErrorCodeNamesTheCauseOfAnUnavailableRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Cause: ports.ErrChatDriverUnavailable}, "driver_unavailable"},
+		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Cause: ports.ErrChatAuthRequired}, "auth_required"},
+		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable}, "unavailable"},
+		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Cause: ports.ErrChatDriverUnavailable}, "recovery_required"},
+	} {
+		if got := agentSwitchErrorCode(tc.err); got != tc.want {
+			t.Errorf("agentSwitchErrorCode(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

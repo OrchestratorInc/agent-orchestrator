@@ -223,9 +223,11 @@ func (r *agentSwitchReport) emit(step, code string) {
 
 func agentSwitchErrorCode(err error) string {
 	var refusal *domain.ProviderSwitchError
-	switch {
-	case errors.As(err, &refusal) && refusal.Kind != "":
+	refused := errors.As(err, &refusal) && refusal.Kind != ""
+	if refused && refusal.Kind != domain.ProviderSwitchRefusalUnavailable {
 		return string(refusal.Kind)
+	}
+	switch {
 	case errors.Is(err, ports.ErrAgentBinaryNotFound):
 		return "not_installed"
 	case errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, ports.ErrAgentAuthRequired):
@@ -238,6 +240,8 @@ func agentSwitchErrorCode(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case refused:
+		return string(refusal.Kind)
 	}
 	return "error"
 }
