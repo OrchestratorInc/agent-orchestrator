@@ -158,10 +158,12 @@ func (c *conversation) SetConfigOption(
 	}
 	if id == "effort" || option.Category == "thought_level" {
 		// The agent took an effort pick, which the service now saves, so a
-		// rejected saved effort no longer needs leaving out. Other picks, such as
-		// the OpenCode mode restored right after resume, keep it left out.
+		// rejected saved effort no longer needs leaving out, and choosing the
+		// restored one again is a new choice. Other picks, such as the OpenCode
+		// mode restored right after resume, change neither.
 		c.mu.Lock()
 		c.rejectedEffort = ""
+		c.restoredEffort = ""
 		c.mu.Unlock()
 	}
 	// ACP marks the response's configOptions required and defines it as the full

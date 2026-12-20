@@ -781,6 +781,18 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
+	c.mu.Lock()
+	apply := c.applyTurnSettings
+	if msg.Settings.Effort != c.restoredEffort {
+		// Another effort was asked for, even if this turn fails before any
+		// setting is sent, so choosing the restored one again is a new choice
+		// and is checked as one.
+		c.restoredEffort = ""
+	} else if c.reapplySettings {
+		// The first turn after a live reattach sends the restored settings again.
+		apply = c.applyRestoredSettings
+	}
+	c.mu.Unlock()
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
@@ -797,17 +809,6 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
-	c.mu.Lock()
-	apply := c.applyTurnSettings
-	if msg.Settings.Effort != c.restoredEffort {
-		// Another effort was asked for, even if that turn fails, so choosing the
-		// restored one again is a new choice and is checked as one.
-		c.restoredEffort = ""
-	} else if c.reapplySettings {
-		// The first turn after a live reattach sends the restored settings again.
-		apply = c.applyRestoredSettings
-	}
-	c.mu.Unlock()
 	if err := apply(ctx, msg.Settings); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
