@@ -832,3 +832,29 @@ func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestEmitAndCloseDoNotWaitOnABlockedLifetimeSessionsRead(t *testing.T) {
+	sink, err := NewPostHogSink(t.TempDir(), "phc_test", "https://us.i.posthog.com", "", "", roundTripClient(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+	}), nil)
+	if err != nil {
+		t.Fatalf("NewPostHogSink: %v", err)
+	}
+	sink.SetLifetimeSessions(func(ctx context.Context) (int64, error) {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sink.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawned", OccurredAt: time.Now().UTC(), Level: ports.TelemetryLevelInfo})
+		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = sink.Close(closeCtx)
+	}()
+	select {
+	case <-done:
+	case <-time.After(lifetimeSessionsReadTimeout + 3*time.Second):
+		t.Fatal("Emit or Close stayed blocked on the lifetime sessions read")
+	}
+}

@@ -38,7 +38,10 @@ var Keys = map[string][]string{
 	ModelsFailed:   {"harness", "error_code", "stale_fallback", "explicit_refresh"},
 }
 
-const dedupeWindow = 5 * time.Minute
+const (
+	dedupeWindow = 5 * time.Minute
+	emitTimeout  = 2 * time.Second
+)
 
 const other = "other"
 
@@ -192,7 +195,9 @@ func emit(ctx context.Context, name string, payload map[string]any) {
 	if r == nil || (!r.suppressed() && r.duplicate(name, payload)) {
 		return
 	}
-	r.sink.Emit(context.WithoutCancel(ctx), ports.TelemetryEvent{
+	emitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), emitTimeout)
+	defer cancel()
+	r.sink.Emit(emitCtx, ports.TelemetryEvent{
 		Name:       name,
 		Source:     "failures",
 		OccurredAt: r.now().UTC(),

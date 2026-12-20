@@ -802,12 +802,18 @@ func (s *PostHogSink) snapshotLifetimeSessions(ctx context.Context) *int64 {
 	if s.lifetimeSessions == nil {
 		return nil
 	}
-	count, err := s.lifetimeSessions(ctx)
+	readCtx, cancel := context.WithTimeout(ctx, lifetimeSessionsReadTimeout)
+	defer cancel()
+	count, err := s.lifetimeSessions(readCtx)
 	if err != nil {
 		return nil
 	}
 	return &count
 }
+
+// lifetimeSessionsReadTimeout bounds the store read Emit makes before queueing,
+// so a saturated connection pool cannot block the emitter or Close.
+const lifetimeSessionsReadTimeout = 2 * time.Second
 
 // Bounded retry for a single event. A dropped send is a permanent gap,
 // because the upstream reservoir has already marked this event's dedup slot
