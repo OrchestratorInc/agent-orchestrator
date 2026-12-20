@@ -22,8 +22,8 @@ type DictationTarget = {
 	onSubmit?(event: KeyboardEvent): boolean;
 	/** Inserts the final transcript or the last available words after an interruption. */
 	onText(text: string): void;
-	/** Ends the dictated run: kept as typed text, or removed. `completed` is false when it was cut short. */
-	onEnd(keep: boolean, completed?: boolean): void;
+	/** Ends the dictated run: kept as typed text, or removed. */
+	onEnd(keep: boolean): void;
 };
 
 /**
@@ -70,7 +70,7 @@ export function useDictation(target: DictationTarget) {
 		awaitingSend.current = false;
 		if (keep && !completed && interim.current) targetRef.current.onText(interim.current);
 		interim.current = "";
-		targetRef.current.onEnd(keep, completed);
+		targetRef.current.onEnd(keep);
 		for (const resolve of waiting.current) resolve(completed);
 		waiting.current.clear();
 	}, []);

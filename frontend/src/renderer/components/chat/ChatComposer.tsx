@@ -783,8 +783,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
 	// A run that ended with its words kept can be taken back as one step; the count
-	// restarts the window on every run.
+	// restarts the window on every run. The words tell whether there is anything to undo.
 	const [dictationUndo, setDictationUndo] = useState(0);
+	const dictationWords = useRef("");
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -798,10 +799,15 @@ export const ChatComposer = memo(function ChatComposer({
 			void submit(undefined, enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft);
 			return true;
 		},
-		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep, completed) => {
+		onText: (text) => {
+			dictationWords.current = text;
+			editor.current?.dictate(text);
+		},
+		onEnd: (keep) => {
 			editor.current?.endDictation(keep);
-			if (keep && completed) setDictationUndo((value) => value + 1);
+			// A kept run, finished or cut short, inserted its words: one step takes them back.
+			if (keep && dictationWords.current.trim()) setDictationUndo((value) => value + 1);
+			dictationWords.current = "";
 		},
 	});
 	useEffect(() => {

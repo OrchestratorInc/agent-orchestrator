@@ -90,7 +90,7 @@ describe("dictation completion before submission", () => {
 		emit({ type: "end", text: "Change 42." });
 		await sent;
 		expect(submit).toHaveBeenCalledExactlyOnceWith("Change 42.");
-		expect(target.onEnd).toHaveBeenCalledWith(true, true);
+		expect(target.onEnd).toHaveBeenCalledWith(true);
 	});
 
 	it("requests native stop once when several callers await finalization", async () => {
@@ -114,7 +114,7 @@ describe("dictation completion before submission", () => {
 			await expect(completion).resolves.toBe(false);
 			expect(target.onText).toHaveBeenLastCalledWith("latest words");
 			expect(result.current.error).toContain("Your message wasn’t sent");
-			expect(target.onEnd).toHaveBeenCalledWith(true, false);
+			expect(target.onEnd).toHaveBeenCalledWith(true);
 		},
 	);
 
@@ -209,7 +209,7 @@ it("leaves the first Escape to a dialog opened above the composer", () => {
 	expect(target.onEnd).not.toHaveBeenCalled();
 	dialog.remove();
 	act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-	expect(target.onEnd).toHaveBeenCalledWith(false, false);
+	expect(target.onEnd).toHaveBeenCalledWith(false);
 });
 
 it("Escape discards dictation and cancels a queued send", async () => {
@@ -218,7 +218,7 @@ it("Escape discards dictation and cancels a queued send", async () => {
 	const completion = finish(result.current);
 	act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 	await expect(completion).resolves.toBe(false);
-	expect(target.onEnd).toHaveBeenLastCalledWith(false, false);
+	expect(target.onEnd).toHaveBeenLastCalledWith(false);
 	expect(bridge.cancel).toHaveBeenCalled();
 });
 
@@ -236,7 +236,7 @@ describe("handing dictation from one composer to another", () => {
 			for (const listener of [...bridge.listeners]) listener({ type: "end", text: "First composer's words." });
 		});
 		expect(first.target.onText).toHaveBeenCalledExactlyOnceWith("First composer's words.");
-		expect(first.target.onEnd).toHaveBeenCalledWith(true, true);
+		expect(first.target.onEnd).toHaveBeenCalledWith(true);
 		expect(bridge.start).toHaveBeenCalledTimes(1);
 	});
 
@@ -296,7 +296,7 @@ describe("handing dictation from one composer to another", () => {
 				await vi.advanceTimersByTimeAsync(8000);
 			});
 			expect(bridge.start).toHaveBeenCalledTimes(1);
-			expect(first.target.onEnd).toHaveBeenCalledWith(true, false);
+			expect(first.target.onEnd).toHaveBeenCalledWith(true);
 		} finally {
 			vi.useRealTimers();
 		}
