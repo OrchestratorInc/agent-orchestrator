@@ -1870,6 +1870,27 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	}
 }
 
+// A moved session's artifact files must be in place before its agent can look.
+func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	rt := &fakeRuntime{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	var before domain.SessionRecord
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+		if rt.created != 0 {
+			t.Error("the agent started first")
+		}
+		before = rec
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
+		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
+	}
+}
+
 func TestSpawn_ResolvesProjectConfig(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{

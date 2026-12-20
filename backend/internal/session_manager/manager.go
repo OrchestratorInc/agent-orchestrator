@@ -1831,6 +1831,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		prompt = appendAttachmentReferences(prompt, refs)
 	}
 
+	if cfg.BeforeStart != nil {
+		cfg.BeforeStart(ctx, rec)
+	}
+
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
 	// provisioning, attachments. From here the two modes launch different
 	// controllers, and exactly one of them runs.

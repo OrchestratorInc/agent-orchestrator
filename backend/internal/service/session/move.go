@@ -347,7 +347,9 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		// Only a placement recorded after the spawn counts: a crash or a failed
 		// write in between leaves the source's copy in place.
 		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
-		return MoveImportOutcome{Session: sess, ConversationIncomplete: incomplete, ArtifactsMissing: s.placeMovedArtifacts(ctx, rec, in)}, err
+		missing, warnings := s.placeMovedArtifacts(ctx, rec, in)
+		s.clearMovedArtifacts(ctx, in, missing)
+		return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, err
 	}
 	project, found, err := s.store.GetProject(ctx, string(in.ProjectID))
 	if err != nil {
@@ -434,6 +436,13 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if chat && cfg.Transfer != nil {
 		cfg.RequestedMode = domain.SessionModeTUI
 	}
+	// In place before the agent starts, so it finds them and cannot write a file
+	// where one of them goes.
+	missingArtifacts := artifactPaths(in.Artifacts)
+	var artifactWarnings []string
+	cfg.BeforeStart = func(ctx context.Context, rec domain.SessionRecord) {
+		missingArtifacts, artifactWarnings = s.placeMovedArtifacts(ctx, rec, in)
+	}
 	sess, _, _, err := s.Spawn(ctx, cfg)
 	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(err) {
 		// An explicit Chat this computer cannot run costs nothing, so the
@@ -448,11 +457,8 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if err != nil {
 		return MoveImportOutcome{}, err
 	}
-	// Straight after the start, so the agent finds them when it looks.
-	missingArtifacts := artifactPaths(in.Artifacts)
-	if rec, err := s.GetRecord(ctx, sess.ID); err == nil {
-		missingArtifacts = s.placeMovedArtifacts(ctx, rec, in)
-	}
+	warnings = append(warnings, artifactWarnings...)
+	s.clearMovedArtifacts(ctx, in, missingArtifacts)
 	if chat && cfg.Transfer != nil {
 		if err := s.switchMovedSessionToChat(ctx, sess.ID); err != nil {
 			s.moveLog().WarnContext(ctx, "move: the moved session stays in the terminal", "move", in.MoveID, "err", err)

@@ -7070,6 +7070,7 @@
 	"move.noteArtifacts_other": "{{count}} çıktı dosyası ({{size}}) bu bilgisayarda kalır. Bulutta kullanılamaz.",
 	"move.warnArtifacts_one": "{{count}} çıktı dosyası ({{size}}) bu bilgisayarda kaldı.",
 	"move.warnArtifacts_other": "{{count}} çıktı dosyası ({{size}}) bu bilgisayarda kaldı.",
+	"move.warnArtifactsUnknown": "Orchestrator çıktı dosyalarını denetleyemedi. Varsa bu bilgisayarda kaldı.",
 	"moveHere.keptInUse": "Cloud oturumu taşımadan sonra yeniden kullanıldı, bu yüzden Orchestrator onu korudu. Gerekmiyorsa bulutta arşivleyin.",
 	"moveHere.finishKeptInUse": "Orchestrator, bu bilgisayara taşınan bir oturumun Cloud kopyasını, taşımadan sonra yeniden kullanıldığı için korudu. Gerekmiyorsa bulutta arşivleyin.",
 	"moveHere.transcriptNotCaptured": "Orchestrator Cloud oturumun son konuşmasını kaydedemedi, bu yüzden buraya hiçbir şey taşınmadı. Cloud oturumu korunuyor ve ajanı yeniden çalışıyor.",

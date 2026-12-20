@@ -526,6 +526,15 @@ describe("moveSession", () => {
 				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 2, bytes: 30 }]);
 			});
 
+			it("still looks for files this computer could not count, and says so when that fails too", async () => {
+				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [] }));
+				const move = { sessionId: "app-1", moveId: "m-44", target };
+				expect((await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts })).warnings).toBeUndefined();
+				expect(uploadArtifacts).toHaveBeenCalled();
+				const failed = await moveSession(move, { source: fakeDaemon(replies, []), cloud: cloud(), uploadArtifacts: async () => { throw new Error("offline"); } });
+				expect(failed.warnings).toEqual([{ kind: "artifacts", files: 0, bytes: 0 }]);
+			});
+
 			it("uploads under the same id after a refused create, and under another when Cloud no longer has the import", async () => {
 				const idsAfter = async (code: string) => {
 					const cp = cloud();

@@ -7138,6 +7138,7 @@
 	"move.noteArtifacts_other": "아티팩트 파일 {{count}}개({{size}})는 이 컴퓨터에 남습니다. 클라우드에서는 사용할 수 없습니다.",
 	"move.warnArtifacts_one": "아티팩트 파일 {{count}}개({{size}})가 이 컴퓨터에 남았습니다.",
 	"move.warnArtifacts_other": "아티팩트 파일 {{count}}개({{size}})가 이 컴퓨터에 남았습니다.",
+	"move.warnArtifactsUnknown": "아티팩트 파일이 있는지 확인하지 못했습니다. 파일이 있다면 이 컴퓨터에 남아 있습니다.",
 	"moveHere.keptInUse": "Cloud 세션이 이동 후 다시 사용되어 Orchestrator가 보관했습니다. 필요 없으면 클라우드에서 보관 처리하세요.",
 	"moveHere.finishKeptInUse": "이 컴퓨터로 이동한 세션의 Cloud 사본이 이동 후 다시 사용되어 Orchestrator가 보관했습니다. 필요 없으면 클라우드에서 보관 처리하세요.",
 	"moveHere.transcriptNotCaptured": "Orchestrator Cloud가 세션의 최신 대화를 저장하지 못해 여기로 아무것도 이동하지 않았습니다. Cloud 세션은 유지되며 에이전트가 다시 실행 중입니다.",

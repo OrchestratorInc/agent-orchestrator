@@ -158,7 +158,7 @@ export async function resolveShareFile(dataDir: string, sessionId: unknown, relP
 		throw new CloudShareError("file_missing", "The file is no longer available.");
 	}
 	const relative = path.relative(realRoot, realFile);
-	if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+	if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
 		throw new CloudShareError("invalid_file", "Only files in the session's artifacts folder can be shared.");
 	}
 	const segments = relative.split(path.sep);

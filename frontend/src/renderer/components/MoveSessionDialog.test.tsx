@@ -754,7 +754,7 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		expect(await screen.findByText("2 files, 1.0 MB")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("1 artifact file (1.0 MB) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file."));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("1 artifact file (1.0 MB) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file. clip.mp4"));
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 	});
 

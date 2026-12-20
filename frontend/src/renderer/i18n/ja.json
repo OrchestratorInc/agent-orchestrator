@@ -7138,6 +7138,7 @@
 	"move.noteArtifacts_other": "アーティファクトのファイル {{count}} 件（{{size}}）はこのコンピュータに残ります。クラウドでは利用できません。",
 	"move.warnArtifacts_one": "アーティファクトのファイル {{count}} 件（{{size}}）は、このコンピュータに残りました。",
 	"move.warnArtifacts_other": "アーティファクトのファイル {{count}} 件（{{size}}）は、このコンピュータに残りました。",
+	"move.warnArtifactsUnknown": "アーティファクトのファイルを確認できませんでした。ファイルがある場合は、このコンピュータに残っています。",
 	"moveHere.keptInUse": "Cloud セッションは移動後に再び使われたため、Orchestrator はそれを残しました。不要であればクラウドでアーカイブしてください。",
 	"moveHere.finishKeptInUse": "このコンピューターに移動したセッションの Cloud 側のコピーは、移動後に再び使われたため残しました。不要であればクラウドでアーカイブしてください。",
 	"moveHere.transcriptNotCaptured": "Orchestrator Cloud がセッションの最新の会話を保存できなかったため、ここには何も移動していません。Cloud セッションは残され、エージェントは再び実行中です。",

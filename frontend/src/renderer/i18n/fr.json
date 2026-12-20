@@ -7371,6 +7371,7 @@
 	"move.warnArtifacts_one": "{{count}} fichier d'artefact ({{size}}) est resté sur cet ordinateur.",
 	"move.warnArtifacts_many": "{{count}} fichiers d'artefacts ({{size}}) sont restés sur cet ordinateur.",
 	"move.warnArtifacts_other": "{{count}} fichiers d'artefacts ({{size}}) sont restés sur cet ordinateur.",
+	"move.warnArtifactsUnknown": "Orchestrator n'a pas pu vérifier s'il y a des fichiers d'artefacts. S'il y en a, ils sont restés sur cet ordinateur.",
 	"moveHere.keptInUse": "La session Cloud a été réutilisée après le déplacement, Orchestrator l'a donc conservée. Archivez-la dans le cloud si vous n'en avez pas besoin.",
 	"moveHere.finishKeptInUse": "Orchestrator a conservé la copie Cloud d'une session déplacée vers cet ordinateur, car elle a été réutilisée après le déplacement. Archivez-la dans le cloud si vous n'en avez pas besoin.",
 	"moveHere.transcriptNotCaptured": "Orchestrator Cloud n'a pas pu enregistrer la dernière conversation de la session, rien n'a donc été déplacé ici. La session Cloud est conservée et son agent s'exécute de nouveau.",

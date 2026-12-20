@@ -42,6 +42,7 @@ export type MoveWarning =
 			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
 			reason: string;
 	  }
+	/** With no files, they could not be counted. */
 	| ({ kind: "artifacts" } & MoveArtifacts);
 
 export interface MoveResult {
@@ -397,7 +398,9 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
-		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
+		// Files that could be neither counted nor copied are said without a number.
+		const stayed = artifacts?.files ? artifacts : artifacts || !deps.uploadArtifacts ? undefined : { files: 0, bytes: 0 };
+		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : warnings;
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
@@ -440,7 +443,8 @@ export async function moveSession(
 	// Not a reason to stop the move: what does not arrive stays here and is named.
 	let artifactImportId: string | undefined;
 	if (!state.current) {
-		if (deps.uploadArtifacts && artifacts?.files) {
+		// Without a count there may still be files, so the upload looks for itself.
+		if (deps.uploadArtifacts && artifacts?.files !== 0) {
 			deps.onStep?.("artifacts");
 			state.artifactImportId ??= crypto.randomUUID();
 			try {

@@ -139,6 +139,13 @@ describe("upload", () => {
 		expect([...cloud.declared.keys()]).toEqual(["a.txt"]);
 	});
 
+	it("sends a name that starts with two dots, and names the second of two that Cloud reads as one", async () => {
+		const files = await artifacts({ "..notes.txt": "n", "caf\u00e9.txt": "c" });
+		const result = await upload([...files, { path: "cafe\u0301.txt", size: 1 }]);
+		expect(result.left).toEqual([{ path: "cafe\u0301.txt", size: 1, reason: "duplicate_path" }]);
+		expect([...cloud.stored.keys()].sort()).toEqual(["..notes.txt", "caf\u00e9.txt"]);
+	});
+
 	it("sends a file that changed after it was declared as it is now", async () => {
 		const files = await artifacts({ "a.txt": "old" });
 		const full = path.join(dataDir, "artifacts", "app-1", "a.txt");

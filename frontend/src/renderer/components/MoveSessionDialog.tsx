@@ -342,6 +342,11 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 
 
 /** The move's four steps; finished is set once the session runs at its destination. */
+/** A few file names for a notice, and that there are more. */
+function nameFiles(paths: readonly string[]): string {
+	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
+}
+
 function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, label }: {
 	steps?: MoveStep[];
 	step: MoveStep;
@@ -564,7 +569,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
 			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? repoName.split("/").at(-1) }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
-				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) })] : []),
+				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
 				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
 				...moved.warnings];
 			// Files that are only in Cloud are said until the person has read it.

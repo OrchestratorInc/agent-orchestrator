@@ -162,11 +162,18 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 		const leave = (file: MoveArtifactFile, reason: string) => left.push({ path: file.path, size: file.size, reason });
 		// The agent's deliverables first, should there be more files than an import takes.
 		const ordered = [...input.files].sort((a, b) => Number(b.registered ?? false) - Number(a.registered ?? false));
-		for (const file of ordered.splice(MAX_MOVE_ARTIFACT_FILES)) leave(file, "too_many_files");
 		type Entry = { file: MoveArtifactFile; size: number; sha256: string; mtimeMs: number };
 		const entries = new Map<string, Entry>();
 		// Cloud names paths in NFC, whatever form this disk uses.
 		const keyOf = (name: string) => name.normalize("NFC");
+		const names = new Set<string>();
+		const wanted = ordered.filter((file) => {
+			const fresh = !names.has(keyOf(file.path));
+			if (!fresh) leave(file, "duplicate_path");
+			names.add(keyOf(file.path));
+			return fresh;
+		});
+		for (const file of wanted.splice(MAX_MOVE_ARTIFACT_FILES)) leave(file, "too_many_files");
 
 		/** Reads and hashes a file as it is now; false when it cannot move. */
 		const read = async (file: MoveArtifactFile): Promise<boolean> => {
@@ -195,7 +202,7 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 				return false;
 			}
 		};
-		await forEachLimited(ordered, CONCURRENCY, async (file) => void (await read(file)));
+		await forEachLimited(wanted, CONCURRENCY, async (file) => void (await read(file)));
 
 		const none = (reason: string): MoveArtifactsUploaded => {
 			for (const entry of entries.values()) leave(entry.file, reason);

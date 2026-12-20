@@ -7138,6 +7138,7 @@
 	"move.noteArtifacts_other": "{{count}} Artefaktdateien ({{size}}) bleiben auf diesem Computer. In der Cloud sind sie nicht verfügbar.",
 	"move.warnArtifacts_one": "{{count}} Artefaktdatei ({{size}}) ist auf diesem Computer geblieben.",
 	"move.warnArtifacts_other": "{{count}} Artefaktdateien ({{size}}) sind auf diesem Computer geblieben.",
+	"move.warnArtifactsUnknown": "Orchestrator konnte nicht nach Artefaktdateien suchen. Falls es welche gibt, sind sie auf diesem Computer geblieben.",
 	"moveHere.keptInUse": "Die Cloud-Sitzung wurde nach dem Verschieben erneut verwendet, daher hat Orchestrator sie behalten. Archiviere sie in der Cloud, wenn du sie nicht brauchst.",
 	"moveHere.finishKeptInUse": "Orchestrator hat die Cloud-Kopie einer auf diesen Computer verschobenen Sitzung behalten, weil sie nach dem Verschieben erneut verwendet wurde. Archiviere sie in der Cloud, wenn du sie nicht brauchst.",
 	"moveHere.transcriptNotCaptured": "Die Orchestrator Cloud konnte die neueste Unterhaltung der Sitzung nicht speichern, daher wurde nichts hierher verschoben. Die Cloud-Sitzung bleibt erhalten und ihr Agent läuft wieder.",

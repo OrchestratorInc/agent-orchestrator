@@ -271,7 +271,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		if (!target.projectId && options.projectId) createdProject.current = options.projectId;
 		const projectId = target.projectId || createdProject.current || "";
 		if (step === undefined) {
-			const copying = copiesArtifacts && Boolean(artifacts?.files) && !saved;
+			const copying = copiesArtifacts && artifacts?.files !== 0 && !saved;
 			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
 		}
 		setArtifactsProgress(undefined);

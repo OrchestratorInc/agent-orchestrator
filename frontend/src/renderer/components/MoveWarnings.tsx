@@ -20,7 +20,7 @@ export function MoveWarnings({ sessionId, warnings }: { sessionId: string; warni
 				{warnings.map((warning) => (
 					<li key={warning.kind}>
 						{warning.kind === "artifacts"
-							? t("move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes) })
+							? warning.files === 0 ? t("move.warnArtifactsUnknown") : t("move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes) })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
 								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
