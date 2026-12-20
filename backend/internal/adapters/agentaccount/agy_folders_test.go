@@ -258,6 +258,24 @@ func TestAgyLogoutRemovesOnlyTheFolderSignIn(t *testing.T) {
 	if err := a.Logout(context.Background(), ""); err == nil {
 		t.Fatal("signing out the computer's own login succeeded")
 	}
+
+	// Logout refuses to follow a symlinked account home into another directory.
+	target := t.TempDir()
+	write(t, filepath.Join(target, "antigravity-unified-session"), "")
+	write(t, filepath.Join(target, "antigravity-cli", "antigravity-oauth-token-unified"), "{}")
+	linkedHome := filepath.Join(t.TempDir(), "linked-acct")
+	if err := os.Symlink(target, linkedHome); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Logout(context.Background(), linkedHome); err == nil {
+		t.Fatal("Logout followed a symlinked account home")
+	}
+	if _, err := os.Stat(filepath.Join(target, "antigravity-unified-session")); err != nil {
+		t.Fatalf("Logout removed marker outside account home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "antigravity-cli", "antigravity-oauth-token-unified")); err != nil {
+		t.Fatalf("Logout removed token outside account home: %v", err)
+	}
 }
 
 // TestAgyIdentityReadsTheUnifiedSignIn: agy 1.5.30 keeps a folder's sign-in

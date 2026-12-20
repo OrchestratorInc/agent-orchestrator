@@ -230,6 +230,26 @@ func TestSeedHostAuthLinksOAuthTokenAndPreservesExisting(t *testing.T) {
 			t.Fatalf("%s symlink = %q (err=%v), want %q", rel, target, err, want)
 		}
 	}
+	if _, err := os.Lstat(filepath.Join(configRoot4, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy token should not be linked alongside unified set, got err=%v", err)
+	}
+
+	// An existing reviewer-local legacy token is not mixed with host unified files.
+	seedHostAuthFrom(configRoot2, hostHome)
+	for _, rel := range []string{unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath, unifiedSessionMarkerPath} {
+		if _, err := os.Lstat(filepath.Join(configRoot2, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s should not be linked beside reviewer-local token, got err=%v", rel, err)
+		}
+	}
+
+	// Restoring a home whose legacy symlink came from the host switches cleanly to unified.
+	seedHostAuthFrom(configRoot, hostHome)
+	if target, err := os.Readlink(filepath.Join(configRoot, unifiedOAuthTokenRelPath)); err != nil || target != unifiedSrc {
+		t.Fatalf("migrated unified token symlink = %q (err=%v), want %q", target, err, unifiedSrc)
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot, oauthTokenRelPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale legacy symlink should be removed when host moves to unified, got err=%v", err)
+	}
 }
 
 func TestSeedHostAuthLinksLoginKeychainOnly(t *testing.T) {

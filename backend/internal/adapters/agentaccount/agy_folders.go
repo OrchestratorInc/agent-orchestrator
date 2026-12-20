@@ -111,10 +111,33 @@ func (*Agy) Logout(_ context.Context, home string) error {
 	if home == "" {
 		return errors.New("sign out of agy's own login in agy")
 	}
+	info, err := os.Lstat(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.Errorf("agy account folder %q is not a real directory", home)
+	}
 	var errs []error
 	for _, dir := range agyStorageDirs {
+		dirPath := filepath.Join(home, dir)
+		dirInfo, err := os.Lstat(dirPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			errs = append(errs, errors.Errorf("agy storage folder %q is not a real directory", dirPath))
+			continue
+		}
 		for _, name := range agySignInFiles {
-			if err := os.Remove(filepath.Join(home, dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := os.Remove(filepath.Join(dirPath, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
 			}
 		}

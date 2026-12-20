@@ -359,11 +359,16 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 	if hostHome == "" || filepath.Clean(hostHome) == filepath.Clean(configRoot) {
 		return
 	}
-	// File-backed OAuth tokens and unified-session marker (Linux and any install that writes them).
-	for _, rel := range oauthTokenRelPaths {
-		_ = linkFileIfPresent(filepath.Join(hostHome, rel), filepath.Join(configRoot, rel))
+	if !hasLocalOAuthToken(configRoot) {
+		if linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthTokenRelPath), filepath.Join(configRoot, unifiedOAuthTokenRelPath)) {
+			_ = linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthSessionRelPath), filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, oauthTokenRelPath))
+		} else if linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath)) {
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthTokenRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+		}
+		_ = linkFileIfPresent(filepath.Join(hostHome, unifiedSessionMarkerPath), filepath.Join(configRoot, unifiedSessionMarkerPath))
 	}
-	_ = linkFileIfPresent(filepath.Join(hostHome, unifiedSessionMarkerPath), filepath.Join(configRoot, unifiedSessionMarkerPath))
 	// On macOS, Agy stores its OAuth token in the user's Login Keychain under
 	// ~/Library/Keychains/login.keychain-db. Link only the login keychain file
 	// rather than the whole Keychains directory so Local Items / iCloud
@@ -372,6 +377,22 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 		if linkFileIfPresent(filepath.Join(hostHome, rel), filepath.Join(configRoot, rel)) {
 			break
 		}
+	}
+}
+
+func hasLocalOAuthToken(configRoot string) bool {
+	for _, rel := range oauthTokenRelPaths {
+		info, err := os.Lstat(filepath.Join(configRoot, rel))
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func removeSymlinkIfPresent(path string) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		_ = os.Remove(path)
 	}
 }
 

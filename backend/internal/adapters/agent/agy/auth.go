@@ -30,7 +30,7 @@ const (
 	keychainAccount        = "antigravity"
 	// macOSSecurityExitItemNotFound is `security`'s errSecItemNotFound exit.
 	macOSSecurityExitItemNotFound = 44
-	keychainProbeTimeout          = 3 * time.Second
+	keychainProbeTimeout          = 2 * time.Second
 )
 
 var keychainAccounts = []string{keychainUnifiedAccount, keychainAccount}
@@ -46,8 +46,8 @@ var (
 
 // loginStatusProbeTimeout bounds `agy login --status`, which starts Agy's
 // runtime before it answers (about a second). It stays well under the
-// readiness check's 10s auth budget so a hung probe still leaves time for the
-// Keychain fallback (keychainProbeTimeout) on the caller's context.
+// readiness check's 10s auth budget so a hung probe still leaves time for
+// both Keychain fallbacks (2 * keychainProbeTimeout = 4s) on the caller's context.
 const loginStatusProbeTimeout = 5 * time.Second
 
 // AuthStatus returns the plugin's local authentication status. Before 1.5.28
@@ -93,18 +93,13 @@ func localAuthStatus(ctx context.Context, binary string) (ports.AgentAuthStatus,
 	if binary != "" && agyLoginStatusOK(ctx, binary) {
 		return ports.AgentAuthStatusAuthorized, nil
 	}
-	keyringCtx, cancel := context.WithTimeout(ctx, keychainProbeTimeout)
-	defer cancel()
 	for _, account := range keychainAccounts {
-		found, err := keychainItemExists(keyringCtx, keychainService, account)
+		found, err := keychainItemExists(ctx, keychainService, account)
 		if err != nil && ctx.Err() != nil {
 			return ports.AgentAuthStatusUnknown, ctx.Err()
 		}
 		if err == nil && found {
 			return ports.AgentAuthStatusAuthorized, nil
-		}
-		if keyringCtx.Err() != nil {
-			break
 		}
 	}
 	return ports.AgentAuthStatusUnknown, nil
