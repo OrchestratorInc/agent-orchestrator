@@ -1,0 +1,49 @@
+# launch 1
+2026-12-20T20:52:06.344+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:09.317+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:11.117+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:11.122+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:11.129+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:14.711+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:17.368+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:17.376+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.388+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.395+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.400+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.403+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:52:17.411+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.415+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.424+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.428+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.433+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.437+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.440+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.445+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.449+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.452+05:30 POST /api/v1/push/devices 400
+2026-12-20T20:52:17.457+05:30 POST /api/v1/push/devices 413
+2026-12-20T20:52:20.963+05:30 POST /api/v1/push/devices 200
+# launch 2
+2026-12-20T20:56:09.440+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:56:14.280+05:30 OPTIONS /api/v1/mobile/devices/syn-mac 204
+2026-12-20T20:56:14.283+05:30 DELETE /api/v1/mobile/devices/syn-mac 204
+# launch 3
+2026-12-20T20:58:20.268+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:20.285+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:23.188+05:30 POST /api/v1/push/devices 409
+2026-12-20T20:58:23.197+05:30 POST /api/v1/push/devices 409
+2026-12-20T20:58:27.049+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:27.056+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:27.059+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:27.063+05:30 POST /api/v1/push/devices 200
+2026-12-20T20:58:31.206+05:30 OPTIONS /api/v1/mobile/devices/new-65 204
+2026-12-20T20:58:31.210+05:30 DELETE /api/v1/mobile/devices/new-65 204
+2026-12-20T20:58:31.362+05:30 POST /api/v1/push/devices 200
+# launch 4
+2026-12-20T20:59:22.432+05:30 POST /api/v1/push/devices 409
+# launch 5
+2026-12-20T21:00:00.307+05:30 POST /api/v1/push/devices 409
+2026-12-20T21:00:00.322+05:30 POST /api/v1/push/devices 200
+2026-12-20T21:00:00.328+05:30 POST /api/v1/push/devices 200
+2026-12-20T21:00:00.333+05:30 POST /api/v1/push/devices 200
+2026-12-20T21:00:00.339+05:30 POST /api/v1/push/devices 200
