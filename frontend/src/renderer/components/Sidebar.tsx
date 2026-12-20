@@ -4244,8 +4244,7 @@ function ShowMoreRow({
  * the project row already stands for.
  */
 function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[], represented?: string) {
-	// A bot's session stays in the Bots section, even as another's ancestor.
-	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented && !isBotSession(session)));
+	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 
