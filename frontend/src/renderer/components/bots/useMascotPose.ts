@@ -1,0 +1,145 @@
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { type Pose, rest, turnFrames } from "../../lib/bot-poses";
+
+export const WorkingMascot = createContext<"working" | "paused" | null>(null);
+
+type Frame = [duration: number, pose: Pose];
+const blink: Frame[] = [
+	[50, { eyes: "half" }],
+	[100, { eyes: "blink" }],
+	[50, { eyes: "half" }],
+];
+const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
+const sequence: Frame[] = [
+	[480, rest],
+	...blink,
+	[940, rest],
+	...play,
+	[520, rest],
+	[500, { dx: -1 }],
+	[500, { dy: -1 }],
+	[500, { dx: 1 }],
+	[960, rest],
+	[1060, { eyes: "smile" }],
+	[660, rest],
+	...blink,
+	[960, rest],
+	[1060, { eyes: "squint" }],
+	[540, rest],
+	...turnFrames.map<Frame>((turn) => [140, { turn }]),
+	[560, rest],
+	...play,
+	[440, rest],
+];
+
+type Pointer = { clientX: number; clientY: number } | null;
+const trackers = new Set<(pointer: Pointer) => void>();
+let pointer: Pointer = null;
+let pending: number | undefined;
+function update() {
+	pending = undefined;
+	for (const track of trackers) track(pointer);
+}
+function schedule() {
+	if (pending === undefined) pending = requestAnimationFrame(update);
+}
+function move(event: PointerEvent) {
+	pointer = event.pointerType === "touch" ? null : { clientX: event.clientX, clientY: event.clientY };
+	schedule();
+}
+function reset() {
+	pointer = null;
+	schedule();
+}
+function subscribe(track: (pointer: Pointer) => void) {
+	if (!trackers.size) {
+		window.addEventListener("pointermove", move);
+		window.addEventListener("blur", reset);
+		document.documentElement.addEventListener("pointerleave", reset);
+		document.addEventListener("scroll", schedule, true);
+	}
+	trackers.add(track);
+	return () => {
+		trackers.delete(track);
+		if (trackers.size) return;
+		window.removeEventListener("pointermove", move);
+		window.removeEventListener("blur", reset);
+		document.documentElement.removeEventListener("pointerleave", reset);
+		document.removeEventListener("scroll", schedule, true);
+		if (pending !== undefined) cancelAnimationFrame(pending);
+		pending = undefined;
+		pointer = null;
+	};
+}
+function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
+	if (!point) return rest;
+	const rect = el.getBoundingClientRect();
+	if (!rect.width || rect.bottom < 0 || rect.top > window.innerHeight || (!sidebar && rect.height < 32)) return rest;
+	const bounds = (sidebar && el.closest("button, a, [role=button], [role=treeitem]")?.getBoundingClientRect()) || rect;
+	const x = point.clientX - rect.left - rect.width / 2;
+	const y = point.clientY - rect.top - rect.height * 0.425;
+	const distance = Math.hypot(x, y);
+	const hover =
+		point.clientX >= bounds.left && point.clientX <= bounds.right && point.clientY >= bounds.top && point.clientY <= bounds.bottom;
+	if (!hover && (sidebar ? Math.hypot(x / 94, y / 26) >= 1 : distance >= rect.width * 0.96)) return rest;
+	const step = (v: number) => (hover && Math.abs(v) >= 0.1 ? Math.sign(v) : 0);
+	const yaw = step(x / rect.width);
+	const pitch = step((point.clientY - bounds.top) / bounds.height - 0.5);
+	const scale = Math.max(distance, rect.width * 0.36);
+	return { turn: yaw < 0 ? 13 : yaw > 0 ? 12 : 0, pitch, dx: Math.round(x / scale), dy: pitch ? 0 : Math.round(y / scale) };
+}
+
+export function useMascotPose(sidebar: boolean, preview: boolean) {
+	const ref = useRef<SVGSVGElement>(null);
+	const working = useContext(WorkingMascot);
+	const [pose, setPose] = useState<Pose>(rest);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || !window.matchMedia || (!working && !sidebar && !preview)) return;
+		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+		let timer: number | undefined;
+		let unsubscribe: (() => void) | undefined;
+		function stop() {
+			window.clearTimeout(timer);
+			unsubscribe?.();
+			unsubscribe = undefined;
+		}
+		const start = () => {
+			stop();
+			if (reduced.matches || document.hidden) {
+				setPose(rest);
+				return;
+			}
+			if (working === "paused") return;
+			if (working) {
+				let index = 0;
+				const next = () => {
+					const [duration, frame] = sequence[index];
+					setPose(frame);
+					index = (index + 1) % sequence.length;
+					timer = window.setTimeout(next, duration);
+				};
+				next();
+				return;
+			}
+			setPose(rest);
+			if (!sidebar && el.getBoundingClientRect().height < 32) return;
+			let previous = rest;
+			unsubscribe = subscribe((point) => {
+				const frame = follow(el, sidebar, point);
+				if (frame.turn === previous.turn && frame.pitch === previous.pitch && frame.dx === previous.dx && frame.dy === previous.dy) return;
+				previous = frame;
+				setPose(frame);
+			});
+		};
+		start();
+		reduced.addEventListener("change", start);
+		document.addEventListener("visibilitychange", start);
+		return () => {
+			stop();
+			reduced.removeEventListener("change", start);
+			document.removeEventListener("visibilitychange", start);
+		};
+	}, [sidebar, preview, working]);
+	return { ref, pose };
+}

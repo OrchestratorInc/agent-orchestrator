@@ -172,7 +172,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 function PendingBotRow({ name, color, status }: { name: string; color: string; status: string }) {
 	return (
 		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">
-			<BotMascot color={color} baton={false} size="xs" />
+			<BotMascot sidebar color={color} baton={false} size="xs" />
 			<span className="min-w-0 truncate text-sm font-medium">{name}</span>
 			<span className="ml-auto shrink-0 text-caption text-passive">{status}</span>
 		</li>
@@ -231,7 +231,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
 						>
-							<BotMascot color={bot.color} baton={false} size="xs" />
+							<BotMascot sidebar color={bot.color} baton={false} size="xs" />
 							<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
 						</Pressable>
 						{/* The row's actions, outside its navigation surface: shown on hover or
