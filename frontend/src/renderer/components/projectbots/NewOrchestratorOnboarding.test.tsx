@@ -5,7 +5,7 @@ import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 
-const { state, navigate, create, createCloud, addRepos, prepare, upgrade } = vi.hoisted(() => ({
+const { state, navigate, create, createCloud, addRepos, startChat, prepare, upgrade } = vi.hoisted(() => ({
 	state: {
 		cloud: true,
 		features: [] as string[],
@@ -20,6 +20,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade } = vi.
 	create: vi.fn(),
 	createCloud: vi.fn(),
 	addRepos: vi.fn(),
+	startChat: vi.fn(),
 	prepare: vi.fn(),
 	upgrade: vi.fn(),
 }));
@@ -35,6 +36,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	useCreateOrchestratorProject: () => ({ mutateAsync: create }),
 	useCreateCloudOrchestrator: () => ({ mutateAsync: createCloud }),
 	useAddNewOrchestratorRepos: () => addRepos,
+	useStartNewOrchestratorChat: () => startChat,
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
@@ -93,6 +95,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
 		create.mockResolvedValue("orchestrator-3");
 		createCloud.mockResolvedValue("cloud-orchestrator");
+		startChat.mockResolvedValue(undefined);
 	});
 
 	it("asks the objective, then the character, then the repos, and makes it only at the last Continue", async () => {
@@ -132,7 +135,22 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT) });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { names: ["web-app"], paths: ["/src/web"] }, done: true });
+		expect(startChat).toHaveBeenCalledWith("orchestrator-3");
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+	});
+
+	it("stays on the last step until the new orchestrator's chat is up, then opens it", async () => {
+		let up: () => void = () => undefined;
+		startChat.mockImplementation(() => new Promise<void>((resolve) => { up = resolve; }));
+		renderOnboarding();
+		await next();
+		await next();
+		await next();
+		expect(startChat).toHaveBeenCalledWith("orchestrator-3");
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
+		up();
+		await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } }));
 	});
 
 	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
@@ -284,6 +302,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear") });
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
+		expect(startChat).not.toHaveBeenCalled();
 		expect(create).not.toHaveBeenCalled();
 	});
 

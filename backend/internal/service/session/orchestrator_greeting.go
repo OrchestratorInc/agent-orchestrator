@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
 // OrchestratorGreetingMessagePrefix starts the client message id of the note
@@ -17,6 +19,11 @@ const OrchestratorGreetingMessagePrefix = "orchestrator-greeting:"
 // orchestratorGreetingBudget bounds the background send of the greeting note:
 // it waits for the new session's agent to come up.
 const orchestratorGreetingBudget = 5 * time.Minute
+
+// orchestratorGreetingRetry is how often the greeting tries again while the new
+// chat is still starting: a chat starts after its session returns, and a send
+// before its agent is up finds no chat to deliver to.
+const orchestratorGreetingRetry = 500 * time.Millisecond
 
 // clientMessageSender is the manager's send with an idempotency key, so a
 // retried greeting never asks twice.
@@ -45,11 +52,20 @@ func (s *Service) greetOrchestrator(ctx context.Context, projectID domain.Projec
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
-		var err error
-		if sender, ok := s.manager.(clientMessageSender); ok {
-			err = sender.SendWithClientMessageID(bg, id, text, clientMessageID)
-		} else {
-			err = s.manager.Send(bg, id, text, nil)
+		send := func() error {
+			if sender, ok := s.manager.(clientMessageSender); ok {
+				return sender.SendWithClientMessageID(bg, id, text, clientMessageID)
+			}
+			return s.manager.Send(bg, id, text, nil)
+		}
+		err := send()
+		for errors.Is(err, chatsvc.ErrNoController) {
+			select {
+			case <-bg.Done():
+				err = bg.Err()
+			case <-time.After(orchestratorGreetingRetry):
+				err = send()
+			}
 		}
 		if err != nil && s.logger != nil {
 			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)

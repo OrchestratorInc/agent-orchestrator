@@ -162,6 +162,41 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	});
 }
 
+const NEW_ORCHESTRATOR_START_POLL_MS = 500;
+const NEW_ORCHESTRATOR_START_BUDGET_MS = 90_000;
+
+/**
+ * Starts a new orchestrator's chat on this computer and resolves once its
+ * agent is up, so the pop-up opens on a live chat and not on an empty one
+ * still starting. Past the budget it resolves anyway and the chat page shows
+ * the start as it does for any orchestrator.
+ */
+export function useStartNewOrchestratorChat() {
+	const queryClient = useQueryClient();
+	return async (projectId: string) => {
+		const deadline = Date.now() + NEW_ORCHESTRATOR_START_BUDGET_MS;
+		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
+		let sessionId = "";
+		while (Date.now() < deadline) {
+			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			if (data.state === "failed") throw new AoError("ORCHESTRATOR_START_FAILED", data.reason || "The orchestrator could not start.");
+			if (data.state === "ready") {
+				queryClient.setQueryData(["ensure-chat", orchestratorTargetKey({}), projectId], data);
+				sessionId = data.session?.id ?? "";
+				break;
+			}
+			await wait();
+		}
+		while (sessionId && Date.now() < deadline) {
+			const { data } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } } });
+			if (data?.session?.provisionState !== "provisioning") break;
+			await wait();
+		}
+		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+	};
+}
+
 /** A new orchestrator's name, look token and, when one was picked or written, its objective. */
 export type NewOrchestratorInput = { name: string; color: string; objective?: string };
 
