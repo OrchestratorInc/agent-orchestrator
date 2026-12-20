@@ -17,8 +17,10 @@ func TestAgentSwitchErrorCodeNamesTheCauseOfAnUnavailableRefusal(t *testing.T) {
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Cause: ports.ErrChatDriverUnavailable}, "driver_unavailable"},
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Cause: ports.ErrChatAuthRequired}, "auth_required"},
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable}, "unavailable"},
-		{fmt.Errorf("start: %w", errors.Join(ports.ErrChatDriverUnavailable, ports.ErrChatAuthRequired)), "driver_unavailable"},
-		{errors.Join(errors.New("target crashed"), ports.ErrChatAuthRequired), "error"},
+		{fmt.Errorf("start: %w", errors.Join(ports.ErrChatDriverUnavailable, sourceRestoreError{ports.ErrChatAuthRequired})), "driver_unavailable"},
+		{errors.Join(errors.New("target crashed"), sourceRestoreError{ports.ErrChatAuthRequired}), "error"},
+		{errors.Join(sourceRestoreError{errors.New("resume failed")}, ports.ErrChatAuthRequired), "auth_required"},
+		{errors.Join(ports.ErrChatDriverUnavailable, ports.ErrAgentBinaryNotFound), "not_installed"},
 		{&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Cause: ports.ErrChatDriverUnavailable}, "recovery_required"},
 	} {
 		if got := agentSwitchErrorCode(tc.err); got != tc.want {

@@ -72,20 +72,17 @@ func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
 	s.agentReadiness.RecheckAgent(id)
 }
 
-// A failed switch joins the target failure first, then any failure to restore the source.
-func targetFailureIs(err, sentinel error) bool {
-	return errors.Is(targetFailure(err), sentinel)
-}
+type sourceRestoreError struct{ error }
 
-func targetFailure(err error) error {
-	var joined interface{ Unwrap() []error }
-	if !errors.As(err, &joined) {
-		return err
+func (e sourceRestoreError) Unwrap() error { return e.error }
+
+// A target failure is one that the source's own restore or resume failure does not explain.
+func targetFailureIs(err, sentinel error) bool {
+	if !errors.Is(err, sentinel) {
+		return false
 	}
-	if errs := joined.Unwrap(); len(errs) > 0 {
-		return targetFailure(errs[0])
-	}
-	return nil
+	var source sourceRestoreError
+	return !errors.As(err, &source) || !errors.Is(source.error, sentinel)
 }
 
 type providerSwitchActivityDetail struct {
@@ -782,7 +779,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			restoreCtx, cancelRestore := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 			defer cancelRestore()
 			if restoreErr := s.restoreClosedSourceController(restoreCtx, id, source, activeBranch, startCfg, sourceDriver); restoreErr != nil {
-				err = errors.Join(err, restoreErr)
+				err = errors.Join(err, sourceRestoreError{restoreErr})
 			}
 			source.AbortHandoff()
 		}
@@ -818,7 +815,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// no provider behind it.
 	restore := func(err error) error {
 		if restoreErr := s.restoreClosedSourceController(operationCtx, id, source, activeBranch, startCfg, sourceDriver); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+			return errors.Join(err, sourceRestoreError{restoreErr})
 		}
 		abortSource = false
 		return err
