@@ -90,7 +90,8 @@ describe("sidebar harness update strip", () => {
 		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
 		expect(screen.getByText("Updating Claude Code", { selector: "[aria-live]" })).toBeInTheDocument();
 		// Alone on the line, it is a full strip that says what is updating.
-		expect(strip).toHaveTextContent("Updating Claude Code45%");
+		expect(strip).toHaveTextContent("Updating45%");
+		expect(strip).not.toHaveTextContent("Claude Code");
 		expect(await tooltipFor(strip)).toHaveTextContent("Updating Claude Code · 45%");
 		await userEvent.click(strip);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });

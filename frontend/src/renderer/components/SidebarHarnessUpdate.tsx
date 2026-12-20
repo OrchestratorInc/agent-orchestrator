@@ -190,7 +190,12 @@ export function SidebarHarnessUpdateBadge({ enabled, shared = false, tabIndex }:
 }
 
 function SidebarHarnessUpdateBadgeView({ strip, shared, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; shared: boolean; tabIndex: number; onOpen: () => void }) {
+	const { t } = useTranslation();
 	const { title, note, label } = useStripText(strip);
+	// The strip itself does not name the agent: its avatar does, and the hover list.
+	const heading = strip.kind === "active" && strip.agents.length === 1
+		? t(strip.installing ? "shell.harnessUpdate.installingNow" : "shell.harnessUpdate.updatingNow")
+		: title;
 	return (
 		<>
 			<span aria-live="polite" className="sr-only">{title}</span>
@@ -211,7 +216,7 @@ function SidebarHarnessUpdateBadgeView({ strip, shared, tabIndex, onOpen }: { st
 					>
 						{shared ? null : (
 							<span aria-hidden="true" className="min-w-0 flex-1 truncate text-control font-medium tracking-tight text-foreground">
-								{title}
+								{heading}
 								{note ? <span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{note}</span> : null}
 							</span>
 						)}
