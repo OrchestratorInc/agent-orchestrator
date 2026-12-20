@@ -792,6 +792,14 @@ function $reserveImages(): string | undefined {
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
+	if (!selection.isCollapsed()) {
+		const { focus } = selection;
+		const node = focus.getNode();
+		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
+		else $getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return undefined;
 	if ($joinsPreviousWord(selection)) nodes.unshift($createTextNode(" "));
 	selection.insertNodes(nodes);
 	return reservation.getKey();

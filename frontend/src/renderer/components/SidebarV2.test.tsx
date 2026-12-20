@@ -16,6 +16,7 @@ import { act, cleanup, render, screen, within, waitFor } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionUiKey } from "../lib/hosts";
 import type { components } from "../../api/schema";
 import { SidebarV2 as Sidebar } from "./SidebarV2";
 import { SettingsProvider } from "./SettingsDialog";
@@ -633,7 +634,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
-	it("keeps a project's orchestrator and menu shown at rest only in the Detailed density", () => {
+	it("keeps a project's menu shown at rest only in the Detailed density", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;
 		const actions = () => item().querySelector<HTMLElement>("[data-project-actions]")!;
@@ -647,7 +648,8 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(actions()).not.toHaveClass("opacity-0");
 		expect(actions()).toHaveAttribute("data-project-actions-visible");
 		expect(within(actions()).getByRole("button", { name: "Project actions for Project One" })).toBeInTheDocument();
-		expect(within(actions()).getAllByRole("button")).toHaveLength(2);
+		expect(within(actions()).getAllByRole("button")).toHaveLength(1);
+		expect(item().querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(item().querySelector("[data-group-header]")).toHaveClass("pr-sidebar-project-header-actions");
 	});
 
@@ -794,6 +796,35 @@ describe("Sessions view menu (group by, density)", () => {
 			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
 			expect(within(section).queryByText("New project")).toBeNull();
 			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		} finally {
+			settingsState.orchestratorMode = "v1";
+		}
+	});
+
+	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
+		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({
+				workspaces: [{ ...workspace, identity }, adhoc],
+				remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
+				remoteWorkspaces: [{ ...workspace, name: "Aardvark", hostId: "box-b", sessions: [], identity: { ...identity, name: "Release" } }],
+			});
+			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+			expect(section.querySelectorAll('[data-orchestrator-row="proj-1"]')).toHaveLength(2);
+			const release = within(section).getByRole("button", { name: /Release · Box B$/ });
+			// Its hover card names the machine it runs on.
+			await userEvent.hover(release);
+			await waitFor(() => expect(document.querySelector('[data-orchestrator-preview-where="host"]')).toHaveTextContent("Box B"));
+			// By name, rows go by the orchestrator's name they show, not the project's.
+			act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
+			const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
+			expect(names()[0]).toContain("Nova");
+			expect(names()[1]).toContain("Release");
+			// Dragging tells the two apart too: the remote row moves above this computer's.
+			act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
+			expect(names()[0]).toContain("Release");
+			expect(names()[1]).toContain("Nova");
 		} finally {
 			settingsState.orchestratorMode = "v1";
 		}

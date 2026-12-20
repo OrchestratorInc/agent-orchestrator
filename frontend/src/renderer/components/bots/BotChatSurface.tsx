@@ -9,6 +9,7 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
@@ -75,7 +76,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	// session's own last-sent time ends that at once when the first message goes,
 	// so the row is back for it without waiting for the last-message poll. A read
 	// still out or failed says nothing, so a restarting bot still shows its start.
-	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	// One made in the New orchestrator pop-up on this computer writes its own hello, so
+	// nothing stands in for the row: it shows the start until that hello arrives.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !home?.cloud);
+	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -113,27 +117,40 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
 						) : home ? (
-							<BotChatReader
-								style={chatStyle}
-								bot={bot}
-								hostId={hostId}
-								home={home}
-								hideStartup={hideStartup}
-								setupActive={setupActive}
-								{...(inspector.enabled ? inspector.chat : {})}
-								// The setup is asked in the chat itself, at the top of the thread, as soon
-								// as the chat opens; afterwards its answers stay there.
-								timelineStart={setupActive && setupRecord ? (
-									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
-								) : setupRecord?.done ? (
-									<BotSetupStack>
-										<BotSetupGreeting bot={bot} />
-										<BotSetupRecords bot={bot} record={setupRecord} />
-										{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
-										<BotSetupReady bot={bot} />
-									</BotSetupStack>
-								) : undefined}
-							/>
+							// Every setup stack opens on the greeting, stamped with when the bot was made.
+							<TimelineStartTime.Provider value={bot.createdAt || undefined}>
+								<BotChatReader
+									style={chatStyle}
+									bot={bot}
+									hostId={hostId}
+									home={home}
+									hideStartup={hideStartup}
+									setupActive={setupActive}
+									{...(inspector.enabled ? inspector.chat : {})}
+									// The setup is asked in the chat itself, at the top of the thread, as soon
+									// as the chat opens; afterwards its answers stay there.
+									timelineStart={setupActive && setupRecord ? (
+										<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+									) : setupRecord?.done && setupRecord.page && !home.cloud ? (
+										// Made in the New orchestrator pop-up on this computer: the orchestrator opens its
+										// chat itself (the daemon asks it to), so nothing is written for it here.
+										undefined
+									) : setupRecord?.done && setupRecord.page ? (
+										// A Cloud one made in the pop-up opens on a plain hello, no record of the answer.
+										<BotSetupStack>
+											<BotSetupGreeting bot={bot} plain />
+											<BotSetupReady bot={bot} />
+										</BotSetupStack>
+									) : setupRecord?.done ? (
+										<BotSetupStack>
+											<BotSetupGreeting bot={bot} />
+											<BotSetupRecords bot={bot} record={setupRecord} />
+											{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
+											<BotSetupReady bot={bot} />
+										</BotSetupStack>
+									) : undefined}
+								/>
+							</TimelineStartTime.Provider>
 						) : homeMissing && setupActive && setupRecord ? (
 							// Without its chat the setup still shows on its own, so a new bot can
 							// always pick its repos or choose Add later instead of loading forever.
