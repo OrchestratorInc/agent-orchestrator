@@ -247,15 +247,25 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 func TestUpsertLegacyTokenLimits(t *testing.T) {
 	token := "ExpoPushToken[" + strings.Repeat("t", maxPushTokenBytes+1-len("ExpoPushToken[]")) + "]"
 	dev := PushDevice{InstallID: "phone", Token: token}
-	reg := loadPushFixture(t, dev)
+	other := PushDevice{InstallID: "other", Token: "ExpoPushToken[other]"}
+	reg := loadPushFixture(t, dev, other)
 	rotated := strings.Replace(token, "[t", "[x", 1)
 	for _, id := range []string{"phone", "new"} {
 		if err := reg.Upsert(PushDevice{InstallID: id, Token: rotated}); !errors.Is(err, ErrPushFieldTooLong) {
 			t.Errorf("%s: expected token length error, got %v", id, err)
 		}
 	}
-	if got := reg.List(); len(got) != 1 || got[0] != dev {
-		t.Fatal("rejected token changed registry")
+	if err := reg.Upsert(PushDevice{InstallID: other.InstallID, Token: token}); !errors.Is(err, ErrPushFieldTooLong) {
+		t.Errorf("merge with another device's oversized token: got %v, want field limit error", err)
+	}
+	reloaded, err := LoadRegistry(reg.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, registry := range []*DeviceRegistry{reg, reloaded} {
+		if registry.devices[dev.InstallID] != dev || registry.devices[other.InstallID] != other {
+			t.Fatal("rejected token changed registry")
+		}
 	}
 	dev.Token = "malformed"
 	if err := loadPushFixture(t, dev).Upsert(dev); err == nil {

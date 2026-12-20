@@ -181,7 +181,7 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 		dev.HostName = merged.HostName
 	}
 	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
-		(!hasToken && oversizedPushField(dev.Token, byInstall.Token, maxPushTokenBytes)) ||
+		oversizedPushField(dev.Token, existing.Token, maxPushTokenBytes) ||
 		oversizedPushField(dev.Platform, existing.Platform, maxPushPlatformBytes) ||
 		oversizedPushField(dev.DeviceName, existing.DeviceName, maxPushNameBytes) ||
 		oversizedPushField(dev.HostName, existing.HostName, maxPushNameBytes) {
