@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -12,6 +13,11 @@ const bridgeMocks = vi.hoisted(() => ({
 	getAppPrivacy: vi.fn(),
 	requestAppPrivacy: vi.fn(),
 }));
+const remotesMocks = vi.hoisted(() => ({
+	list: vi.fn(async () => []),
+	setLend: vi.fn(),
+	onLendChanged: vi.fn<(_listener: () => void) => () => void>(() => () => undefined),
+}));
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: apiMocks.get, POST: apiMocks.post },
@@ -20,7 +26,7 @@ vi.mock("../../lib/api-client", () => ({
 }));
 
 vi.mock("../../lib/bridge", () => ({
-	aoBridge: { app: bridgeMocks, remotes: { list: async () => [], setLend: vi.fn(), onLendChanged: () => () => undefined } },
+	aoBridge: { app: bridgeMocks, remotes: remotesMocks },
 }));
 
 const settingsMocks = vi.hoisted(() => ({ computerUse: false, update: vi.fn(), error: undefined as string | undefined }));
@@ -30,6 +36,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateComputerUse: () => ({ update: settingsMocks.update, saving: false, error: settingsMocks.error }),
 }));
 
+import { computerUseRunsElsewhereQueryKey, useComputerUseRunsElsewhere } from "../../hooks/useComputerUseRunsElsewhere";
 import { ComputerUseSection } from "./ComputerUseSection";
 
 type Status = Record<string, unknown>;
@@ -77,6 +84,9 @@ beforeEach(() => {
 	bridgeMocks.closePrivacyGuide.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.getAppPrivacy.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.requestAppPrivacy.mockReset().mockResolvedValue(undefined);
+	remotesMocks.list.mockReset().mockResolvedValue([]);
+	remotesMocks.setLend.mockReset();
+	remotesMocks.onLendChanged.mockReset().mockImplementation(() => () => undefined);
 	delete document.documentElement.dataset.aoPlatform;
 });
 
@@ -493,9 +503,34 @@ describe("ComputerUseSection", () => {
 describe("Other computers", () => {
 	it("says where computer use runs, read only, with no picker", async () => {
 		daemon({ status: () => ({ ...installed, runsOn: "MacBook Pro" }) });
-		renderSection();
+		const { client } = renderSection();
 		expect(await screen.findByText("Computer use runs on MacBook Pro. Change it on MacBook Pro.")).toBeInTheDocument();
 		expect(screen.queryByRole("combobox", { name: "Run computer use on" })).toBeNull();
 		expect(screen.queryByText("Run computer use on")).toBeNull();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("MacBook Pro");
+	});
+
+	it("refreshes useComputerUseRunsElsewhere immediately on onLendChanged using summary status", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		daemon({ status: () => ({ ...notInstalled, runsOn }) });
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => [useComputerUseRunsElsewhere(true), useComputerUseRunsElsewhere(true)] as const, { wrapper });
+
+		await waitFor(() => expect(apiMocks.get).toHaveBeenCalledWith("/api/v1/computer-use/status", { params: { query: { summary: true } } }));
+		expect(result.current).toEqual([false, false]);
+		expect(listeners.size).toBe(1);
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(result.current).toEqual([true, true]));
 	});
 });

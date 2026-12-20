@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { PRIVACY_PANES, type PrivacyGuideAppearance, type PrivacyGuideTarget, type PrivacyPane } from "../../../main/privacy-guide";
+import { computerUseRunsElsewhereQueryKey } from "../../hooks/useComputerUseRunsElsewhere";
 import { useSettings, useUpdateComputerUse } from "../../hooks/useSettings";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -74,10 +75,21 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 	}, []);
 	const status = useQuery({
 		queryKey: computerUseStatusQueryKey,
-		queryFn: fetchStatus,
+		queryFn: async () => {
+			const data = await fetchStatus();
+			queryClient.setQueryData(computerUseRunsElsewhereQueryKey, data);
+			return data;
+		},
 		// A permission request waits on the user in System Settings; follow it.
 		refetchInterval: (query) => (query.state.data?.permissions?.granting || guiding === "cuaDriver" ? GRANT_POLL_MS : false),
 	});
+	useEffect(
+		() => aoBridge.remotes.onLendChanged(() => {
+			void queryClient.invalidateQueries({ queryKey: computerUseStatusQueryKey });
+			void queryClient.invalidateQueries({ queryKey: computerUseRunsElsewhereQueryKey });
+		}),
+		[queryClient],
+	);
 	const mac = isMac();
 	// Orchestrator's own grants, read fresh on each fetch (and on window focus,
 	// as the user comes back from System Settings); null when macOS cannot be
@@ -132,10 +144,14 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 		if (error || !data) throw apiErrorException(error);
 		queryClient.setQueryData(installJobQueryKey, data);
 	});
+	const setStatus = (data: ComputerUseStatus) => {
+		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		queryClient.setQueryData(computerUseRunsElsewhereQueryKey, data);
+	};
 	const startService = () => run("start", async () => {
 		const { data, error } = await apiClient.POST("/api/v1/computer-use/daemon/start");
 		if (error || !data) throw apiErrorException(error);
-		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		setStatus(data);
 	});
 	const showGuide = async (target: PrivacyGuideTarget, granted: Record<PrivacyPane, boolean>) => {
 		guideOpened.current = true;
@@ -168,7 +184,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 	const grant = () => run("grant", async () => {
 		const { data, error } = await apiClient.POST("/api/v1/computer-use/permissions/grant");
 		if (error || !data) throw apiErrorException(error);
-		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		setStatus(data);
 		// The request lists CuaDriver in System Settings; point the user at it.
 		if (data.permissions) await showGuide("cuaDriver", grantedMap(data.permissions));
 	});

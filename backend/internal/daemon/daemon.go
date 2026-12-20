@@ -1210,6 +1210,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	chatSvc.SetVersionSwitchObserver(sessMgr.ObserveChatVersionSwitch)
 	systemInstall.SetOnSucceeded(func(target systeminstall.Target) {
+		if target == systeminstall.TargetCuaDriver {
+			computerUse.InvalidateProbeCache()
+			return
+		}
 		harness, ok := installedAgentHarness(target)
 		if !ok {
 			return
