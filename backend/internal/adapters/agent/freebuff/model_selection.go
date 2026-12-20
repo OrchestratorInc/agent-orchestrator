@@ -163,8 +163,18 @@ func focusNativeModel(ctx context.Context, terminal ports.AgentStartupTerminal, 
 			})
 			cancel()
 			if err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 					return "", errors.Errorf("native model navigation was not confirmed: %w", err)
+				}
+				// The focus did not move. Only the same picker row still in view
+				// proves a first or last row; anything else is an unknown screen
+				// that must not receive more input.
+				latest, err := terminal.Output(ctx)
+				if err != nil {
+					return "", errors.Errorf("read native model picker: %w", err)
+				}
+				if label, ok := focusedNativeModel(latest); !ok || label != focused {
+					return "", errors.New("native model picker changed while selecting a model")
 				}
 				break // first or last row: try the other direction
 			}

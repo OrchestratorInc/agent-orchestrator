@@ -268,6 +268,57 @@ func TestInitializeTerminalNavigatesUpWhenRequestedModelIsAbove(t *testing.T) {
 	}
 }
 
+// A move that leaves the picker is not a list boundary: AO stops instead of
+// sending Up to a screen it does not recognize.
+func TestInitializeTerminalStopsWhenPickerIsLostDuringNavigation(t *testing.T) {
+	shortModelMoveSettle(t)
+	terminal := &startupTerminalFixture{t: t, output: startupComposer("MiMo v2.6 Flash Fast", ""), steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", startupModelPicker("MiMo v2.6 Flash Fast", "")},
+		{"\x1b[B", "Something unexpected took over the terminal\n"},
+	}}
+	err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "z-ai/glm-5.3-flash"}}, terminal)
+	if err == nil || !strings.Contains(err.Error(), "picker changed") || len(terminal.inputs) != 3 {
+		t.Fatalf("err=%v inputs=%q; want a stop with no input after Down", err, terminal.inputs)
+	}
+}
+
+// readFailingTerminal fails every read after the first Down, as a terminal
+// that went away would.
+type readFailingTerminal struct {
+	*startupTerminalFixture
+	failed bool
+}
+
+func (r *readFailingTerminal) Output(ctx context.Context) (string, error) {
+	if r.failed {
+		return "", errors.New("terminal read failed")
+	}
+	return r.startupTerminalFixture.Output(ctx)
+}
+
+func (r *readFailingTerminal) SendInput(ctx context.Context, input string) error {
+	if err := r.startupTerminalFixture.SendInput(ctx, input); err != nil {
+		return err
+	}
+	r.failed = input == "\x1b[B"
+	return nil
+}
+
+func TestInitializeTerminalReturnsReadErrorDuringNavigation(t *testing.T) {
+	shortModelMoveSettle(t)
+	picker := startupModelPicker("MiMo v2.6 Flash Fast", "")
+	terminal := &readFailingTerminal{startupTerminalFixture: &startupTerminalFixture{t: t, output: startupComposer("MiMo v2.6 Flash Fast", ""), steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", picker},
+		{"\x1b[B", picker},
+	}}}
+	err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "z-ai/glm-5.3-flash"}}, terminal)
+	if err == nil || !strings.Contains(err.Error(), "terminal read failed") || len(terminal.inputs) != 3 {
+		t.Fatalf("err=%v inputs=%q; want the read error with no input after Down", err, terminal.inputs)
+	}
+}
+
 func TestNativeModelLabelCompatibilityDoesNotUseBroadPrefixes(t *testing.T) {
 	for label, want := range map[string]bool{
 		"DeepSeek V4.1 Flash":            true,
