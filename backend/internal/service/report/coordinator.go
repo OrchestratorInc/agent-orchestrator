@@ -635,14 +635,15 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			}
 			if acquired {
 				interrupted = true
-				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-					return c.release(ctx, batch, interruptErr)
-				}
 			} else if nextInterrupt.IsZero() || next.Before(nextInterrupt) {
 				nextInterrupt = next
 			}
 		}
-		if !interrupted && !batch.hasState(domain.ReportNeedsInput) {
+		if interrupted {
+			if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
+				return c.release(ctx, batch, interruptErr)
+			}
+		} else if !batch.hasState(domain.ReportNeedsInput) {
 			if c.isExpired(ctx, batch) {
 				return c.fail(ctx, batch, errors.New("repeated stuck report expired"))
 			}
