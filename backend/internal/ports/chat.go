@@ -93,10 +93,6 @@ var (
 	// AO invented is not consent, and consuming the request on a bad decision
 	// would leave the real answer with nothing to answer.
 	ErrChatDecisionNotOffered = errors.New("chat decision was not offered for this request")
-	// ErrChatReplyUndelivered means the answer was committed locally but the
-	// provider transport could not carry it. The saved answer must still be kept
-	// in history, and the caller is told the delivery failed.
-	ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
 	// ErrChatConfigOptionInvalid means a client named an unknown option, sent the
 	// wrong value type, or selected a value the provider did not advertise.
 	ErrChatConfigOptionInvalid = errors.New("chat config option value is invalid")
@@ -1147,6 +1143,11 @@ type ChatInputRequest struct {
 type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
+
+// ErrChatReplyUndelivered means the answer was committed locally but the
+// provider transport could not carry it. The saved answer must still be kept in
+// history, and the caller is told the delivery failed.
+var ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
 
 // ChatEventKind discriminates ChatEvent. These are provider-neutral: a driver
 // translates its native notifications into this set and drops what has no
