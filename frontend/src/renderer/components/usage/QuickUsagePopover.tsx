@@ -111,7 +111,7 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 			<div className="board-scrollbar max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain px-1.5 pb-1.5">
 				{accounts.isLoading ? (
 					<p className="px-2.5 py-6 text-center text-xs text-muted-foreground">{t("common.loading")}</p>
-				) : accounts.error ? (
+				) : accounts.error && providers.length === 0 ? (
 					<p role="alert" className="px-2.5 py-6 text-center text-xs text-destructive">{accounts.error.message}</p>
 				) : providers.length === 0 ? (
 					<div className="flex flex-col items-center gap-1 px-4 py-6 text-center">
@@ -136,7 +136,9 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 					</div>
 				)}
 			</div>
-			{refreshError ? <p className="px-3.5 pb-1.5 text-caption text-destructive" role="alert">{refreshError}</p> : null}
+			{refreshError || (accounts.error && providers.length > 0 ? accounts.error.message : null) ? (
+				<p className="px-3.5 pb-1.5 text-caption text-destructive" role="alert">{refreshError ?? accounts.error?.message}</p>
+			) : null}
 			<div className="border-t border-border p-1">
 				<Button className="w-full" onClick={onOpenUsage} size="sm" type="button" variant="quiet">
 					{t("usage.quick.open")}
