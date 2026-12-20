@@ -120,7 +120,7 @@ The desktop notification center keeps alerts for input requests, pull requests r
 
 Paired phones can receive push notifications when notifications are allowed on the phone and the daemon can connect to the push service.
 
-Project config has no Slack or Discord notifiers, per-reaction retry budgets, or automatic merge. To forward every notification to another service, set the machine-wide [notification webhook](/plugins/notifiers/webhook). Merge explicitly from the desktop or with:
+Project config has no Slack or Discord notifiers, per-reaction retry budgets, or automatic merge. To forward every notification to another service, set the [notification webhook](/plugins/notifiers/webhook) on each Orchestrator instance. Merge explicitly from the desktop or with:
 
 ```bash
 ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>

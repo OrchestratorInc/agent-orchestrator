@@ -53,7 +53,7 @@ Open the session inspector to see the PR, CI state, and failing-check links. The
 
 - This example covers GitHub checks. Orchestrator also observes GitLab, but check and review details depend on the provider.
 - CI messages are built in. You cannot configure them through a `reactions:` YAML block or set a retry budget. See [Automation reference](/configuration/lifecycle-automation) for current behavior.
-- A new message is sent each time the failing checks or their logs change; there is no attempt limit.
+- A new message is sent each time the failing checks change, for example when a new commit or a re-run fails again. While the same check runs keep failing, Orchestrator reuses the logs it already read. There is no attempt limit.
 - Orchestrator uses the pull-request status reported by the repository host for draft and required-check status.
 
 If automatic delivery is unavailable, open the owning Chat or Terminal UI session and send a follow-up directly with the desktop composer or `ao send`.

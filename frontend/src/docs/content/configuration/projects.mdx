@@ -48,7 +48,7 @@ ao project rm <project-id>
 | `symlinks` | Repository-relative paths linked into each session workspace. |
 | `postCreate` | Shell commands Orchestrator runs after creating a workspace. A step whose first line is `# ao-timeout: <N>m` runs for at most N minutes (1 to 120). |
 | `preRemove` | Shell commands Orchestrator runs before permanently removing a managed Git worktree. A step may set its own time limit the same way. |
-| `agentConfig` | Default `model`, `permissions` (`default`, `accept-edits`, `auto`, or `bypass-permissions`; new sessions use `auto` when none is saved), `effort`, `mode` (Amp only: `low`, `medium`, `high`, or `ultra`), and `terminateOnPrMerge` settings. Both roles inherit these unless the role sets its own. No `set-config` field flag sets `effort`; use Project Settings or `--config-json`. |
+| `agentConfig` | Default `model`, `permissions` (`default`, `accept-edits`, `auto`, or `bypass-permissions`; when none is saved, new sessions use `auto`, except Unreal Agent, which uses `bypass-permissions`, and Mastra Code, which uses `default`), `effort`, `mode` (Amp only: `low`, `medium`, `high`, or `ultra`), and `terminateOnPrMerge` settings. Both roles inherit these unless the role sets its own. No `set-config` field flag sets `effort`; use Project Settings or `--config-json`. |
 | `worker` | Worker harness and agent-config overrides. |
 | `orchestrator` | Orchestrator harness and agent-config overrides. |
 | `agentRules` | Standing instructions for workers. |

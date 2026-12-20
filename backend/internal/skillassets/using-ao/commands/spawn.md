@@ -21,7 +21,7 @@ ao spawn [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--branch string` | Branch for the session worktree | `orchestrator/<session-id>/root` |
-| `--base string` | Start the session's branch from this branch, to stack on its PR; with `--branch`, that branch must be new | The project's default branch |
+| `--base string` | Start the session's branch from this branch, to stack on its PR; with `--branch`, that branch must be new. Single-repository projects only: a workspace or Scratch project refuses it | The project's default branch |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
@@ -44,8 +44,10 @@ ao spawn [flags]
 `--agent` is an alias for `--harness`.
 
 It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
-`{session: {id, url, status, displayName, provisionState, provisionError}, ...}`.
-Pass the session id to `ao session wait`.
+`{session: {id, status, displayName, url?, provisionState?}, ...}`, where
+fields marked `?` are left out when empty. If the session fails to start, the
+command exits with an error that gives the reason and how to retry, instead of
+a session result. Pass the session id to `ao session wait`.
 
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 

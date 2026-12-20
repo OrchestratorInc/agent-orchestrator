@@ -71,7 +71,7 @@ The primary daemon listener is always loopback-only and unauthenticated. Its bin
 | `AO_HARNESS_UPDATE_INTERVAL` | `6h` | How often installed agent CLIs are checked for updates. At least `1h` |
 | `AO_UPDATE_WHILE_RUNNING` | `on` | `off` makes an agent update wait until that agent's sessions end |
 | `AO_UPDATE_WHEN_IDLE` | `on` | `off` refuses an update that would first stop idle sessions, instead of stopping, updating, and resuming them |
-| `AO_VERSION_REFRESH`, `AO_TUI_VERSION_REFRESH` | `on` | `off` keeps idle Chat or Terminal UI sessions on the agent release they started with |
+| `AO_VERSION_REFRESH`, `AO_TUI_VERSION_REFRESH` | `on` | Control the sweep that moves idle sessions to a newly installed agent release: `AO_VERSION_REFRESH=off` turns it off, and `AO_TUI_VERSION_REFRESH=off` turns it off for Terminal UI sessions only. An update that stops idle sessions (`AO_UPDATE_WHEN_IDLE`) still resumes them on the new release |
 | `AO_VERSION_REFRESH_IDLE` | `10m` | How long a session must be quiet before it moves to a newly installed agent release |
 | `AO_MANAGED_HARNESS_INSTALLS` | `on` | `off` updates npm, Bun, uv, and pipx agent installs in place instead of side by side under the data directory |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | derived | How long shutdown waits for agent installs to drain. Never less than `AO_SHUTDOWN_TIMEOUT` |
