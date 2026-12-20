@@ -1808,3 +1808,37 @@ func TestQuarantineCodexSQLiteAvoidsCompanionCollision(t *testing.T) {
 		t.Fatalf("the earlier companion was overwritten: %q %v", data, err)
 	}
 }
+
+func TestQuarantineCodexSQLiteSkipsReservedTarget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state_5.sqlite")
+	if err := os.WriteFile(path, []byte("database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reserved := path + ".malformed-20261221"
+	if err := os.WriteFile(reserved, []byte("reserved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := quarantineCodexSQLite(path, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := path + ".malformed-20261221-2"; target != want {
+		t.Fatalf("target = %q, want %q", target, want)
+	}
+	if data, err := os.ReadFile(reserved); err != nil || string(data) != "reserved" {
+		t.Fatalf("the reserved target was overwritten: %q %v", data, err)
+	}
+}
+
+func TestDoctorCodexSQLiteRelativeHome(t *testing.T) {
+	dir := t.TempDir()
+	writeCodexSQLite(t, filepath.Join(dir, "state_5.sqlite"))
+	t.Chdir(dir)
+
+	checks := codexSQLiteChecks(checkCodexSQLiteHome(context.Background(), ".", false, time.Now()))
+	if len(checks) != 1 || checks[0].Level != doctorPass || !strings.Contains(checks[0].Message, "healthy") {
+		t.Fatalf("checks = %+v, want one PASS healthy for the relative home", checks)
+	}
+}

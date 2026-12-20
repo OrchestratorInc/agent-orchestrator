@@ -83,6 +83,14 @@ func expandCodexHome(path string) string {
 // in dir. A malformed database is reported with the command that quarantines
 // it; fix performs that quarantine. Files are never deleted.
 func checkCodexSQLiteHome(ctx context.Context, dir string, fix bool, now time.Time) []doctorCheck {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return []doctorCheck{{
+			Level: doctorWarn, Section: doctorSectionAgents, Name: codexSQLiteCheckName,
+			Message: fmt.Sprintf("could not resolve the Codex SQLite home %s: %v", dir, err),
+		}}
+	}
+	dir = abs
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -252,27 +260,31 @@ func quarantineCodexSQLite(path string, now time.Time) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", errors.New("not a regular file")
 	}
-	date := now.UTC().Format("20060102")
-	var base string
-	for n := 1; ; n++ {
-		candidate := path + ".malformed-" + date
-		if n > 1 {
-			candidate = fmt.Sprintf("%s.malformed-%s-%d", path, date, n)
-		}
-		free, err := quarantineTargetFree(candidate)
-		if err != nil {
-			return "", err
-		}
-		if free {
-			base = candidate
-			break
-		}
+	base, err := reserveQuarantineTarget(path, now.UTC().Format("20060102"))
+	if err != nil {
+		return "", err
 	}
-	moved := make([][2]string, 0, 4)
-	undo := func() {
-		for i := len(moved) - 1; i >= 0; i-- {
-			_ = os.Rename(moved[i][1], moved[i][0])
+	kept := false
+	defer func() {
+		if !kept {
+			_ = os.Remove(base)
 		}
+	}()
+	moved := make([][2]string, 0, 4)
+	undo := func() []string {
+		var stuck []string
+		for i := len(moved) - 1; i >= 0; i-- {
+			if err := os.Rename(moved[i][1], moved[i][0]); err != nil {
+				stuck = append(stuck, fmt.Sprintf("%s is at %s: %v", moved[i][0], moved[i][1], err))
+			}
+		}
+		return stuck
+	}
+	fail := func(err error) (string, error) {
+		if stuck := undo(); len(stuck) > 0 {
+			return "", fmt.Errorf("%w; rollback could not restore %s", err, strings.Join(stuck, ", "))
+		}
+		return "", err
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		from := path + suffix
@@ -281,14 +293,44 @@ func quarantineCodexSQLite(path string, now time.Time) (string, error) {
 		}
 		to := base + suffix
 		if err := os.Rename(from, to); err != nil {
-			undo()
-			return "", err
+			return fail(err)
 		}
 		moved = append(moved, [2]string{from, to})
 	}
 	if err := os.Rename(path, base); err != nil {
-		undo()
-		return "", err
+		return fail(err)
 	}
+	kept = true
 	return base, nil
+}
+
+// reserveQuarantineTarget claims the first free quarantine suffix by creating
+// its main destination exclusively, so two --fix runs cannot select the same
+// name and overwrite each other's backups.
+func reserveQuarantineTarget(path, date string) (string, error) {
+	for n := 1; ; n++ {
+		base := path + ".malformed-" + date
+		if n > 1 {
+			base = fmt.Sprintf("%s.malformed-%s-%d", path, date, n)
+		}
+		free, err := quarantineTargetFree(base)
+		if err != nil {
+			return "", err
+		}
+		if !free {
+			continue
+		}
+		f, err := os.OpenFile(base, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		switch {
+		case errors.Is(err, fs.ErrExist):
+			continue
+		case err != nil:
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(base)
+			return "", err
+		}
+		return base, nil
+	}
 }
