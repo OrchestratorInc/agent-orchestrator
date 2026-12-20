@@ -348,7 +348,7 @@ backend/internal/
 ├── httpd/               # HTTP API, controllers, terminal mux
 ├── terminal/            # Terminal session protocol
 ├── adapters/            # Concrete adapter implementations
-│   ├── agent/           # 23+ agent harnesses
+│   ├── agent/           # 44 agent harnesses
 │   ├── chatdriver/      # Native provider protocols and reusable ACP transport
 │   ├── runtime/         # native PTY/ConPTY (legacy/fallback tmux) runtimes
 │   ├── workspace/       # git worktree and standalone-directory adapters
