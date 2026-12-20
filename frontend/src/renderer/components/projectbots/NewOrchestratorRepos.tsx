@@ -1,6 +1,6 @@
 import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
@@ -8,47 +8,44 @@ import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { projectAvatarKey, useProjectAvatars } from "../../hooks/useProjectAvatars";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
 import { aoBridge } from "../../lib/bridge";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
+import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
 import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
-import { LAST_CLONE_DESTINATION_KEY, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
+import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { ProjectIcon } from "../ProjectIcon";
+import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { SearchablePicker } from "../SearchablePicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { OnboardingBack, OnboardingDialog, PreviewMascot } from "./OnboardingDialog";
 
 /** A repo the orchestrator will coordinate: a folder (or, in Cloud, a GitHub URL) and its name. */
 export type PickedRepo = { path: string; name: string };
-/** A repo added in the pop-up: a folder on this computer, or a link cloned when Continue is pressed (`path` once cloned). */
+/** A repo added in the pop-up: a folder on the machine it is made on, or a link cloned when Continue is pressed (`path` once cloned). */
 type AddedRepo = { key: string; name: string; path?: string; clone?: { url: string; parent: string } };
-/** The repos step's picks, kept while Back visits the earlier steps. `localPicked` is unset until a row is ticked. */
-export type RepoDraft = { cloud: boolean; localPicked?: string[]; added?: AddedRepo[]; cloudPicked: string[] };
+/** The repos step's picks, kept while Back visits the earlier steps. `localPicked` is unset until a row is ticked. `hostId` is the self-hosted machine it runs on, unset for this computer. */
+export type RepoDraft = { cloud: boolean; hostId?: string; localPicked?: string[]; added?: AddedRepo[]; cloudPicked: string[] };
 
-const DEFAULT_CLONE_PARENT = "~/ao/projects";
-
-function lastCloneParent(): string {
-	try {
-		return window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || DEFAULT_CLONE_PARENT;
-	} catch {
-		return DEFAULT_CLONE_PARENT;
-	}
-}
+const NO_WORKSPACES: WorkspaceSummary[] = [];
 
 function baseName(path: string) {
 	return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
@@ -114,8 +111,8 @@ function AddRow({ icon, label, disabled, onClick }: { icon: ReactNode; label: st
 	);
 }
 
-/** Where its agents work: this computer or Cloud, as a segmented switch. */
-function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: boolean; onCloud: (cloud: boolean) => void }) {
+/** Where its agents work: this computer (or, with self-hosted machines saved, one of yours) or Cloud, as a segmented switch. */
+function PlaceCards({ cloud, machines, disabled, onCloud }: { cloud: boolean; machines: boolean; disabled?: boolean; onCloud: (cloud: boolean) => void }) {
 	const { t } = useTranslation();
 	const segment = (value: boolean, Icon: typeof Laptop, label: string) => (
 		<RadioGroupPrimitive.Item
@@ -134,7 +131,7 @@ function PlaceCards({ cloud, disabled, onCloud }: { cloud: boolean; disabled?: b
 			aria-label={t("projectBots.create.placementQuestion")}
 			className="flex w-full items-center gap-0.5 rounded-(--radius-control) bg-interactive-active p-0.5"
 		>
-			{segment(false, Laptop, t("createProject.placementLocal"))}
+			{segment(false, Laptop, t(machines ? "createProject.placementMachines" : "createProject.placementLocal"))}
 			{segment(true, Cloud, t("createProject.placementCloud"))}
 		</RadioGroupPrimitive.Root>
 	);
@@ -167,7 +164,8 @@ const LONG_LIST = 6;
 /**
  * The New orchestrator pop-up's last step: which repos it coordinates, with
  * where its agents work as a toggle on top. On this computer it offers the
- * local projects, a link to clone and a local folder; in Cloud, after signing
+ * local projects, a link to clone and a local folder, or the same on the
+ * self-hosted machine picked under the toggle; in Cloud, after signing
  * in, the repositories its GitHub App grants and a folder to upload. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
@@ -192,6 +190,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudOrg = useCloudOrg(draft.cloud);
 	const cloudOrchestrators = cloudEnabled && offering.ready && Boolean(cloudOrgId) && offering.features.includes(ORCHESTRATORS_FEATURE);
 	const cloud = draft.cloud;
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const hostId = draft.hostId;
+	const host = hosts.find((item) => item.hostId === hostId);
+	const hostLabel = host?.label ?? hostId ?? "";
+	const hostReady = !hostId || host?.status === "connected";
 	const latest = useRef(draft);
 	latest.current = draft;
 	const update = (patch: Partial<RepoDraft>) => onDraft({ ...latest.current, ...patch });
@@ -200,7 +203,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const [url, setUrl] = useState("");
 	const [query, setQuery] = useState("");
 	const [urlError, setUrlError] = useState<string>();
-	const [cloneParent, setCloneParent] = useState(lastCloneParent);
+	const [cloneParent, setCloneParent] = useState(() => lastCloneParent(hostId).parent);
+	// On a self-hosted machine its own folders are browsed here: to add one, or to clone into.
+	const [browsing, setBrowsing] = useState<"repo" | "clone">();
 	// What each row is doing while Continue clones it, or why it can't join.
 	const [rowStatus, setRowStatus] = useState<Record<string, string>>({});
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
@@ -208,17 +213,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
 	const [stepError, setStepError] = useState<string>();
 	const [signInStarted, setSignInStarted] = useState(false);
-	const clone = usePreparedClone();
+	const clone = usePreparedClone(hostId);
 	useEffect(() => setAdding(false), [cloud]);
 	useEffect(() => {
 		if (session.status === "authenticated") setSignInStarted(false);
 	}, [session.status]);
 
-	// Every one of this computer's projects, as folders to pick; never a folder Orchestrator owns.
-	const { data: workspaces = [] } = useWorkspaceQuery();
+	// Every project of the machine it is made on, as folders to pick; never a folder Orchestrator owns.
+	const local = useWorkspaceQuery({ enabled: !hostId });
+	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && hostReady });
+	const workspaces = (hostId ? remote.data : local.data) ?? NO_WORKSPACES;
 	const localProjects = useMemo(
-		() => workspaces.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged),
-		[workspaces],
+		() => workspaces.filter((workspace) => workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path && !workspace.rootManaged),
+		[workspaces, hostId],
 	);
 	const candidates = useMemo(
 		() => botRepoCandidates([], localProjects.map((workspace) => ({ path: workspace.path, name: workspace.name })), Number.POSITIVE_INFINITY),
@@ -237,11 +244,13 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 
 	// Only the latest check of a folder may mark it blocked or clear it: an older answer arriving late is dropped.
 	const checkSeq = useRef<Record<string, number>>({});
+	const machine = useRef(hostId);
+	machine.current = hostId;
 	const checkFolder = (path: string) => {
 		const seq = (checkSeq.current[path] ?? 0) + 1;
 		checkSeq.current[path] = seq;
-		const latest = () => checkSeq.current[path] === seq;
-		void checkRepo(path).then(
+		const latest = () => checkSeq.current[path] === seq && machine.current === hostId;
+		void checkRepo(path, hostId).then(
 			() => {
 				if (latest()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
 			},
@@ -272,11 +281,30 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		setUrl("");
 		setUrlError(undefined);
 	};
-	const openLocalFolder = async () => {
-		const path = await aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") });
-		if (!path) return;
+	const addFolder = (path: string) => {
 		addLocal({ key: path, name: baseName(path), path });
 		checkFolder(path);
+	};
+	const openLocalFolder = async () => {
+		if (hostId) {
+			setBrowsing("repo");
+			return;
+		}
+		const path = await aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") });
+		if (path) addFolder(path);
+	};
+	// Folders belong to one machine: another machine starts from its own projects, with nothing picked or typed for the last one.
+	const pickMachine = (value: string) => {
+		const next = value === LOCAL_HOST ? undefined : value;
+		if (next === hostId) return;
+		update({ hostId: next, localPicked: undefined, added: undefined });
+		setAdding(false);
+		setUrl("");
+		setUrlError(undefined);
+		setQuery("");
+		setBlocked({});
+		setStepError(undefined);
+		setCloneParent(lastCloneParent(next).parent);
 	};
 
 	const sources = useCloudRepoSources({
@@ -301,7 +329,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const offeringFailed = offering.ready && (offering.isError || (!cloudOrgId && Boolean(cloudOrg.error)));
 	const offeringLoading = !offering.ready || offering.isLoading || !cloudOrgId;
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
-	const canMake = cloudState === "local" || cloudState === "ready";
+	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
 	const pickedBlocked = cloud ? draft.cloudPicked.some((repoUrl) => otherAccount(repoUrl)) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
@@ -329,7 +357,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					// Keep the checkout and drop Orchestrator's claim to clean it up: it now belongs to the orchestrator.
 					await clone.cleanup();
 					try {
-						window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, parent);
+						window.localStorage.setItem(cloneParentKey(hostId), parent);
 					} catch {
 						// Only the next default folder is lost.
 					}
@@ -360,7 +388,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (path && !picked.some((repo) => repo.path === path)) picked.push({ path, name: row.name });
 			}
 			// A folder joins only once it's a Git repo on a remote: those that aren't are set up first.
-			const checks = await Promise.all(picked.map(async (repo) => ({ path: repo.path, check: await checkRepo(repo.path) })));
+			const checks = await Promise.all(picked.map(async (repo) => ({ path: repo.path, check: await checkRepo(repo.path, hostId), hostId })));
 			pending = checks.filter((item) => !item.check.ready);
 		} catch (err) {
 			setStepError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
@@ -425,8 +453,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		</CloudGate>
 	);
 
-	const folderRow = (onClick: () => void, disabled?: boolean) => (
-		<AddRow icon={<FolderOpen className="size-icon-sm" />} label={t("bots.repos.openFolder")} disabled={disabled} onClick={onClick} />
+	const folderRow = (onClick: () => void, disabled?: boolean, label = t("bots.repos.openFolder")) => (
+		<AddRow icon={<FolderOpen className="size-icon-sm" />} label={label} disabled={disabled} onClick={onClick} />
 	);
 
 	let rows: ReactNode;
@@ -512,7 +540,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						/>
 					);
 				})}
-				{shown.length === 0 ? <p className="px-3 py-4 text-sm text-muted-foreground">{t("projectBots.create.noReposMatch", { query: query.trim() })}</p> : null}
+				{hostId && hostReady && remote.isLoading ? <div className="flex justify-center py-4"><Spinner /></div> : null}
+				{shown.length === 0 && needle ? <p className="px-3 py-4 text-sm text-muted-foreground">{t("projectBots.create.noReposMatch", { query: query.trim() })}</p> : null}
 			</>
 		);
 		adds = adding && !busy ? (
@@ -557,6 +586,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							size="sm"
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
+								if (hostId) {
+									setBrowsing("clone");
+									return;
+								}
 								void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
 									if (chosen) setCloneParent(chosen);
 								});
@@ -566,12 +599,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						</Button>
 					</div>
 				) : null}
-				{folderRow(() => void openLocalFolder(), busy)}
+				{folderRow(() => void openLocalFolder(), busy || !hostReady, hostId ? t("bots.repos.openHostFolder", { host: hostLabel }) : undefined)}
 			</div>
 		) : (
 			<>
 				<AddRow icon={<GitFork className="size-icon-sm" />} label={t("projectBots.create.cloneFromUrl")} disabled={busy} onClick={() => setAdding(true)} />
-				{folderRow(() => void openLocalFolder(), busy)}
+				{folderRow(() => void openLocalFolder(), busy || !hostReady, hostId ? t("bots.repos.openHostFolder", { host: hostLabel }) : undefined)}
 			</>
 		);
 	}
@@ -589,7 +622,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			footer={toSetUp ? null : (
 				<>
 					<OnboardingBack onClick={onBack} disabled={busy || Boolean(made)} />
-					<Button variant="secondary" disabled={busy || (!canMake && !made)} onClick={() => void onCreate(cloud, [])}>
+					<Button variant="secondary" disabled={busy || (!canMake && !(made && (cloud || hostReady)))} onClick={() => void onCreate(cloud, [])}>
 						{t("bots.setup.later")}
 					</Button>
 					{canMake ? (
@@ -600,7 +633,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+			{!cloud && (hosts.length > 0 || hostId) ? (
+				<div className="mt-3 flex items-center justify-between gap-3">
+					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>
+					<Select value={hostId ?? LOCAL_HOST} disabled={busy || Boolean(made) || Boolean(toSetUp)} onValueChange={pickMachine}>
+						<SelectTrigger id="new-orchestrator-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
+						<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
+							<SelectItem value={LOCAL_HOST}>{t("settings.harness.thisComputer")}</SelectItem>
+							{hosts.map((item) => <SelectItem key={item.hostId} value={item.hostId} disabled={item.status !== "connected"}>{item.label}</SelectItem>)}
+						</SelectContent>
+					</Select>
+				</div>
+			) : null}
 			{toSetUp ? (
 				<div className="mt-3">
 					<BotRepoSetupQueue
@@ -652,6 +697,21 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}
+			{!cloud && !hostReady ? <p role="alert" className="mt-3 text-sm text-error">{t("remote.directoryPicker.connect", { host: hostLabel })}</p> : null}
+			{hostId && browsing ? (
+				<RemoteDirectoryPicker
+					hostId={hostId}
+					hostLabel={hostLabel}
+					connected={hostReady}
+					initialPath={browsing === "clone" ? cloneParent : ""}
+					onClose={() => setBrowsing(undefined)}
+					onChoose={(path) => {
+						setBrowsing(undefined);
+						if (browsing === "clone") setCloneParent(path);
+						else addFolder(path);
+					}}
+				/>
+			) : null}
 			{shownError ? <p role="alert" className="mt-3 text-sm text-error">{shownError}</p> : null}
 		</OnboardingDialog>
 	);

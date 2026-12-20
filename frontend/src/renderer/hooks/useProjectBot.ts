@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorCode } from "../lib/api-client";
+import { apiErrorCode } from "../lib/api-client";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -166,12 +166,13 @@ const NEW_ORCHESTRATOR_START_POLL_MS = 500;
 const NEW_ORCHESTRATOR_START_BUDGET_MS = 10_000;
 
 /**
- * Starts a new orchestrator's chat on this computer and resolves once its
+ * Starts a new orchestrator's chat on this computer, or on the self-hosted
+ * machine it was made on (hostId), and resolves once its
  * agent is up, so the pop-up opens on a live chat and not on an empty one
  * still starting. Past the budget it resolves anyway and the chat page shows
  * the start as it does for any orchestrator.
  */
-export function useStartNewOrchestratorChat() {
+export function useStartNewOrchestratorChat(hostId?: string) {
 	const queryClient = useQueryClient();
 	const start = async (projectId: string, signal: AbortSignal) => {
 		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
@@ -179,7 +180,7 @@ export function useStartNewOrchestratorChat() {
 		while (!signal.aborted) {
 			// A request that fails to reach the daemon (it throws, not an error reply) tries again within
 			// the budget; an abort ends the wait.
-			const started = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal }).catch(() => null);
+			const started = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal }).catch(() => null);
 			if (signal.aborted) return;
 			if (!started) {
 				await wait();
@@ -189,19 +190,19 @@ export function useStartNewOrchestratorChat() {
 			if (error) throw error;
 			if (data.state === "failed") throw new AoError("ORCHESTRATOR_START_FAILED", data.reason || "The orchestrator could not start.");
 			if (data.state === "ready") {
-				queryClient.setQueryData(["ensure-chat", orchestratorTargetKey({}), projectId], data);
+				queryClient.setQueryData(["ensure-chat", orchestratorTargetKey({ hostId }), projectId], data);
 				sessionId = data.session?.id ?? "";
 				break;
 			}
 			await wait();
 		}
 		while (sessionId && !signal.aborted) {
-			const read = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal }).catch(() => null);
+			const read = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal }).catch(() => null);
 			if (signal.aborted) return;
 			if (read && !read.error && read.data?.session && read.data.session.provisionState !== "provisioning") break;
 			await wait();
 		}
-		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	};
 	// The budget also bounds a request that never answers: past it, the chat opens and shows the start itself.
 	return (projectId: string) => {
@@ -223,19 +224,19 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
  * repos yet, and its identity already set up in the chosen look. Resolves to the
- * project's id.
+ * project's id. hostId makes it on that self-hosted machine.
  */
-export function useCreateOrchestratorProject() {
+export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
-			const { data, error } = await apiClient.POST("/api/v1/projects", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
 				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective } : {}) } } },
 			});
 			if (error) throw error;
 			return data.project.id;
 		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 	});
 }
 
@@ -259,10 +260,11 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 
 /**
  * Adds the repos picked in the New orchestrator pop-up to the orchestrator it
- * just made: folders on this computer by path, or, in Cloud, repositories the
+ * just made: folders by path on the machine it runs on (this computer, or
+ * hostId), or, in Cloud, repositories the
  * organization's GitHub App grants, by URL.
  */
-export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
+export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostId?: string) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
@@ -270,10 +272,10 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined) {
 		// A retry after some joined adds only the rest: one already in the project is not an error.
 		if (!cloud) {
 			for (const path of paths) {
-				const { error } = await apiClient.POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
+				const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
 				if (error && apiErrorCode(error) !== "PROJECT_REPO_ALREADY_ADDED") throw error;
 			}
-			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 			return;
 		}
 		if (!paths.length) return;

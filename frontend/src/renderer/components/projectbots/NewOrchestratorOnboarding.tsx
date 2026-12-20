@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "../../hooks/useProjectBot";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
@@ -14,6 +14,7 @@ import { recentOrchestratorProjectIds, useSidebarViewStore } from "../../stores/
 import { useUiStore } from "../../stores/ui-store";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
+import { projectBotViewId } from "../bots/bot-ops";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
@@ -152,7 +153,8 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 /**
  * Orchestrator V2's "+" as one pop-up over the open page, in three steps: what
  * it works toward (a ready objective or one written from scratch), its
- * character, name and colour, then its repos, on this computer or in Cloud.
+ * character, name and colour, then its repos, on this computer, on a connected
+ * self-hosted machine or in Cloud.
  * Nothing is made until the last Continue: then the orchestrator is created
  * with its objective, its repos are added, and, once its chat is up, it opens
  * on the orchestrator's own hello.
@@ -161,15 +163,20 @@ export function NewOrchestratorOnboarding() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const close = useUiStore((state) => state.closeNewOrchestrator);
-	const projects = useWorkspaceQuery().data ?? [];
+	const localProjects = useWorkspaceQuery().data ?? [];
+	const remoteProjects = useRemoteWorkspaces().data ?? [];
+	const projects = [...localProjects, ...remoteProjects];
 	const projectsRef = useRef(projects);
 	projectsRef.current = projects;
+	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
+	// The self-hosted machine it is made on; unset for this computer and Cloud.
+	const hostId = repos.cloud ? undefined : repos.hostId;
 	const offering = useCloudOffering();
 	const cloudOrgId = offering.org?.id;
-	const createLocal = useCreateOrchestratorProject();
+	const createLocal = useCreateOrchestratorProject(hostId);
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
-	const addRepos = useAddNewOrchestratorRepos(cloudOrgId);
-	const startChat = useStartNewOrchestratorChat();
+	const addRepos = useAddNewOrchestratorRepos(cloudOrgId, hostId);
+	const startChat = useStartNewOrchestratorChat(hostId);
 	const [step, setStep] = useState<OnboardingStep>("objective");
 	// The first step picks a template, Start from scratch to begin with; the next step edits its objective.
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("own");
@@ -208,7 +215,6 @@ export function NewOrchestratorOnboarding() {
 		setColor(ready?.color ?? freeColor);
 		setCharacter(ready?.character ?? DEFAULT_BOT_CHARACTER);
 	};
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
 
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
@@ -226,23 +232,23 @@ export function NewOrchestratorOnboarding() {
 				useSidebarViewStore.getState().addOrchestrator(projectId, recentOrchestratorProjectIds(projectsRef.current));
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
-			writeBotSetup(projectId, {
+			writeBotSetup(projectBotViewId({ id: projectId, hostId }), {
 				page: true,
 				repos: picked.length ? { names: picked.map((repo) => repo.name), paths: picked.map((repo) => repo.path) } : { later: true },
 				done: true,
 			});
-			// On this computer the pop-up stays on its last step until the chat is up,
+			// On this computer or a self-hosted machine the pop-up stays on its last step until the chat is up,
 			// so it opens on the orchestrator, not on an empty chat still starting.
 			// A start that fails still opens it: the chat page says why and offers Retry.
 			if (!cloud) await startChat(projectId).catch(() => undefined);
 			close();
-			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
+			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId }, ...(hostId ? { search: { host: hostId } } : {}) });
 		} catch (err) {
 			setError(apiErrorMessage(err, t("projectBots.create.failed")));
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, look, made, navigate, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objectiveText, shownName, startChat, t]);
 
 	if (step === "repos") {
 		return (

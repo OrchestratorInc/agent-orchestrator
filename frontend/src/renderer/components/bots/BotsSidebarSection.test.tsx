@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { navigate, state, start, lastMessages } = vi.hoisted(() => ({
 	navigate: vi.fn(),
-	state: { enabled: true, pathname: "/", bots: [] as unknown[] },
+	state: { enabled: true, pathname: "/", mode: "v1", bots: [] as unknown[] },
 	start: vi.fn(),
 	lastMessages: {} as Record<string, unknown>,
 }));
@@ -15,13 +15,17 @@ vi.mock("@tanstack/react-router", () => ({
 		select({ location: { pathname: state.pathname } }),
 }));
 vi.mock("../../hooks/useBotsExperience", () => ({ useBotsExperience: () => state.enabled }));
-vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v1" }));
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => state.mode }));
 vi.mock("../../hooks/useBotCreation", () => ({ useStartBotCreation: () => ({ start }) }));
 vi.mock("../../hooks/useBots", () => ({
 	useBots: () => ({ data: state.bots }),
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? lastMessages[homeSessionId] ?? null : null }),
 	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 	useSetBotObjective: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+}));
+vi.mock("../../hooks/useWorkspaceQuery", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useWorkspaceQuery")>()),
+	useWorkspaceQuery: () => ({ data: [{ id: "ao", name: "ao", path: "", sessions: [], identity: { name: "Ops", color: "blue" } }] }),
 }));
 vi.mock("./DeleteBotDialog", () => ({
 	DeleteBotDialog: ({ bot, open }: { bot: { name: string }; open: boolean }) =>
@@ -30,7 +34,8 @@ vi.mock("./DeleteBotDialog", () => ({
 
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { TooltipProvider } from "../ui/tooltip";
-import { BotsSidebarSection, type BotsSectionHeaderProps } from "./BotsSidebarSection";
+import type { WorkspaceSummary } from "../../types/workspace";
+import { BotsSidebarRail, BotsSidebarSection, type BotsSectionHeaderProps } from "./BotsSidebarSection";
 
 const bot = (over: object) => ({ id: "b1", name: "Bot 1", color: "teal", homeSessionId: "home-1", repos: [], ...over });
 
@@ -57,6 +62,7 @@ describe("BotsSidebarSection", () => {
 		window.localStorage.clear();
 		state.enabled = true;
 		state.pathname = "/";
+		state.mode = "v1";
 		state.bots = [];
 		useBotPendingStore.setState({ deleting: {} });
 		for (const key of Object.keys(lastMessages)) delete lastMessages[key];
@@ -102,6 +108,16 @@ describe("BotsSidebarSection", () => {
 		expect(screen.queryByRole("button", { name: "Open Bot 1" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Bot actions for Bot 1" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open Docs bot" })).toBeInTheDocument();
+	});
+
+	it("shows self-hosted machines' orchestrators in the V2 rail, each opening on its machine", async () => {
+		state.mode = "v2";
+		const remote = { id: "ao", hostId: "box-b", name: "ao", path: "", sessions: [], identity: { name: "Release", color: "green" } } as unknown as WorkspaceSummary;
+		const local = { id: "ao", name: "ao", path: "", sessions: [], identity: { name: "Ops", color: "blue" } } as unknown as WorkspaceSummary;
+		render(<BotsSidebarRail workspaces={[local]} remoteWorkspaces={[remote]} renderBot={({ bot: shown, open }) => <button key={shown.id} type="button" onClick={open}>{shown.name}</button>} />);
+		expect(screen.getByRole("button", { name: "Ops" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Release" }));
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao" }, search: { host: "box-b" } });
 	});
 
 	it("collapses and remembers it", async () => {
