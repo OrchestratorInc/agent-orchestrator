@@ -674,3 +674,18 @@ func TestSweepMadeKeepsTheRecord(t *testing.T) {
 		t.Fatalf("after a delete by hand: %+v", lab.svc.made)
 	}
 }
+
+func TestReopenWaitsForItsDeviceToSwitchOff(t *testing.T) {
+	lab := newMadeLab(t, simulator("A"))
+	lab.open("s1", OpenRequest{Own: true})
+	lab.p.shutdownGate, lab.p.shutdownEntered = make(chan struct{}), make(chan string, 1)
+	ended := make(chan struct{})
+	go func() { defer close(ended); lab.end("s1") }()
+	<-lab.p.shutdownEntered
+	lab.reopen("s1")
+	time.AfterFunc(50*time.Millisecond, func() { close(lab.p.shutdownGate) })
+	if got := lab.open("s1", OpenRequest{}); got.Device.ID != "made-1" {
+		t.Fatalf("got %s", got.Device.ID)
+	}
+	<-ended
+}

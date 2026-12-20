@@ -228,7 +228,11 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 			break
 		}
 		lease, err := s.open(ctx, id, OpenRequest{Platform: platform, DeviceID: got.device.ID}, nil)
-		if errorCode(err) == codeDeviceInUse && s.heldByOther(got.device.key(), id) {
+		heldByOther := s.heldByOther(got.device.key(), id)
+		if errorCode(err) == codeDeviceInUse && !heldByOther && s.awaitFree(ctx, got.device.key()) {
+			continue
+		}
+		if errorCode(err) == codeDeviceInUse && heldByOther {
 			note = "This session's " + got.device.Model + " is in use by another session, so this is a different device"
 			skip[got.device.key()] = true
 			if own {
@@ -324,6 +328,27 @@ func (s *Service) heldByOther(key string, id domain.SessionID) bool {
 	return held && owner.session != id
 }
 
+// awaitFree waits for a device that is starting or switching off, as a
+// session's own is when the session comes back right after it ended, and
+// reports whether that finished.
+func (s *Service) awaitFree(ctx context.Context, key string) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		s.mu.Lock()
+		busy := s.releasing[key] > 0 || s.booting[key]
+		s.mu.Unlock()
+		if !busy {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // ownedDevice is what ownDevice found or made; before is the model of a
 // deleted device it stands in for.
 type ownedDevice struct {
@@ -332,8 +357,8 @@ type ownedDevice struct {
 }
 
 // ownDevice finds the device made for the session, leaving out those whose
-// keys are in skip. With none there it makes one when the session had one that was
-// deleted, or when create is set; otherwise the answer is empty. One at a
+// keys are in skip. With none there it makes one when the session had one that
+// was deleted, or when create is set; otherwise the answer is empty. One at a
 // time, and never beside a delete: two opens must not make two devices.
 func (s *Service) ownDevice(ctx context.Context, maker ports.DeviceMaker, id domain.SessionID, platform ports.DevicePlatform, model string, create bool, skip map[string]bool) (ownedDevice, error) {
 	s.makeMu.Lock()
