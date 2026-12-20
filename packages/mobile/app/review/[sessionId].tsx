@@ -581,7 +581,7 @@ function ReviewDetailContent() {
 		    to merge; otherwise the PR's next step, docked within thumb reach. */}
 		{step.kind === "reply" && replyTarget ? <ReviewReplyDock key={replyTarget.comment.key} target={replyTarget} bottomInset={insets.bottom} connected={Boolean(backend)} onSend={(body) => reply(replyTarget, body)} onClose={() => setReplyTarget(undefined)} />
 		: step.kind === "request" && pr ? merge?.canMerge && backend?.requestMerge ? <View style={[styles.mergeFooter, styles.requestFooter, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-			<RequestMerge backend={backend} sessionId={sessionId} pr={pr} refreshKey={refreshCount} />
+			<RequestMerge key={`${backend.key}:${sessionId}:${pr.url}`} backend={backend} sessionId={sessionId} pr={pr} refreshKey={refreshCount} />
 		</View> : null
 		: pr && merge && step.kind !== "reply" && step.kind !== "request" && step.kind !== "none" ? <PRNextStepDock
 			step={step}
@@ -617,17 +617,29 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	const [requested, setRequested] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
-	const sequenceRef = useRef(0);
+	const mountedRef = useRef(true);
+	const issuedSeqRef = useRef(0);
+	const appliedSeqRef = useRef(0);
+	const readRef = useRef<(() => void) | undefined>(undefined);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
 	useEffect(() => {
 		let current = true;
 		let timer: ReturnType<typeof setInterval> | undefined;
 		const read = () => {
-			const request = ++sequenceRef.current;
+			const request = ++issuedSeqRef.current;
 			void backend.mergeRequested?.(sessionId, pr.url).then(
-				(pending) => { if (current && request === sequenceRef.current) setRequested(pending); },
+				(pending) => {
+					if (!current || request <= appliedSeqRef.current) return;
+					appliedSeqRef.current = request;
+					setRequested(pending);
+				},
 				() => undefined,
 			);
 		};
+		readRef.current = read;
 		const start = () => {
 			read();
 			if (!timer) timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
@@ -642,7 +654,12 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 			if (active) start();
 			else stop();
 		});
-		return () => { current = false; sequenceRef.current += 1; stop(); unsubscribe(); };
+		return () => {
+			current = false;
+			if (readRef.current === read) readRef.current = undefined;
+			stop();
+			unsubscribe();
+		};
 	}, [backend, pr.url, refreshKey, sessionId]);
 	const ask = async () => {
 		if (!backend.requestMerge || busy || requested) return;
@@ -650,13 +667,16 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 		setFailure("");
 		try {
 			await backend.requestMerge(sessionId, pr);
-			sequenceRef.current += 1;
+			if (!mountedRef.current) return;
+			appliedSeqRef.current = ++issuedSeqRef.current;
 			haptics.success();
 			setRequested(true);
+			if (isAppActive()) readRef.current?.();
 		} catch (cause) {
+			if (!mountedRef.current) return;
 			setFailure(userFacingError(cause, `Could not ask to merge PR #${pr.number}.`));
 		} finally {
-			setBusy(false);
+			if (mountedRef.current) setBusy(false);
 		}
 	};
 	return <>
