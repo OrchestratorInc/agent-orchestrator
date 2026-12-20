@@ -61,6 +61,9 @@ function subscribe(track: (pointer: Pointer) => void) {
 		document.addEventListener("scroll", schedule, true);
 	}
 	trackers.add(track);
+	// A mascot that restarts (its agent starts or stops) under a resting pointer
+	// looks at it again at once, not on the next move.
+	if (pointer) schedule();
 	return () => {
 		trackers.delete(track);
 		if (trackers.size) return;
@@ -70,7 +73,11 @@ function subscribe(track: (pointer: Pointer) => void) {
 		document.removeEventListener("scroll", schedule, true);
 		if (pending !== undefined) cancelAnimationFrame(pending);
 		pending = undefined;
-		pointer = null;
+		// A restart unsubscribes and subscribes again in the same commit, so the
+		// position is kept until then; once nothing tracks, it is dropped.
+		queueMicrotask(() => {
+			if (!trackers.size) pointer = null;
+		});
 	};
 }
 function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
