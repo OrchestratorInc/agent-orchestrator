@@ -9,6 +9,7 @@ vi.mock("expo-crypto", () => ({
 	CryptoDigestAlgorithm: { SHA256: "SHA-256" },
 	CryptoEncoding: { BASE64: "base64" },
 }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-web-browser", () => browser);
 vi.mock("expo-secure-store", () => ({
 	getItemAsync: vi.fn(async (key: string) => secure.get(key) ?? null),

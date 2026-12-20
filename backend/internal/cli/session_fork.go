@@ -15,6 +15,7 @@ type sessionForkRequest struct {
 
 type sessionForkResponse struct {
 	SessionID   string `json:"sessionId"`
+	URL         string `json:"url,omitempty"`
 	DisplayName string `json:"displayName"`
 }
 
@@ -30,7 +31,7 @@ type sessionForkOptionsResponse struct {
 // newSessionForkCommand forks a session at its latest finished turn into a
 // new session with its own worktree.
 func newSessionForkCommand(ctx *commandContext) *cobra.Command {
-	var check bool
+	var check, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "fork <id>",
 		Short: "Fork a session into a new one",
@@ -43,30 +44,37 @@ func newSessionForkCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			if check {
-				return ctx.checkSessionFork(cmd.Context(), cmd, id)
+				return ctx.checkSessionFork(cmd.Context(), cmd, id, asJSON)
 			}
-			return ctx.forkSession(cmd.Context(), cmd, id)
+			return ctx.forkSession(cmd.Context(), cmd, id, asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "Only report whether the session can be forked")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
-func (c *commandContext) forkSession(ctx context.Context, cmd *cobra.Command, id string) error {
+func (c *commandContext) forkSession(ctx context.Context, cmd *cobra.Command, id string, asJSON bool) error {
 	var res sessionForkResponse
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/fork", sessionForkRequest{ClientRequestID: uuid.NewString()}, &res); err != nil {
 		return err
+	}
+	if asJSON {
+		return writeJSON(cmd.OutOrStdout(), res)
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "forked %s into %s %q\n", id, res.SessionID, res.DisplayName)
 	return err
 }
 
-func (c *commandContext) checkSessionFork(ctx context.Context, cmd *cobra.Command, id string) error {
+func (c *commandContext) checkSessionFork(ctx context.Context, cmd *cobra.Command, id string, asJSON bool) error {
 	var res sessionForkOptionsResponse
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(id)+"/fork-options", &res); err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if asJSON {
+		return writeJSON(out, res)
+	}
 	if res.Allowed {
 		_, err := fmt.Fprintf(out, "%s can be forked as %q\n", id, res.SuggestedName)
 		return err

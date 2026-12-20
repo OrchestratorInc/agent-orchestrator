@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrBackgroundTasksPartial accompanies an event-derived reading. It is not a
@@ -11,7 +12,7 @@ import (
 var ErrBackgroundTasksPartial = errors.New("background task reporting is event-derived")
 
 // ErrBackgroundTasksUnsupported distinguishes missing reporting from a known
-// empty native task registry.
+// empty native task registry. It holds for the life of the conversation.
 var ErrBackgroundTasksUnsupported = errors.New("provider cannot report background tasks")
 
 // ErrBackgroundTaskNotStoppable means the provider cannot stop this task now:
@@ -47,6 +48,12 @@ type ChatBackgroundTaskInspector interface {
 	BackgroundTasks(context.Context) ([]ChatBackgroundTask, error)
 }
 
+// ChatBackgroundTaskWatcher reports whether the last inventory read enabled change notifications.
+type ChatBackgroundTaskWatcher interface {
+	SetBackgroundTasksChanged(func())
+	WatchesBackgroundTasks() bool
+}
+
 // ChatBackgroundTaskStopper stops one provider-owned background task. It
 // returns ErrBackgroundTaskNotStoppable when the provider has no stop control.
 type ChatBackgroundTaskStopper interface {
@@ -61,6 +68,19 @@ type ChatBackgroundTaskOutput struct {
 	// Stale is true when the provider stopped sending this task's output, so
 	// anything it printed since is missing.
 	Stale bool
+	// LogOutsideWorkspace is true when the task's command sends its output to
+	// a log file outside the session's workspace, which is never read.
+	LogOutsideWorkspace bool
+	// LogOmitted is true when the task's command writes a log that can't be
+	// shown as this run's: a later run writes the same file, the file was
+	// written after the run ended, or the run's final log isn't kept yet and
+	// no earlier read of it was saved. Text then holds only what the task
+	// printed itself.
+	LogOmitted bool
+	// RunID names the run this output belongs to, when the provider gives
+	// runs their own ID, so a reader of an earlier run under a reused task ID
+	// can tell the output isn't that run's.
+	RunID string
 }
 
 // ChatBackgroundTaskOutputReader reads one task's recent output. Like a

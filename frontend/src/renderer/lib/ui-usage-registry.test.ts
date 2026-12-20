@@ -8,12 +8,16 @@ import {
 	ERROR_KINDS,
 	ERROR_PRESENTATIONS,
 	sanitizeUiUsageProperties,
+	SHORTCUT_CONTROLS,
+	SHORTCUT_IDS,
+	SHORTCUT_STAT_KEYS,
 	SURFACE_OPENED_BY,
 	SURFACE_STAT_KEYS,
 	SWITCH_SOURCES,
 	UI_CONTROLS,
 	UI_FEATURES,
 	UI_USAGE_EVENTS,
+	UI_ZONES,
 	USAGE_SUMMARY_COUNTERS,
 } from "./ui-usage-registry";
 import { settingsSurface, surfaceOf, UI_SURFACES } from "./ui-surfaces";
@@ -72,6 +76,38 @@ describe("sanitizeUiUsageProperties", () => {
 		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { error_code: "CUSTOMER_ACME_REPO_MISSING" })).toEqual({});
 		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { error_code: "EXITED" })).toEqual({ error_code: "EXITED" });
 		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { error_kind: "toast_with_text", presentation: "modal" })).toEqual({});
+	});
+
+	it("keeps an error toast's catalog key but never its text", () => {
+		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { presentation: "toast", error_kind: "toast", toast_key: "shell.copyFailed" })).toEqual({
+			presentation: "toast",
+			error_kind: "toast",
+			toast_key: "shell.copyFailed",
+		});
+		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { toast_key: "Could not copy /Users/me/repo/secret.txt" })).toEqual({});
+		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { toast_key: "shell.notARealMessage" })).toEqual({});
+		// An inherited name is not a catalog key.
+		expect(sanitizeUiUsageProperties("ao.ui.error_shown", { toast_key: "toString" })).toEqual({});
+	});
+
+	it("keeps dead-click zones only for known surfaces and zones", () => {
+		expect(
+			sanitizeUiUsageProperties("ao.ui.usage_summary", {
+				dead_click_zones: [
+					{ surface: "board", zone: "board.column_header", dead_click_count: 3, text: "Working" },
+					{ surface: "board", zone: "board.column_header", dead_click_count: 9 },
+					{ surface: "board", zone: "div.flex > span", dead_click_count: 2 },
+					{ surface: "secret-surface", zone: "board.footer", dead_click_count: 2 },
+					{ surface: "settings_general", zone: "settings.row_label", dead_click_count: 0 },
+					{ surface: "settings_agents", zone: "settings.row_label", dead_click_count: 1.4 },
+					"board.footer",
+				],
+			}).dead_click_zones,
+		).toEqual([
+			{ surface: "board", zone: "board.column_header", dead_click_count: 3 },
+			{ surface: "settings_agents", zone: "settings.row_label", dead_click_count: 1 },
+		]);
+		expect(sanitizeUiUsageProperties("ao.ui.usage_summary", { dead_click_zones: "board.footer" }).dead_click_zones).toBeUndefined();
 	});
 
 	it("keeps window fields and positive whole-number counters on the summary", () => {
@@ -135,6 +171,23 @@ describe("sanitizeUiUsageProperties", () => {
 		expect(sanitizeUiUsageProperties("ao.ui.usage_summary", { surfaces: [], controls: [{ control_id: "nope" }] })).toEqual({});
 	});
 
+	it("keeps known shortcut rows once, with only their counts", () => {
+		const safe = sanitizeUiUsageProperties("ao.ui.usage_summary", {
+			shortcuts: [
+				{ shortcut_id: "toggle-sidebar", key_count: 3, cmdk_count: 1, chord: "Cmd+B" },
+				{ shortcut_id: "toggle-sidebar", key_count: 50 },
+				{ shortcut_id: "my-macro", key_count: 2 },
+				{ shortcut_id: "next-session" },
+			],
+		});
+		expect(safe.shortcuts).toEqual([{ shortcut_id: "toggle-sidebar", key_count: 3, cmdk_count: 1 }]);
+	});
+
+	it("maps shortcuts only onto controls that exist", () => {
+		expect(Object.values(SHORTCUT_CONTROLS).filter((control) => !UI_CONTROLS.includes(control!))).toEqual([]);
+		expect(Object.keys(SHORTCUT_CONTROLS).filter((id) => !SHORTCUT_IDS.includes(id as (typeof SHORTCUT_IDS)[number]))).toEqual([]);
+	});
+
 	it("is what the renderer client applies to these events", async () => {
 		await expect(sanitizeRendererProperties("ao.ui.rage_clicked", { surface: "sidebar", x: 10, y: 20 })).resolves.toEqual({ surface: "sidebar" });
 		await expect(sanitizeRendererProperties("ao.surfaces.viewed", { surface: "cmdk", opened_by: "shortcut", url: "https://x" })).resolves.toEqual({
@@ -165,6 +218,8 @@ describe("docs/telemetry.md", () => {
 			...ERROR_KINDS,
 			...ERROR_PRESENTATIONS,
 			...ERROR_CODES,
+			...SHORTCUT_IDS,
+			...UI_ZONES,
 		];
 		expect(values.filter((value) => !documented(value))).toEqual([]);
 	});
@@ -179,6 +234,12 @@ describe("docs/telemetry.md", () => {
 			"surfaces",
 			"controls",
 			"control_id",
+			"shortcuts",
+			"shortcut_id",
+			"dead_click_zones",
+			"zone",
+			"toast_key",
+			...SHORTCUT_STAT_KEYS,
 			...USAGE_SUMMARY_COUNTERS.filter((key) => !key.startsWith("switch_from_")),
 			...SURFACE_STAT_KEYS,
 			...CONTROL_STAT_KEYS,

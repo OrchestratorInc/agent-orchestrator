@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type transitionStore struct {
@@ -465,6 +466,7 @@ func (untouchedEmptyTransitionAgent) InspectTerminalSurface(string) ports.Termin
 type transitionRuntime struct {
 	*fakeRuntime
 	log                        *[]string
+	budgets                    []time.Duration
 	stopErrors                 []error
 	runtimeOccupied            bool
 	outputForCall              func(int) string
@@ -531,6 +533,9 @@ func (r *transitionRuntime) Destroy(ctx context.Context, handle ports.RuntimeHan
 
 func (r *transitionRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	*r.log = append(*r.log, "start:tui")
+	if deadline, ok := ctx.Deadline(); ok {
+		r.budgets = append(r.budgets, time.Until(deadline))
+	}
 	if r.onCreate != nil {
 		r.onCreate()
 	}
@@ -581,6 +586,9 @@ type transitionChat struct {
 	relayIDs         []string
 	supportsChat     bool
 	switchMarks      []string // account moves that told the chat why its turn stopped
+	boundaries       []string // degraded-handoff notices recorded in the timeline
+	boundaryErr      error
+	recordBoundary   func(ctx context.Context, id domain.SessionID, transitionID, summary string) error
 }
 
 type historyPolicyTransitionChat struct {
@@ -804,6 +812,16 @@ func (c *transitionChat) ArmChatHandoff(_ context.Context, _ domain.SessionID, p
 }
 func (c *transitionChat) MarkAccountSwitch(_ context.Context, _ domain.SessionID, accountID string) error {
 	c.switchMarks = append(c.switchMarks, accountID)
+	return nil
+}
+func (c *transitionChat) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {
+	if c.boundaryErr != nil {
+		return c.boundaryErr
+	}
+	if c.recordBoundary != nil {
+		return c.recordBoundary(ctx, id, transitionID, summary)
+	}
+	c.boundaries = append(c.boundaries, summary)
 	return nil
 }
 func (c *transitionChat) PrepareChatHandoff(_ context.Context, _ domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
@@ -1536,7 +1554,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	beforeRestart, err := sqlite.Open(dataDir)
+	beforeRestart, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open pre-restart store: %v", err)
 	}
@@ -1574,7 +1592,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 		t.Fatalf("close pre-restart store: %v", err)
 	}
 
-	afterRestart, err := sqlite.Open(dataDir)
+	afterRestart, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatalf("reopen durable store: %v", err)
 	}
@@ -2837,6 +2855,24 @@ func TestInterfaceTransitionChatToTUIPreflightFailureReopensArmedSource(t *testi
 	}
 }
 
+func TestBotAutomationDoesNotQueueAcrossInterfaceTransition(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	store.transitions["switch"] = domain.SessionInterfaceTransition{ID: "switch", SessionID: "session-1", Phase: domain.SessionInterfaceTransitionDraining}
+	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); !errors.Is(err, ErrInterfaceTransitionInProgress) {
+		t.Fatalf("send during transition: %v", err)
+	}
+	if len(store.messages) != 0 || len(chat.relayIDs) != 0 {
+		t.Fatal("prompt escaped ownership check")
+	}
+	delete(store.transitions, "switch")
+	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(chat.relayIDs) != "[run]" {
+		t.Fatalf("relay ids: %v", chat.relayIDs)
+	}
+}
+
 func TestSendQueuesDuringInterfaceTransition(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	now := time.Now()
@@ -3180,7 +3216,7 @@ func TestRecoverInterruptedClaudeTUIToChatPreservesPoisonedCheckpointThroughResu
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	st, err := sqlite.Open(dataDir)
+	st, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -3341,7 +3377,7 @@ func TestInterfaceTransitionStatusReportsUnverifiedWhenInspectionFails(t *testin
 	}
 }
 
-func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
 	return "", nil
 }
 

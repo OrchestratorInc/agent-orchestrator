@@ -4,6 +4,9 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
+import { useIsMobile } from "../hooks/use-mobile";
+import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
 /**
@@ -24,39 +27,56 @@ export const noDragStyle = usesNativeDragRegion ? ({ WebkitAppRegion: "no-drag" 
 
 const TopbarTrailingActionsContext = createContext<HTMLDivElement | null>(null);
 
-/** The panel is the single owner of notification placement and trailing width. */
+/** The panel owns the trailing group and its measured width. With the Notifications
+ * revamp the bell lives in the sidebar footer, and joins this group only while the
+ * window hides the sidebar. */
 export function PageTopbarSurface({ children, notifications = false }: { children: ReactNode; notifications?: boolean }) {
 	// Global settings replaces the visible page while its routed session stays
-	// mounted: the bell stays, but session controls must not portal over it.
+	// mounted: session controls must not portal over it.
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
-	const showControls = notifications;
+	const revamp = useNotificationsRevampEnabled();
+	const sidebarHidden = useIsMobile();
+	const showBell = !revamp || sidebarHidden;
+	const [hasControls, setHasControls] = useState(false);
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
 		const surface = surfaceRef.current;
 		const controls = actionsHost?.parentElement;
 		if (!surface || !controls) return;
-		const measure = () => surface.style.setProperty("--topbar-trailing-width", `${controls.getBoundingClientRect().width}px`);
-		measure();
-		const observer = new ResizeObserver(measure);
+		let lastWidth = -1;
+		const applyWidth = (width: number) => {
+			const rounded = Math.round(width * 2) / 2;
+			if (rounded === lastWidth) return;
+			lastWidth = rounded;
+			surface.style.setProperty("--topbar-trailing-width", `${rounded}px`);
+			setHasControls(rounded > 0);
+		};
+		applyWidth(controls.getBoundingClientRect().width);
+		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			const width = entry?.borderBoxSize?.[0]?.inlineSize ?? controls.getBoundingClientRect().width;
+			applyWidth(width);
+		});
 		observer.observe(controls);
 		return () => {
 			observer.disconnect();
 			surface.style.removeProperty("--topbar-trailing-width");
+			setHasControls(false);
 		};
 	}, [actionsHost]);
 
 	return (
-		<TopbarTrailingActionsContext.Provider value={showControls && !settingsOpen ? actionsHost : null}>
-			<div className={cn("center-panel-surface relative", showControls && "has-topbar-controls")} ref={surfaceRef}>
+		<TopbarTrailingActionsContext.Provider value={notifications && !settingsOpen ? actionsHost : null}>
+			<div className={cn("center-panel-surface relative", (revamp ? hasControls : notifications) && "has-topbar-controls")} ref={surfaceRef}>
 				{children}
 				{/* MUST follow the page in the DOM: Electron builds the macOS window-drag
 				    region in document order, so a no-drag group placed before the page
 				    header would be swallowed by the header's drag rect. */}
-				{showControls ? (
+				{notifications ? (
 					<PageTopbarActions className="panel-topbar-controls" data-testid="panel-topbar-controls">
 						<div className="contents" ref={setActionsHost} />
-						<NotificationCenter style={noDragStyle} />
+						{showBell ? <NotificationCenter style={noDragStyle} /> : null}
 					</PageTopbarActions>
 				) : null}
 			</div>
@@ -64,7 +84,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 	);
 }
 
-/** Session controls join the panel's trailing group, immediately before the bell. */
+/** Session controls join the panel's trailing group. */
 export function PageTopbarTrailingAction({ children }: { children: ReactNode }) {
 	const host = useContext(TopbarTrailingActionsContext);
 	return host ? createPortal(children, host) : null;
@@ -85,7 +105,7 @@ function PageTopbarFrame({ className, ...props }: ComponentProps<"header">) {
 	return <header className={cn("flex h-toolbar w-full shrink-0 items-center", className)} data-telemetry-surface="topbar" style={dragStyle} {...props} />;
 }
 
-export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-none text-foreground whitespace-nowrap";
+export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-5 text-foreground whitespace-nowrap";
 
 export function PageTopbar({
 	lead,
@@ -99,8 +119,12 @@ export function PageTopbar({
 	actions?: ReactNode;
 }) {
 	const paddingLeft = usePageTopbarPaddingLeft();
+	// On macOS, the sidebar's live width, so the title's clearance
+	// (styles.css) follows the sidebar's animation instead of switching at once.
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform());
 	return (
 		<PageTopbarFrame
+			ref={clearanceRef}
 			className={cn("workspace-topbar-container center-panel-titlebar relative z-chrome gap-3 border-b border-border-strong pr-(--gap-topbar-control)", className)}
 			style={{ ...dragStyle, paddingLeft: isMacPlatform() ? undefined : paddingLeft }}
 			{...props}
@@ -155,6 +179,7 @@ export function PageTopbarActions({ className, children, ...props }: ComponentPr
  */
 export function SessionTabsTopbar({
 	className,
+	leading,
 	tabs,
 	tabsTrailing,
 	actions,
@@ -165,6 +190,8 @@ export function SessionTabsTopbar({
 	fullscreen = false,
 }: {
 	className?: string;
+	/** Sits right before the first tab (e.g. a bot's session: the way back to the bot). */
+	leading?: ReactNode;
 	tabs: ReactNode;
 	/** Sits right after the last tab (e.g. New terminal). */
 	tabsTrailing?: ReactNode;
@@ -186,6 +213,7 @@ export function SessionTabsTopbar({
 					ref={clearanceRef}
 					style={{ width: regionWidth }}
 				>
+					{leading}
 					{tabs}
 					{tabsTrailing ? (
 						<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-testid="session-tab-strip-action">

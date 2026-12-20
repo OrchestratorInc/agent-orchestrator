@@ -25,7 +25,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"codex", "Log in to Codex", "codex", "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex", "", ActionLogin, []string{"codex", "login"}},
 		{"cursor", "Log in to Cursor", "cursor-agent", "Native browser flow", "https://docs.cursor.com/en/cli/installation", "", ActionLogin, []string{"cursor-agent", "login"}},
 		{"opencode", "Log in to OpenCode", "opencode", "Native provider chooser", "https://github.com/anomalyco/opencode", "", ActionLogin, []string{"opencode", "auth", "login"}},
-		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login"}},
+		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login", "--standalone"}},
 		{"mimo-code", "Log in to MiMo Code", "mimo", "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code", "", ActionLogin, []string{"mimo", "auth", "login"}},
 		{"minimax-code", "Log in to MiniMax Code", "mcode", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start", "/login\r", ActionLogin, []string{"mcode"}},
 		{"memcode", "Set up memcode", "", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode", "", ActionSetup, nil},
@@ -36,7 +36,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"pi", "Log in to Pi", "pi", "Pi opens its login picker automatically", "https://github.com/earendil-works/pi", "", ActionLogin, []string{"pi"}},
 		{"tau", "Log in to Tau", "tau", "Tau opens its login picker automatically", "https://twotimespi.dev/guides/providers-and-models/", "", ActionLogin, []string{"tau"}},
 		{"amp", "Log in to Amp", "amp", "Native browser flow", "https://ampcode.com/manual", "", ActionLogin, []string{"amp", "login"}},
-		{"auggie", "Log in to Auggie", "auggie", "Native browser flow", "https://docs.augmentcode.com/cli/overview", "", ActionLogin, []string{"auggie", "login"}},
+		{"auggie", "Log in to Auggie", "auggie", "Native browser flow", "https://docs.augmentcode.com/cli/overview", "", ActionLogin, []string{"auggie", "auth", "login", "--headless"}},
 		{"droid", "Log in to Droid", "droid", "Select Open login after Droid finishes starting", "https://docs.factory.ai/droid-cli/cli-reference", "/login\r", ActionLogin, []string{"droid"}},
 		{"crush", "Log in to Crush", "crush", "Native Charm Hyper login flow; GitHub Copilot remains available as a platform option", "https://github.com/charmbracelet/crush", "", ActionLogin, []string{"crush", "login"}},
 		{"cline", "Log in to Cline", "cline", "Native authentication flow", "https://github.com/cline/cline", "", ActionLogin, []string{"cline", "auth"}},
@@ -49,7 +49,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"kilocode", "Log in to Kilo Code", "kilo", "Native browser flow", "https://kilo.ai/docs/code-with-ai/platforms/cli", "", ActionLogin, []string{"kilo", "auth", "login"}},
 		{"vibe", "Set up Vibe", "vibe", "Native provider setup; Orchestrator forwards terminal input without persisting or logging the raw input, while Vibe controls credential storage", "https://github.com/mistralai/mistral-vibe", "", ActionSetup, []string{"vibe", "--setup"}},
 		{"muse", "Log in to Muse", "muse", "Native login flow", "https://ai.meta.com/llama/", "", ActionLogin, []string{"muse", "login"}},
-		{"agy", "Log in to Agy", "agy", "Native first-run browser sign-in", "https://github.com/google-antigravity/antigravity-cli", "", ActionLogin, []string{"agy"}},
+		{"agy", "Log in to Agy", "agy", "Choose Google account or Google Cloud project", "https://github.com/google-antigravity/antigravity-cli", "", ActionLogin, []string{"agy"}},
 		{"autohand", "Log in to Autohand", "autohand", "Native Autohand account sign-in", "https://docs.autohand.ai/working-with-autohand-code/cli-reference", "", ActionLogin, []string{"autohand", "login"}},
 		{"kimchi", "Log in to Kimchi", "kimchi", "Kimchi opens the authentication method picker in the PTY", "https://docs.kimchi.dev/docs/service-keys", "", ActionLogin, []string{"kimchi"}},
 		{"prime-agent", "Log in to Prime Agent", "prime-agent", "Select Open login after Prime Agent finishes starting", "https://github.com/PrimeIntellect-ai/prime-agent/blob/main/packages/coding-agent/docs/quickstart.md", "/login\r", ActionLogin, []string{"prime-agent"}},
@@ -103,6 +103,9 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		if strings.Contains(string(data), `"command":`) || strings.Contains(string(data), `"terminalInput":`) || strings.Contains(string(data), `"initialInput":`) {
 			t.Fatalf("plan %q serialized trusted command data: %s", want.id, data)
 		}
+	}
+	if want := []string{"auggie", "auth", "logout"}; !reflect.DeepEqual(logoutCommand("auggie"), want) {
+		t.Fatalf("logoutCommand(auggie) = %#v, want %#v", logoutCommand("auggie"), want)
 	}
 }
 func TestUnknownPlanReturnsStableTargetError(t *testing.T) {
@@ -173,4 +176,60 @@ func foundExecutables(cases []struct {
 		}
 		return path, nil
 	})
+}
+
+// Agy words its authorization code prompt differently across screens and
+// versions; every wording in Agy 1.5.30 must open the code box, whatever its
+// case, and its help text must not.
+func TestAgyCodePromptMatchesEveryWording(t *testing.T) {
+	t.Parallel()
+	plan := agyLoginPlan()
+	for _, screen := range []string{
+		"If you aren't automatically redirected, paste the authorization code below:",
+		"Paste the authorization code below:",
+		"Or, paste the authorization code here and press Enter:",
+		"Then paste the authorization code, or the full URL of the page you land on, and press Enter:",
+		"Paste the authorization code (or full callback URL) and press Enter:",
+		"Then paste the authorization code from the page:",
+		"Enter the authorization code:",
+	} {
+		if !showsCodePrompt(plan, "https://accounts.google.com/o/oauth2/auth?x\n"+screen+"\n") {
+			t.Errorf("showsCodePrompt(%q) = false, want true", screen)
+		}
+	}
+	for _, screen := range []string{
+		"--no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser",
+		"Select login method:\n> 1. Continue with Google\n",
+	} {
+		if showsCodePrompt(plan, screen) {
+			t.Errorf("showsCodePrompt(%q) = true, want false", screen)
+		}
+	}
+}
+
+// Agy's Google sign-in steps cover three menus. Each menu must start at its
+// own step, and a menu that lists both Google Cloud and enterprise SSO must
+// not be taken for Agy 1.5.30's.
+func TestAgyGoogleStepsStartAtTheirMenu(t *testing.T) {
+	t.Parallel()
+	steps := agyLoginPlan().guidedMethods[agyGoogleMethod]
+	for _, tc := range []struct {
+		name   string
+		screen string
+		want   string
+	}{
+		{"1.5.30", "Select login method:\n > 1. Continue with Google\n   2. Use enterprise SSO\n", agyEnterpriseSSO},
+		{"1.5", "Select login method:\n> 1. Continue with Google Cloud\n  2. Other sign-in options\n", agyOtherSignIn},
+		{"before 1.5", "Select login method:\n> 1. Google OAuth\n  2. Use a Google Cloud project\n", agyGoogleOAuth},
+		{"Cloud and SSO", "Select login method:\n> 1. Continue with Google Cloud\n  2. Use enterprise SSO\n  3. Other sign-in options\n", agyOtherSignIn},
+	} {
+		skip := laterStepShowing(steps, tc.screen)
+		if got := steps[skip]; got.readyText != tc.want || !got.shows(tc.screen) {
+			t.Errorf("%s: first step = %q, want %q", tc.name, got.readyText, tc.want)
+		}
+	}
+	// A required step stops the skip, as the sign-out's /logout does.
+	if skip := laterStepShowing([]guidedStep{{readyText: "a", optional: true}, {readyText: "b"}, {readyText: "c"}}, "c"); skip != 0 {
+		t.Errorf("skip past a required step = %d, want 0", skip)
+	}
 }

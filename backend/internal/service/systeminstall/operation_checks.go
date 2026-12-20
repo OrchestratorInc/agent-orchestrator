@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Layout names returned by packageLayout.
@@ -204,17 +206,17 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		job, statusErr := s.Status(ctx, target)
 		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.ownershipMethod() ||
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+			return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, job.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	case err != nil:
-		return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+		return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 	case verified.ResolvedPath == "":
-		return nil, fmt.Errorf("%w: Orchestrator could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
+		return nil, errors.Errorf("%w: Orchestrator could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
 	default:
 		if !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
+			return nil, errors.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}

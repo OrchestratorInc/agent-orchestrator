@@ -1,25 +1,28 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
-import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationQueryKey, conversationQueryRoot, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { samePRUrl } from "./pr-display";
+import type { WorkspaceSummary } from "../types/workspace";
+import { conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
 } from "../hooks/useReviewerConversation";
 import { sessionReviewsQueryKey } from "./session-reviews";
 import { sessionUsageQueryRoot } from "../hooks/useSessionUsageSummaries";
-import { backgroundTasksQueryRoot } from "../hooks/useBackgroundTasks";
+import { backgroundTasksQueryRoot, type BackgroundTaskReading } from "../hooks/useBackgroundTasks";
 import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEditorHandoff";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
 import { probeRemoteSse } from "./remote-sse-probe";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
+import { idOnlySessionUpdate as isIdOnlySessionUpdate, sessionUpdateRefreshesChat } from "../../../../packages/shared/chat/conversation-refresh";
 
 export type EventTransport = {
 	connect: () => () => void;
@@ -32,6 +35,12 @@ const INVALIDATE_WINDOW_MS = 150;
 // the window above and refetched the whole workspace every window for hours
 // (#6763), so they refresh it at most once per this interval.
 const ID_ONLY_WORKSPACE_REFRESH_MS = 5_000;
+// The daemon writes a heartbeat frame every 10 s (backend/internal/httpd/events.go).
+// A stream that goes this long without any frame has stopped delivering, whatever
+// the browser reports: open chats then sat on "Thinking" with no text until the
+// user interrupted, because nothing else reopened it. Checked this often.
+export const EVENT_STREAM_STALL_MS = 35_000;
+const EVENT_STREAM_STALL_CHECK_MS = 5_000;
 // EventSource.CLOSED, referenced numerically so test stubs without the static
 // constants still work.
 const EVENTSOURCE_CLOSED = 2;
@@ -54,6 +63,20 @@ const CDC_EVENT_TYPES = [
 	"review_run_updated",
 ] as const;
 
+const workspaceQueryHash = hashKey(workspaceQueryKey);
+
+/** The projects and sessions a workspace list names, to notice one leaving. */
+function listedWorkspaceIds(data: unknown): { projects: Set<string>; sessions: Set<string> } | undefined {
+	if (!Array.isArray(data)) return undefined;
+	const projects = new Set<string>();
+	const sessions = new Set<string>();
+	for (const project of data as WorkspaceSummary[]) {
+		projects.add(project.id);
+		for (const session of project.sessions ?? []) sessions.add(session.id);
+	}
+	return { projects, sessions };
+}
+
 /**
  * Wires live server state into the TanStack Query cache. Three sources feed it:
  *   - daemon lifecycle over Electron IPC (coming up/down changes session availability)
@@ -69,12 +92,22 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
+			const pendingTurnSettingsSessions = new Set<string>();
+			const pendingTaskSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
 			const pendingInterfaceTransitionSessions = new Set<string>();
 			const pendingEditorHandoffSessions = new Set<string>();
 			const pendingModelCatalogScopes = new Map<string, { agentId: string; projectId: string }>();
 			let workspaceInvalidationPending = false;
+			// Each board card has its own PR summary query, so an event refreshes only
+			// the summaries of the sessions it names.
+			const pendingPRSummarySessions = new Set<string>();
+			// An event that names no session, a malformed one, or a lifecycle refresh
+			// (whose gap may hide anything) refreshes every summary and what deleted
+			// sessions kept.
+			let allPRSummariesInvalidationPending = false;
+			let shellTerminalsInvalidationPending = false;
 			let backgroundMembershipInvalidationPending = false;
 			let allConversationsInvalidationPending = false;
 			let allEditorHandoffsInvalidationPending = false;
@@ -90,6 +123,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let retryTimer: ReturnType<typeof setTimeout> | undefined;
 			let source: EventSource | undefined;
 			let sourceBaseUrl: string | undefined;
+			// When the current local stream last delivered a frame (or was created), on the
+			// monotonic clock so a wall-clock change cannot disarm the check, and whether
+			// this daemon has shown it sends heartbeats. A daemon from before the
+			// heartbeat is never judged stalled, so an idle stream to it is left alone.
+			let lastFrameAt = 0;
+			let heartbeatBaseUrl: string | undefined;
 			// Base URL of a daemon that rejected ?after=latest (built before the cursor
 			// existed). Its stream connects without one, replaying history as before.
 			let cursorUnsupportedBaseUrl: string | undefined;
@@ -111,7 +150,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				close?: () => void;
 				pollTimer?: ReturnType<typeof setInterval>;
 				lastRefreshAt: number;
+				lastEventFlushAt: number;
 				idOnlyTimer?: ReturnType<typeof setTimeout>;
+				flushTimer?: ReturnType<typeof setTimeout>;
 				// Stream failures since it last delivered a frame, and the pending reopen.
 				failures: number;
 				reopenTimer?: ReturnType<typeof setTimeout>;
@@ -194,21 +235,47 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			const refreshRemote = (hostId: string, reconnect = false) => {
 				const connection = remoteSources.get(hostId);
-				if (connection) connection.lastRefreshAt = Date.now();
-				invalidate(["remote-workspaces", hostId]);
-				invalidate(["project", hostId]);
-				invalidate(["project-config", hostId]);
-				// A reconnect may follow a host restart, which settles stranded rows.
-				if (reconnect) forgetRemoteConversationRereads(queryClient, hostId);
-				if (reconnect) invalidate(["remote-conversation", hostId]);
-				if (reconnect) invalidate(["reviewer-conversation", hostId]);
-				invalidate(["session-scm-summary", hostId]);
-				invalidate(["session-reviews", hostId]);
-				invalidate(["session-usage", hostId]);
-				invalidate(["session-usage", "detail", hostId]);
-				invalidate(["session-interface-transition", hostId]);
-				invalidate(["agent-readiness", hostId]);
-				invalidate(["agent-models", hostId]);
+				if (connection) {
+					connection.lastRefreshAt = Date.now();
+					if (connection.flushTimer !== undefined) {
+						clearTimeout(connection.flushTimer);
+						connection.flushTimer = undefined;
+					}
+				}
+				notifyManager.batch(() => {
+					invalidate(["remote-workspaces", hostId]);
+					invalidate(["project", hostId]);
+					invalidate(["project-config", hostId]);
+					// A reconnect may follow a host restart, which settles stranded rows.
+					if (reconnect) forgetRemoteConversationRereads(queryClient, hostId);
+					if (reconnect) invalidate(["remote-conversation", hostId]);
+					if (reconnect) invalidate(["reviewer-conversation", hostId]);
+					invalidate(["session-scm-summary", hostId]);
+					invalidate(["session-reviews", hostId]);
+					invalidate(["session-usage", hostId]);
+					invalidate(["session-usage", "detail", hostId]);
+					invalidate(["session-interface-transition", hostId]);
+					invalidate(["agent-readiness", hostId]);
+					invalidate(["agent-models", hostId]);
+				});
+			};
+			// Coalesce bursts of remote CDC events with the same leading/trailing
+			// window used for local daemon invalidations.
+			const scheduleRemoteRefresh = (hostId: string, connection: RemoteConnection) => {
+				if (connection.flushTimer !== undefined) return;
+				const sinceLast = Date.now() - connection.lastEventFlushAt;
+				if (sinceLast < 0 || sinceLast >= INVALIDATE_WINDOW_MS) {
+					connection.lastEventFlushAt = Date.now();
+					refreshRemote(hostId);
+					return;
+				}
+				connection.flushTimer = setTimeout(() => {
+					connection.flushTimer = undefined;
+					if (!disposed && remoteSources.get(hostId) === connection) {
+						connection.lastEventFlushAt = Date.now();
+						refreshRemote(hostId);
+					}
+				}, INVALIDATE_WINDOW_MS - sinceLast);
 			};
 			// While the stream is down, poll what the stream would have refreshed.
 			const pollRemote = (hostId: string) => {
@@ -234,7 +301,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const base = baseUrlForHost(hostId);
 				if (!base) return;
 				if (remoteSources.get(hostId)?.base === base) return;
-				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, failures: 0 };
+				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, lastEventFlushAt: Number.NEGATIVE_INFINITY, failures: 0 };
 				remoteSources.set(hostId, connection);
 				refreshRemote(hostId, true);
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
@@ -252,7 +319,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
@@ -261,15 +328,16 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
+									if (payload.turnSettings === true && readConversationConfigOptionsNow(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
 									conversationOnly = true;
 								} else if (decoded.type === "session_updated" && sessionId && typeof payload?.interfaceTransitionId !== "string") {
-									idOnlySessionUpdate = payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
+									idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
 									// A chat that is starting or waking leaves "connecting" on a
-									// session update; a ready chat learns nothing from an id-only one.
-									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
+									// session update (sessionUpdateRefreshesChat).
+									if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, sessionId, hostId))) refreshOpenRemoteChat(hostId, sessionId);
 								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
@@ -277,7 +345,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 						if (conversationOnly) return;
 						if (idOnlySessionUpdate) refreshRemoteForIdOnlyUpdate(hostId, connection);
-						else refreshRemote(hostId);
+						else scheduleRemoteRefresh(hostId, connection);
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
@@ -311,6 +379,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -319,64 +389,84 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// it immediately without waiting out a full window.
 			let lastFlushAt = Number.NEGATIVE_INFINITY;
 			const flushPending = () => {
-				if (allConversationsInvalidationPending) {
-					invalidate(conversationQueryRoot);
-					invalidate(reviewerConversationQueryRoot);
-					allConversationsInvalidationPending = false;
-				}
-				if (backgroundMembershipInvalidationPending) {
-					invalidate(backgroundTasksQueryRoot);
-					backgroundMembershipInvalidationPending = false;
-				}
-				if (workspaceInvalidationPending) {
-					invalidate(workspaceQueryKey);
-					// A deleted session or removed project changes what is kept.
-					invalidate(keptArtifactsQueryKey);
-					invalidate(sessionScmSummaryQueryKey());
-					invalidate(sessionUsageQueryRoot);
-					workspaceInvalidationPending = false;
-					lastWorkspaceRefreshAt = Date.now();
-					idOnlyWorkspaceRefreshPending = false;
-				}
-				if (allEventScopedCachesInvalidationPending) {
-					invalidate(["session-reviews"]);
-					invalidate(["session-interface-transition"]);
-					invalidate(["agent-models"]);
-					allEventScopedCachesInvalidationPending = false;
-				}
-				if (allEditorHandoffsInvalidationPending) {
-					invalidate(editorHandoffQueryRoot);
-					allEditorHandoffsInvalidationPending = false;
-					pendingEditorHandoffSessions.clear();
-				} else {
-					for (const sessionId of pendingEditorHandoffSessions) {
-						invalidate(editorHandoffQueryKey(sessionId));
+				notifyManager.batch(() => {
+					if (allConversationsInvalidationPending) {
+						invalidate(conversationQueryRoot);
+						invalidate(reviewerConversationQueryRoot);
+						allConversationsInvalidationPending = false;
 					}
-					pendingEditorHandoffSessions.clear();
-				}
-				for (const sessionId of pendingConversationSessions) {
-					refreshLocalChat(sessionId);
-				}
-				pendingConversationSessions.clear();
-				for (const sessionId of pendingReviewSessions) {
-					invalidate(sessionReviewsQueryKey(sessionId));
-				}
-				pendingReviewSessions.clear();
-				for (const reviewId of pendingReviewerConversations) {
-					invalidate(reviewerConversationQueryKey(reviewId));
-				}
-				pendingReviewerConversations.clear();
-				for (const sessionId of pendingInterfaceTransitionSessions) {
-					invalidate(["session-interface-transition", sessionId]);
-				}
-				pendingInterfaceTransitionSessions.clear();
-				for (const scope of pendingModelCatalogScopes.values()) {
-					// Catalogs are device-wide: pickers key them by agent, not by the
-					// project the event names, so refresh every view of this agent
-					// (pickers and Settings) together.
-					invalidate(["agent-models", scope.agentId]);
-				}
-				pendingModelCatalogScopes.clear();
+					if (backgroundMembershipInvalidationPending) {
+						invalidate(backgroundTasksQueryRoot);
+						backgroundMembershipInvalidationPending = false;
+					} else {
+						for (const id of pendingTaskSessions) invalidate([...backgroundTasksQueryRoot, id]);
+					}
+					pendingTaskSessions.clear();
+					if (shellTerminalsInvalidationPending) {
+						invalidate(shellTerminalsQueryKey);
+						shellTerminalsInvalidationPending = false;
+					}
+					if (workspaceInvalidationPending) {
+						invalidate(workspaceQueryKey);
+						invalidate(sessionUsageQueryRoot);
+						workspaceInvalidationPending = false;
+						lastWorkspaceRefreshAt = Date.now();
+						idOnlyWorkspaceRefreshPending = false;
+						if (allPRSummariesInvalidationPending) {
+							invalidate(sessionScmSummaryQueryKey());
+							invalidate(keptArtifactsQueryKey);
+							allPRSummariesInvalidationPending = false;
+						} else {
+							for (const sessionId of pendingPRSummarySessions) {
+								invalidate(sessionScmSummaryQueryKey(sessionId));
+							}
+						}
+						pendingPRSummarySessions.clear();
+					}
+					if (allEventScopedCachesInvalidationPending) {
+						invalidate(["session-reviews"]);
+						invalidate(["session-interface-transition"]);
+						invalidate(["agent-models"]);
+						allEventScopedCachesInvalidationPending = false;
+					}
+					if (allEditorHandoffsInvalidationPending) {
+						invalidate(editorHandoffQueryRoot);
+						allEditorHandoffsInvalidationPending = false;
+						pendingEditorHandoffSessions.clear();
+					} else {
+						for (const sessionId of pendingEditorHandoffSessions) {
+							invalidate(editorHandoffQueryKey(sessionId));
+						}
+						pendingEditorHandoffSessions.clear();
+					}
+					for (const sessionId of pendingConversationSessions) {
+						refreshLocalChat(sessionId);
+					}
+					pendingConversationSessions.clear();
+					for (const sessionId of pendingTurnSettingsSessions) {
+						if (readConversationConfigOptionsNow(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
+					}
+					pendingTurnSettingsSessions.clear();
+					for (const sessionId of pendingReviewSessions) {
+						invalidate(sessionReviewsQueryKey(sessionId));
+					}
+					pendingReviewSessions.clear();
+					for (const reviewId of pendingReviewerConversations) {
+						invalidate(reviewerConversationQueryKey(reviewId));
+					}
+					pendingReviewerConversations.clear();
+					for (const sessionId of pendingInterfaceTransitionSessions) {
+						invalidate(["session-interface-transition", sessionId]);
+					}
+					pendingInterfaceTransitionSessions.clear();
+					for (const scope of pendingModelCatalogScopes.values()) {
+						// Catalogs are device-wide: pickers key them by agent, not by the
+						// project the event names, so refresh every view of this agent
+						// (pickers and Settings) together.
+						invalidate(["agent-models", scope.agentId]);
+					}
+					pendingModelCatalogScopes.clear();
+				});
 			};
 			// A busy stream must not postpone visible updates until traffic
 			// stops, and the first event after a quiet period must not wait out
@@ -421,6 +511,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				let conversationOnly = false;
 				let modelCatalogOnly = false;
 				let idOnlySessionUpdate = false;
+				// The sessions whose PR summaries this event can change; none means all.
+				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
 				if (event === undefined) {
 					// A lifecycle refresh -- reconnect, daemon status change, base-URL change --
@@ -456,12 +548,24 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 										shellTerminalHandleId?: unknown;
 										kind?: unknown;
 										agentId?: unknown;
+										fromSession?: unknown;
+										toSession?: unknown;
 										projectId?: unknown;
 								  })
 								: undefined;
+						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
+						// Tasks of a chat with no readable provider are read again when its session changes.
+						if (decoded.type === "session_updated" && typeof decoded.sessionId === "string" && decoded.sessionId
+							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
+							pendingTaskSessions.add(decoded.sessionId);
+						}
+						// A PR moved between sessions changes both of their summaries.
+						for (const sessionId of [payload?.fromSession, payload?.toSession]) {
+							if (typeof sessionId === "string" && sessionId) prSummarySessions.push(sessionId);
+						}
 						// A shell's program title changed; only the shell list shows it.
 						if (typeof payload?.shellTerminalHandleId === "string") {
-							void queryClient.invalidateQueries({ queryKey: shellTerminalsQueryKey });
+							shellTerminalsInvalidationPending = true;
 							conversationOnly = true;
 						}
 						// A review run can start or finish without this window asking for
@@ -505,6 +609,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload.conversationId
 						) {
 							pendingConversationSessions.add(decoded.sessionId);
+							if ((payload as { turnSettings?: unknown }).turnSettings === true) pendingTurnSettingsSessions.add(decoded.sessionId);
 							conversationOnly = true;
 						}
 						if (
@@ -515,16 +620,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
-							idOnlySessionUpdate =
-								payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
-							// Async chat startup changes the session's provisionState, but
-							// does not emit a conversationId, and the controller turning
-							// ready writes nothing of its own: whichever session update
-							// follows is what lets an open chat leave "connecting". Once the
-							// chat is ready or working, an id-only update (usage bookkeeping,
-							// cleanup facts, agent-switch rows) changes nothing in it, and
-							// refetching for each one reloaded its whole page every few seconds.
-							if (!idOnlySessionUpdate || !conversationSettled(queryClient, decoded.sessionId)) {
+							idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
+							// What lets a starting chat leave "connecting" (sessionUpdateRefreshesChat).
+							if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, decoded.sessionId))) {
 								pendingConversationSessions.add(decoded.sessionId);
 							}
 							// Native identity and provisioning changes carry the session-row
@@ -540,10 +638,49 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// cannot target a conversation cache precisely.
 					}
 				}
-				if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
-				else if (!conversationOnly && !modelCatalogOnly) workspaceInvalidationPending = true;
+				if (!conversationOnly && !modelCatalogOnly) {
+					// Older daemons send only the session ID for both PR reports and usage updates.
+					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
+					else workspaceInvalidationPending = true;
+					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
+					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
+				}
 				scheduleFlush();
 			};
+
+			// Kept artifacts change when a session or project leaves the list, or a
+			// removed project is added back, and none of these has a CDC event of its
+			// own, so watch the list itself, whatever refetched it. A project that
+			// leaves takes its sessions' PR summaries too.
+			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
+			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
+				if (disposed || cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
+				const previous = listed;
+				listed = listedWorkspaceIds(cacheEvent.query.state.data);
+				if (!previous || !listed) return;
+				const next = listed;
+				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
+				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
+				if (projectLeft) {
+					invalidate(sessionScmSummaryQueryKey());
+				} else if (Array.isArray(cacheEvent.query.state.data)) {
+					for (const project of cacheEvent.query.state.data as WorkspaceSummary[]) {
+						for (const session of project.sessions ?? []) {
+							const prs = session.prs ?? [];
+							if (prs.length === 0) continue;
+							const key = sessionScmSummaryQueryKey(session.id);
+							if (queryClient.getQueryState(key)?.fetchStatus === "fetching") continue;
+							const cached = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(key);
+							if (!cached) continue;
+							const cachedPrs = cached.prs ?? [];
+							const missing = prs.some((pr) => !cachedPrs.some((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url)));
+							if (missing) invalidate(key);
+						}
+					}
+				}
+				if (projectLeft || projectArrived || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
+			});
 
 			// Consecutive scheduled rebuilds since the stream last opened. Paces
 			// the retry so a daemon that keeps refusing the stream is not
@@ -578,9 +715,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				// a continuation of the dead one: do not make it serve the delay the
 				// old port earned.
 				if (sourceBaseUrl && sourceBaseUrl !== baseUrl) retries = 0;
+				if (heartbeatBaseUrl !== baseUrl) heartbeatBaseUrl = undefined;
 				source?.close();
 				source = undefined;
 				sourceBaseUrl = baseUrl;
+				lastFrameAt = performance.now();
 				try {
 					// Start at the newest event. Without a cursor the daemon replays the
 					// whole change_log (up to 100k rows under retention) on every connect,
@@ -593,8 +732,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					source = new EventSource(useCursor ? `${streamUrl}?after=latest` : streamUrl);
 					const connectedSource = source;
 					let opened = false;
+					const sawFrame = () => {
+						if (source === connectedSource) lastFrameAt = performance.now();
+					};
 					source.onopen = () => {
 						if (disposed || source !== connectedSource) return;
+						sawFrame();
 						opened = true;
 						healthAttempt += 1;
 						retries = 0;
@@ -626,14 +769,37 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							},
 						);
 					};
-					source.onmessage = refreshWorkspaces; // unnamed events, if any
+					const delivered = (event: Event) => {
+						sawFrame();
+						refreshWorkspaces(event);
+					};
+					source.onmessage = delivered; // unnamed events, if any
 					for (const type of CDC_EVENT_TYPES) {
-						source.addEventListener(type, refreshWorkspaces);
+						source.addEventListener(type, delivered);
 					}
+					source.addEventListener("background_tasks_changed", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let id: unknown;
+						try { id = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (typeof id !== "string" || !id) return;
+						pendingTaskSessions.add(id);
+						scheduleFlush();
+					});
+					source.addEventListener("cursor", sawFrame);
+					source.addEventListener("heartbeat", () => {
+						if (source !== connectedSource) return;
+						sawFrame();
+						heartbeatBaseUrl = baseUrl;
+					});
 					// EventSource auto-reconnects and resumes via Last-Event-ID while
 					// CONNECTING; scheduleRetry only covers the terminal CLOSED state.
 				} catch {
+					// No source means no error event and nothing for the stall check or a
+					// status echo to reopen, so retry here or the stream never comes back.
 					source = undefined;
+					setEventsConnectionState("disconnected");
+					scheduleRetry();
 				}
 			};
 
@@ -644,11 +810,24 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let lastDaemonStatusKey: string | undefined;
 			const removeDaemonListener = aoBridge.daemon.onStatus((status) => {
 				const key = `${status?.state}:${status?.port ?? ""}:${status?.pid ?? ""}`;
-				if (key === lastDaemonStatusKey) return;
+				const changed = key !== lastDaemonStatusKey;
 				lastDaemonStatusKey = key;
-				connectSource();
-				refreshWorkspaces();
+				// An echo also reopens a stream the browser closed without an error, which
+				// scheduled no retry (one that did keeps its backoff). Without this, that
+				// stream stayed closed until the daemon's status changed.
+				if (changed || (source?.readyState === EVENTSOURCE_CLOSED && !retryTimer)) connectSource();
+				if (changed) refreshWorkspaces();
 			});
+			// A stream to a daemon that sends heartbeats and has gone quiet is rebuilt.
+			// Its onopen refreshes every open chat, so a stalled turn catches up at once.
+			// A pending retry already owns the next attempt, and keeps its backoff.
+			const stallWatch = setInterval(() => {
+				if (disposed || retryTimer || !source || heartbeatBaseUrl !== sourceBaseUrl) return;
+				if (performance.now() - lastFrameAt < EVENT_STREAM_STALL_MS) return;
+				source.close();
+				setEventsConnectionState("disconnected");
+				connectSource();
+			}, EVENT_STREAM_STALL_CHECK_MS);
 			// Rebind when the daemon comes back on a different port, independent of
 			// status-event ordering.
 			const removeBaseUrlListener = subscribeApiBaseUrl(connectSource);
@@ -662,19 +841,25 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (refreshTimer !== undefined) clearTimeout(refreshTimer);
 				if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
 				pendingConversationSessions.clear();
+				pendingTurnSettingsSessions.clear();
 				pendingReviewSessions.clear();
 				pendingInterfaceTransitionSessions.clear();
 				pendingModelCatalogScopes.clear();
 				refreshes.clear();
 				if (retryTimer) clearTimeout(retryTimer);
+				clearInterval(stallWatch);
 				removeDaemonListener();
 				removeBaseUrlListener();
 				removeConnectedHostsListener();
+				removeWorkspaceWatch();
+				pendingPRSummarySessions.clear();
 				source?.close();
 				for (const connection of remoteSources.values()) {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 				}
 				remoteSources.clear();
 				stopPersistingRemoteCache();

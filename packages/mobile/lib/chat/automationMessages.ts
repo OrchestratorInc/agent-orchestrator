@@ -10,6 +10,9 @@
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
 import type { ConversationItem } from "./types";
+import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+
+export type { FailedCheck, PullRequestRef, ReviewComment };
 
 /* -------------------------------------------------------------------------- */
 /* worker reports                                                              */
@@ -159,7 +162,6 @@ export function splitHeadline(body: string): { headline: string; detail: string 
 /* automation messages                                                         */
 /* -------------------------------------------------------------------------- */
 
-export type PullRequestRef = { number: number; title?: string; url?: string };
 
 export type FileFeedback = {
 	path: string;
@@ -175,8 +177,6 @@ export type FileFeedback = {
 
 export type BrowserAnnotation = { number: number; target: string; text: string; comment: string; changes: string[] };
 export type BrowserFeedback = { pageTitle: string; pageUrl: string; items: BrowserAnnotation[]; screenshotCount: number };
-export type FailedCheck = { name: string; url?: string; log?: string };
-export type ReviewComment = { path?: string; line?: number; author: string; body: string };
 export type GitAction = "createPR" | "createDraftPR" | "commit" | "commitPush" | "push";
 export type AutomationNotice = "orchestratorReplaced" | "contextCarried" | "reviewTask";
 
@@ -185,11 +185,7 @@ export type Automation =
 	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: GitAction; base?: string }
 	| { kind: "browserFeedback"; annotations: BrowserFeedback }
-	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
-	// `at` is when the event happened on the forge; absent in messages from before AO wrote it.
-	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; at?: string }
-	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string; at?: string }
-	| { kind: "mergeConflict"; pr: PullRequestRef }
+	| PullRequestAutomation
 	| { kind: "notice"; notice: AutomationNotice };
 
 // `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
@@ -429,15 +425,121 @@ function readNotice(text: string): Automation | null {
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	// AO Cloud's own wording, for its feedback brought back by a session moved here.
+	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
-// A message an agent sent is the agent's, whatever its text says.
+// A message an agent sent is the agent's, whatever its text says. A pull request
+// event AO Cloud sent with the message is read from the event, not its text.
 export const automationOf = cachedBy((item): Automation | null =>
-	item.kind === "message" && item.role === "user" && item.origin !== "human" && !item.senderSessionId && !/^\s*\[from /.test(item.text)
-		? readAutomation(item.text)
-		: null,
+	item.kind !== "message" || item.role !== "user" || item.origin === "human" || item.senderSessionId ? null
+		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
+
+/* -------------------------------------------------------------------------- */
+/* pull request feedback                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
+
+/**
+ * Review comments and failing CI: what a PR asks the agent to fix. Only AO's own
+ * nudges count, so a human message that reads like one stays a bubble and the
+ * feedback after it cannot hide behind it.
+ */
+function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | null {
+	if (item?.kind !== "message" || item.origin !== "automation") return null;
+	const automation = automationOf(item);
+	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
+}
+
+/**
+ * The PR a message carries review comments or failing CI for, when it is AO's
+ * nudge. Compare two with `samePullRequest`: the same number in another
+ * repository is another PR.
+ */
+export function pullRequestFeedbackOf(item: ConversationItem | undefined): PullRequestRef | undefined {
+	return feedbackOf(item)?.pr;
+}
+
+// The same check twice in one report (the daemon can list a check run twice) is
+// one row, keeping a log tail when only a later copy carries one.
+function uniqueChecks(checks: readonly FailedCheck[]): FailedCheck[] {
+	const byKey = new Map<string, FailedCheck>();
+	for (const check of checks) {
+		const key = `${check.name}\n${check.url ?? ""}`;
+		const kept = byKey.get(key);
+		if (!kept) byKey.set(key, check);
+		else if (!kept.log && check.log) byKey.set(key, { ...kept, log: check.log });
+	}
+	return [...byKey.values()];
+}
+
+// Comments read file by file, in line order; general comments come last.
+function byFile<T extends ReviewComment>(comments: readonly T[]): T[] {
+	return [...comments].sort((a, b) => {
+		if (!a.path || !b.path) return a.path ? -1 : b.path ? 1 : 0;
+		return a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0);
+	});
+}
+
+export const isBotLogin = (login: string) => login.endsWith("[bot]");
+export const loginName = (login: string) => login.replace(/\[bot\]$/, "");
+
+/**
+ * A comment in a feedback line, with a key that stays its own as more comments
+ * arrive and sort in around it: its message's id and its place in that message.
+ */
+export type FeedbackComment = ReviewComment & { key: string };
+
+export type PullRequestFeedbackSummary = {
+	/** The PR, each field from the newest message that has it: AO Cloud's CI feedback names no link, its review comments do. */
+	pr: PullRequestRef;
+	/** The newest instant the feedback came in: the forge time when AO wrote one, else delivery. */
+	at: string;
+	/** Every comment, file by file. */
+	comments: FeedbackComment[];
+	/** The newest CI report's failing checks: an older report's check may pass since. */
+	checks: FailedCheck[];
+	/** Who commented, people before bots. */
+	authors: string[];
+};
+
+/**
+ * A PR's review comments and failing CI that came in back to back, as the one
+ * line the desktop draws them as: "3 comments from coderabbitai on #9120".
+ */
+export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]): PullRequestFeedbackSummary | null {
+	const each = messages.flatMap((message) => {
+		const feedback = feedbackOf(message);
+		if (!feedback || message.kind !== "message") return [];
+		// When it happened on the forge, not when AO delivered it: AO holds PR
+		// nudges while the agent works, so delivery can lag by a lot.
+		return [{ id: message.id, feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
+	});
+	const last = each.at(-1);
+	if (!last) return null;
+	// A forge time and a delivery time differ in their fractional seconds, so compare instants, not strings.
+	const at = each.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
+	const comments = each.flatMap(({ id, feedback }) => (feedback.kind === "reviewComments"
+		? feedback.comments.map((comment, index): FeedbackComment => ({ ...comment, key: `${id}:${index}` }))
+		: []));
+	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const pr: PullRequestRef = { number: last.feedback.pr.number };
+	for (const { feedback } of each) {
+		if (feedback.pr.title) pr.title = feedback.pr.title;
+		if (feedback.pr.url) pr.url = feedback.pr.url;
+		if (feedback.pr.repository) pr.repository = feedback.pr.repository;
+	}
+	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+	return {
+		pr,
+		at,
+		comments: byFile(comments),
+		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],
+		authors,
+	};
+}
 
 /** The forges AO reads PRs from. A URL in the text links only to these, so a look-alike message cannot send the user elsewhere. */
 export function forgeURL(url: string | undefined): string | undefined {
@@ -570,30 +672,48 @@ export function reportBlocks(text: string): ReportBlock[] {
 	return blocks;
 }
 
-const CODE_SPAN = /`[^`\n]*`/g;
+// A run of backticks closed by the same run, or one pair. `ChatMarkdown` draws both as code; a longer
+// span holding backticks of its own it does not, so that one is made safe like any text.
+const CODE_SPAN = /(?<!`)(`+)[^`\n]+\1(?!`)|`[^`\n]*`/g;
 // Innermost first: `[![a](x)](y)` loses its image before its link is read.
 const IMAGE = /!\[([^\[\]\n]*)\]\(([^()\s]*)\)/g;
-// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link.
-const LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)|<((?:https?|ao):\/\/[^\s>]+)>|(https?:\/\/[^\s<]+)/g;
+/** Images nested deeper than this keep their brackets, so each one's pass over the text stays bounded. */
+const MAX_IMAGE_DEPTH = 64;
+// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link. One pass:
+// a label stops at the next `[`, and a target with no `)` is taken whole, not retried from every `[` in it.
+const URLS = String.raw`<((?:https?|ao):\/\/[^\s<>]+)>|(https?:\/\/[^\s<]+)`;
+const LINK = new RegExp(String.raw`\[([^[\]\n]+)\]\(([^)\s]+)(\)?)|${URLS}`, "g");
+const URL_ONLY = new RegExp(URLS, "g");
+const URL_END = new Set(".,;:!?'\")]");
+
+/** A web address outside a link: left to be linked where `safeLink` allows, else drawn as code. */
+function safeUrl(match: string, auto: string | undefined, bare: string | undefined): string {
+	const url = auto ?? bare!;
+	let end = url.length;
+	while (end > 0 && URL_END.has(url[end - 1]!)) end--;
+	if (safeLink(url.slice(0, end))) return match;
+	return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+}
 
 /** One stretch of Markdown outside code fences, made safe. */
 function safeInline(text: string): string {
 	// Code spans are set aside, not split on, so a link whose label holds code stays one link.
 	const spans: string[] = [];
 	let out = text.replace(/\u0000/g, "").replace(CODE_SPAN, (span) => `\u0000${spans.push(span) - 1}\u0000`);
-	for (let previous = ""; previous !== out;) {
+	for (let depth = 0, previous = ""; previous !== out && depth < MAX_IMAGE_DEPTH; depth++) {
 		previous = out;
 		out = out.replace(IMAGE, (_image, alt: string) => alt);
 	}
-	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, auto: string | undefined, bare: string | undefined) => {
+	// Any left (an unmatched parenthesis in its address, say) ChatMarkdown could still load: escaped, it reads as text.
+	out = out.replace(/(?<!\\)!(?=\[)/g, "\\!");
+	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, closed: string | undefined, auto: string | undefined, bare: string | undefined) => {
 		if (label !== undefined && href !== undefined) {
+			if (!closed) return `[${label}](${href.replace(URL_ONLY, safeUrl)}`;
 			const target = safeLink(href);
 			if (!target) return label;
 			return target.kind === "web" && label !== href ? `${match} (${target.host})` : match;
 		}
-		const url = auto ?? bare!;
-		if (safeLink(url.replace(/[.,;:!?'")\]]+$/, ""))) return match;
-		return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+		return safeUrl(match, auto, bare);
 	});
 	return out.replace(/\u0000(\d+)\u0000/g, (_token, index: string) => spans[Number(index)]!);
 }
@@ -607,8 +727,11 @@ function safeInline(text: string): string {
  * where the text points. Code is left as written.
  */
 export function safeMarkdown(text: string): string {
+	return splitFences(text).map((part, index) => index % 2 === 1 ? part : safeInline(part)).join("");
+}
+
+/** Markdown around its code fences: the odd parts are fences, drawn as written. */
+export function splitFences(text: string): string[] {
 	// A fence runs to its closing fence, or to the end of the text when it has none.
-	return text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m)
-		.map((part, index) => index % 2 === 1 ? part : safeInline(part))
-		.join("");
+	return text.split(/(^ {0,3}(?:`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m);
 }

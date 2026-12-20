@@ -81,6 +81,18 @@ describe("useComposerLease", () => {
 		await waitFor(() => expect(result.current.holding).toBe(false));
 	});
 
+	// Kept, the lease would show the cleared draft to whoever opens the session next.
+	it("releases a draft cleared after everyone else left", async () => {
+		const client = fakeClient();
+		const mine = { holder: { userId: ME, name: "Me" }, epoch: 7, draft: { text: "hello", cursor: 5 } };
+		const { result, rerender } = render(client, live([me, aliceEditor], mine));
+		act(() => result.current.noteDraft("hello"));
+		rerender({ state: live([me], mine) });
+		expect(result.current.shared).toBe(false);
+		act(() => result.current.noteDraft(""));
+		await waitFor(() => expect(client.releaseComposer).toHaveBeenCalledWith("org-1", "session-1", 7));
+	});
+
 	it("is locked while someone else holds the lease, and never asks for it", async () => {
 		const client = fakeClient();
 		const { result } = render(client, live([me, aliceEditor], { holder: ALICE, epoch: 3 }, true));

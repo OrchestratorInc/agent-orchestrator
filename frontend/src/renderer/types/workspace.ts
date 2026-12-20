@@ -2,16 +2,19 @@ import { deliverableArtifacts, type Deliverable } from "../../../../packages/sha
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
+	agentLabel,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
 	type AgentId,
+	type BoardTrackerIssue,
 	type KanbanColumn,
 	type SessionActivity,
 	type SessionActivityState,
 	type SessionStatus,
 } from "@aoagents/product-ui";
 
+import type { CloudCpSessionAgentUsageLimit } from "../lib/cloud-cp/types";
 import type { ReviewerHarnessId } from "../lib/reviewer-harnesses";
 
 export { toKanbanColumn, toSessionActivity, toSessionStatus };
@@ -113,11 +116,18 @@ export type SessionProvisionStep = {
 
 /** The daemon's observed branch facts. `unpushed` equals `commits` until the branch reaches its remote. */
 export type SessionBranchState = {
+	branch?: string;
 	commits: number;
 	remoteBranch?: string;
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -138,6 +148,7 @@ export type WorkspaceSession = {
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;
 	id: string;
+	url?: string;
 	/** Installation ID of the daemon that owns this session; absent for local and Cloud. */
 	hostId?: string;
 	terminalHandleId?: string;
@@ -149,6 +160,12 @@ export type WorkspaceSession = {
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
 	provider: AgentProvider;
+	/**
+	 * The agent the project named for this session's role when the session's
+	 * agent was last chosen: at spawn, or by switching agents. Absent for
+	 * sessions from before the daemon recorded it.
+	 */
+	roleAgent?: AgentProvider;
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */
@@ -202,6 +219,12 @@ export type WorkspaceSession = {
 	/** Why a failed start stopped, in the daemon's words. */
 	provisionError?: string;
 	/**
+	 * What the failed step printed (a Cloud start's redacted detail: git's
+	 * output and the repositories' state for a failed checkout), shown as is
+	 * under {@link provisionError}.
+	 */
+	provisionErrorDetail?: string;
+	/**
 	 * The checklist an asynchronous start works through, in order. A step still
 	 * "running" on a failed session is the step that failed.
 	 */
@@ -230,6 +253,14 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
+	movedTo?: { orgId: string; sessionId: string; at?: string };
+	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
+	moveStarted?: string;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */
@@ -238,6 +269,10 @@ export type WorkspaceSession = {
 	lastUserMessageAt?: string;
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
+	replyAt?: string;
+	unread?: boolean;
+	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
+	latestMessage?: string;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
@@ -266,7 +301,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: "artifact" | "onboarding";
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
@@ -285,10 +320,16 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
+		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
+		sharedOnItsOwn?: boolean;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
+		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
+		automationRunId?: string;
+		/** The turn its coding agent stopped on at its own usage limit, while it is held with the queue behind it. */
+		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -299,27 +340,108 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
+		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		pausedReason?: string;
+		/**
+		 * Why the worker has not started; cleared once it connects. failureOwner
+		 * says whose failure it was (the compute provider, AO's worker or AO
+		 * Cloud) and providerErrorCode the provider's own reason.
+		 */
+		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
+		compute?: { kind: string; provider: string; connectionId?: string };
+		/** The session moved to another computer and continues there; it cannot be restored. */
+		movedAway?: true;
+		/** Whether this person can open side chats in the session; absent from an older control plane, so none are offered. */
+		sideChats?: { available: boolean; reason?: string };
 	};
 };
 
-// Tracker providers whose ids the intake daemon stamps sessions with, in
-// "<provider>:<native>" form. Adding a provider (Linear, Jira, ...) later is
-// just another prefix in this list — no caller of canonicalTrackerIssueId
-// needs to change.
-const TRACKER_PROVIDER_PREFIXES = ["github:"] as const;
+// The ids tracker intake stamps on sessions (trackerintake.CanonicalIssueID):
+// "github:owner/repo#12" and "gitlab:group/sub/repo#7", with "@host" when the
+// forge is not github.com or gitlab.com.
+const GITHUB_ISSUE_ID = /^github:([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
+const GITLAB_ISSUE_ID = /^gitlab:([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
 
-/**
- * The provider-prefixed issue id if `issueId` came from tracker intake, or
- * undefined for manually created sessions (whose issueId, if any, is a plain
- * task title with no provider prefix).
- */
-export function canonicalTrackerIssueId(issueId?: string): string | undefined {
+/** Resolve intake ids, full issue URLs and owner/repo#N refs; a bare number is never linked. */
+export function trackerIssueLink(issueId?: string, repository?: string, provider?: "github" | "gitlab"): BoardTrackerIssue | undefined {
 	if (!issueId) return undefined;
-	return TRACKER_PROVIDER_PREFIXES.some((prefix) => issueId.startsWith(prefix)) ? issueId : undefined;
+	issueId = issueId.trim();
+	const github = GITHUB_ISSUE_ID.exec(issueId);
+	if (github) {
+		const [, repo, number, host = "github.com"] = github;
+		return issueLink("github", repo, number, `https://${host}`, true);
+	}
+	const gitlab = GITLAB_ISSUE_ID.exec(issueId);
+	if (gitlab) {
+		const [, repo, number, host = "gitlab.com"] = gitlab;
+		return issueLink("gitlab", repo, number, `https://${host}`, true);
+	}
+	const project = repository ? projectForge(repository, provider) : undefined;
+	try {
+		if (/^https?:\/\//.test(issueId)) {
+			const url = new URL(issueId);
+			if (url.username || url.password) return undefined;
+			// Only a known forge, or the project's own forge, says whose issue this is.
+			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
+			const match = /^\/(.+?)\/(?:(-)\/)?issues\/([1-9]\d*)\/?$/.exec(url.pathname);
+			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
+			return issueLink(forge, match[1], match[3], url.origin);
+		}
+	} catch {
+		return undefined;
+	}
+	const ref = /^([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)$/.exec(issueId);
+	return ref && project ? issueLink(project.forge, ref[1], ref[2], project.origin) : undefined;
+}
+
+/** The repository path ("owner/repo", "group/sub/repo") of a git remote URL. */
+export function repositoryPath(repository: string): string | undefined {
+	return parseRepository(repository)?.path;
+}
+
+function parseRepository(repository: string): { url: URL; path: string } | undefined {
+	try {
+		const scp = /^git@([^/:]+):(.+)$/.exec(repository);
+		const url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : repository);
+		if (!["https:", "http:", "ssh:"].includes(url.protocol) || url.search || url.hash) return undefined;
+		return { url, path: url.pathname.replace(/^\/|\/$/g, "").replace(/\.git$/, "") };
+	} catch {
+		return undefined;
+	}
+}
+
+function knownForge(hostname: string): "github" | "gitlab" | undefined {
+	const host = hostname.toLowerCase();
+	if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".ghe.io") || host.endsWith(".ghe.com")) return "github";
+	if (host === "gitlab.com" || host === "www.gitlab.com") return "gitlab";
+	return undefined;
+}
+
+function projectForge(repository: string, provider?: "github" | "gitlab"): { forge: "github" | "gitlab"; origin: string } | undefined {
+	const parsed = parseRepository(repository);
+	if (!parsed) return undefined;
+	const { url } = parsed;
+	const host = url.hostname.toLowerCase();
+	const forge = knownForge(host) ?? provider;
+	if (!forge) return undefined;
+	if (url.protocol === "ssh:" && url.port && host !== "github.com" && host !== "gitlab.com") return undefined;
+	// An SSH port says nothing about the browser's port.
+	return { forge, origin: url.protocol === "ssh:" ? `https://${url.hostname}` : url.origin };
+}
+
+function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false): BoardTrackerIssue | undefined {
+	const number = Number(rawNumber);
+	const parts = repo.split("/");
+	if (!Number.isSafeInteger(number) || number <= 0 || parts.length < 2 || (provider === "github" && parts.length !== 2) || parts.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..")) return undefined;
+	try {
+		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${number}`, origin);
+		return intake ? { number, repo, url: url.href, intake } : { number, repo, url: url.href };
+	} catch {
+		return undefined;
+	}
 }
 
 export type ProjectKind = "single_repo" | "workspace" | "scratch";
@@ -437,7 +559,8 @@ function sessionRecentlyMessagedNewer(a: WorkspaceSession, b: WorkspaceSession):
 }
 
 /** The sidebar's direction-age label and sort share the same timestamp. */
-function sessionLastMessageTimestamp(session: WorkspaceSession): number {
+/** When the person last worked in a session, as the sidebar orders and dates it. */
+export function sessionLastMessageTimestamp(session: WorkspaceSession): number {
 	return (
 		validTimestamp(session.lastInteractionAt) ??
 		validTimestamp(session.lastUserMessageAt) ??
@@ -502,12 +625,6 @@ export function sessionAgentExited(session: WorkspaceSession | undefined): boole
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
 }
 
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
-}
-
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
@@ -566,9 +683,18 @@ export type WorkspaceSummary = {
 	standaloneAgent?: boolean;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
+	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
+	repoKey?: string;
+	intakeMovePending?: boolean;
+	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
+	repo?: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
+	/** How Orchestrator V2 shows the project; absent from daemons that predate V2. */
+	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
+	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
+	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
 	type?: "main" | "worktree";
 	orchestratorAgent?: AgentProvider;
@@ -605,15 +731,27 @@ export function hasConfiguredOrchestratorAgent(
 	return Boolean(workspace?.orchestratorAgent);
 }
 
-export function orchestratorNeedsRestart(workspace: WorkspaceSummary, orchestrator?: WorkspaceSession): boolean {
-	if (!orchestrator || !workspace.orchestratorAgent) return false;
-	return orchestrator.provider !== workspace.orchestratorAgent;
+/**
+ * Whether the project's orchestrator agent setting changed after the running
+ * orchestrator's agent was chosen, and the orchestrator is not on the new
+ * agent. Like a worker, an orchestrator may run another agent than the
+ * project's setting: a spawn can pick one and switching agents picks another,
+ * so the running agent alone is never drift. Without a record of the setting
+ * at that choice (sessions from before it was kept) nothing is reported.
+ */
+export function orchestratorAgentSettingChanged(
+	workspace: Pick<WorkspaceSummary, "orchestratorAgent">,
+	orchestrator?: Pick<WorkspaceSession, "provider" | "roleAgent">,
+): boolean {
+	const configured = workspace.orchestratorAgent;
+	if (!orchestrator?.roleAgent || !configured) return false;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
 }
 
 export type OrchestratorHealth =
 	| { state: "ok" }
 	| { state: "restarting"; message: string }
-	| { state: "restart_needed"; message: string }
+	| { state: "agent_setting_changed"; message: string }
 	| { state: "missing"; message: string }
 	| { state: "duplicates"; message: string };
 
@@ -636,10 +774,10 @@ export function orchestratorHealth(workspace: WorkspaceSummary, restarting = fal
 	if (!orchestrator) {
 		return { state: "missing", message: "No orchestrator is running for this project." };
 	}
-	if (orchestratorNeedsRestart(workspace, orchestrator)) {
+	if (workspace.orchestratorAgent && orchestratorAgentSettingChanged(workspace, orchestrator)) {
 		return {
-			state: "restart_needed",
-			message: `Configured orchestrator agent is ${workspace.orchestratorAgent}; running agent is ${orchestrator.provider}.`,
+			state: "agent_setting_changed",
+			message: `This project's orchestrator agent is now ${agentLabel(workspace.orchestratorAgent)}. The running orchestrator stays on ${agentLabel(orchestrator.provider)}; a restart starts a new one on ${agentLabel(workspace.orchestratorAgent)}.`,
 		};
 	}
 	return { state: "ok" };

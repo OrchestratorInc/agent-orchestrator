@@ -2,14 +2,15 @@ package pr
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -118,6 +119,9 @@ type ActionDeps struct {
 	Queuer ports.SCMMergeQueuer
 	// QueueWriter records queue changes; when nil, MergeWriter is used if it can.
 	QueueWriter MergeQueueWriter
+	// AdminMerge says whether the account may merge past branch rules. Nil
+	// reads as never.
+	AdminMerge ports.SCMAdminMergeChecker
 }
 
 // ActionService validates current pull request state before applying mutations.
@@ -146,6 +150,40 @@ type ActionService struct {
 	headChecks    ports.SCMHeadChecksReader
 	queuer        ports.SCMMergeQueuer
 	queueWriter   MergeQueueWriter
+	adminMerge    ports.SCMAdminMergeChecker
+	bgMu          sync.Mutex
+	bgClosed      bool
+	bgCancel      context.CancelFunc
+	bgCtx         context.Context
+	bgWG          sync.WaitGroup
+}
+
+const lifecycleNotifyTimeout = 60 * time.Second
+
+// Close stops new post-merge lifecycle notifications and waits for in-flight ones.
+func (s *ActionService) Close(ctx context.Context) error {
+	s.bgMu.Lock()
+	s.bgClosed = true
+	cancel := s.bgCancel
+	s.bgMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		if cancel != nil {
+			cancel()
+		}
+		return nil
+	case <-ctx.Done():
+		if cancel != nil {
+			cancel()
+		}
+		return ctx.Err()
+	}
 }
 
 var _ ActionManager = (*ActionService)(nil)
@@ -200,7 +238,40 @@ func NewActionService(deps ActionDeps) *ActionService {
 		details:       details,
 		queuer:        deps.Queuer,
 		queueWriter:   queueWriter,
+		adminMerge:    deps.AdminMerge,
 	}
+}
+
+// MergeAccess says whether the signed-in account may merge this PR past its
+// branch's rules, so the PR menu offers "Bypass and merge" only to people the
+// provider would let do it. A provider that can't tell reads as not allowed.
+func (s *ActionService) MergeAccess(ctx context.Context, prID, prURL string) (MergeAccessResult, error) {
+	prNumber, err := parsePRNumber(prID)
+	if err != nil || strings.TrimSpace(prURL) == "" {
+		return MergeAccessResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+	}
+	if s.store == nil {
+		return MergeAccessResult{}, errors.New("pr: merge access is not configured")
+	}
+	tracked, ok, err := s.store.GetPR(ctx, prURL)
+	if err != nil {
+		return MergeAccessResult{}, errors.Errorf("load pull request: %w", err)
+	}
+	if !ok || tracked.Number != prNumber {
+		return MergeAccessResult{}, ErrPRNotFound
+	}
+	repo, ok := scmRepoForPR(tracked)
+	if !ok || s.adminMerge == nil {
+		return MergeAccessResult{}, nil
+	}
+	allowed, err := s.adminMerge.CanMergeAsAdmin(ctx, ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL})
+	if err != nil {
+		if errors.Is(err, ports.ErrSCMUnsupported) || errors.Is(err, ports.ErrSCMForbidden) {
+			return MergeAccessResult{}, nil
+		}
+		return MergeAccessResult{}, mapMutationError("check merge access", err)
+	}
+	return MergeAccessResult{CanMergeAsAdmin: allowed}, nil
 }
 
 // Merge re-fetches authoritative SCM state and then merges (squash by default,
@@ -211,26 +282,26 @@ func NewActionService(deps ActionDeps) *ActionService {
 func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeResult, error) {
 	prNumber, err := parsePRNumber(request.PRID)
 	if err != nil || strings.TrimSpace(request.PRURL) == "" {
-		return MergeResult{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return MergeResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	if s.store == nil || s.merger == nil || s.reader == nil {
 		return MergeResult{}, errors.New("pr: merge action is not configured")
 	}
 	expectedHead := strings.ToLower(strings.TrimSpace(request.ExpectedHeadSHA))
 	if !gitSHAPattern.MatchString(expectedHead) {
-		return MergeResult{}, fmt.Errorf("%w: invalid expected head", ErrInvalidPR)
+		return MergeResult{}, errors.Errorf("%w: invalid expected head", ErrInvalidPR)
 	}
 	method := ports.SCMMergeMethod(strings.ToLower(strings.TrimSpace(request.Method)))
 	if method == "" {
 		method = ports.SCMMergeSquash
 	}
 	if !method.Valid() {
-		return MergeResult{}, fmt.Errorf("%w: unknown merge method %q", ErrInvalidAction, request.Method)
+		return MergeResult{}, errors.Errorf("%w: unknown merge method %q", ErrInvalidAction, request.Method)
 	}
 
 	tracked, ok, err := s.store.GetPR(ctx, request.PRURL)
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("load pull request: %w", err)
+		return MergeResult{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != prNumber {
 		return MergeResult{}, ErrPRNotFound
@@ -239,7 +310,7 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, ErrPRNotMergeable
 	}
 	if !gitSHAPattern.MatchString(strings.TrimSpace(tracked.HeadSHA)) {
-		return MergeResult{}, fmt.Errorf("%w: pull request head is unknown", ErrPRPreconditions)
+		return MergeResult{}, errors.Errorf("%w: pull request head is unknown", ErrPRPreconditions)
 	}
 	if !strings.EqualFold(expectedHead, tracked.HeadSHA) {
 		return MergeResult{}, ErrPRHeadChanged
@@ -247,46 +318,51 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return MergeResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return MergeResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
-	if err := s.guardStackedMerge(ctx, ref); err != nil {
-		return MergeResult{}, err
-	}
-	fresh, review, err := s.fetchMergeReadiness(ctx, ref)
+	fresh, review, err := s.fetchPreMerge(ctx, ref, !request.Admin)
 	if err != nil {
 		return MergeResult{}, err
 	}
+	refuse := func(err error) (MergeResult, error) {
+		s.requestRefresh(tracked.URL)
+		return MergeResult{}, err
+	}
 	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
-		return MergeResult{}, ErrPRHeadChanged
+		return refuse(ErrPRHeadChanged)
 	}
 	if fresh.PR.MergeQueue != nil {
-		return MergeResult{}, ErrPRQueued
+		return refuse(ErrPRQueued)
 	}
-	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-		return MergeResult{}, ErrPRPreconditions
-	}
-	if fresh.PR.MergeQueueRequired {
-		return s.enqueue(ctx, tracked, ref, fresh, expectedHead, method)
+	// An admin merge skips the guard and the queue; the provider refuses it
+	// when this account cannot bypass the branch's protection.
+	if !request.Admin {
+		if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
+			return refuse(ErrPRPreconditions)
+		}
+		if fresh.PR.MergeQueueRequired {
+			return s.enqueue(ctx, tracked, ref, fresh, expectedHead, method)
+		}
 	}
 
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
-			return MergeResult{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+			return MergeResult{}, errors.Errorf("%w: %w", ErrUnsupported, err)
 		case errors.Is(err, ports.ErrSCMNotFound):
-			return MergeResult{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return MergeResult{}, fmt.Errorf("%w: %w", ErrPRHeadChanged, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRHeadChanged, err))
 		case errors.Is(err, ports.ErrSCMNotMergeable):
-			return MergeResult{}, fmt.Errorf("%w: %w", ErrPRNotMergeable, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRNotMergeable, err))
 		default:
-			return MergeResult{}, fmt.Errorf("merge pull request: %w", err)
+			return MergeResult{}, errors.Errorf("merge pull request: %w", err)
 		}
 	}
 	mergedAt := s.clock().UTC()
-	s.recordMerge(ctx, tracked, fresh, out.MergeCommitSHA, mergedAt)
+	s.recordMerge(context.WithoutCancel(ctx), tracked, fresh, out.MergeCommitSHA, mergedAt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),
@@ -300,7 +376,7 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 // queue and records its place there.
 func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest, ref ports.SCMPRRef, fresh ports.SCMObservation, expectedHead string, method ports.SCMMergeMethod) (MergeResult, error) {
 	if s.queuer == nil {
-		return MergeResult{}, fmt.Errorf("%w: merge queues", ErrUnsupported)
+		return MergeResult{}, errors.Errorf("%w: merge queues", ErrUnsupported)
 	}
 	entry, err := s.queuer.EnqueuePullRequest(ctx, ports.SCMEnqueueRequest{
 		PR:              ref,
@@ -310,7 +386,8 @@ func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest,
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return MergeResult{}, fmt.Errorf("%w: %w", ErrPRHeadChanged, err)
+			s.requestRefresh(tracked.URL)
+			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		default:
 			return MergeResult{}, mapMutationError("add pull request to merge queue", err)
 		}
@@ -332,32 +409,32 @@ func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest,
 func (s *ActionService) Dequeue(ctx context.Context, prID, prURL string) (DequeueResult, error) {
 	prNumber, err := parsePRNumber(prID)
 	if err != nil || strings.TrimSpace(prURL) == "" {
-		return DequeueResult{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return DequeueResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	if s.store == nil || s.reader == nil {
 		return DequeueResult{}, errors.New("pr: dequeue action is not configured")
 	}
 	if s.queuer == nil {
-		return DequeueResult{}, fmt.Errorf("%w: merge queues", ErrUnsupported)
+		return DequeueResult{}, errors.Errorf("%w: merge queues", ErrUnsupported)
 	}
 	tracked, ok, err := s.store.GetPR(ctx, prURL)
 	if err != nil {
-		return DequeueResult{}, fmt.Errorf("load pull request: %w", err)
+		return DequeueResult{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != prNumber {
 		return DequeueResult{}, ErrPRNotFound
 	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return DequeueResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return DequeueResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
 	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return DequeueResult{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return DequeueResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return DequeueResult{}, fmt.Errorf("refresh pull request before leaving the merge queue: %w", err)
+		return DequeueResult{}, errors.Errorf("refresh pull request before leaving the merge queue: %w", err)
 	}
 	if len(observations) != 1 || !observations[0].Fetched || observations[0].PR.Number != ref.Number {
 		return DequeueResult{}, ErrPRNotFound
@@ -391,6 +468,10 @@ func (s *ActionService) recordQueue(ctx context.Context, prURL string, entry *do
 			s.logger.Warn("pr merge queue change succeeded but local persistence failed", "pr", prURL, "err", err)
 		}
 	}
+	s.requestRefresh(prURL)
+}
+
+func (s *ActionService) requestRefresh(prURL string) {
 	if s.refresher != nil {
 		s.refresher.RequestReviewRefresh(prURL)
 	}
@@ -436,30 +517,159 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 	fresh.PR.State = string(domain.PRStateMerged)
 	fresh.PR.MergeCommitSHA = mergeCommitSHA
 	fresh.ObservedAt = mergedAt
-	if err := s.lifecycle.ApplySCMObservation(ctx, tracked.SessionID, fresh); err != nil {
-		s.logger.Error("pr merge succeeded but lifecycle notification failed", "session", tracked.SessionID, "pr", tracked.URL, "err", err)
+	s.bgMu.Lock()
+	if s.bgClosed {
+		s.bgMu.Unlock()
+		s.logger.Warn("pr merge succeeded during shutdown; skipping lifecycle notification", "session", tracked.SessionID, "pr", tracked.URL)
+		return
 	}
+	if s.bgCtx == nil {
+		s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
+	}
+	bgCtx := s.bgCtx
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error("pr merge lifecycle notification panicked", "session", tracked.SessionID, "pr", tracked.URL, "panic", r)
+			}
+		}()
+		notifyCtx, cancel := context.WithTimeout(bgCtx, lifecycleNotifyTimeout)
+		defer cancel()
+		if err := s.lifecycle.ApplySCMObservation(notifyCtx, tracked.SessionID, fresh); err != nil {
+			s.logger.Error("pr merge succeeded but lifecycle notification failed", "session", tracked.SessionID, "pr", tracked.URL, "err", err)
+		}
+	}()
+}
+
+func (s *ActionService) fetchPreMerge(ctx context.Context, ref ports.SCMPRRef, includeReviews bool) (ports.SCMObservation, ports.SCMReviewObservation, error) {
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+		stackErr error
+		fresh    ports.SCMObservation
+		review   ports.SCMReviewObservation
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := s.guardStackedMerge(ctx, ref); err != nil {
+			stackErr = err
+			recordErr(err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		obs, err := s.fetchPullRequestForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		fresh = obs
+	}()
+	if includeReviews {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := s.fetchReviewThreadsForMerge(fetchCtx, ref)
+			if err != nil {
+				recordErr(err)
+				return
+			}
+			review = r
+		}()
+	}
+	wg.Wait()
+
+	if stackErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, stackErr
+	}
+	if firstErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, firstErr
+	}
+	return fresh, review, nil
 }
 
 func (s *ActionService) fetchMergeReadiness(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, ports.SCMReviewObservation, error) {
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+		fresh    ports.SCMObservation
+		review   ports.SCMReviewObservation
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		obs, err := s.fetchPullRequestForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		fresh = obs
+	}()
+	go func() {
+		defer wg.Done()
+		r, err := s.fetchReviewThreadsForMerge(fetchCtx, ref)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		review = r
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return ports.SCMObservation{}, ports.SCMReviewObservation{}, firstErr
+	}
+	return fresh, review, nil
+}
+
+func (s *ActionService) fetchPullRequestForMerge(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
 	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return ports.SCMObservation{}, ports.SCMReviewObservation{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, fmt.Errorf("refresh pull request before merge: %w", err)
+		return ports.SCMObservation{}, errors.Errorf("refresh pull request before merge: %w", err)
 	}
 	if len(observations) != 1 || !observations[0].Fetched || observations[0].PR.Number != ref.Number {
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, ErrPRNotFound
+		return ports.SCMObservation{}, ErrPRNotFound
 	}
+	return observations[0], nil
+}
+
+func (s *ActionService) fetchReviewThreadsForMerge(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
 	review, err := s.reader.FetchReviewThreads(ctx, ref)
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return ports.SCMObservation{}, ports.SCMReviewObservation{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return ports.SCMReviewObservation{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ports.SCMObservation{}, ports.SCMReviewObservation{}, fmt.Errorf("refresh pull request reviews before merge: %w", err)
+		return ports.SCMReviewObservation{}, errors.Errorf("refresh pull request reviews before merge: %w", err)
 	}
-	return observations[0], review, nil
+	return review, nil
 }
 
 // readyToMerge is the merge guard on a fresh observation. noChecks says the
@@ -579,7 +789,7 @@ func (s *ActionService) ResolveComments(ctx context.Context, prID string, commen
 
 	repo, ok := scmRepoForPR(pr)
 	if !ok {
-		return ResolveResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return ResolveResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: pr.Number, URL: pr.URL}
 
@@ -588,12 +798,12 @@ func (s *ActionService) ResolveComments(ctx context.Context, prID string, commen
 	review, err := s.reader.FetchReviewThreads(ctx, ref)
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return ResolveResult{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return ResolveResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return ResolveResult{}, fmt.Errorf("refresh pull request reviews before resolving comments: %w", err)
+		return ResolveResult{}, errors.Errorf("refresh pull request reviews before resolving comments: %w", err)
 	}
 	if review.Partial && len(commentIDs) == 0 {
-		return ResolveResult{}, fmt.Errorf("%w: review thread listing is incomplete; provide an explicit thread or comment id", ErrPRPreconditions)
+		return ResolveResult{}, errors.Errorf("%w: review thread listing is incomplete; provide an explicit thread or comment id", ErrPRPreconditions)
 	}
 
 	threadIDs, err := requestedThreadIDs(review, commentIDs)
@@ -623,7 +833,7 @@ func (s *ActionService) ResolveComments(ctx context.Context, prID string, commen
 			return ResolveResult{Resolved: resolved}, mapped
 		}
 		if err := s.threadWriter.MarkPRReviewThreadResolved(ctx, pr.URL, id); err != nil {
-			return ResolveResult{Resolved: resolved}, fmt.Errorf("persist resolved review thread %q: %w", id, err)
+			return ResolveResult{Resolved: resolved}, errors.Errorf("persist resolved review thread %q: %w", id, err)
 		}
 		resolved++
 	}
@@ -633,19 +843,19 @@ func (s *ActionService) ResolveComments(ctx context.Context, prID string, commen
 func (s *ActionService) lookupResolvePR(ctx context.Context, prID string) (domain.PullRequest, error) {
 	number, err := parsePRNumber(strings.TrimSpace(prID))
 	if err != nil {
-		return domain.PullRequest{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return domain.PullRequest{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	pr, ok, err := s.resolve.GetPRByNumber(ctx, number)
 	if err != nil {
-		return domain.PullRequest{}, fmt.Errorf("load pull request: %w", err)
+		return domain.PullRequest{}, errors.Errorf("load pull request: %w", err)
 	}
 	if counter, ok := s.resolve.(resolveNumberCounter); ok {
 		active, err := counter.CountActivePRsByNumber(ctx, number)
 		if err != nil {
-			return domain.PullRequest{}, fmt.Errorf("check pull request identity: %w", err)
+			return domain.PullRequest{}, errors.Errorf("check pull request identity: %w", err)
 		}
 		if active > 1 {
-			return domain.PullRequest{}, fmt.Errorf("%w: pull request number %d is tracked in multiple active repositories", ErrPRPreconditions, number)
+			return domain.PullRequest{}, errors.Errorf("%w: pull request number %d is tracked in multiple active repositories", ErrPRPreconditions, number)
 		}
 	}
 	if !ok {
@@ -703,16 +913,16 @@ func requestedThreadIDs(review ports.SCMReviewObservation, commentIDs []string) 
 			out = append(out, threadID)
 			continue
 		}
-		return nil, fmt.Errorf("%w: review thread or comment %q is not part of pull request", ErrPRPreconditions, id)
+		return nil, errors.Errorf("%w: review thread or comment %q is not part of pull request", ErrPRPreconditions, id)
 	}
 	return normalizeThreadIDs(out), nil
 }
 
 func mapResolveError(err error) error {
 	if errors.Is(err, ports.ErrSCMNotFound) {
-		return fmt.Errorf("%w: %w", ErrPRNotFound, err)
+		return errors.Errorf("%w: %w", ErrPRNotFound, err)
 	}
-	return fmt.Errorf("resolve review thread: %w", err)
+	return errors.Errorf("resolve review thread: %w", err)
 }
 
 // maxCommentBodyBytes mirrors GitHub's 65,536-character comment limit as a
@@ -726,18 +936,18 @@ const maxCommentBodyBytes = 65536
 func (s *ActionService) ChangeState(ctx context.Context, request StateRequest) (StateResult, error) {
 	prNumber, err := parsePRNumber(request.PRID)
 	if err != nil || strings.TrimSpace(request.PRURL) == "" {
-		return StateResult{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return StateResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	action := ports.SCMPRStateAction(strings.ToLower(strings.TrimSpace(request.Action)))
 	if !action.Valid() {
-		return StateResult{}, fmt.Errorf("%w: unknown state action %q", ErrInvalidAction, request.Action)
+		return StateResult{}, errors.Errorf("%w: unknown state action %q", ErrInvalidAction, request.Action)
 	}
 	if s.store == nil || s.stateChanger == nil {
 		return StateResult{}, errors.New("pr: state action is not configured")
 	}
 	tracked, ok, err := s.store.GetPR(ctx, request.PRURL)
 	if err != nil {
-		return StateResult{}, fmt.Errorf("load pull request: %w", err)
+		return StateResult{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != prNumber {
 		return StateResult{}, ErrPRNotFound
@@ -748,7 +958,7 @@ func (s *ActionService) ChangeState(ctx context.Context, request StateRequest) (
 	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return StateResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return StateResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
 	scmRequest := ports.SCMPRStateRequest{PR: ref, Action: action}
@@ -818,17 +1028,17 @@ func (s *ActionService) notifyStateChange(ctx context.Context, tracked domain.Pu
 // returns the state the PR moves to.
 func stateTransitionTarget(pr domain.PullRequest, action ports.SCMPRStateAction) (domain.PRState, error) {
 	if pr.Merged {
-		return "", fmt.Errorf("%w: pull request is merged", ErrInvalidTransition)
+		return "", errors.Errorf("%w: pull request is merged", ErrInvalidTransition)
 	}
 	switch action {
 	case ports.SCMPRClose:
 		if pr.Closed {
-			return "", fmt.Errorf("%w: pull request is already closed", ErrInvalidTransition)
+			return "", errors.Errorf("%w: pull request is already closed", ErrInvalidTransition)
 		}
 		return domain.PRStateClosed, nil
 	case ports.SCMPRReopen:
 		if !pr.Closed {
-			return "", fmt.Errorf("%w: pull request is not closed", ErrInvalidTransition)
+			return "", errors.Errorf("%w: pull request is not closed", ErrInvalidTransition)
 		}
 		if pr.Draft {
 			return domain.PRStateDraft, nil
@@ -836,16 +1046,16 @@ func stateTransitionTarget(pr domain.PullRequest, action ports.SCMPRStateAction)
 		return domain.PRStateOpen, nil
 	case ports.SCMPRReady:
 		if pr.Closed || !pr.Draft {
-			return "", fmt.Errorf("%w: pull request is not an open draft", ErrInvalidTransition)
+			return "", errors.Errorf("%w: pull request is not an open draft", ErrInvalidTransition)
 		}
 		return domain.PRStateOpen, nil
 	case ports.SCMPRDraft:
 		if pr.Closed || pr.Draft {
-			return "", fmt.Errorf("%w: pull request is not open and ready for review", ErrInvalidTransition)
+			return "", errors.Errorf("%w: pull request is not open and ready for review", ErrInvalidTransition)
 		}
 		return domain.PRStateDraft, nil
 	default:
-		return "", fmt.Errorf("%w: unknown state action %q", ErrInvalidAction, action)
+		return "", errors.Errorf("%w: unknown state action %q", ErrInvalidAction, action)
 	}
 }
 
@@ -854,13 +1064,13 @@ func stateTransitionTarget(pr domain.PullRequest, action ports.SCMPRStateAction)
 func (s *ActionService) PostComment(ctx context.Context, request CommentRequest) (CommentResult, error) {
 	prNumber, err := parsePRNumber(request.PRID)
 	if err != nil || strings.TrimSpace(request.PRURL) == "" {
-		return CommentResult{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return CommentResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	if strings.TrimSpace(request.Body) == "" {
-		return CommentResult{}, fmt.Errorf("%w: comment body is required", ErrInvalidComment)
+		return CommentResult{}, errors.Errorf("%w: comment body is required", ErrInvalidComment)
 	}
 	if len(request.Body) > maxCommentBodyBytes {
-		return CommentResult{}, fmt.Errorf("%w: comment body exceeds %d bytes", ErrInvalidComment, maxCommentBodyBytes)
+		return CommentResult{}, errors.Errorf("%w: comment body exceeds %d bytes", ErrInvalidComment, maxCommentBodyBytes)
 	}
 	files, err := commentAttachments(request.Body, request.Attachments)
 	if err != nil {
@@ -871,14 +1081,14 @@ func (s *ActionService) PostComment(ctx context.Context, request CommentRequest)
 	}
 	tracked, ok, err := s.store.GetPR(ctx, request.PRURL)
 	if err != nil {
-		return CommentResult{}, fmt.Errorf("load pull request: %w", err)
+		return CommentResult{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != prNumber {
 		return CommentResult{}, ErrPRNotFound
 	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return CommentResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return CommentResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
 
@@ -910,9 +1120,7 @@ func (s *ActionService) PostComment(ctx context.Context, request CommentRequest)
 		createdAt = s.clock().UTC()
 	}
 	s.storePostedComment(ctx, tracked, thread, posted, createdAt)
-	if s.refresher != nil {
-		s.refresher.RequestReviewRefresh(tracked.URL)
-	}
+	s.requestRefresh(tracked.URL)
 	return CommentResult{ID: posted.ID, URL: posted.URL, CreatedAt: createdAt}, nil
 }
 
@@ -932,7 +1140,7 @@ func (s *ActionService) findThread(ctx context.Context, tracked domain.PullReque
 	if s.resolve != nil {
 		threads, err := s.resolve.ListPRReviewThreads(ctx, tracked.URL)
 		if err != nil {
-			return nil, fmt.Errorf("load review threads: %w", err)
+			return nil, errors.Errorf("load review threads: %w", err)
 		}
 		for _, th := range threads {
 			if th.ThreadID != threadID {
@@ -941,7 +1149,7 @@ func (s *ActionService) findThread(ctx context.Context, tracked domain.PullReque
 			found := &storedThread{ID: th.ThreadID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, Stored: true}
 			comments, err := s.resolve.ListPRComments(ctx, tracked.URL)
 			if err != nil {
-				return nil, fmt.Errorf("load review comments: %w", err)
+				return nil, errors.Errorf("load review comments: %w", err)
 			}
 			// A reply inherits the injection decision its thread was stored with.
 			for _, c := range comments {
@@ -953,22 +1161,22 @@ func (s *ActionService) findThread(ctx context.Context, tracked domain.PullReque
 		}
 	}
 	if s.reader == nil {
-		return nil, fmt.Errorf("%w: %q", ErrThreadNotFound, threadID)
+		return nil, errors.Errorf("%w: %q", ErrThreadNotFound, threadID)
 	}
 	// The thread may be newer than the last stored observation.
 	review, err := s.reader.FetchReviewThreads(ctx, ref)
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return nil, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return nil, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		}
-		return nil, fmt.Errorf("refresh review threads before replying: %w", err)
+		return nil, errors.Errorf("refresh review threads before replying: %w", err)
 	}
 	for _, th := range review.Threads {
 		if strings.TrimSpace(th.ID) == threadID {
 			return &storedThread{ID: threadID, Path: th.Path, Line: th.Line, Resolved: th.Resolved}, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %q", ErrThreadNotFound, threadID)
+	return nil, errors.Errorf("%w: %q", ErrThreadNotFound, threadID)
 }
 
 func (s *ActionService) storePostedComment(ctx context.Context, tracked domain.PullRequest, thread *storedThread, posted ports.SCMCommentResult, createdAt time.Time) {
@@ -1025,12 +1233,12 @@ func truncateUTF8(body string, limit int) string {
 func mapMutationError(op string, err error) error {
 	switch {
 	case errors.Is(err, ports.ErrSCMNotFound):
-		return fmt.Errorf("%w: %w", ErrPRNotFound, err)
+		return errors.Errorf("%w: %w", ErrPRNotFound, err)
 	case errors.Is(err, ports.ErrSCMRejected):
-		return fmt.Errorf("%w: %w", ErrPRRejected, err)
+		return errors.Errorf("%w: %w", ErrPRRejected, err)
 	case errors.Is(err, ports.ErrSCMUnsupported):
-		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+		return errors.Errorf("%w: %w", ErrUnsupported, err)
 	default:
-		return fmt.Errorf("%s: %w", op, err)
+		return errors.Errorf("%s: %w", op, err)
 	}
 }

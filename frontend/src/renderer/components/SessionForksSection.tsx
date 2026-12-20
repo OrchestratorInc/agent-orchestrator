@@ -32,7 +32,7 @@ export function SessionForksSection({ session }: { session: WorkspaceSession }) 
 			<div className="flex flex-col gap-3 text-sm" data-testid="session-forks">
 				{origin ? (
 					<div className="flex gap-2">
-						<GitFork aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-settings-muted" />
+						<GitFork aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-settings-muted" />
 						<div className="flex min-w-0 flex-col gap-1">
 							<p className="m-0">
 								<Trans
@@ -64,7 +64,7 @@ export function SessionForksSection({ session }: { session: WorkspaceSession }) 
 				) : null}
 				{forks.length > 0 ? (
 					<div className="flex gap-2">
-						<GitFork aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-settings-muted" />
+						<GitFork aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-settings-muted" />
 						<div className="flex min-w-0 flex-col gap-1">
 							<p className="m-0">{t("sessionFork.forkedInto", { count: forks.length })}</p>
 							<ul className="m-0 flex list-none flex-col gap-0.5 p-0">

@@ -295,14 +295,14 @@ describe("DataRetentionSection", () => {
 			mocks.client.putDataRetention.mockRejectedValueOnce(new CloudCpAuthError("Unauthorized", { status: 401, code: "unauthorized" }));
 			renderSection();
 			await choose("30 days");
-			expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to Cloud again to change this.");
+			expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to Orchestrator Cloud again to change this.");
 		});
 
 		it("says Cloud is unreachable when the dry run never gets an answer", async () => {
 			mocks.client.putDataRetention.mockRejectedValueOnce(new TypeError("fetch failed"));
 			renderSection();
 			await choose("30 days");
-			expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Cloud. Check your connection and try again.");
+			expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Orchestrator Cloud. Check your connection and try again.");
 		});
 
 		it("keeps the confirmation open with the error when the change fails", async () => {
@@ -336,7 +336,7 @@ describe("DataRetentionSection", () => {
 		it("says Cloud is unreachable when the period can't be loaded offline", async () => {
 			mocks.client.getDataRetention.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 			renderSection();
-			expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Cloud. Check your connection and try again.");
+			expect(await screen.findByRole("alert")).toHaveTextContent("Can't reach Orchestrator Cloud. Check your connection and try again.");
 			expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		});
 
@@ -346,7 +346,7 @@ describe("DataRetentionSection", () => {
 			await waitFor(() => expect(trigger).toHaveTextContent("Default (180 days)"));
 			act(() => setOnline(false));
 			expect(trigger).toBeDisabled();
-			expect(screen.getByRole("alert")).toHaveTextContent("Can't reach Cloud. Check your connection and try again.");
+			expect(screen.getByRole("alert")).toHaveTextContent("Can't reach Orchestrator Cloud. Check your connection and try again.");
 			act(() => setOnline(true));
 			expect(trigger).toBeEnabled();
 			expect(screen.queryByRole("alert")).not.toBeInTheDocument();

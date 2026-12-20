@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
@@ -202,6 +202,9 @@ func writeNotificationSSE(w http.ResponseWriter, flusher http.Flusher, event dom
 	name := "notification_created"
 	var payload any = notificationResponseFromRecord(event.Record)
 	switch event.Kind {
+	case domain.NotificationReadChanged:
+		name = "notification_read_changed"
+		payload = struct{}{}
 	case domain.NotificationCleared:
 		name = "notification_cleared"
 		payload = struct {

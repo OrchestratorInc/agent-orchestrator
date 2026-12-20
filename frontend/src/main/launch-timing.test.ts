@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createLaunchTiming } from "./launch-timing";
 
@@ -13,5 +14,6 @@ describe("createLaunchTiming", () => {
 		timing.mark("appReady");
 
 		expect(timing.line()).toBe("launch timing: appReady=312ms windowShown=900ms");
+		expect(timing.marks()).toEqual({ appReady: 312, windowShown: 900 });
 	});
 });

@@ -9,10 +9,22 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/pagecomments"
 )
 
 //go:embed render_bootstrap.js
 var bootstrapJS string
+
+//go:embed artifact_find.js
+var artifactFindJS string
+
+// bootstrapScript runs the shared find engine, comment mode
+// (pagecomments.Core) and the bootstrap as one classic script. The engine is
+// an ES module for the renderer, so its single export keyword is dropped, and
+// all run inside a function so neither adds a global name that an agent page
+// could collide with or replace.
+var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + bootstrapJS + "\n})();"
 
 // The variables agent pages style against (documented in commands/render.md).
 // The host replaces this rule before first paint with the reader's live theme.
@@ -34,6 +46,15 @@ var (
 	// A <meta> whose name attribute is exactly viewport, in any letter case.
 	pageViewport = regexp.MustCompile(`(?i)<meta\s(?:[^>]*?\s)?name\s*=\s*(?:"viewport"|'viewport'|viewport[\s/>])`)
 )
+
+// ContentSecurityPolicy is the sandbox every served render runs in, wherever
+// it is served from (the daemon's render route, the AO Cloud control plane's).
+// Scripts run, but the page gets an opaque origin, so it is kept out of the
+// app's session and storage and cannot call the server that serves it. No
+// popups, no modals, no top navigation. No workers: a worker's requests carry
+// no frame, so the desktop app's guard that keeps agent pages off the local
+// network could not see them.
+const ContentSecurityPolicy = "sandbox allow-scripts allow-forms; worker-src 'none'"
 
 // maxFileNameChars caps a saved render's file name, in runes, before ".html".
 const maxFileNameChars = 120
@@ -105,7 +126,7 @@ func inject(page string) string {
 	var b strings.Builder
 	b.WriteString(themeStyleOpen + defaultThemeCSS + `</style>`)
 	b.WriteString(`<style>` + baseCSS + `</style>`)
-	b.WriteString(`<script>` + bootstrapJS + `</script>`)
+	b.WriteString(`<script>` + bootstrapScript + `</script>`)
 	if !pageViewport.MatchString(page) {
 		b.WriteString(viewportMeta)
 	}

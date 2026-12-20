@@ -49,8 +49,26 @@ export interface ChatEntranceGate {
  */
 export const ARRIVAL_CLOCK_SKEW_MS = 5_000;
 
+/**
+ * How long after opening, revealing, or catching up a chat suppresses streaming
+ * text fade-in so text already written while away lands immediately.
+ */
+export const STREAM_OPEN_QUIET_MS = 1_000;
+
 export function createChatEntranceGate(): ChatEntranceGate {
 	return { floor: undefined, settled: false, played: new Set(), seen: undefined, watchingSince: Date.now(), catchUpAt: -Infinity, returnedAt: -Infinity };
+}
+
+/**
+ * Whether the chat just opened, was just revealed, or just caught up on rows
+ * written while the reader was away.
+ */
+export function isChatQuiet(gate: ChatEntranceGate | null): boolean {
+	if (!gate) return false;
+	if (!gate.settled) return true;
+	if (Date.now() - gate.watchingSince < STREAM_OPEN_QUIET_MS) return true;
+	if (performance.now() - gate.catchUpAt < STREAM_OPEN_QUIET_MS) return true;
+	return false;
 }
 
 function writtenBefore(item: ConversationItem, limit: number): boolean {

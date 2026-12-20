@@ -1,10 +1,10 @@
-import { Host } from "@expo/ui";
 import { Button, ConfirmationDialog, Spacer, Text } from "@expo/ui/swift-ui";
 import { frame } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet } from "react-native";
 import { useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
 import { INTERFACE_SWITCH_CONFIRM as copy, type InterfaceSwitchConfirmProps } from "./InterfaceSwitchConfirm.types";
+import { InlineHost } from "../native-host";
 
 export type { InterfaceSwitchConfirmProps, InterfaceSwitchPolicy } from "./InterfaceSwitchConfirm.types";
 
@@ -21,7 +21,7 @@ export type { InterfaceSwitchConfirmProps, InterfaceSwitchPolicy } from "./Inter
 export function InterfaceSwitchConfirm({ message, onChoose, onCancel }: InterfaceSwitchConfirmProps) {
 	const { scheme } = useThemeState();
 	return (
-		<Host style={styles.anchor} colorScheme={scheme}>
+		<InlineHost style={styles.anchor} colorScheme={scheme}>
 			<ConfirmationDialog
 				title={copy.title}
 				titleVisibility="visible"
@@ -44,7 +44,7 @@ export function InterfaceSwitchConfirm({ message, onChoose, onCancel }: Interfac
 					<Text>{message ?? ""}</Text>
 				</ConfirmationDialog.Message>
 			</ConfirmationDialog>
-		</Host>
+		</InlineHost>
 	);
 }
 

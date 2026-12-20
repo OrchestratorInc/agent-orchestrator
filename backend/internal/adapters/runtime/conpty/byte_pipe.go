@@ -19,12 +19,26 @@ type bytePipe struct {
 	changed *sync.Cond
 	buf     []byte
 	err     error // set once closed; Read returns it after the buffer drains
+	// mark is the replay boundary's offset into buf (-1: none); marked makes it one-shot.
+	mark   int
+	marked bool
 }
 
 func newBytePipe() *bytePipe {
-	p := &bytePipe{}
+	p := &bytePipe{mark: -1}
 	p.changed = sync.NewCond(&p.mu)
 	return p
+}
+
+// MarkReplayEnd marks every byte written so far as replay; only the first call counts.
+func (p *bytePipe) MarkReplayEnd() {
+	p.mu.Lock()
+	if !p.marked && p.err == nil {
+		p.marked = true
+		p.mark = len(p.buf)
+		p.changed.Broadcast()
+	}
+	p.mu.Unlock()
 }
 
 func (p *bytePipe) Write(b []byte) (int, error) {
@@ -42,21 +56,46 @@ func (p *bytePipe) Write(b []byte) (int, error) {
 }
 
 func (p *bytePipe) Read(b []byte) (int, error) {
+	for {
+		n, _, err := p.ReadReplayBoundary(b)
+		if n > 0 || err != nil || len(b) == 0 {
+			return n, err
+		}
+	}
+}
+
+// ReadReplayBoundary never mixes bytes across the boundary; replayEnd can come with n == 0.
+func (p *bytePipe) ReadReplayBoundary(b []byte) (n int, replayEnd bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for len(p.buf) == 0 && p.err == nil {
+	for len(p.buf) == 0 && p.mark != 0 && p.err == nil {
 		p.changed.Wait()
 	}
-	if len(p.buf) == 0 {
-		return 0, p.err
+	if p.mark == 0 {
+		p.mark = -1
+		return 0, true, nil
 	}
-	n := copy(b, p.buf)
+	if len(p.buf) == 0 {
+		return 0, false, p.err
+	}
+	avail := p.buf
+	if p.mark > 0 {
+		avail = avail[:p.mark]
+	}
+	n = copy(b, avail)
 	p.buf = p.buf[n:]
+	if p.mark > 0 {
+		p.mark -= n
+		if p.mark == 0 {
+			p.mark = -1
+			replayEnd = true
+		}
+	}
 	if len(p.buf) == 0 {
 		p.buf = nil
 	}
 	p.changed.Broadcast()
-	return n, nil
+	return n, replayEnd, nil
 }
 
 // CloseWithError ends the pipe; buffered output is still delivered before err.

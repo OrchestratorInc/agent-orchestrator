@@ -8,10 +8,10 @@ import { CliLinkSettings } from "./CliLinkSettingsRow";
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(),
 			link: vi.fn(),
 			unlink: vi.fn(),
+			addToPath: vi.fn(),
 		},
 	},
 }));
@@ -19,88 +19,106 @@ vi.mock("../../lib/bridge", () => ({
 const inspect = aoBridge.cliLink.inspect as ReturnType<typeof vi.fn>;
 const link = aoBridge.cliLink.link as ReturnType<typeof vi.fn>;
 const unlink = aoBridge.cliLink.unlink as ReturnType<typeof vi.fn>;
-const setEnabled = aoBridge.cliLink.setEnabled as ReturnType<typeof vi.fn>;
+const addToPath = aoBridge.cliLink.addToPath as ReturnType<typeof vi.fn>;
+
+const appCli = "/Apps/Agent Orchestrator.app/Contents/Resources/daemon/ao";
+const oldCli = "/Apps/Old.app/Contents/Resources/daemon/ao";
+
+function status(current: object, extra: object = {}) {
+	return { ok: true, status: { linkPath: "/tmp/bin/ao", proposedTarget: appCli, proposedVersion: "9.1.0", onPath: true, current, ...extra } };
+}
 
 beforeEach(async () => {
 	await appI18n.changeLanguage("en");
 	inspect.mockReset();
 	link.mockReset();
 	unlink.mockReset();
-	setEnabled.mockReset();
-	setEnabled.mockResolvedValue(undefined);
-	inspect.mockResolvedValue({
-		ok: true,
-		status: {
-			linkPath: "/tmp/bin/ao",
-			proposedTarget: "/Apps/Agent Orchestrator.app/Contents/Resources/daemon/ao",
-			proposedVersion: "9.1.0",
-			current: { kind: "stale", target: "/Apps/Old.app/Contents/Resources/daemon/ao" },
-		},
-	});
-	link.mockResolvedValue({ ok: true, changed: true, linkPath: "/tmp/bin/ao", targetPath: "/Apps/Agent Orchestrator.app/Contents/Resources/daemon/ao", version: "9.1.0" });
+	addToPath.mockReset();
+	inspect.mockResolvedValue(status({ kind: "stale", target: oldCli }));
+	link.mockResolvedValue({ ok: true, changed: true, linkPath: "/tmp/bin/ao", targetPath: appCli, version: "9.1.0" });
 	unlink.mockResolvedValue({ ok: true, changed: true, linkPath: "/tmp/bin/ao", targetPath: "", version: "" });
 });
 
 describe("CliLinkSettings", () => {
-	it("hides the action when developer mode is off", () => {
-		render(<CliLinkSettings enabled={false} />);
-		expect(screen.queryByText("Global ao command")).not.toBeInTheDocument();
-		expect(inspect).not.toHaveBeenCalled();
+	it("says why where the app cannot install the command", async () => {
+		inspect.mockResolvedValue({ ok: false, code: "unsupported", message: "Move Orchestrator to Applications before installing the ao command." });
+		render(<CliLinkSettings />);
+		expect(await screen.findByText(/Move Orchestrator to Applications/)).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByText("ao command")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
 	});
 
-	it("shows the current and proposed targets and confirms before relinking", async () => {
+	it("shows nothing where the command can never be installed", async () => {
+		inspect.mockResolvedValue({ ok: false, code: "unsupported", message: "Windows is not supported.", hidden: true });
+		const { container } = render(<CliLinkSettings />);
+		await vi.waitFor(() => expect(container).toBeEmptyDOMElement());
+	});
+
+	it("offers Install when there is no command yet", async () => {
 		const user = userEvent.setup();
-		render(<CliLinkSettings enabled={true} />);
-		expect(await screen.findByText(/Current target: \/Apps\/Old.app/)).toBeInTheDocument();
-		expect(screen.getByText(/Proposed target: \/Apps\/Agent Orchestrator.app/)).toBeInTheDocument();
-		expect(screen.getByText(/9.1.0/)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Relink" }));
+		inspect.mockResolvedValue(status({ kind: "missing" }));
+		render(<CliLinkSettings />);
+		expect(await screen.findByText(/nothing is downloaded/)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Install" }));
+		expect(link).toHaveBeenCalledWith(false, null);
+	});
+
+	it("shows a command that already points at this app as installed", async () => {
+		inspect.mockResolvedValue(status({ kind: "linked", target: appCli, version: "9.1.0", managed: false }));
+		render(<CliLinkSettings />);
+		expect(await screen.findByText(/It updates with the app/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+	});
+
+	it("confirms before repairing a command that runs a copy that moved", async () => {
+		const user = userEvent.setup();
+		render(<CliLinkSettings />);
+		expect(await screen.findByText(/moved or is gone/)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Repair" }));
 		expect(link).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Confirm" }));
-		expect(link).toHaveBeenCalledWith(true, "/Apps/Old.app/Contents/Resources/daemon/ao");
-	});
-
-	it("enables Developer mode in main before the first inspect", async () => {
-		let enabled = false;
-		setEnabled.mockImplementation(async (next: boolean) => { enabled = next; });
-		inspect.mockImplementation(async () => enabled
-			? { ok: true, status: { linkPath: "/tmp/bin/ao", proposedTarget: "/Apps/AO/ao", proposedVersion: "1.0.0", current: { kind: "missing" } } }
-			: { ok: false, code: "developer-mode", message: "Turn on Developer mode" });
-		render(<CliLinkSettings enabled />);
-		expect(await screen.findByRole("button", { name: "Link" })).toBeInTheDocument();
-		expect(inspect).toHaveBeenCalledOnce();
+		expect(link).toHaveBeenCalledWith(true, oldCli);
 	});
 
 	it("shows an inspect rejection instead of a permanent loading state", async () => {
 		inspect.mockRejectedValue(new Error("marker access denied"));
-		render(<CliLinkSettings enabled />);
+		render(<CliLinkSettings />);
 		expect(await screen.findByRole("alert")).toHaveTextContent("marker access denied");
-		expect(screen.queryByText("Checking the global ao command.")).not.toBeInTheDocument();
+		expect(screen.queryByText(/Checking the ao command/)).not.toBeInTheDocument();
 	});
 
-	it("requires confirmation before unlinking the target shown", async () => {
+	it("requires confirmation before removing the target shown", async () => {
 		const user = userEvent.setup();
-		render(<CliLinkSettings enabled />);
-		await user.click(await screen.findByRole("button", { name: "Unlink" }));
+		render(<CliLinkSettings />);
+		await user.click(await screen.findByRole("button", { name: "Remove" }));
 		expect(unlink).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Confirm" }));
-		expect(unlink).toHaveBeenCalledWith(true, "/Apps/Old.app/Contents/Resources/daemon/ao");
+		expect(unlink).toHaveBeenCalledWith(true, oldCli);
 	});
 
-	it("offers no replacement when the current command is not an AO link", async () => {
-		inspect.mockResolvedValue({
-			ok: true,
-			status: {
-				linkPath: "/tmp/bin/ao",
-				proposedTarget: "/Apps/Agent Orchestrator.app/Contents/Resources/daemon/ao",
-				proposedVersion: "9.1.0",
-				current: { kind: "foreign", target: null },
-			},
-		});
-		render(<CliLinkSettings enabled={true} />);
-		expect(await screen.findByText(/left unchanged/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Link" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Relink" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Unlink" })).not.toBeInTheDocument();
+	it("leaves another ao alone and keeps Install disabled", async () => {
+		inspect.mockResolvedValue(status({ kind: "foreign", target: null }));
+		render(<CliLinkSettings />);
+		expect(await screen.findByText(/runs first/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Repair" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+	});
+
+	it("offers Add to PATH when the installed command's folder is not on PATH", async () => {
+		const user = userEvent.setup();
+		const offPath = status(
+			{ kind: "linked", target: appCli, version: "9.1.0", managed: true },
+			{ linkPath: "/home/u/.local/bin/ao", onPath: false, home: "/home/u", pathSetup: { file: "/home/u/.zshrc", line: 'export PATH="$PATH:$HOME/.local/bin"', added: false } },
+		);
+		inspect.mockResolvedValue(offPath);
+		addToPath.mockResolvedValue(offPath);
+		render(<CliLinkSettings />);
+		expect(await screen.findByText("~/.zshrc")).toBeInTheDocument();
+		expect(screen.getByText("~/.local/bin/ao")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Add to PATH" }));
+		expect(addToPath).toHaveBeenCalledTimes(1);
 	});
 });
