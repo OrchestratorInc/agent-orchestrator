@@ -2666,9 +2666,18 @@ func TestSessionPreviewTunnelRegistration(t *testing.T) {
 	if allows("::1", 5174) || fallbackEndpoint() != ":0" {
 		t.Fatal("cleared preview still allowed")
 	}
+	update(ctx, "ao-1", http.MethodPost, "", `{"url":"http://localhost:4321/api/v1/sessions/ao-1/preview/files/index.html"}`)
+	update(ctx, "ao-1", http.MethodPost, "", `{}`)
+	if allows("localhost", 4321) {
+		t.Fatal("daemon file preview registered as a tunnel target")
+	}
 	update(ctx, "ao-1", http.MethodPost, "/server", `{"configuration":"web"}`)
 	if !allows("127.0.0.1", managed.status.Port) {
 		t.Fatal("ready managed preview refused")
+	}
+	update(ctx, "ao-1", http.MethodPost, "", `{}`)
+	if !allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("bare rerun lost the managed preview")
 	}
 	managed.status.State = previewserver.StateStopped
 	if allows("127.0.0.1", managed.status.Port) {
@@ -2833,9 +2842,13 @@ func TestSessionsAPI_SetPreviewEmptyURLReusesExistingTargetWhenNoEntryExists(t *
 	s := svc.sessions["ao-1"]
 	s.Metadata = domain.SessionMetadata{WorkspacePath: t.TempDir(), PreviewURL: "http://localhost:4321/docs"}
 	svc.sessions["ao-1"] = s
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/preview", `{}`)
+	tunnels := &controllers.PreviewTunnels{Sessions: svc}
+	controller := &controllers.SessionsController{Svc: svc, PreviewTunnels: tunnels}
+	router := chi.NewRouter()
+	controller.Register(router)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/ao-1/preview", strings.NewReader(`{}`)))
+	body, status := w.Body.Bytes(), w.Code
 	if status != http.StatusOK {
 		t.Fatalf("set preview = %d, want 200; body=%s", status, body)
 	}
@@ -2847,6 +2860,9 @@ func TestSessionsAPI_SetPreviewEmptyURLReusesExistingTargetWhenNoEntryExists(t *
 	mustJSON(t, body, &resp)
 	if resp.Session.PreviewURL != "http://localhost:4321/docs" {
 		t.Fatalf("response previewUrl = %q, want reused existing target", resp.Session.PreviewURL)
+	}
+	if !tunnels.Allows(t.Context(), "localhost", 4321) {
+		t.Fatal("bare rerun did not register the reused preview")
 	}
 }
 
