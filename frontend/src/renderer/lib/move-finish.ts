@@ -16,7 +16,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
  * to repeat. addedAt and attempts bound the retries.
  */
 export type UnfinishedMove = (
-	| { kind: "complete"; host?: string; sessionId: string; moveId: string; orgId: string; cloudSessionId: string }
+	| { kind: "complete"; imagesOmitted?: number; host?: string; sessionId: string; moveId: string; orgId: string; cloudSessionId: string }
 	| {
 			kind: "delete-cloud";
 			orgId: string;
@@ -35,6 +35,7 @@ export type UnfinishedMove = (
 	accountId?: string;
 };
 
+const appStartedAt = Date.now();
 const STORAGE_KEY = "ao.move.unfinished";
 const RETRY_MS = 30_000;
 /** Retries stop after a day, or after this many tries, whichever comes first. */
@@ -186,6 +187,9 @@ export function useFinishUnfinishedMoves() {
 						useUiStore.getState().showGlobalToast(appI18n.t("moveHere.finishKeptInUse"), undefined, { tone: "info" });
 					} else if (outcome === "done") {
 						store().remove(move);
+						if (move.kind === "complete" && move.imagesOmitted && (move.addedAt ?? 0) < appStartedAt) {
+							useUiStore.getState().showGlobalToast(appI18n.t("move.warnImages"), undefined, { tone: "info" });
+						}
 					} else if (outcome !== "retry") {
 						store().remove(move);
 						reportGaveUp(move, outcome.failed);

@@ -729,6 +729,9 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 	if errors.Is(err, nativetransfer.ErrTooLarge) {
 		return MoveTranscriptInfo{Bytes: size, Unavailable: "too_large"}
 	}
+	if err != nil {
+		return MoveTranscriptInfo{Unavailable: "not_found"}
+	}
 	info := MoveTranscriptInfo{Bytes: size, ImagesOmitted: packed.ImagesOmitted}
 	// A sidecar folder that cannot move leaves the transcript moving alone,
 	// which the app says before the move.

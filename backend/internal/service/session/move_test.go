@@ -280,6 +280,7 @@ func TestMoveTranscriptInfoSaysWhyTheConversationStays(t *testing.T) {
 	}{
 		{transcriptCommander{size: 2048}, MoveTranscriptInfo{Bytes: 2048}},
 		{transcriptCommander{sizeErr: sessionmanager.ErrCloudTranscriptUnsupported}, MoveTranscriptInfo{Unavailable: "unsupported"}},
+		{transcriptCommander{size: 2048, writeErr: errors.New("read failed")}, MoveTranscriptInfo{Unavailable: "not_found"}},
 		{transcriptCommander{sizeErr: errors.New("missing")}, MoveTranscriptInfo{Unavailable: "not_found"}},
 		{transcriptCommander{size: CloudTranscriptMaxBytes + 1}, MoveTranscriptInfo{Bytes: CloudTranscriptMaxBytes + 1, Unavailable: "too_large"}},
 	} {
@@ -1264,6 +1265,7 @@ func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
 	}{
 		{domain.HarnessClaudeCode, `{"uuid":"a","message":{"content":[{"type":"tool_use","id":"read","input":{"path":"sample.png"}}]}}
 {"uuid":"b","parentUuid":"a","message":{"content":[{"type":"tool_result","tool_use_id":"read","content":[{"type":"image","source":{"type":"base64","data":"` + old + `"}},{"type":"text","text":"keep this"}]},{"type":"image","source":{"type":"base64","data":"` + fresh + `"}}]}}`, `{"type":"text","text":"[Image omitted during move]"}`, `{"type":"image","source":{"type":"base64","data":"` + old + `"}}`},
+		{domain.HarnessCodex, `{"type":"event_msg","payload":{"type":"user_message","images":["data:image/png;base64,` + old + `", "data:image/png;base64,` + fresh + `","https://example.org/photo.png"],"message":"keep this"}}`, "", `"data:image/png;base64,` + old + `", `},
 		{domain.HarnessCodex, `{"type":"response_item","payload":{"type":"message","content":[{"type":"input_image","image_url":"data:image/png;base64,` + old + `"},{"type":"input_text","text":"keep this"},{"type":"input_image","image_url":"data:image/png;base64,` + fresh + `"}]}}`, `{"type":"input_text","text":"[Image omitted during move]"}`, `{"type":"input_image","image_url":"data:image/png;base64,` + old + `"}`},
 	} {
 		t.Run(string(tc.harness), func(t *testing.T) {
