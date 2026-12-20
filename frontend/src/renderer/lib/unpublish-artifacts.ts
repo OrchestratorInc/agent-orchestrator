@@ -78,7 +78,7 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
  * What a delete removes: one file, or every file of a session when path is
  * unset, on the remote host hostId names, or on this computer when unset.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: "canvas" };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: CloudShareFile["source"] };
 
 /** Waits for the publishes made on what a delete removes, and returns their files. */
 async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
@@ -86,7 +86,7 @@ async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[
 		entry.baseUrl === baseUrl
 		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
 			&& scope.sessionId === entry.target.sessionId
-			&& (scope.source === undefined || entry.target.source === scope.source)
+			&& (scope.source === undefined || (entry.target.source ?? "local") === scope.source)
 			&& (scope.path === undefined || (entry.target.source !== "canvas" && scope.path === entry.target.path))));
 	await Promise.allSettled(running.map(({ done }) => done));
 	return running.map(({ target }) => target);
