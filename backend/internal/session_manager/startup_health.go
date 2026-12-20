@@ -2,23 +2,39 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // checkSessionHealth observes existing controllers. Startup must never create a
 // provider, restore a worktree, or replay a task to discover whether it is alive.
 func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionRecord) error {
-	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+	// An imported history has no workspace until it is opened; it is not an interrupted spawn.
+	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.NeedsImportResume() {
 		return nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	if m.isBotSession(rec) {
+		return m.checkBotSessionHealth(ctx, rec)
+	}
+	if rec.BorrowsWorkspace() {
+		return m.checkSubagentHealth(ctx, rec)
+	}
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
+	}
+	if legacyInterruptedClientSetup(rec) {
+		settled, current, err := m.rollbackLegacyClientSetup(ctx, rec)
+		if err != nil || settled {
+			return err
+		}
+		rec = current
 	}
 	// Preserve cleanup of interrupted spawns that never committed a workspace.
 	// Their client request IDs must remain retryable after a daemon crash.
@@ -29,33 +45,96 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		if m.chat.HasLiveChatController(rec.ID) {
 			return nil
 		}
 		if rec.Metadata.ProviderConversationID == "" {
-			return fmt.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
+			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
 			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+		if rec.Kind == domain.KindOrchestrator &&
+			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
+			return m.relaunchChangedOrchestrator(ctx, rec)
+		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)
 		}
 		return err
 	}
+	return m.checkTerminalHealth(ctx, rec)
+}
+
+// relaunchChangedOrchestrator replaces an orchestrator whose provider was
+// launched for a configuration AO no longer gives it (Orchestrator V2's fixed
+// permissions and artifacts-only edits). Such a host can never be adopted, so
+// rather than leave the orchestrator stopped until the user resumes it, the old
+// host is stopped and the orchestrator starts again once this check ends.
+func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.SessionRecord) error {
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
+		return errors.Errorf("stop orchestrator %s launched with an old configuration: %w", rec.ID, err)
+	}
+	if err := m.recordAgentExited(ctx, rec); err != nil {
+		return err
+	}
+	if m.backgroundContext == nil {
+		// Nothing owns a background resume: the user resumes it.
+		return nil
+	}
+	m.logger.Info("reconcile: relaunching orchestrator whose launch changed", "sessionID", rec.ID)
+	go m.resumeAfterReconcile(m.backgroundContext, rec.ID)
+	return nil
+}
+
+// resumeAfterReconcile resumes a session once the startup check that holds it
+// lets go, giving up after a bounded wait.
+func (m *Manager) resumeAfterReconcile(ctx context.Context, id domain.SessionID) {
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		_, err := m.ResumeAgentWithMode(ctx, id)
+		if !errors.Is(err, ErrResumeInProgress) || time.Now().After(deadline) {
+			if err != nil {
+				m.logger.Warn("reconcile: orchestrator relaunch failed", "sessionID", id, "error", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// checkTerminalHealth observes a Terminal UI session's runtime at startup,
+// for project and bot sessions alike: a live one is kept as it is, a gone one
+// is recorded stopped and resumable.
+func (m *Manager) checkTerminalHealth(ctx context.Context, rec domain.SessionRecord) error {
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {
-		return m.recordAgentExited(ctx, rec)
+		return m.recordTerminalStoppedAtStartup(ctx, rec)
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		return fmt.Errorf("check session %s: %w", rec.ID, err)
+		return errors.Errorf("check session %s: %w", rec.ID, err)
 	}
 	if alive {
 		// The start hook may fail without stopping the TUI. Keep a live runtime
 		// intact; its unverified identity will not qualify for native restore.
 		return nil
+	}
+	return m.recordTerminalStoppedAtStartup(ctx, rec)
+}
+
+// recordTerminalStoppedAtStartup keeps a terminal whose runtime ended while AO
+// was down (a reboot, a crash, a quit that stopped its agents) stopped and
+// resumable, like a Chat whose host is gone. Releasing the launch first stops
+// the reaper from reading that death as a crash and archiving the session.
+func (m *Manager) recordTerminalStoppedAtStartup(ctx context.Context, rec domain.SessionRecord) error {
+	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
+		return errors.Errorf("check session %s: %w", rec.ID, err)
 	}
 	return m.recordAgentExited(ctx, rec)
 }
@@ -146,4 +225,46 @@ func (m *Manager) retryStartupChatCheck(ctx context.Context, id domain.SessionID
 	}
 	m.logger.Warn("reconcile: chat reattach retry failed", "sessionID", id, "retrying", retry, "error", err)
 	return retry
+}
+
+// legacyInterruptedClientSetup matches a synchronous client start that a build
+// from before background branch naming checkpointed setup for and then lost to
+// a restart. Nothing creates this state any more; such a start was never
+// acknowledged, so it is rolled back to keep its client request retryable.
+// ponytail: upgrade path for older builds; delete once they are no longer in use.
+func legacyInterruptedClientSetup(rec domain.SessionRecord) bool {
+	return rec.ClientRequestID != "" && !rec.ClientRequestCommitted && !rec.IsTerminated &&
+		rec.Metadata.RuntimeHandleID == "" && rec.Metadata.ProviderConversationID == "" &&
+		slices.ContainsFunc(rec.ProvisionSteps, func(step domain.SessionProvisionStep) bool {
+			return step.ID == domain.SessionProvisionStepSetup && step.Status == domain.SessionProvisionStepRunning
+		})
+}
+
+// rollbackLegacyClientSetup reports settled when the session is gone or was
+// rolled back; otherwise it returns the current record for the normal check.
+func (m *Manager) rollbackLegacyClientSetup(ctx context.Context, rec domain.SessionRecord) (bool, domain.SessionRecord, error) {
+	release := sync.OnceFunc(m.acquireWorkspaceGate(rec.ProjectID))
+	defer release()
+	ctx = context.WithValue(ctx, spawnWorkspaceGateKey{}, release)
+	current, found, err := m.store.GetSession(ctx, rec.ID)
+	if err != nil || !found {
+		return true, current, err
+	}
+	// An initial spawn can finish while this pass waits for the project gate.
+	if !current.CreatedAt.Equal(rec.CreatedAt) || !legacyInterruptedClientSetup(current) {
+		return false, current, nil
+	}
+	rows, isProject, err := m.workspaceProjectRows(ctx, current)
+	if err != nil {
+		return true, current, err
+	}
+	var info *ports.WorkspaceProjectInfo
+	if isProject {
+		info = &ports.WorkspaceProjectInfo{Root: workspaceInfo(current), Worktrees: rows}
+	}
+	// The old build saved this unacknowledged path; clear it so the seed row
+	// can be deleted once the worktree is gone.
+	m.clearProvisionedWorkspace(ctx, current.ID, current.Metadata.WorkspacePath)
+	m.rollbackSeedSpawnWorkspace(ctx, current, workspaceInfo(current), info, false, false)
+	return true, current, nil
 }

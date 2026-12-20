@@ -17,8 +17,9 @@
  * provider's; only the grouping of the triggers is AO's.
  */
 
+import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, Shuffle, SlidersHorizontal, TriangleAlert, Zap, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	OptionMenu,
@@ -33,12 +34,32 @@ import {
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
 import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel } from "../settings/EffortPicker";
-import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
+import { agentModelDisplayLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
+import { DropdownMenuSegment, DropdownMenuSegmentedRow } from "../ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
-import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
-import { providerQualifiedChoice } from "../../lib/model-variants";
+import { queryShown } from "../../lib/dom-selectors";
+import {
+	AGY_MODEL_EFFORT,
+	choiceIsEnabled,
+	displayConfigOptions as sharedDisplayConfigOptions,
+	executionModeLabel,
+	isFastOption,
+	isModelOption,
+	isPlanBinary,
+	isPlanChoice,
+	isPlanMode,
+	isThinkingToggle,
+	optionCurrentLabel,
+	optionIsEnabled,
+	partitionConfigOptions,
+	toggleValue,
+	isDontAskChoice,
+} from "../../../../../packages/shared/chat/config-options";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -66,7 +87,27 @@ const APPROVAL_ORDER: ApprovalMode[] = [
 const AGY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description?: string }> = {
 	...APPROVAL_COPY,
 	default: { label: "Ask for approval" },
-	"bypass-permissions": { label: "Auto-approve" },
+	auto: { label: "Auto-approve", description: "Edits files and runs commands without asking" },
+	"bypass-permissions": { label: "Auto-approve", description: "Edits files and runs commands without asking" },
+};
+
+// agy runs AO's bypass exactly as its auto, so its menus list one Auto-approve tier.
+const AGY_APPROVAL_ORDER = APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions");
+
+/** The tier a menu shows as on: agy's bypass is its Auto-approve. */
+function shownApprovalMode(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
+	return harness === "agy" && mode === "bypass-permissions" ? "auto" : mode;
+}
+
+// Hermes' default mode governs only its file-edit tool; ordinary shell commands
+// still run without asking, so the copy states what Default actually asks
+// about instead of reading stronger than Hermes behaves.
+const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
+	...APPROVAL_COPY,
+	default: {
+		label: "Use agent permissions",
+		description: "Asks before file edits; shell commands run without asking",
+	},
 };
 
 // Codex has three distinct permission profiles. Its default is already full
@@ -86,22 +127,48 @@ const CODEX_APPROVAL_ORDER: ApprovalMode[] = [
 	"bypass-permissions",
 ];
 
-const TRIGGER_CLASS =
-	"h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-none text-muted-foreground hover:bg-interactive-active hover:text-foreground data-[state=open]:bg-interactive-active data-[state=open]:text-foreground";
-const CHAT_MENU_CLASS = "chat-settings-menu text-xs!";
+/** Approval modes the session allows that the selected model cannot run. */
+export interface ApprovalModeLimits {
+	/** The selected model's name, for the reason each unavailable mode shows. */
+	model: string;
+	unavailable: ApprovalMode[];
+	/** The mode asked for, when `settings.approvalMode` is the one that runs in its place. */
+	requested?: ApprovalMode;
+}
+
+export { hasProviderPermissionMode, partitionConfigOptions } from "../../../../../packages/shared/chat/config-options";
+
+function setConfigToggle(
+	option: ChatConfigOption,
+	enabled: boolean,
+	apply: (optionId: string, value: ChatConfigOptionValue) => void,
+) {
+	const value = toggleValue(option, enabled);
+	if (value) apply(option.id, value);
+}
+
+export const TRIGGER_CLASS = cn(
+	"h-7 gap-1 bg-transparent rounded-lg px-3 text-control! leading-4 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
+	GHOST_PILL_CLASS,
+);
+export const CHAT_MENU_CLASS = "text-xs!";
 
 export function TurnSettingsBar({
 	models,
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
+	approvalModeLimits,
 	reroute,
 	onChange,
 	onRememberPermissions,
 	rememberPermissionsPending,
 	rememberPermissionsError,
 	rememberedPermissionMode,
+	appPermissionMode,
+	onRememberForAllProjects,
 	configOptions,
 	onChangeConfigOption,
 	configPending,
@@ -112,6 +179,7 @@ export function TurnSettingsBar({
 	beforePicker,
 	modelsLoading,
 	lastModel,
+	unsetModelLabel,
 	children,
 }: {
 	models: ChatModel[];
@@ -120,7 +188,15 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
+	/**
+	 * Modes shown disabled, with the reason, because the selected model cannot
+	 * run them. When the pick is one of them, settings.approvalMode is the mode
+	 * that runs instead and the menu says so.
+	 */
+	approvalModeLimits?: ApprovalModeLimits;
 	/**
 	 * The provider answered with a different model than the one chosen. Separate from
 	 * `settings` all the way down: settings are what the user asked for, this is what
@@ -135,6 +211,10 @@ export function TurnSettingsBar({
 	rememberPermissionsPending?: boolean;
 	rememberPermissionsError?: string;
 	rememberedPermissionMode?: ApprovalMode;
+	/** The mode every project starts in, for an agent that has one. */
+	appPermissionMode?: ApprovalMode;
+	/** Saves the mode every project starts in; `null` clears it. Replaces the switch with Off, This project and All projects. */
+	onRememberForAllProjects?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	/** Controls advertised by an ACP agent for this exact live session. */
 	configOptions?: ChatConfigOption[];
 	onChangeConfigOption?: (
@@ -160,6 +240,8 @@ export function TurnSettingsBar({
 	modelsLoading?: boolean;
 	/** The model the chat's agent last reported running, when none is saved. */
 	lastModel?: string;
+	/** What no chosen model means here, such as a Cloud task's project or agent default, in place of "Choose a model". */
+	unsetModelLabel?: string;
 	/** Inline controls on the right model row, before the mode/approval picker — queue vs steer. */
 	children?: ReactNode;
 }) {
@@ -171,27 +253,16 @@ export function TurnSettingsBar({
 		})),
 		[harness, models],
 	);
-	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
-		() => (harness === "agy" ? agyComposerOptions(configOptions ?? []) : configOptions ?? []).map((option) => isModelOption(option) ? {
-			...option,
-			// Claude Code can list one model twice (alias and start id); it shows once.
-			choices: dedupeChoicesByName(option.choices.map((choice) => providerQualifiedChoice(choice, harness ?? "")).map((choice) => ({
-				...choice,
-				name: claudeLabels?.(choice.value, choice.name) ?? agentModelDisplayLabel(harness, choice.name),
-				description: choice.description
-					? agentModelDisplayLabel(harness, choice.description)
-					: choice.description,
-			})), option.currentValue),
-		} : option),
-		[claudeLabels, configOptions, harness],
+		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => AGY_APPROVAL_COPY[mode as ApprovalMode].label, settings.approvalMode),
+		[configOptions, harness, displayModels, settings.approvalMode],
 	);
 	const selected = displayModels.find((model) => model.id === settings.model);
 	const fallback = settings.model ? undefined : displayModels.find((model) => model.default);
 	// A catalog miss must not relabel an explicit choice or borrow another model's
 	// effort settings. Custom or newly available models may not be listed yet.
 	const chosenLabel =
-		selected?.displayName ?? settings.model ?? fallback?.displayName ?? "Choose a model";
+		selected?.displayName ?? settings.model ?? fallback?.displayName ?? unsetModelLabel ?? "Choose a model";
 	const rerouted = reroute
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
@@ -203,15 +274,33 @@ export function TurnSettingsBar({
 			? settings.reasoningEffort
 			: (selected ?? fallback)?.defaultEffort;
 	const effortLabel = selectedEffort === "default" ? undefined : selectedEffort;
-	const approvalCopy = harness === "codex" ? CODEX_APPROVAL_COPY : harness === "agy" ? AGY_APPROVAL_COPY : APPROVAL_COPY;
-	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions") : APPROVAL_ORDER;
-	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
+	const approvalCopy =
+		harness === "codex" ? CODEX_APPROVAL_COPY
+		: harness === "agy" ? AGY_APPROVAL_COPY
+		: harness === "hermes" ? HERMES_APPROVAL_COPY
+		: APPROVAL_COPY;
+	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
+	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
+	const approvalLabel = approvalCopy[activeApprovalMode].label;
+	const approvalUnavailable = (mode: ApprovalMode) =>
+		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
+	const approvalNote = approvalModeLimits?.requested
+		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${approvalModeLimits.model}; using ${approvalLabel}.`
+		: undefined;
+	// Every row of the approval menu reports its pick as one: a Cloud chat keeps
+	// its approval mode unless the change says it came from this menu.
+	const pickApprovalMode = (mode: ApprovalMode) => onChange?.({ ...settings, approvalMode: mode }, "approvalMode");
 	const modelGroupLabel = effortLabel
 		? `${modelLabel} ${formatEffortLabel(effortLabel, t)}`
 		: modelLabel;
 	const grouped = partitionConfigOptions(displayConfigOptions, harness !== "agy");
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
+	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
+		if (harness === "agy" && onChange && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
+			pickApprovalMode(settings.approvalMode === "bypass-permissions" ? "bypass-permissions" : "auto");
+			return;
+		}
 		if (!onChangeConfigOption) return;
 		const providerId = harness === "agy" && optionId === AGY_MODEL_EFFORT
 			? configOptions?.find(isModelOption)?.id ?? "model"
@@ -258,15 +347,46 @@ export function TurnSettingsBar({
 		Boolean(inlineExecutionMode) ||
 		grouped.toggles.length > 0 ||
 		grouped.extra.length > 0;
-	const rememberMode = modeOption
+	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
 		: settings.approvalMode ?? "default";
+	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
+	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
+	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
+	// selection — where settings.approvalMode is accept-edits — saves accept-edits as before.
+	const rememberMode = harness === "agy" && catalogMode === "accept-edits" && modeOption &&
+		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
+		? settings.approvalMode
+		: catalogMode;
 	// Codex's default is Full access, which the project stores as bypass.
 	const remembered = rememberMode !== undefined && rememberedPermissionMode !== undefined && (
 		rememberedPermissionMode === rememberMode ||
 		(harness === "codex" && rememberMode === "default" && rememberedPermissionMode === "bypass-permissions")
 	);
-	const rememberAction = onRememberPermissions && rememberMode && !planning ? (
+	const projectStored = rememberedPermissionMode !== undefined;
+	const rememberScope = remembered ? "project" : !projectStored && appPermissionMode === rememberMode ? "all" : "off";
+	const chooseRememberScope = async (scope: string) => {
+		if (!onRememberPermissions || !onRememberForAllProjects || !rememberMode || scope === rememberScope) return;
+		if (scope === "project") {
+			await onRememberPermissions(rememberMode);
+			return;
+		}
+		if (scope === "all") await onRememberForAllProjects(rememberMode);
+		if (projectStored) await onRememberPermissions(null);
+		if (scope === "off" && appPermissionMode === rememberMode) await onRememberForAllProjects(null);
+	};
+	const rememberAction = onRememberPermissions && rememberMode && !planning ? onRememberForAllProjects ? (
+		<DropdownMenuSegmentedRow
+			label="Remember this mode"
+			value={rememberScope}
+			onValueChange={optionDisabled ? () => {} : (scope) => void chooseRememberScope(scope).catch(() => {})}
+			className="mt-1 border-t border-border px-1 pt-2"
+		>
+			{([["off", "Off"], ["project", "This project"], ["all", "All projects"]] as const).map(([value, label]) => (
+				<DropdownMenuSegment key={value} value={value} onSelect={(event) => event.preventDefault()}>{label}</DropdownMenuSegment>
+			))}
+		</DropdownMenuSegmentedRow>
+	) : (
 		<ToggleRow
 			label="Remember for this project"
 			checked={remembered}
@@ -278,7 +398,7 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
 	const planOn = planning || Boolean(settings.planMode);
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
@@ -292,6 +412,8 @@ export function TurnSettingsBar({
 		: modeOption;
 	// With another agent picked, the permission control is the mode it will start in,
 	// which it may not share with the chat (Kimi runs only in its default, Pi only bypassed).
+	const refusedAuto = settings.approvalMode === "auto" && shownModeOption?.choices.find((choice) => choice.permissionMode === "auto" && choice.unavailableReason);
+	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
@@ -300,7 +422,10 @@ export function TurnSettingsBar({
 		?? settings.approvalMode ?? "default";
 	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
-	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
+		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
+		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
@@ -314,109 +439,99 @@ export function TurnSettingsBar({
 		? { fast: Boolean(settings.fastMode), onToggleFast: (on: boolean) => onChange({ ...settings, fastMode: on || undefined }) }
 		: fastControls;
 	const { ultracode, autoCompact } = agentSwitch ?? {};
-	// Ultracode runs at Extra High, so it is only for models that have that level.
-	const offersUltracode = Boolean(
-		ultracode && harness === "claude-code" && onChangeConfigOption &&
-		acpEffortOption?.choices.some((choice) => choice.value === "xhigh"),
-	);
-	const offersAutoCompact = Boolean(autoCompact) && compactsEarly(harness, primaryModelOption?.currentValue);
+	// Ultracode works at any effort level, so it is not tied to one.
+	const offersUltracode = Boolean(ultracode && harness === "claude-code");
+	const compactKind = autoCompact
+		? autoCompactKind(harness, nativeModelMenu ? settings.model ?? fallback?.id : primaryModelOption?.currentValue)
+		: undefined;
+	const ultracodeControls = offersUltracode && ultracode ? { ultracode: ultracode.on, onToggleUltracode: ultracode.onChange } : {};
+	// A model the installed CLI is too old for is shown, disabled, but never sent.
+	const nativeUnavailable = (id: string) => Boolean(displayModels.find((model) => model.id === id)?.unavailableReason);
+	const choiceUnavailable = (id: string) => Boolean(primaryModelOption?.choices.find((choice) => choice.value === id)?.unavailableReason);
 	const current: PickerSource = nativeModelMenu && onChange
 		? {
 			models: (harness === "claude-code" ? displayModels.filter((model) => model.id !== "default") : displayModels)
-				.map((model) => ({ id: model.id, label: model.displayName })),
+				.map((model) => ({ id: model.id, label: model.displayName, unavailableReason: model.unavailableReason, hint: model.hint })),
 			modelId: settings.model ?? fallback?.id,
 			modelLabel,
 			// Fast mode is kept only where the newly picked model offers it.
-			onPickModel: (id) => onChange({
-				...settings,
-				model: id,
-				reasoningEffort: undefined,
-				fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
-			}),
+			onPickModel: (id) => {
+				if (nativeUnavailable(id)) return;
+				onChange({
+					...settings,
+					model: id,
+					reasoningEffort: undefined,
+					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
+				});
+			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
-			onPickSetup: (setup) => onChange({
-				...settings,
-				model: setup.model,
-				reasoningEffort: setup.effort,
-				fastMode: (setup.fast && displayModels.find((model) => model.id === setup.model)?.supportsFast) || undefined,
-			}),
+			...ultracodeControls,
 			...nativeFastControls,
 		}
 		: {
 			models: (primaryModelOption?.choices ?? [])
-				.map((choice) => ({ id: choice.value, label: choice.name, group: choice.groupName || choice.group, aliases: (choice as ChatConfigOption["choices"][number] & { aliases?: string[] }).aliases })),
+				.map((choice) => ({
+					id: choice.value, label: choice.name, group: choice.groupName || choice.group,
+					aliases: (choice as ChatConfigOption["choices"][number] & { aliases?: string[] }).aliases,
+					unavailableReason: choice.unavailableReason,
+					hint: choice.hint,
+				})),
 			modelId: primaryModelOption?.currentValue,
 			modelLabel: primaryModelOption ? optionCurrentLabel(primaryModelOption) : agentLabel(harness ?? ""),
-			onPickModel: primaryModelOption && onChangeConfigOption ? (id) => applyOption(primaryModelOption.id, { value: id }) : undefined,
-			// The effort, Thinking and Fast are set after the model, because the agent offers them
-			// per model: each is read from the options the previous write returned, not the outgoing
-			// model's. Fast is set either way, so a saved setup without it turns a paid Fast off.
-			onPickSetup: primaryModelOption && onChangeConfigOption
-				? (setup) => {
-					ultracode?.onChange(false);
-					let catalog = configOptions ?? [];
-					const write = async (optionId: string, value: ChatConfigOptionValue) => {
-						const next = await onChangeConfigOption(optionId, value);
-						if (Array.isArray(next)) catalog = next as ChatConfigOption[];
-					};
-					const current = () => partitionConfigOptions(harness === "agy" ? agyComposerOptions(catalog) : catalog, harness !== "agy");
-					void (async () => {
-						await write(primaryModelOption.id, { value: setup.model });
-						const effortOption = current().effort.at(0);
-						if (setup.effort && effortOption?.choices.some((choice) => choice.value === setup.effort)) {
-							await write(effortOption.id, { value: setup.effort });
-						}
-						const thinking = current().toggles.find(isThinkingToggle);
-						if (thinking && setup.thinking !== undefined) await toggleConfigOption(thinking, setup.thinking, write);
-						const fast = current().toggles.find(isFastOption);
-						if (fast) await toggleConfigOption(fast, Boolean(setup.fast), write);
-					})().catch(() => {});
-				}
+			onPickModel: primaryModelOption && onChangeConfigOption
+				? (id) => { if (!choiceUnavailable(id)) applyOption(primaryModelOption.id, { value: id }); }
 				: undefined,
-			efforts: [
-				...(acpEffortOption?.choices ?? [])
-					.filter((choice) => choice.value && choice.value !== "default")
-					.map((choice) => ({ value: choice.value, label: choice.name })),
-				...(offersUltracode ? [{ value: ULTRACODE, label: "Ultracode" }] : []),
-			],
-			effort: offersUltracode && ultracode?.on
-				? ULTRACODE
-				: acpEffortOption?.currentValue && acpEffortOption.currentValue !== "default"
-					? acpEffortOption.currentValue
-					: undefined,
+			efforts: (acpEffortOption?.choices ?? [])
+				.filter((choice) => choice.value && choice.value !== "default")
+				// A level the provider leaves unnamed is named as AO names it, never left blank.
+				.map((choice) => ({ value: choice.value, label: choice.name || formatEffortLabel(choice.value, t) })),
+			effort: acpEffortOption?.currentValue && acpEffortOption.currentValue !== "default"
+				? acpEffortOption.currentValue
+				: undefined,
 			onPickEffort: acpEffortOption && onChangeConfigOption
-				? (value) => {
-					ultracode?.onChange(value === ULTRACODE);
-					applyOption(acpEffortOption.id, { value: value === ULTRACODE ? "xhigh" : value });
-				}
+				? (value) => applyOption(acpEffortOption.id, { value })
 				: undefined,
+			// A mode beside Fast mode, not an effort level.
+			...ultracodeControls,
 			...fastControls,
 			...(thinkingOption && onChangeConfigOption
 				? { thinking: optionIsEnabled(thinkingOption), onToggleThinking: (on: boolean) => setConfigToggle(thinkingOption, on, applyOption) }
 				: {}),
 		};
 	// Plan and on/off settings live in the add menu; here is anything past the first model and effort.
-	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (offersAutoCompact || grouped.extra.length > 0 ||
+	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (grouped.extra.length > 0 ||
 		(!nativeModelMenu && (grouped.model.length > 1 || grouped.effort.length > 1)));
-	const pickerExtras = hasPickerExtras ? (
-		<>
-			{offersAutoCompact && autoCompact ? (
-				<AutoCompactRow
-					{...autoCompact}
-					title="When Claude Code compacts the conversation on its own. Changing it restarts the agent; the conversation is kept."
-				/>
-			) : null}
-			{nativeModelMenu ? null : grouped.model.slice(1).map((option) => (
-				<OptionSubmenu key={option.id} option={option} onChange={applyOption} scrollable />
-			))}
-			{nativeModelMenu ? null : grouped.effort.slice(1).map((option) => (
-				<EffortOptionSubmenu key={option.id} option={option} onChange={applyOption} />
-			))}
-			{grouped.extra.length > 0 ? <MoreOptionsSubmenu options={grouped.extra} onChange={applyOption} /> : null}
-		</>
-	) : null;
+	// Handed to the picker on its own, so it can sit beside Fast mode.
+	const pickerAutoCompact = unified && (onChangeConfigOption || nativeModelMenu) && compactKind && autoCompact
+		? {
+			...autoCompact,
+			kind: compactKind,
+			title: [
+				t(compactKind === "toggle" ? "agentSwitch.autoCompactHintToggle" : "agentSwitch.autoCompactHint", { agent: agentLabel(harness ?? "") }),
+				...(autoCompact.beforeStart ? [] : [t("agentSwitch.autoCompactRestarts")]),
+			].join(" "),
+		}
+		: undefined;
+	// Given the picker's pick, so a setting changed here is a choice, not an abandoned menu.
+	const pickerExtras = hasPickerExtras ? (markPick: () => void) => {
+		const apply = (optionId: string, value: ChatConfigOptionValue) => {
+			markPick();
+			applyOption(optionId, value);
+		};
+		return (
+			<>
+				{nativeModelMenu ? null : grouped.model.slice(1).map((option) => (
+					<OptionSubmenu key={option.id} option={option} onChange={apply} scrollable />
+				))}
+				{nativeModelMenu ? null : grouped.effort.slice(1).map((option) => (
+					<EffortOptionSubmenu key={option.id} option={option} onChange={apply} />
+				))}
+				{grouped.extra.length > 0 ? <MoreOptionsSubmenu options={grouped.extra} onChange={apply} /> : null}
+			</>
+		);
+	} : undefined;
 
 	return (
 		<div role="group" aria-label="Turn settings" className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -429,14 +544,15 @@ export function TurnSettingsBar({
 								currentHarness={harness}
 								current={current}
 								agentSwitch={agentSwitch}
-								disabled={optionDisabled}
+								// Stays usable while a pick is saved; overlapping saves are written in order.
+								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
 								loading={configPending && !nativeModelMenu}
 								loadingModels={modelsLoading}
 								savedModel={settings.model || lastModel}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
-								mark={reroute ? <Shuffle className="size-3 shrink-0 text-warning" aria-hidden="true" /> : undefined}
 								extras={pickerExtras}
+								autoCompact={pickerAutoCompact}
 								onCloseAutoFocus={restoreComposerFocus}
 							/>
 						</>
@@ -485,6 +601,22 @@ export function TurnSettingsBar({
 							onChange={applyOption}
 						/>
 					) : null}
+
+					{/* In the row's free space beside the pickers, so an error never makes the composer taller.
+					    The icon always keeps its room, and the whole message opens on hover or keyboard focus. */}
+					{settingsProblem ? (
+						<TooltipProvider>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<p role="alert" tabIndex={0} className="ml-1 flex min-w-3.5 flex-1 cursor-default items-center gap-1.5 overflow-hidden text-xs text-destructive">
+										<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
+										<span className="min-w-0 truncate">{settingsProblem}</span>
+									</p>
+								</TooltipTrigger>
+								<TooltipContent side="top" className="max-w-80">{settingsProblem}</TooltipContent>
+							</Tooltip>
+						</TooltipProvider>
+					) : null}
 				</div>
 
 				{showRightDropdown || children || (unified && planOn) ? (
@@ -492,15 +624,16 @@ export function TurnSettingsBar({
 						{children}
 						{showPermissions && pending && agentSwitch ? (
 							<Picker
-								label={pendingCopy[pendingMode].label}
+								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
 								disabled={optionDisabled}
-								leadIcon={permissionIcon(permissionLook(pending.harness, pendingMode))}
+								leadIcon={permissionIcon(permissionLook(pending.harness, pendingShown))}
+								showCaret
 								alert={Boolean(startsInNote)}
 							>
 								{startsInNote ? (
-									<p role="note" className="flex items-start gap-2 px-3 py-2 text-[11px] leading-snug text-destructive">
-										<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
+										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
@@ -510,7 +643,7 @@ export function TurnSettingsBar({
 										mode={permissionLook(pending.harness, mode)}
 										title={pendingCopy[mode].label}
 										description={pendingRuns(mode) ? pendingCopy[mode].description : t("agentSwitch.modeUnsupported", { agent: pendingAgent })}
-										active={mode === pendingMode}
+										active={mode === pendingShown}
 										disabled={!pendingRuns(mode)}
 										onSelect={() => agentSwitch.onPendingChange({ ...pending, approvalMode: mode })}
 									/>
@@ -522,44 +655,55 @@ export function TurnSettingsBar({
 								title={harness === "agy" ? "Approval policy for the next turn" : undefined}
 								disabled={optionDisabled}
 								onChange={(value) => applyOption(shownModeOption.id, value)}
+								note={modeNote}
 								footer={rememberAction}
-								leadIcon={unified ? permissionIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode) : undefined}
+								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
+								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
 													disabled={optionDisabled}
-								leadIcon={unified ? permissionIcon(permissionLook(harness, settings.approvalMode ?? "default")) : undefined}
+								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
+								showCaret
 							>
-								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode)).map((mode) => (
+								{approvalNote ? (
+									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{approvalNote}</p>
+								) : null}
+								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
 									unified ? (
 										<PermissionRow
 											key={mode}
 											mode={permissionLook(harness, mode)}
 											title={approvalCopy[mode].label}
-											description={approvalCopy[mode].description}
-											active={mode === (settings.approvalMode ?? "default")}
-											onSelect={() => onChange({ ...settings, approvalMode: mode })}
+											description={approvalUnavailable(mode) ?? approvalCopy[mode].description}
+											active={mode === activeApprovalMode}
+											disabled={Boolean(approvalUnavailable(mode))}
+											onSelect={() => pickApprovalMode(mode)}
 										/>
 									) : (
 									<OptionMenuItem
 										key={mode}
-										active={mode === (settings.approvalMode ?? "default")}
+										active={mode === activeApprovalMode}
 										radio
-										onSelect={() => onChange({ ...settings, approvalMode: mode }, "approvalMode")}
+										disabled={Boolean(approvalUnavailable(mode))}
+										onSelect={() => pickApprovalMode(mode)}
 										className={cn("text-xs")}
 									>
 										<span
 											className={cn(
 														"text-xs",
-												mode === (settings.approvalMode ?? "default")
+												mode === activeApprovalMode
 													? "text-foreground"
 													: "text-muted-foreground",
 											)}
 										>
 											{approvalCopy[mode].label}
 										</span>
+										{approvalUnavailable(mode) ? (
+											<span className="ml-auto pl-3 text-caption text-muted-foreground">{approvalUnavailable(mode)}</span>
+										) : null}
 									</OptionMenuItem>
 									)
 								))}
@@ -567,107 +711,37 @@ export function TurnSettingsBar({
 							</Picker>
 						) : null}
 						{unified && planOn ? (
-							<button
+							<Button
 								type="button"
+								variant="quiet"
+								size="sm"
+								aria-pressed
 								disabled={optionDisabled}
 								onClick={leavePlan}
 								aria-label="Plan mode is on. Turn it off"
 								title="Plan mode is on. Click to turn it off"
-								className={cn(TRIGGER_CLASS, "inline-flex items-center px-2 text-foreground")}
+								className="rounded-lg"
 							>
-								<ListTodo aria-hidden="true" className="size-3.5 shrink-0" />
+								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
-							</button>
+							</Button>
 						) : null}
 					</div>
 				) : null}
 			</div>
-			{rememberPermissionsError ? (
-				<p role="alert" className="px-1 text-xs text-destructive">{rememberPermissionsError}</p>
-			) : null}
-			{error ? (
-				<p role="alert" className="px-1 text-xs leading-snug text-destructive">
-					{error}
-				</p>
-			) : null}
 		</div>
 	);
 }
 
-function dedupeChoicesByName<T extends { value: string; name: string; group?: string }>(choices: T[], current: string | undefined): (T & { aliases?: string[] })[] {
-	return choices.flatMap((choice) => {
-		// One model from two providers (Pi's openai and openai-codex) stays two rows.
-		const twins = choices.filter((other) => other.name === choice.name && other.group === choice.group);
-		const kept = twins.find((other) => other.value === current) ?? twins[0];
-		if (choice !== kept) return [];
-		// The values folded into this one, so a favourite starred on any of them still shows.
-		const aliases = twins.filter((other) => other !== choice).map((other) => other.value);
-		return [aliases.length ? { ...choice, aliases } : choice];
-	});
-}
+// The daemon's Auto-approve choice for agy acp, which has no mode that never asks:
+// AO runs its auto tiers in accept-edits and approves the rest itself.
+const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
 
-const AGY_MODEL_EFFORT = "ao-agy-model-effort";
-
-// Antigravity encodes reasoning levels in model IDs. Present the same model /
-// effort menu as Codex while sending only the original, advertised model IDs.
-function agyComposerOptions(options: ChatConfigOption[]): ChatConfigOption[] {
-	const model = options.find(isModelOption);
-	const filtered = options.filter((option) =>
-		!isAgentOption(option) && (option.id === "mode" || (
-			!isModeOption(option) &&
-			!/^session[\s_-]*mode$/i.test(option.id) &&
-			!/^session mode$/i.test(option.name) &&
-			!/^agent(?:[\s_-]*mode)?$/i.test(option.name)
-		)),
-	).map((option) => option.id === "mode" ? {
-		...option,
-		choices: option.choices.filter((choice) => !executionChoiceValues(option.choices).has(choice.value)).map((choice) => ({
-			...choice,
-			name: choice.permissionMode ? AGY_APPROVAL_COPY[choice.permissionMode].label
-				: choice.value === "default" ? "Ask for approval" : choice.name,
-		})),
-	} : option);
-	if (!model || options.some(isEffortOption)) return filtered;
-	const variants = model.choices.map((choice) => {
-		const match = /^(.*)-(minimal|low|medium|high|xhigh)$/i.exec(choice.value);
-		return { choice, base: match?.[1] ?? choice.value, effort: match?.[2]?.toLowerCase() };
-	});
-	const selected = variants.find(({ choice }) => choice.value === model.currentValue);
-	if (!selected?.effort) return filtered;
-	const families = [...new Set(variants.map(({ base }) => base))];
-	const models = families.map((base) => {
-		const family = variants.filter((variant) => variant.base === base);
-		const representative = family.find((variant) => variant.effort === selected.effort) ?? family[0];
-		return {
-			...representative.choice,
-			name: representative.effort
-				? representative.choice.name.replace(/\s*\((?:minimal|low|medium|high|xhigh)\)\s*$/i, "")
-				: representative.choice.name,
-		};
-	});
-	return [
-		...filtered.map((option) => option === model ? { ...option, choices: models } : option),
-		{
-			id: AGY_MODEL_EFFORT,
-			name: "Reasoning effort",
-			category: "thought_level",
-			type: "select",
-			currentValue: model.currentValue,
-			choices: variants.filter(({ base }) => base === selected.base).map(({ choice, effort }) => ({
-				value: choice.value,
-				name: effort ? effort[0].toUpperCase() + effort.slice(1) : choice.name,
-			})),
-		},
-	];
-}
-
-/**
- * The provider's model option offers family aliases ("opus") and bare ids. The new-task
- * picker names them by version, so the chat does too.
- */
-function claudeChoiceLabels(catalog: { id: string; displayName: string }[]) {
-	const choiceModel = claudeChoiceModel(catalog.map((model) => ({ id: model.id, label: model.displayName })));
-	return choiceModel && ((value: string, name?: string) => choiceModel(value, name)?.label);
+/** Open state and picks of a model menu, for the model picker's usage counts. */
+function useModelPickerTelemetry() {
+	const [open, setOpen] = useState(false);
+	const markPick = useTelemetrySurface("model_picker", open, { choice: true });
+	return { onOpenChange: setOpen, markPick };
 }
 
 function ModelEffortPicker({
@@ -708,17 +782,25 @@ function ModelEffortPicker({
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	const { t } = useTranslation();
+	const picker = useModelPickerTelemetry();
+	// Any applied choice is a pick; a different model is also a model change.
+	const change = (next: TurnSettings) => {
+		picker.markPick();
+		if (next.model !== settings.model) uiUsage.modelChanged();
+		onChange(next);
+	};
 	const catalog = useMemo(() => models.map((model) => ({ ...model, label: model.displayName })), [models]);
 	const effortChoices = useMemo(() => efforts.map((value) => ({ value })), [efforts]);
 	const savedEffort = settings.reasoningEffort === "default" ? "" : settings.reasoningEffort ?? "";
 
 	return (
-		<OptionMenu>
-				<OptionMenuTrigger
+		<OptionMenu onOpenChange={picker.onOpenChange}>
+				<OptionMenuTrigger variant="ghost"
 					showCaret={false}
 					disabled={disabled}
 					aria-label="Model and reasoning effort for the next turn"
 					data-shortcut-target="model-picker"
+					data-telemetry-id="composer.model_picker"
 					title={
 						reroute
 							? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}${
@@ -729,23 +811,14 @@ function ModelEffortPicker({
 					className={TRIGGER_CLASS}
 				>
 					<span className="min-w-0 max-w-[38ch] truncate">{groupLabel}</span>
-					{reroute ? (
-						// A mark, not a second name. Two truncated model names side by side is
-						// less legible than one readable name plus a flag that says it is not
-						// the one that was asked for; the tooltip and the menu spell out which.
-						<Shuffle
-							className="size-3 shrink-0 text-warning"
-							aria-label={`Substituted for ${reroute.fromModel ?? chosenLabel}`}
-						/>
-					) : null}
 				</OptionMenuTrigger>
-			<OptionMenuContent align="start" className={CHAT_MENU_CLASS} onCloseAutoFocus={restoreComposerFocus}>
-				<OptionMenuSub>
+			<OptionMenuContent align="start" className={CHAT_MENU_CLASS} data-telemetry-surface="model_picker" onCloseAutoFocus={restoreComposerFocus}>
+				<OptionMenuSub closeOnSelect>
 					<OptionMenuSubTrigger label="Model" value={modelLabel} />
 					{/* Scroll on an inner strip: the surface utility caps height but wheel
 					    events do not reliably reach an outer overflow on nested submenus. */}
-					<OptionMenuSubContent scrollable className={CHAT_MENU_CLASS} onFocus={focusModelSearch}>
-						<ModelMenuChoices models={catalog}>
+					<OptionMenuSubContent data-telemetry-surface="model_picker" scrollable className={CHAT_MENU_CLASS} onFocus={focusModelSearch}>
+						<ModelMenuChoices models={catalog} selectedId={settings.model}>
 							{(matches, searchActiveID, optionID) => matches.map((model) => (
 								<OptionMenuItem
 									key={model.id}
@@ -753,10 +826,11 @@ function ModelEffortPicker({
 									active={model.id === settings.model}
 									searchActive={model.id === searchActiveID}
 									radio
-									onSelect={() => onChange({ ...settings, model: model.id, reasoningEffort: undefined })}
+									disabled={Boolean(model.unavailableReason)}
+									onSelect={() => change({ ...settings, model: model.id, reasoningEffort: undefined })}
 									className={cn("text-xs", model.id === settings.model ? "text-foreground" : "text-muted-foreground")}
 								>
-									{model.displayName}
+									<UnavailableLabel label={model.displayName} reason={model.unavailableReason} />
 								</OptionMenuItem>
 							))}
 						</ModelMenuChoices>
@@ -764,19 +838,19 @@ function ModelEffortPicker({
 				</OptionMenuSub>
 
 				{efforts.length > 0 || savedEffort ? (
-					<OptionMenuSub>
+					<OptionMenuSub closeOnSelect>
 						<OptionMenuSubTrigger
 							label={t("settings.models.effort")}
 							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}
 						/>
-						<OptionMenuSubContent className={CHAT_MENU_CLASS}>
+						<OptionMenuSubContent data-telemetry-surface="model_picker" className={CHAT_MENU_CLASS}>
 							<EffortMenuItems
 								value={savedEffort}
 								choices={effortChoices}
 								availability={availability}
 								defaultEffort={defaultEffort}
 								compact
-								onChange={(value) => onChange({ ...settings, reasoningEffort: value || undefined })}
+								onChange={(value) => change({ ...settings, reasoningEffort: value || undefined })}
 							/>
 						</OptionMenuSubContent>
 					</OptionMenuSub>
@@ -831,6 +905,7 @@ function ClubbedConfigPicker({
 				<EffortPicker
 					{...acpEffortMenuProps(primaryEffort)}
 					disabled={disabled}
+					triggerVariant="ghost"
 					triggerClassName={TRIGGER_CLASS}
 					onChange={(value) => onChange(primaryEffort.id, { value })}
 				/>
@@ -853,13 +928,14 @@ function ClubbedConfigPicker({
 				disabled={disabled}
 				onChange={(value) => onChange(option.id, value)}
 				groupClaude={groupClaude}
+				align="start"
 			/>
 		);
 	}
 
 	return (
 		<OptionMenu>
-				<OptionMenuTrigger
+				<OptionMenuTrigger variant="ghost"
 					showCaret={false}
 					disabled={disabled}
 					aria-label="Model and reasoning effort for the next turn"
@@ -930,7 +1006,7 @@ function EffortOptionSubmenu({
 	const { t } = useTranslation();
 	const followLabel = t("settings.models.effort");
 	return (
-		<OptionMenuSub>
+		<OptionMenuSub closeOnSelect>
 			<OptionMenuSubTrigger label={followLabel} value={effortDisplayLabel({ ...acpEffortProps(option), followLabel, t })} />
 			<OptionMenuSubContent className={CHAT_MENU_CLASS}>
 				<EffortMenuItems {...acpEffortMenuProps(option)} compact onChange={(value) => onChange(option.id, { value })} />
@@ -969,7 +1045,7 @@ function restoreComposerFocus(event: Event) {
 	const trigger = document.querySelector<HTMLElement>("[data-shortcut-target='model-picker'][data-shortcut-opened]");
 	if (!trigger) return;
 	delete trigger.dataset.shortcutOpened;
-	const composer = document.querySelector<HTMLElement>('[aria-label="Message the agent"]');
+	const composer = queryShown<HTMLElement>('[aria-label="Message the agent"]');
 	if (!composer || composer.getAttribute("aria-disabled") === "true") return;
 	event.preventDefault();
 	composer.focus();
@@ -1041,7 +1117,7 @@ function ExecutionModePicker({
 }) {
 	return (
 		<OptionMenu>
-			<OptionMenuTrigger
+			<OptionMenuTrigger variant="ghost"
 				showCaret={false}
 				disabled={disabled}
 				aria-label="Model mode for the next turn"
@@ -1072,7 +1148,7 @@ function MoreOptionsSubmenu({
 	onChange: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	return (
-		<OptionMenuSub>
+		<OptionMenuSub closeOnSelect>
 			<OptionMenuSubTrigger label="More" />
 			<OptionMenuSubContent className={CHAT_MENU_CLASS}>
 				{options.map((option) => (
@@ -1099,7 +1175,7 @@ function OptionSubmenu({
 }) {
 	const current = optionCurrentLabel(option);
 	return (
-		<OptionMenuSub>
+		<OptionMenuSub closeOnSelect>
 			<OptionMenuSubTrigger label={label ?? option.name} value={current} />
 			<OptionMenuSubContent
 				scrollable={scrollable}
@@ -1125,27 +1201,37 @@ function ConfigOptionPicker({
 	title,
 	onChange,
 	disabled,
+	note,
 	footer,
 	leadIcon,
+	showCaret,
 	groupClaude,
+	align,
 }: {
 	option: ChatConfigOption;
 	label?: string;
 	title?: string;
 	onChange: (value: ChatConfigOptionValue) => void;
 	disabled?: boolean;
+	note?: string;
 	footer?: ReactNode;
-	leadIcon?: LucideIcon;
+	leadIcon?: AppIcon;
+	/** Set on the permission control only. */
+	showCaret?: boolean;
 	groupClaude?: boolean;
+	align?: "start" | "end";
 }) {
 	return (
 		<Picker
+			align={align}
 			label={label ?? optionCurrentLabel(option)}
 			title={title || option.description || option.name}
 			disabled={disabled}
 			leadIcon={leadIcon}
+			showCaret={showCaret}
 			onFocus={isModelOption(option) ? focusModelSearch : undefined}
 		>
+			{note ? <p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{note}</p> : null}
 			{isModelOption(option) ? (
 				<ConfigModelChoices option={option} onChange={onChange} groupClaude={groupClaude} />
 			) : leadIcon && option.type === "select" ? (
@@ -1153,9 +1239,11 @@ function ConfigOptionPicker({
 					<PermissionRow
 						key={choice.value}
 						mode={choice.permissionMode}
+						refuses={!choice.permissionMode && isDontAskChoice(choice)}
 						title={choice.name}
-						description={choice.description}
+						description={choice.unavailableReason ?? choice.description}
 						active={choice.value === option.currentValue}
+						disabled={Boolean(choice.unavailableReason)}
 						onSelect={() => onChange({ value: choice.value })}
 					/>
 				))
@@ -1189,7 +1277,7 @@ function ConfigModelChoices({
 	const showOther = otherOpen || selectedIsOther;
 	const menuModels = claude ? (showOther ? [...claude.current, ...claude.other] : claude.current) : models;
 	return (
-		<ModelMenuChoices models={menuModels}>
+		<ModelMenuChoices models={menuModels} selectedId={option.currentValue}>
 			{(matches, searchActiveID, optionID) => (
 				<>
 					<ConfigOptionChoices
@@ -1211,12 +1299,23 @@ function ConfigModelChoices({
 							aria-expanded={otherOpen}
 						>
 							{t("settings.models.otherModels")}
-							<ChevronDown className={cn("ml-auto size-3 opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+							<ChevronDown className={cn("ml-auto size-icon-xs text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 						</OptionMenuItem>
 					) : null}
 				</>
 			)}
 		</ModelMenuChoices>
+	);
+}
+
+/** A model row's name, with why it cannot be picked beneath it when it cannot. */
+function UnavailableLabel({ label, reason }: { label: string; reason?: string }) {
+	if (!reason) return <>{label}</>;
+	return (
+		<span className="block min-w-0">
+			<span className="block truncate">{label}</span>
+			<span className="block whitespace-normal text-caption text-muted-foreground">{reason}</span>
+		</span>
 	);
 }
 
@@ -1264,7 +1363,7 @@ function ConfigOptionChoices({
 				return (
 					<Fragment key={choice.value}>
 						{choice.group && choice.group !== previousGroup ? (
-							<OptionMenuLabel className="px-3 pb-1 pt-2 text-micro text-muted-foreground">
+							<OptionMenuLabel>
 								{choice.groupName || choice.group}
 							</OptionMenuLabel>
 						) : null}
@@ -1273,6 +1372,7 @@ function ConfigOptionChoices({
 							active={choice.value === option.currentValue}
 							searchActive={choice.value === searchActiveID}
 							radio
+							disabled={Boolean(choice.unavailableReason)}
 							onSelect={() => onChange({ value: choice.value })}
 							className={cn("text-xs")}
 						>
@@ -1285,7 +1385,7 @@ function ConfigOptionChoices({
 											: "text-muted-foreground",
 									)}
 								>
-									{choice.name}
+									<UnavailableLabel label={choice.name} reason={choice.unavailableReason} />
 								</span>
 							</span>
 						</OptionMenuItem>
@@ -1296,51 +1396,29 @@ function ConfigOptionChoices({
 	);
 }
 
-function isFastOption(option: ChatConfigOption): boolean {
-	return /(?:^|[\s_-])fast(?:[\s_-]|$)/i.test(`${option.id} ${option.name}`);
-}
-
-function setConfigToggle(
-	option: ChatConfigOption,
-	enabled: boolean,
-	apply: (optionId: string, value: ChatConfigOptionValue) => void,
-) {
-	if (option.type === "boolean") {
-		apply(option.id, { enabled });
-		return;
-	}
-	const next = option.choices.find((choice) => choiceIsEnabled(choice) === enabled);
-	if (next) apply(option.id, { value: next.value });
-}
-
 /** setConfigToggle for a write the caller waits on; a toggle already set is not written. */
-async function toggleConfigOption(
-	option: ChatConfigOption,
-	enabled: boolean,
-	write: (optionId: string, value: ChatConfigOptionValue) => Promise<void>,
-) {
-	if (optionIsEnabled(option) === enabled) return;
-	let pending: Promise<void> | undefined;
-	setConfigToggle(option, enabled, (optionId, value) => { pending = write(optionId, value); });
-	await pending;
-}
-
 /** Codex names its modes differently: its default has a free hand and its accept-edits asks first. */
 function permissionLook(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
 	if (harness !== "codex") return mode;
 	return mode === "default" ? "bypass-permissions" : mode === "accept-edits" ? "default" : mode;
 }
 
-function permissionIcon(mode: ApprovalMode | undefined): LucideIcon {
+function permissionIcon(mode: ApprovalMode | undefined, refuses?: boolean): AppIcon {
+	if (refuses) return ShieldX;
 	if (mode === "bypass-permissions") return ShieldAlert;
 	if (mode === "accept-edits") return PencilLine;
 	if (mode === "auto") return ShieldCheck;
 	return Hand;
 }
 
+function modeChoiceIcon(choice: ChatConfigOption["choices"][number] | undefined): AppIcon {
+	return permissionIcon(choice?.permissionMode, Boolean(choice && !choice.permissionMode && isDontAskChoice(choice)));
+}
+
 /** One permission mode: what it is called, what it lets the agent do, and whether it is on. */
 function PermissionRow({
 	mode,
+	refuses,
 	title,
 	description,
 	active,
@@ -1348,27 +1426,28 @@ function PermissionRow({
 	onSelect,
 }: {
 	mode?: ApprovalMode;
+	refuses?: boolean;
 	title: string;
 	description?: string;
 	active: boolean;
-	/** The agent picked for the next message cannot run in this mode. */
+	/** The agent cannot run in this mode. */
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
-	const Icon = permissionIcon(mode);
+	const Icon = permissionIcon(mode, refuses);
 	const unrestricted = mode === "bypass-permissions";
 	return (
-		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal px-3 py-2">
-			<Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
+			<Icon aria-hidden="true" className={cn("size-icon-md shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("truncate text-[11px] leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning" : "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}
 			</span>
-			{active ? <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground" /> : null}
+			{active ? <Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
@@ -1382,7 +1461,7 @@ export function ComposerMenuRow({
 	disabled,
 	onSelect,
 }: {
-	icon: LucideIcon;
+	icon: AppIcon;
 	title: string;
 	description?: string;
 	checked?: boolean;
@@ -1390,27 +1469,27 @@ export function ComposerMenuRow({
 	onSelect: () => void;
 }) {
 	return (
-		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2 px-3 py-1.5 text-xs">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
-			{checked ? <Check aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-foreground" /> : null}
+			{checked ? <Check aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
-
-const ULTRACODE = "ultracode";
 
 /** Claude Code turns Ultracode on for a turn when the user's message names it. */
 export function withUltracode(text: string): string {
 	return /\bultracode\b/i.test(text) ? text : `Ultracode:\n${text}`;
 }
 
-/** The agent's on/off settings as add-menu rows: plan mode, fast mode and any other switch it advertises. */
+/**
+ * The agent's on/off settings as add-menu rows: plan mode and any other switch it advertises.
+ * Fast mode is not one of them: it is set in the agent picker, under the effort.
+ */
 export function ComposerModeItems({
 	configOptions,
 	settings,
-	models,
 	nativePlan = false,
 	onChange,
 	onChangeConfigOption,
@@ -1418,8 +1497,6 @@ export function ComposerModeItems({
 }: {
 	configOptions: ChatConfigOption[];
 	settings: TurnSettings;
-	/** The provider's own model list, for settings AO sends per turn. */
-	models?: ChatModel[];
 	/** The provider takes plan mode as a per-turn setting from AO. */
 	nativePlan?: boolean;
 	onChange?: (next: TurnSettings) => void;
@@ -1442,17 +1519,10 @@ export function ComposerModeItems({
 	const togglePlan = executionMode
 		? planTarget ? () => apply(executionMode.id, { value: planTarget }) : undefined
 		: nativePlan && onChange ? () => onChange({ ...settings, planMode: settings.planMode ? undefined : true }) : undefined;
-	const model = models?.find((entry) => entry.id === settings.model) ?? models?.find((entry) => entry.default);
 	const rows = [
 		...(togglePlan ? [{ icon: ListTodo, title: "Plan mode", on: planOn, toggle: togglePlan }] : []),
-		...(model?.supportsFast && onChange ? [{
-			icon: Zap,
-			title: "Fast mode",
-			on: Boolean(settings.fastMode),
-			toggle: () => onChange({ ...settings, fastMode: settings.fastMode ? undefined : true }),
-		}] : []),
-		...(onChangeConfigOption ? grouped.toggles : []).map((option) => ({
-			icon: isFastOption(option) ? Zap : SlidersHorizontal,
+		...(onChangeConfigOption ? grouped.toggles.filter((option) => !isFastOption(option)) : []).map((option) => ({
+			icon: SlidersHorizontal,
 			title: option.name,
 			on: optionIsEnabled(option),
 			toggle: () => setConfigToggle(option, !optionIsEnabled(option), apply),
@@ -1485,38 +1555,47 @@ function Picker({
 	children,
 	onFocus,
 	leadIcon: LeadIcon,
+	showCaret = false,
 	alert,
+	align = "end",
 }: {
 	label: string;
 	title: string;
 	disabled?: boolean;
 	/** The current choice will not hold for the next message: marked red. */
 	alert?: boolean;
-	/** Set on the permission control when it leads the row: marked with this, with a caret, opening rightwards. */
-	leadIcon?: LucideIcon;
+	/** Set on the permission control: marked with this. */
+	leadIcon?: AppIcon;
+	/** Show the menu caret. Only the permission control does: it reads as a select. */
+	showCaret?: boolean;
 	/** A note that belongs on the trigger, e.g. the model that was overridden. */
 	badge?: React.ReactNode;
 	children: React.ReactNode;
 	onFocus?: (event: FocusEvent<HTMLDivElement>) => void;
+	/** Which trigger edge the panel pins to: the one that stays put while the label changes width. */
+	align?: "start" | "end";
 }) {
 	return (
 		<OptionMenu>
-				<OptionMenuTrigger
-					showCaret={Boolean(LeadIcon)}
+				<OptionMenuTrigger variant="ghost"
+					showCaret={showCaret}
 					aria-label={title}
 					title={title}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? "px-2" : undefined, alert ? "text-destructive" : undefined)}
 				>
-					{alert ? <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-						: LeadIcon ? <LeadIcon aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
+					    never reads as one more muted label, while the text stays neutral. */}
+					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
+						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
 					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>
 			<OptionMenuContent
-				align={LeadIcon ? "start" : "end"}
-				// The permission menu fits every mode on one line each, plus the remember switch, without scrolling.
-				className={cn(CHAT_MENU_CLASS, LeadIcon ? "max-h-(--radix-dropdown-menu-content-available-height)! max-w-[calc(100vw-2rem)]!" : undefined)}
+				align={align}
+				side="top"
+				steady
+				className={cn(CHAT_MENU_CLASS, LeadIcon ? "w-80 max-h-(--radix-dropdown-menu-content-available-height)!" : undefined)}
 				onFocus={onFocus}
 			>
 				{children}
@@ -1533,251 +1612,4 @@ function focusModelSearch(event: FocusEvent<HTMLDivElement>) {
 		event.preventDefault();
 		search.focus();
 	}
-}
-
-function isModelOption(option: ChatConfigOption): boolean {
-	return option.category === "model" || option.id === "model";
-}
-
-/**
- * ACP may advertise an `agent` option for its own multi-agent internals. It is
- * not AO's harness switcher and is not a model choice, so exposing it in the
- * composer promises a meaning AO cannot guarantee. Harness changes remain in
- * the dedicated session switcher.
- */
-function isAgentOption(option: ChatConfigOption): boolean {
-	return option.id === "agent" || option.category === "agent";
-}
-
-function isEffortOption(option: ChatConfigOption): boolean {
-	return option.category === "thought_level" || option.id === "effort";
-}
-
-function isModeOption(option: ChatConfigOption): boolean {
-	return option.category === "mode" || option.id === "mode";
-}
-
-function isInlineToggleOption(option: ChatConfigOption): boolean {
-	return option.type === "boolean" || isThinkingToggle(option) || isFastOption(option);
-}
-
-/** Cursor reports thinking as an on/off choice among its effort settings. */
-function isThinkingToggle(option: ChatConfigOption): boolean {
-	return option.id === "thinking" && option.choices.length === 2 && option.choices.some(choiceIsEnabled);
-}
-
-function optionIsEnabled(option: ChatConfigOption): boolean {
-	if (option.type === "boolean") return Boolean(option.currentBoolean);
-	return choiceIsEnabled(option.choices.find((choice) => choice.value === option.currentValue));
-}
-
-function choiceIsEnabled(choice: ChatConfigOption["choices"][number] | undefined): boolean {
-	return Boolean(choice && /(?:^|[\s_-])(on|enabled|true)(?:[\s_-]|$)/i.test(`${choice.name} ${choice.value}`));
-}
-
-/**
- * Whether a provider catalog replaces AO's own approval control. A `mode` option
- * that offers only execution modes (OpenCode's build/plan) is not one: taking it
- * for an approval catalog leaves the session with no permission control at all.
- */
-export function hasProviderPermissionMode(options: ChatConfigOption[]): boolean {
-	return Boolean(partitionConfigOptions(options).mode);
-}
-
-function partitionConfigOptions(options: ChatConfigOption[], includeExecutionModes = true): {
-	model: ChatConfigOption[];
-	effort: ChatConfigOption[];
-	/** Provider plan/agent modes, placed with model selection rather than permissions. */
-	executionMode: ChatConfigOption | undefined;
-	/** Compact boolean controls, such as Fast Mode, rendered beside Plan Mode. */
-	toggles: ChatConfigOption[];
-	mode: ChatConfigOption | undefined;
-	extra: ChatConfigOption[];
-} {
-	const primaryModel: ChatConfigOption[] = [];
-	const otherModel: ChatConfigOption[] = [];
-	const effort: ChatConfigOption[] = [];
-	const toggles: ChatConfigOption[] = [];
-	const extra: ChatConfigOption[] = [];
-	let executionMode: ChatConfigOption | undefined;
-	let mode: ChatConfigOption | undefined;
-	for (const rawOption of options) {
-		const option = rawOption.type === "select"
-			? isEffortOption(rawOption)
-				? rawOption
-				: resolveImplicitChoice(rawOption)
-			: rawOption;
-		if (option.type === "select" && option.choices.length === 0 && !isEffortOption(option)) continue;
-		if (isAgentOption(option)) continue;
-		if (isModelOption(option)) {
-			if (option.category === "model" || option.id === "model") primaryModel.push(option);
-			else otherModel.push(option);
-			continue;
-		}
-		if (isEffortOption(option) && !isThinkingToggle(option)) {
-			if (!option.choices.some((choice) => choice.value && choice.value !== "default")) continue;
-			effort.push(option);
-			continue;
-		}
-		if (isInlineToggleOption(option)) {
-			toggles.push(option);
-			continue;
-		}
-		if (isModeOption(option) && !mode) {
-			// Classify before synthesizing Claude's Agent choice so it cannot promote approval choices.
-			const executionValues = executionChoiceValues(option.choices);
-			const permissionChoices = option.choices.filter((choice) => !executionValues.has(choice.value));
-			const executionChoices = includeExecutionModes ? addAgentModeChoice(
-				option.choices.filter((choice) => executionValues.has(choice.value)),
-				permissionChoices,
-			) : [];
-			if (executionChoices.length > 0) {
-				executionMode = withChoices(option, executionChoices);
-				if (permissionChoices.length > 0) mode = withChoices(option, permissionChoices);
-			} else {
-				mode = option;
-			}
-			continue;
-		}
-		extra.push(option);
-	}
-	return { model: [...primaryModel, ...otherModel], effort, executionMode, toggles, mode, extra };
-}
-
-function resolveImplicitChoice(option: ChatConfigOption): ChatConfigOption {
-	const mapped = isModeOption(option) ? {
-		...option,
-		choices: option.choices.map((choice) =>
-			choice.permissionMode === "default" && isDefaultPlaceholderLabel(choice.name)
-				? { ...choice, name: "Use agent permissions" }
-				: choice,
-		),
-	} : option;
-	// A mode named Default is the agent's own beside its other own modes (Kimi's Default, Plan,
-	// Auto, YOLO); it means "the agent decides" only alone or beside modes matched to AO's.
-	const placeholderMode = (choice: ChatConfigOption["choices"][number]) =>
-		choice.permissionMode !== "default" &&
-		(isDefaultPlaceholderLabel(choice.name) || /^use agent permissions$/i.test(choice.name.trim())) &&
-		(mapped.choices.length === 1 || mapped.choices.some((other) => other !== choice && other.permissionMode));
-	const implicit = mapped.choices.find((choice) =>
-		choice.value === "default" && (!isModeOption(mapped) || placeholderMode(choice)),
-	);
-	if (!implicit) return mapped;
-	if (isModeOption(mapped)) return { ...mapped, choices: mapped.choices.filter((choice) => choice !== implicit) };
-	const concrete = mapped.choices.find((choice) =>
-		choice.value !== implicit.value && choice.name.toLowerCase() === implicit.description?.trim().toLowerCase(),
-	);
-	const followLabel = isModelOption(mapped) ? "Use agent model" : "Use agent setting";
-	if (concrete && mapped.currentValue !== concrete.value) {
-		const label = isDefaultPlaceholderLabel(concrete.name) ? concrete.value : concrete.name;
-		// The row stands for the hidden model too, so a favourite saved on it still shows as offered.
-		const aliases = [...((implicit as typeof implicit & { aliases?: string[] }).aliases ?? []), concrete.value];
-		return {
-			...mapped,
-			choices: mapped.choices.filter((choice) => choice !== concrete).map((choice) =>
-				choice === implicit ? { ...choice, name: label, aliases } : choice,
-			),
-		};
-	}
-	// A model picker lists models only; the agent's own choice is not a row of its own.
-	if (isModelOption(mapped) && mapped.currentValue !== implicit.value) {
-		return { ...mapped, choices: mapped.choices.filter((choice) => choice !== implicit) };
-	}
-	return {
-		...mapped,
-		choices: mapped.choices.map((choice) => choice === implicit && isDefaultPlaceholderLabel(choice.name)
-			? { ...choice, name: concrete ? `${followLabel} (${concrete.name})` : followLabel }
-			: choice),
-	};
-}
-
-/** Ask is an execution mode only when the same option advertises Agent; otherwise it is an approval policy. */
-function executionChoiceValues(choices: ChatConfigOption["choices"]): Set<string> {
-	const values = new Set<string>();
-	const hasAgent = choices.some((choice) => executionChoiceMatches(choice, "agent"));
-	for (const choice of choices) {
-		if (executionChoiceMatches(choice, "plan|agent|build")) {
-			values.add(choice.value);
-			continue;
-		}
-		if (hasAgent && executionChoiceMatches(choice, "ask")) values.add(choice.value);
-	}
-	return values;
-}
-
-// Match complete mode labels so custom agent names cannot masquerade as native modes.
-function executionChoiceMatches(choice: ChatConfigOption["choices"][number], word: string): boolean {
-	return [choice.value, choice.name].some((value) =>
-		new RegExp(`^(?:${word})(?:[\\s_-]mode)?$`, "i").test(value.trim()),
-	);
-}
-
-function choiceMatches(
-	choice: Pick<ChatConfigOption["choices"][number], "name" | "value">,
-	word: string,
-): boolean {
-	return new RegExp(`(?:^|[\\s_-])(?:${word})(?:[\\s_-]|$)`, "i").test(`${choice.name} ${choice.value}`);
-}
-
-/**
- * Claude currently sends Plan as an execution mode but describes its ordinary
- * interactive posture as Manual. Present the latter as Agent Mode next to Plan,
- * without inventing a value: choosing it still sends the provider's own Manual
- * value. Other harnesses that advertise Agent Mode explicitly stay untouched.
- */
-function addAgentModeChoice(
-	executionChoices: ChatConfigOption["choices"],
-	permissionChoices: ChatConfigOption["choices"],
-): ChatConfigOption["choices"] {
-	// OpenCode names its ordinary agent mode "build", so its catalog already has
-	// one and must not gain a synthetic duplicate.
-	if (executionChoices.some((choice) => executionChoiceMatches(choice, "agent|build"))) {
-		return executionChoices;
-	}
-	const standard = permissionChoices.find((choice) => choiceMatches(choice, "manual"))
-		?? permissionChoices.find((choice) => choiceMatches(choice, "default|standard"));
-	return standard
-		? [{ ...standard, name: "Agent Mode", description: "Standard agent execution" }, ...executionChoices]
-		: executionChoices;
-}
-
-function isPlanBinary(option: ChatConfigOption): boolean {
-	return option.choices.length === 2 && option.choices.some(isPlanChoice);
-}
-
-function executionModeLabel(option: ChatConfigOption): string {
-	if (isPlanBinary(option)) return isPlanMode(option) ? "Plan Mode" : "Agent Mode";
-	return option.choices.find((choice) => choice.value === option.currentValue)?.name ?? option.name;
-}
-
-function isPlanMode(option: ChatConfigOption | undefined): boolean {
-	return Boolean(option?.currentValue && isPlanChoice({ value: option.currentValue, name: option.currentValue }));
-}
-
-function isPlanChoice(choice: Pick<ChatConfigOption["choices"][number], "name" | "value">): boolean {
-	// Custom agent IDs can contain "plan" without enabling native planning.
-	return [choice.value, choice.name].some((value) => /^plan(?:[\s_-]mode)?$/i.test(value.trim()));
-}
-
-function withChoices(
-	option: ChatConfigOption,
-	choices: ChatConfigOption["choices"],
-	name = option.name,
-): ChatConfigOption {
-	const currentValue = choices.some((choice) => choice.value === option.currentValue)
-		? option.currentValue
-		: undefined;
-	return { ...option, name, currentValue, choices };
-}
-
-function optionCurrentLabel(option: ChatConfigOption): string {
-	if (option.type === "boolean") return option.currentBoolean ? "On" : "Off";
-	if (option.currentValue === "default" && !option.choices.some((choice) => choice.value === "default")) {
-		if (isEffortOption(option)) return "Effort not reported";
-		if (isModelOption(option)) return "Model not reported";
-		return "Selection not reported";
-	}
-	return option.choices.find((choice) => choice.value === option.currentValue)?.name
-		?? option.currentValue
-		?? option.name;
 }

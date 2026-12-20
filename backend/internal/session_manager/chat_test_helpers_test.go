@@ -19,6 +19,10 @@ func (l integrationChatLauncher) SupportsChat(harness domain.AgentHarness) bool 
 	return l.service.SupportsChat(harness)
 }
 
+func (l integrationChatLauncher) PermissionModes(ctx context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
+	return l.service.PermissionModes(ctx, harness)
+}
+
 func (l integrationChatLauncher) PreflightChat(ctx context.Context, harness domain.AgentHarness, permissions ports.PermissionMode) error {
 	return l.service.PreflightChat(ctx, harness, permissions)
 }
@@ -59,7 +63,7 @@ func (l integrationChatLauncher) DrainChatQueue(ctx context.Context, id domain.S
 	return l.service.DrainQueued(ctx, id)
 }
 
-func (l integrationChatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (l integrationChatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	turn, err := l.service.QueueUserMessage(ctx, id, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
 	if err != nil {
 		return "", err

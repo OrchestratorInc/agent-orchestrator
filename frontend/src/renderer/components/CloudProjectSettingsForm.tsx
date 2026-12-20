@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsRow, ProjectSettingsSection as SettingsGroup, ProjectSettingsValueRow } from "@aoagents/product-ui";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -12,12 +12,13 @@ import { CoderTemplateOptions } from "./CoderTemplateOptions";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
+import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
-import { isStandaloneCloudProject, projectAdditionalRepos, projectConfigText } from "../lib/cloud-project-repos";
-import type { CloudCpProject, CloudCpProjectCoderConfig } from "../lib/cloud-cp";
+import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
+import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
 import { AgentAvatar } from "./AgentAvatar";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
@@ -25,6 +26,8 @@ import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettin
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
+import { Switch } from "./ui/switch";
+import { useUiStore } from "../stores/ui-store";
 
 export const cloudProjectSettingsQueryKey = (baseUrl: string, orgId: string, projectId: string) => ["cloud-project-settings", baseUrl, orgId, projectId] as const;
 
@@ -64,31 +67,189 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 	const usesCoder = offering.hasCoder && projectSandboxProvider(project.config, offering) === CODER_PROVIDER;
 	const standalone = isStandaloneCloudProject(project);
 	const additionalRepos = projectAdditionalRepos(project.config);
+	// A workspace lists its repositories as equals, the way a local workspace lists its own.
+	const workspace = isCloudWorkspaceProject(project);
+	// The control plane runs issue intake for every Cloud project with a
+	// repository (the local daemon's AO_TRACKER_INTAKE gate is about its own
+	// poller); a project without a repository has no issues.
+	const intakeVisible = !standalone;
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
 	const save = async (values: ProjectSettingsDraft) => {
-		const response = await client.updateProjectSettings(project.orgId, project.id, cloudProjectSettingsPatch(saved.current, toCloudDraft(values)));
-		saved.current = cloudProjectSettingsDraft(response.project);
-		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
-		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		const patch = cloudProjectSettingsPatch(saved.current, toCloudDraft(values));
+		let updated: CloudCpProject | undefined;
+		try {
+			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
+		} catch (error) {
+			// A control plane from before the co-author setting or the intake label
+			// rejects it. Save the rest and put the setting back, so later saves do
+			// not keep failing on it.
+			const unsupported = patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
+				: patch.config?.trackerIntake?.label !== undefined && configKeyUnsupported(error, "trackerIntake.label") ? "trackerIntake" as const
+				: undefined;
+			if (!unsupported || !patch.config) throw error;
+			const { [unsupported]: _unsupported, ...config } = patch.config;
+			const rest: CloudCpProjectSettingsRequest = { ...patch };
+			if (Object.keys(config).length > 0) rest.config = config;
+			else delete rest.config;
+			if (Object.keys(rest).length > 0) updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
+			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
+		}
+		if (updated) {
+			saved.current = cloudProjectSettingsDraft(updated);
+			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
+			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		}
 		return { values: toEditorDraft(saved.current) };
 	};
 	return <ProjectSettingsEditor initialValues={toEditorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: !standalone, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: false, nameLimit: 120, requiredBranch: true, runtimeDefaults: true, lockedAgents: true }}
+		capabilities={{ workflow: !standalone, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: !standalone, coAuthorCommits: !standalone, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
-			{ label: t("settings.project.kind"), value: standalone ? t("settings.project.kind.cloudStandalone", { defaultValue: "Cloud, without a repository" }) : t("settings.project.kind.cloud") },
+			{ label: t("settings.project.kind"), value: standalone ? t("settings.project.kind.cloudStandalone", { defaultValue: "Cloud, without a repository" }) : workspace ? t("settings.project.kind.cloudWorkspace", { defaultValue: "Cloud workspace" }) : t("settings.project.kind.cloud") },
 			// A standalone project's repository URL is only a placeholder.
-			standalone
+			...(workspace ? [] : [standalone
 				? { label: t("settings.project.repo"), value: t("settings.cloudProject.noRepository", { defaultValue: "No repository" }) }
 				: { label: t("settings.project.repo"), value: project.repositoryUrl, href: project.repositoryUrl },
-			...additionalRepos.map((repo, index) => ({ label: t("settings.cloudProject.additionalRepositoryN", { defaultValue: "Additional repository {{number}}", number: index + 1 }), value: repo.url, href: repo.url })),
+			...additionalRepos.map((repo, index) => ({ label: t("settings.cloudProject.additionalRepositoryN", { defaultValue: "Additional repository {{number}}", number: index + 1 }), value: repo.url, href: repo.url }))]),
 		]}
-		generalExtra={usesCoder ? <CloudProjectCoderSettings project={project} /> : undefined}
+		workspaceRepos={workspace ? projectRepositoryUrls(project).map((url) => ({ name: repoDirName(url), relativePath: repoDirName(url), repo: url })) : undefined}
+		generalExtra={usesCoder || intakeVisible ? <>
+			{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
+			{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
+		</> : undefined}
 		modelScope={(agent) => agent === "opencode" && opencodeCredential ? credentialModelScope(opencodeCredential) : ""}
-		// Without a project reviewer, Cloud reviews with the session's agent: the worker's.
-		defaultReviewer={(draft) => draft.workerAgent}
-		autoReviewDescription={t("settings.cloudProject.autoReviewDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
+		// The models offered are Cloud's for the account, so a saved model is one its sessions run.
+		cloudOrgId={project.orgId}
+		// Without a project reviewer, the worker agent's default reviewer runs, as on local projects.
+		defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent, true)}
+		autoReviewDescription={t("settings.cloudProject.autoReviewDescription")}
+		// The control plane takes only issues from the repository's owners, members and collaborators, and labelled ones agents opened.
+		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
 		save={save} onSaveState={onSaveState} />;
+}
+
+/**
+ * A control plane that predates the co-author setting rejects it as an unknown
+ * one, with exactly this answer. Any other failure, even one that names the
+ * setting, is a failure to save and is reported as one.
+ */
+function coAuthorCommitsUnsupported(error: unknown): boolean {
+	return configKeyUnsupported(error, "config.coAuthorCommits");
+}
+
+/** A control plane's answer to a settings key it does not know yet. */
+function configKeyUnsupported(error: unknown, path: string): boolean {
+	return error instanceof CloudCpError && error.status === 422 && error.code === "validation_error" &&
+		error.message === `unsupported or null ${path}`;
+}
+
+type SandboxConfigKey = "sandboxDocker" | "agentsCanUseSudo";
+
+/**
+ * Project settings > Sandbox: what an agent may do inside the project's
+ * sandboxes. Docker is on unless the project says false (projects from before
+ * the setting keep it); sudo is off unless the project says true. Docker is a
+ * Coder sandbox feature, so it shows only on a project that runs on Coder.
+ */
+export function CloudProjectSandboxSettings({ project, showDocker }: { project: CloudCpProject; showDocker: boolean }) {
+	const { t } = useTranslation();
+	// The control plane that has these settings always says whether the user
+	// may change them (canEditSandbox); without it the server has none, and its
+	// agents may well have sudo, so no row claims a value. false means this user
+	// may not change them. Read from the current project: a save or refetch puts
+	// the server's answer there.
+	const serverHasSettings = typeof project.canEditSandbox === "boolean";
+	// A save refused with sandbox_settings_forbidden (a role lowered after the
+	// page loaded) makes both switches read-only and reads the project again.
+	// Once that read says whether the user may edit (canEditSandbox), it alone
+	// decides, so a role restored later makes them editable again.
+	const { baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const [forbidden, setForbidden] = useState(false);
+	const onForbidden = () => {
+		setForbidden(true);
+		const queryKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+		void queryClient.refetchQueries({ queryKey }).then(() => {
+			if (typeof queryClient.getQueryData<CloudCpProject>(queryKey)?.canEditSandbox === "boolean") setForbidden(false);
+		}, () => undefined);
+	};
+	const rowProps = { project, serverHasSettings, readOnly: forbidden || project.canEditSandbox === false, onForbidden };
+	return <SettingsGroup title={t("settings.project.sandbox.title")} titleHidden grouped>
+		{showDocker ? <SandboxSwitchRow {...rowProps} configKey="sandboxDocker" id="project-sandbox-docker"
+			label={t("settings.project.sandbox.docker")} description={t("settings.project.sandbox.dockerDescription")}
+			checkedOf={(config) => config?.sandboxDocker !== false} /> : null}
+		<SandboxSwitchRow {...rowProps} configKey="agentsCanUseSudo" id="project-sandbox-sudo"
+			label={t("settings.project.sandbox.sudo")} description={t("settings.project.sandbox.sudoDescription")}
+			checkedOf={(config) => config?.agentsCanUseSudo === true} />
+	</SettingsGroup>;
+}
+
+/**
+ * One sandbox switch, saved on change with only its own key. A control plane
+ * from before the setting rejects the key; the switch then says so and stays
+ * disabled instead of flipping back on every try.
+ */
+function SandboxSwitchRow({ project, serverHasSettings, readOnly, onForbidden, configKey, id, label, description, checkedOf }: {
+	project: CloudCpProject;
+	serverHasSettings: boolean;
+	readOnly: boolean;
+	onForbidden: () => void;
+	configKey: SandboxConfigKey;
+	id: string;
+	label: string;
+	description: string;
+	checkedOf: (config: CloudCpProject["config"]) => boolean;
+}) {
+	const { t } = useTranslation();
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	// The confirmed value is the current project's: a save or refetch puts the
+	// server's answer there.
+	const saved = checkedOf(project.config);
+	const [unsupported, setUnsupported] = useState(false);
+	// One sandbox save at a time across both rows: each response carries the
+	// whole project and is written to the cache, so overlapping saves could
+	// land out of order and show the other switch's old value.
+	const mutationKey = ["cloud-project-sandbox-settings", baseUrl, project.orgId, project.id];
+	const anySaving = useIsMutating({ mutationKey }) > 0;
+	const save = useMutation({
+		mutationKey,
+		mutationFn: (value: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { [configKey]: value } }),
+		onSuccess: async (response) => {
+			// A read that started before the save would otherwise land after it
+			// and put the old value back.
+			const settingsKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+			await queryClient.cancelQueries({ queryKey: settingsKey });
+			queryClient.setQueryData(settingsKey, response.project);
+			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		},
+		onError: (error) => {
+			if (configKeyUnsupported(error, `config.${configKey}`)) setUnsupported(true);
+			else if (error instanceof CloudCpError && error.status === 403 && error.code === "sandbox_settings_forbidden") onForbidden();
+		},
+	});
+	// The value being saved shows until the save settles; a failed one goes back.
+	const shown = save.isPending && save.variables !== undefined ? save.variables : saved;
+	// The description stays; why the switch cannot change, or that a save
+	// failed, goes under it. The server's own words (English) are the tooltip.
+	const status = unsupported || !serverHasSettings ? t("settings.project.sandbox.unsupported") : readOnly ? t("settings.project.sandbox.readOnly") : undefined;
+	const shownDescription = status ? <>
+		{description}
+		<span className="block">{status}</span>
+	</> : save.isError ? <>
+		{description}
+		<span className="block text-error" role="alert" title={save.error instanceof Error ? save.error.message : undefined}>
+			{t("settings.project.saveFailed")}
+		</span>
+	</> : description;
+	if (!serverHasSettings) return <SettingsRow label={label} description={shownDescription} />;
+	return <SettingsRow label={label} description={shownDescription}>
+		<Switch id={id} aria-label={label} checked={shown} disabled={unsupported || readOnly || anySaving}
+			onCheckedChange={(checked) => save.mutate(checked)} />
+	</SettingsRow>;
 }
 
 /** The coder config the control plane stores on a project (config.coder). */
@@ -115,6 +276,10 @@ export function CloudProjectCoderSettings({ project }: { project: CloudCpProject
 	const orgCoderConfig = orgCoder.data as { templateId?: string; defaultTemplateId?: string } | null | undefined;
 	const orgDefaultTemplateId = (orgCoderConfig?.templateId ?? orgCoderConfig?.defaultTemplateId ?? "").trim();
 	const templateRequired = templateId === "" && orgCoderConfig != null && orgDefaultTemplateId === "";
+	// Where the orchestrator runs is a choice only an org that may run Coder as
+	// its own gets, from a control plane that offers both (offering feature).
+	const offering = useCloudOffering();
+	const orchestratorChoice = offering.features.includes(ORCHESTRATOR_ON_CODER_FEATURE);
 	return <SettingsGroup title={t("settings.project.coderTitle")} grouped>
 		<ProjectSettingsRow label={t("settings.project.coderTemplate")}>
 			{templateId !== "" ? (
@@ -128,7 +293,7 @@ export function CloudProjectCoderSettings({ project }: { project: CloudCpProject
 				)
 			) : templateRequired ? (
 				<span className="settings-row-value flex items-center gap-1.5 text-error" role="alert">
-					<TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+					<TriangleAlert className="size-icon-md shrink-0" aria-hidden="true" />
 					{t("settings.project.coderTemplateMissing")}
 				</span>
 			) : (
@@ -136,6 +301,7 @@ export function CloudProjectCoderSettings({ project }: { project: CloudCpProject
 			)}
 		</ProjectSettingsRow>
 		{coder?.size ? <ProjectSettingsValueRow label={t("settings.project.coderSize")} value={coder.size} /> : null}
+		{orchestratorChoice ? <OrchestratorSandboxProviderRow project={project} /> : null}
 		{/* Workspace naming is a bring-your-own-Coder control; an existing
 		    prefix stays visible so it can still be cleared. */}
 		{orgCoderConfig != null || (coder?.workspaceNamePrefix?.trim() ?? "") !== "" ? (
@@ -143,6 +309,51 @@ export function CloudProjectCoderSettings({ project }: { project: CloudCpProject
 		) : null}
 		{templateId !== "" ? <CoderTemplateParametersSettings project={project} templateId={templateId} /> : null}
 	</SettingsGroup>;
+}
+
+/** Where the project keeps its orchestrator: "coder", or the instant VM it gets by default. */
+function orchestratorSandboxProviderOf(project: CloudCpProject): CloudCpOrchestratorSandboxProvider {
+	return project.config?.orchestratorSandboxProvider === "coder" ? "coder" : "freestyle";
+}
+
+/**
+ * Where the project's orchestrator runs (config.orchestratorSandboxProvider): an
+ * instant VM, the default, or Coder, placed the way the project's workers are.
+ * The workers run on Coder either way. Saves on change through the settings
+ * patch; the next orchestrator started picks it up and one already running
+ * stays where it is. Shown in a Coder project's settings when the offering
+ * lists orchestrator-on-coder.
+ */
+function OrchestratorSandboxProviderRow({ project }: { project: CloudCpProject }) {
+	const { t } = useTranslation();
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const [saved, setSaved] = useState(() => orchestratorSandboxProviderOf(project));
+	const save = useMutation({
+		mutationFn: (orchestratorSandboxProvider: CloudCpOrchestratorSandboxProvider) =>
+			client.updateProjectSettings(project.orgId, project.id, { config: { orchestratorSandboxProvider } }),
+		onSuccess: (response) => {
+			setSaved(orchestratorSandboxProviderOf(response.project));
+			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), response.project);
+			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		},
+	});
+	// The choice being saved shows until the save settles; a failed one goes back.
+	const shown = save.isPending && save.variables ? save.variables : saved;
+	const label = t("settings.project.orchestratorSandbox.label");
+	const description = save.isError ? (
+		<span className="text-error" role="alert">
+			{save.error instanceof Error ? save.error.message : t("settings.project.saveFailed")}
+		</span>
+	) : t("settings.project.orchestratorSandbox.description");
+	return <SettingsRow label={label} description={description}>
+		<SettingsOptionMenu aria-label={label} value={shown} disabled={save.isPending}
+			options={[
+				{ value: "freestyle", label: t("settings.project.orchestratorSandbox.freestyle") },
+				{ value: "coder", label: t("settings.project.orchestratorSandbox.coder") },
+			]}
+			onChange={(provider) => { if (provider !== shown) save.mutate(provider); }} />
+	</SettingsRow>;
 }
 
 /**
@@ -256,11 +467,15 @@ function CoderWorkspaceNamePrefixRow({ project }: { project: CloudCpProject }) {
 
 function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAgentPickerProps) {
 	const { t } = useTranslation();
-	// The agent is fixed in Cloud; show the one a reviewer actually runs with.
-	const shown = value || (role === "reviewer" ? draft.workerAgent : "");
-	return <SettingsOptionMenu aria-label={`${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`}
+	// Show the agent a reviewer actually runs with when none is chosen.
+	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
+	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative /> }));
+	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
+	return <SettingsOptionMenu aria-label={label}
 		disabled={disabled} value={shown} placeholder={t("settings.cloudProject.sessionSelection")}
-		options={[{ value: "", label: t(role === "reviewer" ? "settings.cloudProject.sessionAgent" : "settings.cloudProject.sessionSelection") }, ...CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-lg" decorative /> }))]}
+		// The worker and orchestrator need an agent, as on local projects; a
+		// reviewer can follow the worker agent's default.
+		options={role === "reviewer" ? [{ value: "", label: t("settings.cloudProject.sessionAgent") }, ...agents] : agents}
 		triggerClassName="w-fit" menuClassName="settings-agent-menu-surface" menuItemClassName="settings-agent-menu-item"
 		renderMenuItem={(option, selected) => <AgentSelectMenuItem agentId={option.value || undefined} label={option.label} selected={selected} />}
 		onChange={onChange} />;
@@ -269,7 +484,8 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, intakeEnabled: false, intakeRepo: "", intakeAssignee: "",
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits,
+		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
 		workerMode: values.worker.agentConfig.mode, orchestratorMode: values.orchestrator.agentConfig.mode, reviewerMode: values.reviewer.agentConfig.mode,
@@ -292,5 +508,26 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		if (permissions !== "" && permissions !== "default" && permissions !== "auto" && permissions !== "accept-edits" && permissions !== "bypass-permissions") throw new Error("Unsupported Cloud permissions");
 		return { agent: provider, agentConfig: { model, mode, effort, permissions } };
 	};
-	return { displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview, worker: role("worker"), orchestrator: role("orchestrator"), reviewer: role("reviewer") };
+	return {
+		displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview,
+		workersRequestReview: values.workersRequestReview ?? false,
+		coAuthorCommits: values.coAuthorCommits ?? true,
+		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },
+		worker: role("worker"), orchestrator: role("orchestrator"), reviewer: role("reviewer"),
+	};
+}
+
+/** When issue intake last looked for issues, or why it could not. */
+function CloudIntakeStatus({ project }: { project: CloudCpProject }) {
+	const { t } = useTranslation();
+	const { client, ready, baseUrl } = useCloudCp();
+	const status = useQuery({
+		queryKey: ["cloud-project-intake", baseUrl, project.orgId, project.id],
+		enabled: ready && project.config.trackerIntake?.enabled === true,
+		refetchInterval: 60_000,
+		retry: false,
+		queryFn: ({ signal }) => client.getProjectIntakeStatus(project.orgId, project.id, { signal }),
+	});
+	if (!status.data?.enabled || !status.data.lastError) return null;
+	return <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.cloudProject.intakeLastError", { error: status.data.lastError })}</p>;
 }

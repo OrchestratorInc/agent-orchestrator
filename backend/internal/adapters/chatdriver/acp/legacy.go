@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"sync/atomic"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ACP 0.13.5 removed the legacy model selector from its generated API while
@@ -27,9 +28,15 @@ type legacyACPTransport struct {
 	output *io.PipeWriter
 	nextID atomic.Uint64
 
-	mu      sync.Mutex
-	pending map[string]chan legacyACPResponse
-	models  *legacySessionModelState
+	mu                    sync.Mutex
+	pending               map[string]chan legacyACPResponse
+	models                *legacySessionModelState
+	toolCallToRPCID       map[string]string
+	latestPermissionRPCID string
+	pendingAnswers        map[string]map[string]string
+	// clientCapabilities are added to the initialize request: capabilities
+	// the pinned SDK's ClientCapabilities has no field for.
+	clientCapabilities map[string]any
 }
 
 type lockedWriteCloser struct {
@@ -68,12 +75,18 @@ func newLegacyACPTransport(stdin io.WriteCloser) (*legacyACPTransport, io.WriteC
 	writer := &lockedWriteCloser{inner: stdin}
 	sdkReader, sdkWriter := io.Pipe()
 	transport := &legacyACPTransport{
-		writer:  writer,
-		reader:  sdkReader,
-		output:  sdkWriter,
-		pending: make(map[string]chan legacyACPResponse),
+		writer:          writer,
+		reader:          sdkReader,
+		output:          sdkWriter,
+		pending:         make(map[string]chan legacyACPResponse),
+		toolCallToRPCID: make(map[string]string),
+		pendingAnswers:  make(map[string]map[string]string),
 	}
-	return transport, writer, sdkReader
+	rewriter := &permissionResponseRewriter{
+		inner:     writer,
+		transport: transport,
+	}
+	return transport, rewriter, sdkReader
 }
 
 func (t *legacyACPTransport) forward(source io.Reader, notification func(string, json.RawMessage) bool) {
@@ -112,6 +125,22 @@ func (t *legacyACPTransport) intercept(line []byte, notification func(string, js
 	if (len(envelope.ID) == 0 || bytes.Equal(envelope.ID, []byte("null"))) &&
 		envelope.Method != "" && notification(envelope.Method, envelope.Params) {
 		return true
+	}
+
+	if envelope.Method == "session/request_permission" && len(envelope.ID) > 0 {
+		var req struct {
+			ToolCall struct {
+				ToolCallID string `json:"toolCallId"`
+			} `json:"toolCall"`
+		}
+		_ = json.Unmarshal(envelope.Params, &req)
+		rawID := string(bytes.TrimSpace(envelope.ID))
+		t.mu.Lock()
+		if req.ToolCall.ToolCallID != "" {
+			t.toolCallToRPCID[req.ToolCall.ToolCallID] = rawID
+		}
+		t.latestPermissionRPCID = rawID
+		t.mu.Unlock()
 	}
 
 	var requestID string
@@ -158,6 +187,16 @@ func (t *legacyACPTransport) modelState() *legacySessionModelState {
 }
 
 func (t *legacyACPTransport) setModel(ctx context.Context, sessionID, modelID string) error {
+	return t.call(ctx, "session/set_model", map[string]string{
+		"sessionId": sessionID,
+		"modelId":   modelID,
+	})
+}
+
+// call sends one request whose method the pinned SDK will not send, because it
+// lacks ACP's underscore extension prefix, and waits for its error or success.
+// The result body is not read.
+func (t *legacyACPTransport) call(ctx context.Context, method string, params any) error {
 	requestID := fmt.Sprintf("ao-legacy-%d", t.nextID.Add(1))
 	response := make(chan legacyACPResponse, 1)
 	t.mu.Lock()
@@ -167,11 +206,8 @@ func (t *legacyACPTransport) setModel(ctx context.Context, sessionID, modelID st
 	request := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      requestID,
-		"method":  "session/set_model",
-		"params": map[string]string{
-			"sessionId": sessionID,
-			"modelId":   modelID,
-		},
+		"method":  method,
+		"params":  params,
 	}
 	encoded, err := json.Marshal(request)
 	if err == nil {
@@ -196,4 +232,132 @@ func (t *legacyACPTransport) removePending(requestID string) {
 	t.mu.Lock()
 	delete(t.pending, requestID)
 	t.mu.Unlock()
+}
+
+func (t *legacyACPTransport) registerAnswersForToolCall(toolCallID string, answers map[string]string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rpcID := t.toolCallToRPCID[toolCallID]
+	if rpcID == "" {
+		rpcID = t.latestPermissionRPCID
+	}
+	if rpcID != "" {
+		t.pendingAnswers[rpcID] = answers
+	}
+}
+
+func (t *legacyACPTransport) hasPendingAnswers() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.pendingAnswers) > 0
+}
+
+func (t *legacyACPTransport) rewriteResponse(data []byte) []byte {
+	var envelope struct {
+		ID     json.RawMessage `json:"id"`
+		Result map[string]any  `json:"result"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil || len(envelope.ID) == 0 || envelope.Result == nil {
+		return data
+	}
+
+	rpcID := string(bytes.TrimSpace(envelope.ID))
+	t.mu.Lock()
+	answers, ok := t.pendingAnswers[rpcID]
+	if ok {
+		delete(t.pendingAnswers, rpcID)
+	}
+	t.mu.Unlock()
+
+	if !ok || len(answers) == 0 {
+		return data
+	}
+
+	var rawMsg map[string]any
+	if err := json.Unmarshal(data, &rawMsg); err != nil {
+		return data
+	}
+	envelope.Result["answers"] = answers
+	rawMsg["result"] = envelope.Result
+	modifiedLine, err := json.Marshal(rawMsg)
+	if err != nil {
+		return data
+	}
+	return append(modifiedLine, '\n')
+}
+
+type permissionResponseRewriter struct {
+	inner     *lockedWriteCloser
+	transport *legacyACPTransport
+}
+
+func (r *permissionResponseRewriter) Write(data []byte) (int, error) {
+	if r.transport != nil {
+		data = r.transport.rewriteInitialize(data)
+		if r.transport.hasPendingAnswers() {
+			data = r.transport.rewriteResponse(data)
+		}
+	}
+	return r.inner.Write(data)
+}
+
+// advertiseClientCapability adds a client capability to the initialize
+// request.
+func (t *legacyACPTransport) advertiseClientCapability(name string, value any) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.clientCapabilities == nil {
+		t.clientCapabilities = map[string]any{}
+	}
+	t.clientCapabilities[name] = value
+}
+
+func (t *legacyACPTransport) rewriteInitialize(data []byte) []byte {
+	t.mu.Lock()
+	added := t.clientCapabilities
+	t.mu.Unlock()
+	if len(added) == 0 || !bytes.Contains(data, []byte(`"`+acpsdk.AgentMethodInitialize+`"`)) {
+		return data
+	}
+	var frame, params map[string]json.RawMessage
+	if json.Unmarshal(data, &frame) != nil || string(frame["method"]) != `"`+acpsdk.AgentMethodInitialize+`"` ||
+		json.Unmarshal(frame["params"], &params) != nil {
+		return data
+	}
+	capabilities := map[string]json.RawMessage{}
+	if raw := params["clientCapabilities"]; len(raw) > 0 && json.Unmarshal(raw, &capabilities) != nil {
+		return data
+	}
+	for name, value := range added {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return data
+		}
+		capabilities[name] = encoded
+	}
+	var err error
+	if params["clientCapabilities"], err = json.Marshal(capabilities); err != nil {
+		return data
+	}
+	if frame["params"], err = json.Marshal(params); err != nil {
+		return data
+	}
+	rewritten, err := json.Marshal(frame)
+	if err != nil {
+		return data
+	}
+	t.mu.Lock()
+	t.clientCapabilities = nil
+	t.mu.Unlock()
+	return append(rewritten, '\n')
+}
+
+func (r *permissionResponseRewriter) Close() error {
+	return r.inner.Close()
 }

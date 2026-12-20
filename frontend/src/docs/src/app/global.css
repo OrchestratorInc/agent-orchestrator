@@ -33,9 +33,11 @@
     border-radius: 0;
   }
 
+  /* Code in a quiet frame, like a code block in the app's chat. */
   .prose figure.shiki {
-    background: rgb(255 255 255 / 0.04) !important;
-    border: 1px solid rgb(255 255 255 / 0.04) !important;
+    background: var(--docs-fill) !important;
+    border: 1px solid var(--docs-line) !important;
+    border-radius: var(--radius-control) !important;
     box-shadow: none !important;
     padding: 0;
   }
@@ -90,4 +92,544 @@
     mask: none !important;
     overscroll-behavior: contain;
   }
+}
+
+/*
+ * The desktop app's look (Interface v2, dark): the page is the darker centre
+ * panel and the sidebar the frame around it; quiet frames drawn with faint
+ * foreground tints; the app's Button, field and menu recipes; brand blue for
+ * links and notes. Values follow frontend/src/renderer/styles.css (the
+ * `html[data-new-desktop-ui]` block) and DESIGN.md. Unlayered so it wins over
+ * prose.css and fumadocs' own utilities.
+ */
+:root {
+  --docs-canvas: var(--sidebar);
+  --docs-frame: var(--background);
+  /* Chat blocks' 6% hairline, a quieter 4% for rows, a 3% header fill. */
+  --docs-line: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --docs-line-quiet: color-mix(in oklab, var(--foreground) 4%, transparent);
+  --docs-fill: color-mix(in oklab, var(--foreground) 3%, transparent);
+  /* Board cards: a 5% face with a 4% edge, 8% under the pointer. */
+  --docs-tile: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --docs-tile-hover: color-mix(in oklab, var(--foreground) 8%, transparent);
+  /* Menus and option lists: a 5% edge and a 12% highlight. */
+  --docs-overlay-edge: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --docs-highlight: color-mix(in oklab, var(--foreground) 12%, transparent);
+
+  --color-fd-background: var(--docs-canvas);
+  --color-fd-popover: var(--popover);
+  --color-fd-accent: var(--color-interactive-active);
+  --color-fd-accent-foreground: var(--foreground);
+  --color-fd-primary: var(--foreground);
+}
+
+html,
+body,
+.fd-root,
+.fd-docs,
+.fd-page {
+  background: var(--docs-canvas);
+}
+
+/* ── Hovers are instant ──────────────────────────────────────────────────
+ * As in the app, hover, focus and pressed changes land on the same frame:
+ * nothing fades in under the pointer. This covers every control and anything
+ * styled with a hover: utility (ours and fumadocs'), and their pseudo-elements.
+ * Icons keep their transitions: a disclosure chevron's turn is a state change,
+ * not a hover. */
+:is(button, a, input, select, textarea, summary, label, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [class*="hover:"], [class*="group-hover"]):not(svg),
+:is(button, a, summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [class*="hover:"], [class*="group-hover"])::before,
+:is(button, a, summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [class*="hover:"], [class*="group-hover"])::after {
+  transition-duration: 0s !important;
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────────
+ * The app's `Button`, `secondary` variant at size `sm`: 28px, the control
+ * corner, a flat secondary face with a 4% text-tint edge, one shade deeper
+ * under the pointer and when pressed. `.docs-button[aria-haspopup]` is a
+ * dropdown trigger: in dark its face draws the shape alone and brightens. */
+.docs-button {
+  --button-color: var(--secondary);
+  --button-face: var(--button-color);
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: var(--size-control-md);
+  padding-inline: 0.625rem;
+  border: 1px solid color-mix(in oklch, var(--foreground) 4%, transparent);
+  border-radius: var(--radius-control);
+  background-color: var(--button-face);
+  color: var(--secondary-foreground);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+/* prose.css styles every link in an article; a button is not one. */
+.prose a.docs-button {
+  color: var(--secondary-foreground);
+  font-weight: 400;
+  text-decoration: none;
+}
+
+.docs-button svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .docs-button:hover {
+    --button-face: color-mix(in oklab, var(--button-color), #000 7%);
+  }
+}
+
+.docs-button:is(:active, [data-state="open"]) {
+  --button-face: color-mix(in oklab, var(--button-color), #000 14%);
+}
+
+.docs-button[aria-haspopup] {
+  border-color: transparent;
+}
+
+@media (hover: hover) {
+  .docs-button[aria-haspopup]:hover {
+    --button-face: color-mix(in oklab, var(--button-color), #fff 6%);
+  }
+}
+
+.docs-button[aria-haspopup]:is(:active, [data-state="open"]) {
+  --button-face: color-mix(in oklab, var(--button-color), #fff 10%);
+}
+
+.docs-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── Menus ────────────────────────────────────────────────────────────────
+ * The app's menus: a 13px corner around 8px rows (R = r + d), a 5% edge,
+ * 4px of padding, 28px rows in full-strength labels, and a 12% highlight. */
+.docs-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 10rem;
+  padding: 4px;
+  border: 1px solid var(--docs-overlay-edge);
+  border-radius: var(--radius-overlay);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+
+.docs-menu-label {
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.docs-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 4px 8px;
+  border-radius: var(--radius-overlay-row);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  text-align: start;
+  text-decoration: none;
+  cursor: default;
+  outline: none;
+}
+
+.docs-menu-item svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.docs-menu-item:is(:hover, :focus-visible) {
+  background-color: var(--docs-highlight);
+}
+
+.docs-menu-item[aria-current="true"] {
+  background-color: var(--color-interactive-active);
+}
+
+/* The highlight wins over the current item's fill, so the pointer and the
+   keyboard focus always show on the current row too. */
+.docs-menu-item[aria-current="true"]:is(:hover, :focus-visible) {
+  background-color: var(--docs-highlight);
+}
+
+/* Fumadocs' own popovers and the search dialog join the same family. */
+[data-radix-popper-content-wrapper] > div:not(.docs-menu) {
+  border-color: var(--docs-overlay-edge);
+  border-radius: var(--radius-overlay);
+  background-color: var(--popover);
+  box-shadow: var(--shadow-popover);
+}
+
+/* ── Fields ───────────────────────────────────────────────────────────────
+ * The app's field recipe: the input fill, the 7% field edge, the control
+ * corner and 13px text. Fumadocs' search box in the sidebar opens the search
+ * dialog, so it is drawn as a 32px search field. */
+button[data-search-full] {
+  height: var(--size-control-form);
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-control) !important;
+  background-color: var(--input) !important;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+
+button[data-search-full]:hover {
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent) !important;
+  color: var(--foreground);
+}
+
+button[data-search-full] kbd {
+  border-color: var(--border);
+  border-radius: 5px;
+  background-color: var(--docs-fill);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+}
+
+/* The search dialog takes the app's dialog frame: a 14px corner and the
+   menus' 5% edge. Its result rows take the menus' highlight. */
+.docs-search-dialog {
+  border-color: var(--docs-overlay-edge) !important;
+  border-radius: var(--radius-dialog) !important;
+  background-color: var(--popover) !important;
+  box-shadow: var(--shadow-popover) !important;
+}
+
+.docs-search-dialog button[aria-selected] {
+  border-radius: var(--radius-overlay-row);
+}
+
+.docs-search-dialog button[aria-selected="true"] {
+  background-color: var(--docs-highlight);
+}
+
+/* ── Page header ─────────────────────────────────────────────────────── */
+
+.docs-title {
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+@media (min-width: 40rem) {
+  .docs-title {
+    font-size: 2.25rem;
+  }
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────────────────
+ * The frame around the page, with the app's sidebar rows: 8px corners, the
+ * accent surface under the pointer and on the current page (medium weight).
+ * Selectors target fumadocs-ui 16.13 internals (`p.inline-flex` section labels,
+ * `data-active` rows); check them when upgrading fumadocs. */
+
+#nd-sidebar,
+#nd-sidebar-mobile,
+#nd-subnav,
+#nd-nav {
+  border-color: var(--border);
+  background-color: var(--docs-frame);
+}
+
+#nd-sidebar p.inline-flex,
+#nd-sidebar-mobile p.inline-flex {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+#nd-sidebar :is(a, button[aria-expanded]),
+#nd-sidebar-mobile :is(a, button[aria-expanded]) {
+  border-radius: var(--radius-md);
+}
+
+#nd-sidebar a[data-active],
+#nd-sidebar-mobile a[data-active],
+#nd-sidebar button[aria-expanded],
+#nd-sidebar-mobile button[aria-expanded] {
+  color: var(--muted-foreground);
+}
+
+#nd-sidebar a[data-active]:hover,
+#nd-sidebar-mobile a[data-active]:hover,
+#nd-sidebar button[aria-expanded]:hover,
+#nd-sidebar-mobile button[aria-expanded]:hover {
+  background-color: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+
+#nd-sidebar a[data-active="true"],
+#nd-sidebar-mobile a[data-active="true"] {
+  background-color: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: 500;
+}
+
+/* Fumadocs marks the current nested page on the folder's guide line; the
+   row's fill already says it. */
+#nd-sidebar a[data-active="true"]::before,
+#nd-sidebar-mobile a[data-active="true"]::before {
+  background-color: transparent;
+}
+
+/* ── On this page ────────────────────────────────────────────────────── */
+
+#nd-toc a {
+  color: var(--muted-foreground);
+}
+
+#nd-toc a:hover,
+#nd-toc a[data-active="true"] {
+  color: var(--foreground);
+}
+
+#nd-toc .bg-fd-primary {
+  background-color: var(--foreground);
+}
+
+/* ── Prose ───────────────────────────────────────────────────────────── */
+
+.prose {
+  --tw-prose-body: color-mix(in oklab, var(--foreground) 82%, transparent);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--color-text-markdown-link);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-captions: var(--muted-foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-th-borders: var(--docs-line);
+  --tw-prose-td-borders: var(--docs-line-quiet);
+}
+
+/* Each h2 opens a section, ruled off from the one before. */
+.prose h2 {
+  margin-top: 3rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--border);
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.prose > h2:first-child {
+  margin-top: 0.5rem;
+  padding-top: 0;
+  border-top: none;
+}
+
+.prose h3 {
+  margin-top: 2.25rem;
+  font-size: 1.125rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.prose h4 {
+  font-weight: 500;
+}
+
+.prose strong {
+  font-weight: 500;
+}
+
+/* Links: the accent's text shade, underlined, as in the app's Markdown.
+   Buttons and cards (inside .not-prose) keep their own look. */
+.prose a:not(.no-underline, .not-prose a) {
+  color: var(--color-text-markdown-link);
+  text-decoration-color: color-mix(in oklab, var(--color-text-markdown-link) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.prose a:not(.no-underline, .not-prose a):hover {
+  color: var(--color-text-markdown-link-hover);
+  text-decoration-color: currentColor;
+}
+
+/* Cards and buttons inside an article are links without the underline. */
+.prose a.no-underline {
+  text-decoration: none;
+}
+
+.prose code:not(pre code) {
+  border: 1px solid var(--docs-line);
+  background: var(--docs-fill);
+  font-size: 0.8125em;
+}
+
+/* Blocks inside callouts, accordions and steps start and end flush.
+   prose.css is unlayered, so utilities cannot reset its margins. */
+:is(.docs-callout-body, .docs-flow) > :first-child {
+  margin-top: 0;
+}
+
+:is(.docs-callout-body, .docs-flow) > :last-child {
+  margin-bottom: 0;
+}
+
+.docs-callout-body p {
+  margin-block: 0.5rem;
+}
+
+.docs-callout-body a {
+  color: var(--color-text-markdown-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--color-text-markdown-link) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.docs-callout-body a:hover {
+  color: var(--color-text-markdown-link-hover);
+  text-decoration-color: currentColor;
+}
+
+.docs-callout-body code:not(pre code) {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--docs-line);
+  border-radius: 0.3rem;
+  background: var(--docs-fill);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 0.8125em;
+}
+
+/* Tables, like the app's chat tables: a 6% frame, a 3% header and 4% rows. */
+.prose table {
+  overflow: hidden;
+  border: 1px solid var(--docs-line);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--radius-control);
+}
+
+.prose thead {
+  border-bottom: none;
+}
+
+.prose thead th {
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px solid var(--docs-line);
+  background: var(--docs-fill);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.prose th,
+.prose td {
+  border-right: none;
+  border-left: none;
+}
+
+.prose td,
+.prose tbody th {
+  padding: 0.6rem 0.85rem;
+  border-top: 1px solid var(--docs-line-quiet);
+  border-bottom: none;
+}
+
+.prose tbody th {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.prose tbody tr:first-child td,
+.prose tbody tr:first-child th {
+  border-top: none;
+}
+
+/* Numbered steps on a thin rail, each number in a small filled disc. */
+.docs-steps {
+  counter-reset: docs-step;
+  margin-left: 0.75rem;
+  padding-left: 1.75rem;
+  border-left: 1px solid var(--border);
+}
+
+.docs-steps > * {
+  position: relative;
+  margin-bottom: 1.75rem;
+}
+
+.docs-steps > *:last-child {
+  margin-bottom: 0;
+}
+
+.docs-steps > *::before {
+  counter-increment: docs-step;
+  content: counter(docs-step);
+  position: absolute;
+  top: 0.15rem;
+  left: -2.5rem;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 9999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Tiles (cards, plugin cards, download groups) ───────────────────── */
+
+.docs-tile {
+  border: 1px solid var(--docs-line-quiet);
+  border-radius: var(--radius-control);
+  background-color: var(--docs-tile);
+}
+
+a.docs-tile:hover {
+  background-color: var(--docs-tile-hover);
+}
+
+a.docs-tile:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* The language menu's trigger: a dropdown field, as in the app's settings. */
+.docs-select-trigger {
+  min-height: var(--size-control-form);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background-color: var(--input);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+}
+
+.docs-select-trigger:hover {
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
+.docs-select-trigger[data-state="open"] {
+  background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
 }

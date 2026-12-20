@@ -1,0 +1,29 @@
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { SubagentSession } from "../components/chat/subagent-team";
+import { clientForSessionHost } from "../lib/host-clients";
+import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+
+const NONE: ReadonlyMap<string, SubagentSession> = new Map();
+
+/** The subagents a session started, by session id. The workspace list leaves them out. */
+export function useSubagentSessions(
+	parentSessionId: string | undefined,
+	hostId?: string,
+): ReadonlyMap<string, SubagentSession> {
+	const { data } = useQuery({
+		queryKey: [...workspaceQueryKeyForHost(hostId), "subagents", parentSessionId],
+		queryFn: async ({ signal }) => {
+			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions", {
+				params: { query: { kind: "subagent", parentSessionId } },
+				signal,
+			});
+			// A host too old to have subagents refuses the filter.
+			if (response?.status === 400) return [];
+			if (error) throw error;
+			return data?.sessions ?? [];
+		},
+		enabled: Boolean(parentSessionId),
+	});
+	return useMemo(() => (data ? new Map(data.map((session) => [session.id, session])) : NONE), [data]);
+}

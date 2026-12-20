@@ -29,6 +29,7 @@ func TestCLIActorTypeKeepsKnownLegacyUserCommands(t *testing.T) {
 	for _, commandPath := range []string{
 		"ao agent ls",
 		"ao session claim-pr",
+		"ao session interrupt",
 		"ao dev import-projects",
 		"ao project orchestration get",
 		"ao project orchestration set",
@@ -83,6 +84,15 @@ func TestCLIActorTypeKeepsConservativeFallback(t *testing.T) {
 	} {
 		if got := CLIActorType(tc.actorType, tc.commandPath); got != tc.want {
 			t.Errorf("CLIActorType(%q, %q) = %q, want %q", tc.actorType, tc.commandPath, got, tc.want)
+		}
+	}
+}
+
+func TestCLIActorTypeTreatsCloudAdviceAsAgentByDefault(t *testing.T) {
+	// Orchestrator agents run these (the orchestrator prompt), as they run ao report.
+	for _, commandPath := range []string{"ao cloud advise", "ao cloud suggest"} {
+		if got := CLIActorType("", commandPath); got != "agent" {
+			t.Errorf("CLIActorType(%q) = %q, want agent", commandPath, got)
 		}
 	}
 }

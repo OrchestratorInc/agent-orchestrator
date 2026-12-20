@@ -143,3 +143,149 @@ func TestQuotedTextCannotAddToTheHandoffNotesStructure(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildHandoffNoteListsTheSessionArtifacts(t *testing.T) {
+	artifacts := make([]SessionArtifactFile, 0, handoffArtifactLimit+2)
+	for index := range handoffArtifactLimit + 2 {
+		artifacts = append(artifacts, SessionArtifactFile{Path: fmt.Sprintf("doc-%02d.md", index), Size: 42, UpdatedAt: time.Unix(1_700_000_000, 0)})
+	}
+	got := BuildHandoffNote(HandoffNoteInput{
+		SourceHarness: HarnessClaudeCode, TargetHarness: HarnessCodex,
+		ArtifactDir: "/data/artifacts/s-1", Artifacts: artifacts, Turns: handoffTestTurns(1),
+	})
+	for _, want := range []string{
+		"## Session artifacts", "`/data/artifacts/s-1` (52)", "- doc-00.md (42 bytes, updated 2023-11-14T22:13:20Z)", "(2 more not listed; list the directory to see them)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("note is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "doc-50.md") {
+		t.Errorf("note lists more than %d artifacts", handoffArtifactLimit)
+	}
+
+	if got := BuildHandoffNote(HandoffNoteInput{ArtifactDir: "/data/artifacts/s-1", Turns: handoffTestTurns(1)}); strings.Contains(got, "## Session artifacts") {
+		t.Errorf("note has an artifacts section with no artifacts:\n%s", got)
+	}
+}
+
+func TestHandoffNoteDropsArtifactsBeforeClippingTheLatestTurn(t *testing.T) {
+	saved := handoffNoteMaxChars
+	handoffNoteMaxChars = handoffNoteCharLimit("windows")
+	t.Cleanup(func() { handoffNoteMaxChars = saved })
+	artifacts := make([]SessionArtifactFile, 0, handoffArtifactLimit)
+	for index := range handoffArtifactLimit {
+		artifacts = append(artifacts, SessionArtifactFile{Path: fmt.Sprintf("%02d-%s.md", index, strings.Repeat("x", 145))})
+	}
+	note := BuildHandoffNote(HandoffNoteInput{
+		ArtifactDir: "/data/artifacts/s-1", Artifacts: artifacts,
+		Turns: []HandoffTurn{{UserRequest: "LATEST_USER_REQUEST_SENTINEL", AgentResponse: strings.Repeat("a", 10_000)}},
+	})
+	if got := utf8.RuneCountInString(note); got > handoffNoteMaxChars {
+		t.Fatalf("note is %d characters, want at most %d", got, handoffNoteMaxChars)
+	}
+	for _, want := range []string{"LATEST_USER_REQUEST_SENTINEL", "## Session artifacts", "- 00-", "more not listed"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note is missing %q", want)
+		}
+	}
+}
+
+func TestHandoffNoteKeepsArtifactsWithinTheByteCap(t *testing.T) {
+	path := strings.Repeat("📄", 60) + "/" + strings.Repeat("📄", 60) + "/" + strings.Repeat("📄", 36)
+	changed := make([]string, 0, handoffChangedFileLimit)
+	artifacts := make([]SessionArtifactFile, 0, handoffArtifactLimit)
+	for index := range handoffArtifactLimit {
+		name := fmt.Sprintf("%s%02d", path, index)
+		changed = append(changed, name)
+		artifacts = append(artifacts, SessionArtifactFile{Path: name})
+	}
+	note := BuildHandoffNote(HandoffNoteInput{
+		ChangedFiles: changed, ArtifactDir: "/data/artifacts/s-1", Artifacts: artifacts,
+		Turns: []HandoffTurn{{UserRequest: "request", AgentResponse: strings.Repeat("📄", 10_000)}},
+	})
+	if len(note) > handoffNoteMaxBytes {
+		t.Fatalf("note is %d bytes, want at most %d", len(note), handoffNoteMaxBytes)
+	}
+	if !strings.Contains(note, "request") || !strings.Contains(note, "more not listed") {
+		t.Errorf("note must keep the latest request and count the artifacts it left out")
+	}
+}
+
+// The clipper itself lives in handoffnote now; this drives it through the
+// builder, with a note whose parts that are never dropped (an agent's history
+// file hint) are over both caps on their own.
+func TestClipHandoffNoteEnforcesTheByteCap(t *testing.T) {
+	note := BuildHandoffNote(HandoffNoteInput{
+		HistoryFiles: []HandoffHistoryFile{{Harness: HarnessKimi, Path: "/h/kimi.jsonl", Read: strings.Repeat("📄", handoffNoteMaxChars*2)}},
+		Turns:        []HandoffTurn{{UserRequest: "request", AgentResponse: "response"}},
+	})
+	if len(note) > handoffNoteMaxBytes || utf8.RuneCountInString(note) > handoffNoteMaxChars {
+		t.Fatalf("clipped note is %d bytes / %d characters, want at most %d / %d",
+			len(note), utf8.RuneCountInString(note), handoffNoteMaxBytes, handoffNoteMaxChars)
+	}
+}
+
+// The desktop's note names the agents, keeps every field, and points at
+// ao session history for the whole conversation.
+func TestBuildHandoffNoteCarriesTheSessionAndPointsAtItsHistory(t *testing.T) {
+	note := BuildHandoffNote(HandoffNoteInput{
+		SwitchID: "switch-1", SourceHarness: HarnessClaudeCode, TargetHarness: HarnessCodex,
+		SessionTitle: "Importer", Branch: "feature/importer",
+		Artifacts: []SessionArtifactFile{{Path: "plan.md", Size: 3}}, ArtifactDir: "/data/a",
+		HistoryFiles: []HandoffHistoryFile{{Harness: HarnessKimi, Path: "/h/kimi.jsonl", Read: "Read the last lines."}},
+		Turns:        []HandoffTurn{{UserRequest: "ship it", AgentResponse: "shipped", Harness: HarnessClaudeCode}},
+	})
+	for _, want := range []string{
+		HandoffNotePrefix + ` switch-id="switch-1">`, "You are codex, taking over this Orchestrator-managed session from claude-code.",
+		"Title: Importer", "Git branch: feature/importer", "- plan.md (3 bytes", "- kimi: `/h/kimi.jsonl`. Read the last lines.",
+		"Assistant (claude-code):\nshipped", "## Earlier history\nRun `ao session history` to read the conversation in full",
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note is missing %q:\n%s", want, note)
+		}
+	}
+}
+func TestBuildHandoffNoteForAMovedSession(t *testing.T) {
+	got := BuildHandoffNote(HandoffNoteInput{
+		SourceHarness: HarnessClaudeCode, TargetHarness: HarnessClaudeCode,
+		SessionTitle: "Importer", Project: "proj-a", WorkspacePath: "/Users/me/.ao/worktrees/proj-a/s-1",
+		Branch: "feature/importer", ArtifactDir: "/Users/me/.ao/artifacts/s-1",
+		Artifacts:    []SessionArtifactFile{{Path: "report.md", Size: 10}},
+		HistoryFiles: []HandoffHistoryFile{{Harness: HarnessCodex, Path: "/Users/me/.codex/sessions/x.jsonl"}},
+		Turns:        handoffTestTurns(3), MovedFrom: "MacBook A", MovedWIP: true,
+	})
+	for _, want := range []string{
+		"moved here from MacBook A", "Moved from: MacBook A", `"WIP: uncommitted changes", holds the work that was not committed on MacBook A`,
+		"stayed in the session's artifact directory on MacBook A", "- report.md", "The full conversation stays on MacBook A.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("note is missing %q", want)
+		}
+	}
+	for _, leak := range []string{"/Users/me", "proj-a", "ao session history"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("moved note mentions %q, which only exists on the source:\n%s", leak, got)
+		}
+	}
+}
+
+// Cloud counts its 65,536-byte prompt cap in bytes; text in a three-byte
+// script would otherwise reach the 96,000-byte default.
+func TestBuildHandoffNoteKeepsUnderAByteCap(t *testing.T) {
+	turns := handoffTestTurns(20)
+	for i := range turns {
+		turns[i].UserRequest = strings.Repeat("移動", 1500)
+		turns[i].AgentResponse = strings.Repeat("対応", 1500)
+	}
+	note := BuildHandoffNote(HandoffNoteInput{
+		SourceHarness: HarnessClaudeCode, TargetHarness: HarnessClaudeCode,
+		Turns: turns, MovedFrom: "MacBook A", MaxBytes: 65_536,
+	})
+	if len(note) > 65_536 {
+		t.Fatalf("note is %d bytes, want at most 65536", len(note))
+	}
+	if !strings.Contains(note, "## Latest turn") {
+		t.Fatal("the latest turn was dropped")
+	}
+}

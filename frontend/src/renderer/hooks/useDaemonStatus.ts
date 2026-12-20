@@ -4,16 +4,17 @@ import { aoBridge } from "../lib/bridge";
 import { applyDaemonStatus, readDaemonStatus, type DaemonStatus } from "../lib/daemon-status";
 import { queryClient as defaultQueryClient } from "../lib/query-client";
 import { createEventTransport } from "../lib/event-transport";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
 import {
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 } from "./useAgentReadinessQuery";
-import { codexAccountsQueryKey } from "./codex-accounts-state";
 import { systemRequirementsQueryKey } from "./useSystemRequirementsGate";
 
 const STATUS_REFRESH_MS = 2_000;
 const READY_STATUS_REFRESH_MS = 10_000;
+const READY_CONNECTED_STATUS_REFRESH_MS = 60_000;
 
 /** DaemonStatus fields are all primitives, so a shallow comparison is exact. */
 export function sameDaemonStatus(a: DaemonStatus, b: DaemonStatus): boolean {
@@ -39,6 +40,9 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 			}
 		};
 
+		const readyRefreshDelayMs = () =>
+			getEventsConnectionState() === "connected" ? READY_CONNECTED_STATUS_REFRESH_MS : READY_STATUS_REFRESH_MS;
+
 		const refreshStatus = (): Promise<DaemonStatus | undefined> => {
 			clearRefresh();
 			const requestVersion = ++statusVersion;
@@ -57,7 +61,7 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 				})
 				.finally(() => {
 					if (!active || requestVersion !== statusVersion) return;
-					scheduleRefresh(statusRef.current.state === "ready" ? READY_STATUS_REFRESH_MS : STATUS_REFRESH_MS);
+					scheduleRefresh(statusRef.current.state === "ready" ? readyRefreshDelayMs() : STATUS_REFRESH_MS);
 				});
 		};
 
@@ -78,13 +82,12 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 				previousStatus.pid !== nextStatus.pid;
 			if (daemonChanged) {
 				queryClient.removeQueries({ queryKey: agentReadinessQueryKey, exact: true });
-				queryClient.removeQueries({ queryKey: codexAccountsQueryKey, exact: true });
 				queryClient.removeQueries({ queryKey: systemRequirementsQueryKey });
 			}
 			if (nextStatus.state === "ready" && nextStatus.port) {
 				applyDaemonStatus(nextStatus);
 				clearRefresh();
-				scheduleRefresh(READY_STATUS_REFRESH_MS);
+				scheduleRefresh(readyRefreshDelayMs());
 			} else {
 				applyDaemonStatus(nextStatus);
 				scheduleRefresh();
@@ -123,6 +126,18 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 			applyStatus(nextStatus);
 		});
 
+		// External daemons have no child-exit push. A stream disconnect prompts
+		// a supervisor probe; the stream alone does not establish daemon liveness.
+		const stopEventsConnectionListener = subscribeEventsConnection(() => {
+			const connState = getEventsConnectionState();
+			if (connState === "disconnected" && statusRef.current.state === "ready") {
+				void refreshStatus();
+			} else if (connState === "connected" && statusRef.current.state === "ready" && refreshTimer) {
+				clearRefresh();
+				scheduleRefresh(READY_CONNECTED_STATUS_REFRESH_MS);
+			}
+		});
+
 		return () => {
 			active = false;
 			clearRefresh();
@@ -130,6 +145,7 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 			document.removeEventListener("visibilitychange", refreshOnVisibility);
 			stopTransport();
 			stopStatusListener();
+			stopEventsConnectionListener();
 		};
 	}, [queryClient]);
 

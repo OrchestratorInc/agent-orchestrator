@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -288,8 +290,8 @@ func TestGetLaunchCommandWritesExactModelTOML(t *testing.T) {
 	got := readVibeAgentConfig(t, filepath.Join(dataDir, "prompts", "mer-1", "vibe"))
 	want := strings.Join([]string{
 		`agent_type = "agent"`,
-		`display_name = "AO Session"`,
-		`description = "AO session standing instructions."`,
+		`display_name = "Orchestrator Session"`,
+		`description = "Orchestrator-managed session standing instructions."`,
 		`safety = "neutral"`,
 		`active_model = "mistral\n\u0007\u007F"`,
 		"",
@@ -326,8 +328,8 @@ func TestGetLaunchCommandBuildsCustomAgentForSystemPromptAndModel(t *testing.T) 
 	}
 	wantConfig := strings.Join([]string{
 		`agent_type = "agent"`,
-		`display_name = "AO Session"`,
-		`description = "AO session standing instructions."`,
+		`display_name = "Orchestrator Session"`,
+		`description = "Orchestrator-managed session standing instructions."`,
 		`safety = "neutral"`,
 		`instructions = "follow AO rules"`,
 		`active_model = "mistral \"medium\" \\ latest"`,
@@ -796,4 +798,9 @@ func TestCustomAgentCarriesInstructionsWithoutPromptDiscovery(t *testing.T) {
 	if profile.SystemPromptID != "" {
 		t.Fatalf("custom prompt ID depends on separate prompt discovery: %q", profile.SystemPromptID)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/vibe")
 }

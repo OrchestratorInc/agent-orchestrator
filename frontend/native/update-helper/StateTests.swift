@@ -27,6 +27,18 @@ struct StateTests {
         assert(UpdateStage.legacyComplete.presentsWindow == false)
         assert(UpdateStage.recovery("x").presentsWindow == true)
         assert(UpdateStage.reopened.presentsWindow == true)
+        assert(UpdateStage.abandoned.presentsWindow == false)
+        // A failure while AO is open stays hidden while AO may still be quitting,
+        // shows recovery if AO then exits, and ends the helper if AO stays open
+        // (AO shows the error, and a lingering helper would cancel the install
+        // on AO's next quit).
+        var failing = UpdateProgressState(request: request, now: 1000)
+        failing.noteFailure(now: 2000)
+        failing.noteFailure(now: 5000)
+        assert(failing.stage(now: 2001, parentAlive: true, completion: nil, failure: "Failed") == .closing)
+        assert(failing.stage(now: 15_000, parentAlive: false, completion: nil, failure: "Failed") == .recovery("Failed"))
+        assert(failing.stage(now: 22_000, parentAlive: true, completion: nil, failure: "Failed") == .abandoned)
+        assert(failing.stage(now: 181_000, parentAlive: true, completion: nil, failure: "Failed") == .abandoned)
         state.keepWaiting(now: 190_000)
         assert(state.stage(now: 190_001, parentAlive: false, completion: nil, failure: nil) == .installing)
         assert(state.stage(now: 190_001, parentAlive: true, completion: valid, failure: nil) == .closing)
@@ -43,8 +55,10 @@ struct StateTests {
         let legacyMarker = LegacyAppMarker(appPath: request.appPath, version: request.version,
                                            lastReconciledAt: "1970-01-01T00:00:01.000Z", updateRestartProtocol: nil)
         func evidence(marker: LegacyAppMarker? = legacyMarker, pid: Int32? = 456,
-                      appPath: String? = request.appPath, finished: Bool = true, visible: Bool = true) -> LegacyLaunchEvidence {
-            LegacyLaunchEvidence(marker: marker, pid: pid, appPath: appPath, finishedLaunching: finished, visibleWindow: visible)
+                      appPath: String? = request.appPath, finished: Bool = true, visible: Bool = true,
+                      version: String? = request.version) -> LegacyLaunchEvidence {
+            LegacyLaunchEvidence(marker: marker, pid: pid, appPath: appPath, finishedLaunching: finished, visibleWindow: visible,
+                                 bundleVersion: version)
         }
         assert(state.stage(now: 190_001, parentAlive: false, completion: nil, failure: nil, legacy: evidence()) == .legacyComplete)
         assert(state.stage(now: 190_001, parentAlive: false, completion: nil, failure: nil, legacy: evidence(visible: false)) == .reopened)
@@ -65,6 +79,16 @@ struct StateTests {
             assert(!evidence(marker: marker).launched(request, now: 190_001))
             assert(state.stage(now: 190_001, parentAlive: false, completion: nil, failure: nil, legacy: evidence(marker: marker)) == .installing)
         }
+        // Past the budget, a new client back on screen ends the helper quietly
+        // even without its acknowledgement; anything less still shows recovery.
+        let stalled = UpdateProgressState(request: request, now: 1000)
+        assert(stalled.stage(now: 120_000, parentAlive: false, completion: nil, failure: nil, legacy: evidence(marker: nil)) == .installing)
+        assert(stalled.stage(now: 181_001, parentAlive: false, completion: nil, failure: nil, legacy: evidence(marker: nil)) == .legacyComplete)
+        for stillStuck in [evidence(marker: nil, visible: false), evidence(marker: nil, pid: request.parentPID), evidence(marker: nil, appPath: "/wrong/AO.app"), evidence(marker: nil, finished: false),
+                           evidence(marker: nil, version: "1.2.2"), evidence(marker: nil, version: nil)] {
+            if case .recovery = stalled.stage(now: 181_001, parentAlive: false, completion: nil, failure: nil, legacy: stillStuck) {} else { fatalError("still stuck") }
+        }
+        if case .recovery = stalled.stage(now: 181_001, parentAlive: true, completion: nil, failure: nil, legacy: evidence(marker: nil)) {} else { fatalError("parent alive") }
         print("Update helper state tests passed")
     }
 }

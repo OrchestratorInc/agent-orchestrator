@@ -1,10 +1,12 @@
+import { agentSwitchTarget } from "../hooks/useCloudAgentSwitch";
+import { agentLabel } from "../lib/agent-options";
 import {
 	ArrowRightLeft,
 	Loader2,
 	SquareTerminal,
 	TriangleAlert,
 	X,
-} from "lucide-react";
+} from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -20,8 +22,8 @@ import {
 import { useHarnessUpdateNoticeClearance } from "../hooks/useHarnessUpdateNoticeClearance";
 import type { ViewportRect } from "../hooks/useLiveBrowserViewportRect";
 import { cn } from "../lib/utils";
-import { TopbarButton } from "./TopbarButton";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 import {
 	Dialog,
 	DialogContent,
@@ -35,7 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 /** The view an interface switch leads to: Lucide's boxed prompt or a speech bubble, with rounder corners. */
 export function RoundedInterfaceIcon({ target, className }: { target: SessionInterfaceMode; className?: string }) {
 	return (
-		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"
 			aria-hidden="true" data-icon={target === "chat" ? "rounded-chat" : "rounded-terminal"} className={className}>
 			{target === "chat"
 				? <path d="M21 13a5 5 0 0 1-5 5H8l-5 3.5V8a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5z" />
@@ -82,8 +84,24 @@ const accountPhaseCopy: Record<SessionInterfaceTransition["phase"], string> = {
 	recovery_required: "Account switch needs attention",
 };
 
+// An agent switch is the same durable handoff, usually in the same interface;
+// it names the agent it switches to.
+const agentPhaseCopy: Record<SessionInterfaceTransition["phase"], string> = {
+	requested: "Preparing agent switch…",
+	preflighting: "Preparing the new agent…",
+	draining: "Waiting for the turn to finish…",
+	source_stopping: "Stopping the agent…",
+	source_stopped: "Handing over the conversation…",
+	target_starting: "Starting the new agent…",
+	activating: "Starting the new agent…",
+	completed: "Agent switched",
+	failed: "Agent switch failed",
+	cancelled: "Agent switch cancelled",
+	recovery_required: "Agent switch needs attention",
+};
+
 const targetStopUnconfirmedDetail =
-	"AO could not confirm the target controller stopped. Restart AO to retry shutdown before restoring the original interface.";
+	"Orchestrator could not confirm the target controller stopped. Restart Orchestrator to retry shutdown before restoring the original interface.";
 
 export function SessionInterfaceSwitchButton({
 	target,
@@ -96,6 +114,7 @@ export function SessionInterfaceSwitchButton({
 	onClick,
 	onCancel,
 	showLabel = false,
+	mayStartFresh = false,
 	className,
 }: {
 	target: SessionInterfaceMode;
@@ -109,18 +128,22 @@ export function SessionInterfaceSwitchButton({
 	onCancel?: () => void;
 	/** Cloud uses a text label so the return-to-TUI action is discoverable. */
 	showLabel?: boolean;
+	mayStartFresh?: boolean;
 	className?: string;
 }) {
 	if (transition && interfaceTransitionIsActive(transition)) {
 		const needsRestart = interfaceTransitionNeedsRestart(transition);
 		const cancellable = !needsRestart && interfaceTransitionIsCancellable(transition) && Boolean(onCancel);
 		const accountMove = Boolean(transition.targetAccountId);
+		const agentTo = agentSwitchTarget(transition);
 		const statusLabel = needsRestart
-			? `${accountMove ? "Account" : "Interface"} switch needs attention. ${transition.errorDetail || targetStopUnconfirmedDetail}`
+			? `${accountMove ? "Account" : agentTo ? "Agent" : "Interface"} switch needs attention. ${transition.errorDetail || targetStopUnconfirmedDetail}`
 			: cancelError || (accountMove
 				? accountPhaseCopy[transition.phase]
-				: `${phaseCopy[transition.phase]} Switching to ${targetTitleLabel(transition.targetMode)}.`);
-		const cancelLabel = accountMove ? "Cancel account switch" : `Cancel switch to ${targetTitleLabel(transition.targetMode)}`;
+				: agentTo
+					? `${agentPhaseCopy[transition.phase]} Switching to ${agentLabel(agentTo)}.`
+					: `${phaseCopy[transition.phase]} Switching to ${targetTitleLabel(transition.targetMode)}.`);
+		const cancelLabel = accountMove ? "Cancel account switch" : `Cancel switch to ${agentTo ? agentLabel(agentTo) : targetTitleLabel(transition.targetMode)}`;
 		return (
 			<div
 				role="status"
@@ -131,18 +154,18 @@ export function SessionInterfaceSwitchButton({
 			>
 				{/* TerminalTabFrame is a Tailwind `group`; tab hover swaps spinner → cancel. */}
 				{needsRestart ? (
-					<TriangleAlert aria-hidden="true" className="size-3.5 text-warning" />
+					<TriangleAlert aria-hidden="true" className="size-icon-sm text-warning" />
 				) : (
 					<Loader2
 						aria-hidden="true"
 						className={cn(
-							"size-3.5 animate-spin",
+							"size-icon-sm animate-spin",
 							cancellable && "pointer-events-none group-hover:opacity-0",
 						)}
 					/>
 				)}
 				{cancellable ? (
-					<button
+					<Pressable
 						type="button"
 						aria-label={cancelLabel}
 						title={cancelling ? "Cancelling…" : cancelLabel}
@@ -152,46 +175,41 @@ export function SessionInterfaceSwitchButton({
 							onCancel?.();
 						}}
 						className={cn(
-							"absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50 group-hover:opacity-100",
+							"absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
 							cancelling && "opacity-100",
 						)}
 					>
 						{cancelling ? (
-							<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						) : (
-							<X aria-hidden="true" className="size-3.5" />
+							<X aria-hidden="true" className="size-icon-sm" />
 						)}
-					</button>
+					</Pressable>
 				) : null}
 			</div>
 		);
 	}
 
 	const label = `Switch to ${targetLabel(target)}`;
-	const tooltipLabel = supported ? `${label} using this agent's native conversation.` : disabledReason || label;
+	const tooltipLabel = supported
+		? mayStartFresh ? `${label}. Hermes may start a fresh conversation.` : `${label} using this agent's native conversation.`
+		: disabledReason || label;
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<span className="inline-flex">
-					<TopbarButton
+					<Button loading={pending} size={showLabel ? "sm" : "icon-sm"}
+						data-interface-switch=""
 						aria-label={label}
-						className={cn(
-							!supported && "opacity-50",
-							showLabel && "topbar-control--labeled !inline-flex !h-control-lg !w-auto !min-w-0 gap-1.5 px-2 text-xs",
-							className,
-						)}
-						disabled={!supported || pending}
+						className={className}
+						disabled={!supported}
 						onClick={onClick}
 						type="button"
-						variant="icon"
+						variant="quiet"
 					>
-						{pending ? (
-							<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-						) : (
-							<RoundedInterfaceIcon target={target} className="size-icon-md" />
-						)}
+						<RoundedInterfaceIcon target={target} className="size-icon-sm" />
 						{showLabel ? <span data-compact-label>{target === "tui" ? "Terminal UI" : "Chat UI"}</span> : null}
-					</TopbarButton>
+					</Button>
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="bottom" className="max-w-52 text-left text-wrap">{tooltipLabel}</TooltipContent>
@@ -203,6 +221,7 @@ export function SessionInterfaceSwitchDialog({
 	open,
 	target,
 	requireExplicitTerminalStop,
+	mayStartFresh = false,
 	waitingForInput,
 	busy,
 	error,
@@ -212,6 +231,7 @@ export function SessionInterfaceSwitchDialog({
 	open: boolean;
 	target: SessionInterfaceMode;
 	requireExplicitTerminalStop?: boolean;
+	mayStartFresh?: boolean;
 	waitingForInput?: boolean;
 	busy?: boolean;
 	error?: string;
@@ -221,40 +241,43 @@ export function SessionInterfaceSwitchDialog({
 	const targetName = targetTitleLabel(target);
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-md gap-0 overflow-hidden rounded-xl border-border bg-popover p-0">
+			<DialogContent className="max-w-md gap-0 overflow-hidden p-0">
 				<DialogHeader className="border-b border-border px-5 py-4">
 					<DialogTitle className="flex items-center gap-2 text-sm">
-						<ArrowRightLeft aria-hidden="true" className="size-4 text-muted-foreground" />
+						<ArrowRightLeft aria-hidden="true" className="size-icon-md text-muted-foreground" />
 						Switch to {targetName}?
 					</DialogTitle>
 					<DialogDescription className="pt-1 text-xs leading-5">
-						The same AO session, worktree, and agent-native conversation continue in the other interface.
-						Completed messages and tool work stay in the agent's context.
+						{mayStartFresh ? (
+							<>The same Orchestrator-managed session and worktree continue, but Hermes may start a fresh conversation.
+								Messages and tool results may not transfer into the target agent's context; the source history stays in its original interface.</>
+						) : (
+							<>The same Orchestrator-managed session, worktree, and agent-native conversation continue in the other interface.
+								Completed messages and tool work stay in the agent's context.</>
+						)}
 					</DialogDescription>
 				</DialogHeader>
 
 				<div className="grid gap-2 px-5 py-4">
 					{requireExplicitTerminalStop ? (
 						<p className="text-xs leading-5 text-muted-foreground">
-							AO cannot verify whether this Terminal is idle. Nothing will stop until you confirm.
+							Orchestrator cannot verify whether this Terminal is idle. Nothing will stop until you confirm.
 							If work is underway, switching will interrupt it.
 						</p>
 					) : (
-						<button
-							type="button"
+						<Pressable
 							className="rounded-lg border border-border bg-background px-3.5 py-3 text-left transition-colors hover:border-border-strong hover:bg-muted disabled:opacity-50"
 							disabled={busy}
 							onClick={() => onChoose("drain")}
 						>
 							<strong className="block text-sm font-medium text-foreground">Finish work, then switch</strong>
 							<span className="mt-1 block text-xs leading-5 text-muted-foreground">
-								Wait for the running turn and anything already queued to finish. New AO messages wait safely
+								Wait for the running turn and anything already queued to finish. New Orchestrator messages wait safely
 								for {targetName}.
 							</span>
-						</button>
+						</Pressable>
 					)}
-					<button
-						type="button"
+					<Pressable
 						className="rounded-lg border border-border bg-background px-3.5 py-3 text-left transition-colors hover:border-warning/60 hover:bg-muted disabled:opacity-50"
 						disabled={busy}
 						onClick={() => onChoose("interrupt")}
@@ -268,15 +291,15 @@ export function SessionInterfaceSwitchDialog({
 								: "Cancel the running turn before switching. Files already changed remain in the worktree, but unfinished output and queued Chat turns are cancelled."}
 							{target === "chat" ? " Any unsent Terminal UI draft is discarded." : null}
 						</span>
-					</button>
+					</Pressable>
 					{waitingForInput && !requireExplicitTerminalStop ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							This turn is waiting for your input. “Finish work” will wait until you answer it; use “Stop
 							now” to switch immediately.
 						</p>
 					) : null}
 					{target === "tui" ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							Any unsent Chat draft or staged attachments are discarded when the switch completes.
 						</p>
 					) : null}
@@ -288,7 +311,7 @@ export function SessionInterfaceSwitchDialog({
 				</div>
 
 				<DialogFooter className="border-t border-border px-5 py-3">
-					<Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+					<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 						Keep current interface
 					</Button>
 				</DialogFooter>
@@ -406,7 +429,7 @@ export function SessionInterfaceTransitionNotice({
 				style={placement}
 				className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 shadow-md"
 			>
-				<SquareTerminal aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+				<SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 				<div className="min-w-0 flex-1">
 					<strong className="block text-xs font-medium text-foreground">
 						{t("session.interfaceStartFallbackTitle")}
@@ -423,7 +446,8 @@ export function SessionInterfaceTransitionNotice({
 	const recovered =
 		transition.phase === "recovery_required" && transition.errorCode === "DAEMON_RESTARTED";
 	const accountMove = Boolean(transition.targetAccountId);
-	const copy = accountMove ? accountPhaseCopy : phaseCopy;
+	const agentSwitch = Boolean(agentSwitchTarget(transition));
+	const copy = accountMove ? accountPhaseCopy : agentSwitch ? agentPhaseCopy : phaseCopy;
 	const historyRecoveryPolicy = interfaceTransitionHistoryRecoveryPolicy(transition);
 	const interactiveSourceUnverified =
 		transition.phase === "failed" &&
@@ -444,26 +468,26 @@ export function SessionInterfaceTransitionNotice({
 			)}
 		>
 			{!recovered ? (
-				<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+				<TriangleAlert aria-hidden="true" className="size-icon-md shrink-0 text-warning" />
 			) : null}
 			<div className="min-w-0 flex-1">
 				<strong className="block text-xs font-medium text-foreground">
 					{needsRestart
 						? copy.recovery_required
 						: recovered
-							? accountMove ? "Account switch recovered" : "Interface switch recovered"
+							? accountMove ? "Account switch recovered" : agentSwitch ? "Agent switch recovered" : "Interface switch recovered"
 							: copy[transition.phase]}
 				</strong>
 				<p className="mt-0.5 text-caption leading-4 text-muted-foreground">
 					{(interactiveSourceUnverified
-						? "AO cannot verify whether this Terminal is idle. It was left running; terminate it to switch interfaces."
+						? "Orchestrator cannot verify whether this Terminal is idle. It was left running; terminate it to switch interfaces."
 						: transition.errorDetail) ||
 						(needsRestart
 							? targetStopUnconfirmedDetail
 							: recovered
-								? accountMove ? "The session stays on its previous account." : "AO restored the session in its last committed interface."
+								? accountMove ? "The session stays on its previous account." : agentSwitch ? "The session stays on its previous agent." : "Orchestrator restored the session in its last committed interface."
 								: transition.phase === "recovery_required"
-									? "Restart AO to reconcile this session before sending more work."
+									? "Restart Orchestrator to reconcile this session before sending more work."
 									: accountMove
 										? "The agent stays on its previous account. You can retry the switch."
 										: "The original interface remains available. You can retry the switch.")}
@@ -474,34 +498,33 @@ export function SessionInterfaceTransitionNotice({
 					<Button
 						type="button"
 						size="sm"
-						variant="outline"
-						className="mt-2 h-7 text-caption"
-						disabled={interrupting}
+						variant="secondary"
+						className="mt-2 text-caption"
+						loading={interrupting} loadingLabel="Switching"
 						onClick={onSwitchWithInterrupt}
 					>
-						{interrupting ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
 						{interactiveSourceUnverified ? "Terminate and then switch" : "Cancel request and switch"}
 					</Button>
 				) : null}
 				{historyRecoveryPolicy && onRetry ? (
 					<div className="mt-2 flex flex-wrap items-center gap-2">
 						<Button
+							loading={retrying} loadingLabel="Retrying"
 							type="button"
 							size="sm"
-							variant="outline"
-							className="h-7 text-caption"
-							disabled={retrying || dismissing}
+							variant="secondary"
+							className="text-caption"
+							disabled={dismissing}
 							onClick={onRetry}
 						>
-							{retrying ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
 							Retry switch to Chat UI
 						</Button>
 						{historyRecoveryPolicy === "provider_history" && onUseProviderHistory ? (
 							<Button
 								type="button"
 								size="sm"
-								variant="outline"
-								className="h-7 text-caption"
+								variant="secondary"
+								className="text-caption"
 								disabled={retrying || dismissing}
 								onClick={onUseProviderHistory}
 							>
@@ -512,7 +535,7 @@ export function SessionInterfaceTransitionNotice({
 							type="button"
 							size="sm"
 							variant="ghost"
-							className="h-7 text-caption"
+							className="text-caption"
 							disabled={retrying || dismissing}
 							onClick={onDismiss}
 						>
@@ -541,18 +564,14 @@ function NoticeDismissButton({ dismissing, onDismiss }: { dismissing?: boolean; 
 	return (
 		<Button
 			type="button"
-			variant="ghost"
+			variant="quiet"
 			size="icon-sm"
-			className="size-control-xs rounded text-muted-foreground hover:text-foreground"
+			className="size-control-xs rounded"
 			onClick={onDismiss}
-			disabled={dismissing}
+			loading={dismissing}
 			aria-label={t("session.dismissInterfaceNotice")}
 		>
-			{dismissing ? (
-				<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-			) : (
-				<X aria-hidden="true" className="size-3.5" />
-			)}
+			<X aria-hidden="true" className="size-icon-sm" />
 		</Button>
 	);
 }

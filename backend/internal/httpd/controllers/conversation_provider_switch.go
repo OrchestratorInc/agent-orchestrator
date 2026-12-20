@@ -3,20 +3,31 @@ package controllers
 import (
 	"cmp"
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, false)
+}
+
+func (c *ConversationsController) freshSession(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, true)
+}
+
+func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r *http.Request, resetContext bool) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 		return
@@ -25,12 +36,16 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if resetContext && req.Message == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_EMPTY", "message text is required", nil)
+		return
+	}
 	// A message sent with the switch is checked before anything stops, so a
 	// malformed one refuses the switch instead of following it.
 	var message ports.ChatUserMessage
 	if req.Message != nil {
 		var invalid *attachmentError
-		if message, invalid = chatUserMessage(*req.Message); invalid != nil {
+		if message, invalid = chatUserMessage(*req.Message, chi.URLParam(r, "sessionId")); invalid != nil {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
 			return
 		}
@@ -40,24 +55,44 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	// the client goes away (a restarted app); its retry of the message is a duplicate.
 	ctx, cancel := withoutClientCancel(r.Context())
 	defer cancel()
+	if resetContext && (strings.TrimSpace(message.ClientMessageID) == "" || strings.TrimSpace(message.ClientMessageID) != message.ClientMessageID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_ID_REQUIRED", "client message id must be nonempty and have no surrounding whitespace", nil)
+		return
+	}
+	if resetContext {
+		req.IdempotencyKey = "fresh:" + message.ClientMessageID
+	}
 	request := domain.ProviderSwitchRequest{
+		ResetContext:  resetContext,
 		TargetHarness: domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
 		Model:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
-		PermissionMode: domain.PermissionMode(req.PermissionMode),
+		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
+		QueueWhenBusy: req.QueueWhenBusy && req.Message != nil,
+		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
+	}
+	warnings, err := c.checkSwitchPicks(ctx, &request)
+	if err != nil {
+		writeProviderSwitchError(w, r, err)
+		return
 	}
 	if req.Message == nil {
-		if err := c.Svc.SwitchProvider(ctx, sessionID, request); err != nil {
+		result, err := c.Svc.SwitchProviderReport(ctx, sessionID, request)
+		if err != nil {
 			writeProviderSwitchError(w, r, err)
 			return
 		}
-		envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok"})
+		envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{
+			Status: "ok", StoppedTurn: result.StoppedTurn, CancelledQueuedMessages: result.CancelledQueued,
+			FailedPendingApprovals: result.FailedApprovals, SettingsUpdated: result.SettingsUpdated,
+			Warnings: append(warnings, result.Warnings...),
+		})
 		return
 	}
-	turn, switched, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
+	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
-		if switched {
+		if result.Switched {
 			// A send that fails now is not a switch failure: the header tells the
 			// client the switch went through.
 			w.Header().Set(providerSwitchedHeader, "1")
@@ -69,9 +104,103 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		writeProviderSwitchError(w, r, err)
 		return
 	}
-	response := sendConversationMessageResponse(turn)
-	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response})
+	response := sendConversationMessageResponse(result.Turn)
+	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
 }
+
+func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request *domain.ProviderSwitchRequest) ([]string, error) {
+	if !request.PermissionMode.Valid() {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("permission mode %q is not one of default, accept-edits, auto, bypass-permissions", request.PermissionMode)}
+	}
+	if problem := domain.AutoCompactWindowProblem(request.TargetHarness, request.AutoCompactWindow); problem != "" {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: problem}
+	}
+	if request.FastMode && !domain.CanUseFastMode(request.TargetHarness) {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("%s has no Fast mode", request.TargetHarness)}
+	}
+	if c.Models == nil || (request.Model == "" && request.Effort == "") {
+		return nil, nil
+	}
+	lookup, cancel := context.WithTimeout(ctx, switchCatalogLookupLimit)
+	defer cancel()
+	catalog, err := c.Models.ModelCatalog(lookup, string(request.TargetHarness), "", false)
+	if err != nil || len(catalog.Models) == 0 {
+		return nil, nil //nolint:nilerr // An unreadable catalog must not block a switch.
+	}
+	target := request.TargetHarness
+	var warnings []string
+	var picked *ports.AgentModelInfo
+	if request.Model != "" {
+		base, _, _ := strings.Cut(strings.ToLower(request.Model), "[")
+		alias := false
+		for i := range catalog.Models {
+			id := strings.ToLower(catalog.Models[i].ID)
+			if strings.EqualFold(id, request.Model) {
+				request.Model = catalog.Models[i].ID
+			}
+			if strings.EqualFold(id, request.Model) || id == base {
+				picked = &catalog.Models[i]
+				break
+			}
+			alias = alias || slices.Contains(strings.Split(id, "-"), base)
+		}
+		switch {
+		case picked != nil || alias:
+		case catalog.CustomModelEntry != ports.CustomModelEntryDirect:
+			return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+				Detail: fmt.Sprintf("%s is not one of %s's models: %s", request.Model, target, strings.Join(catalogModelIDs(catalog), ", "))}
+		default:
+			warnings = append(warnings, fmt.Sprintf("%s is not in %s's model list; the agent may refuse it", request.Model, target))
+		}
+	}
+	if request.FastMode && picked != nil && !picked.SupportsFast {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("%s has no Fast mode", picked.ID)}
+	}
+	if request.Effort == "" {
+		return warnings, nil
+	}
+	allowed, name := catalogEfforts(catalog), string(target)
+	if picked != nil {
+		allowed, name = picked.Efforts, picked.ID
+	}
+	if len(allowed) == 0 {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+			Detail: fmt.Sprintf("%s takes no reasoning effort", name)}
+	}
+	for _, effort := range allowed {
+		if strings.EqualFold(effort, request.Effort) {
+			request.Effort = effort
+			return warnings, nil
+		}
+	}
+	return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
+		Detail: fmt.Sprintf("effort %q is not one of %s", request.Effort, strings.Join(allowed, ", "))}
+}
+
+func catalogModelIDs(catalog ports.AgentModelCatalog) []string {
+	ids := make([]string, 0, len(catalog.Models))
+	for _, model := range catalog.Models {
+		ids = append(ids, model.ID)
+	}
+	return ids
+}
+
+func catalogEfforts(catalog ports.AgentModelCatalog) []string {
+	var efforts []string
+	for _, model := range catalog.Models {
+		for _, effort := range model.Efforts {
+			if !slices.Contains(efforts, effort) {
+				efforts = append(efforts, effort)
+			}
+		}
+	}
+	return efforts
+}
+
+var switchCatalogLookupLimit = 3 * time.Second
 
 func writeProviderSwitchError(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *domain.ProviderSwitchError

@@ -1,5 +1,7 @@
 import net from "node:net";
+import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
 
 // v3 answers broker liveness pings. Unlike the supervisor link — where the
@@ -53,6 +55,7 @@ export interface BrowserRuntimeLinkHandle {
 	readonly state: BrowserRuntimeState;
 	/** Tears the link down without reporting a state; the caller publishes one. */
 	dispose(): void;
+	sendRows(rows: string[]): Promise<void>;
 }
 
 type BrowserRuntimeLinkOptions = {
@@ -60,7 +63,27 @@ type BrowserRuntimeLinkOptions = {
 	token?: string;
 	log?: (message: string) => void;
 	onStateChange?: (state: BrowserRuntimeState) => void;
+	/**
+	 * Reported when the daemon refuses this app's hello, or drops the link before
+	 * accepting it — which is how a daemon predating hello-rejected refuses a stale
+	 * token. main.ts turns an unrecoverable reason into a replacement of the daemon
+	 * it merely adopted; see browserRuntimeRecoveryDecision.
+	 */
+	onHandshakeRejected?: (reason: string) => void;
+	dial?: () => Duplex;
+	rows?: () => string[];
 };
+
+/**
+ * The recovery decision's vocabulary, derived from the broker's stable error code
+ * (backend/internal/browserruntime/broker.go). Only a rejected token is
+ * unrecoverable by retrying; a protocol mismatch resolves once the app and the
+ * daemon are upgraded together, so it keeps its own code.
+ */
+function handshakeRejectionReason(error: BrowserRuntimeCommandError | undefined): string {
+	if (error?.code === "BROWSER_RUNTIME_TOKEN_REJECTED") return "invalid-token";
+	return error?.code ?? "handshake-rejected";
+}
 
 export function connectBrowserRuntime(
 	address: string | net.TcpNetConnectOpts,
@@ -70,7 +93,7 @@ export function connectBrowserRuntime(
 	let disposed = false;
 	let state = CONNECTING;
 	let unansweredStreak = 0;
-	let socket: net.Socket | null = null;
+	let socket: Duplex | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
 	let buffer = "";
@@ -80,7 +103,7 @@ export function connectBrowserRuntime(
 	const commandControllers = new Map<string, AbortController>();
 	const activeCommands = new Map<
 		string,
-		{ command: BrowserRuntimeCommand; target: net.Socket; epoch: number }
+		{ command: BrowserRuntimeCommand; target: Duplex; epoch: number }
 	>();
 	const setState = (next: BrowserRuntimeState) => {
 		if (disposed || state === next) return;
@@ -88,7 +111,7 @@ export function connectBrowserRuntime(
 		options.onStateChange?.(state);
 	};
 
-	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: net.Socket) => {
+	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: Duplex) => {
 		if (target.destroyed) return;
 		const frame = `${JSON.stringify({
 			type: "result",
@@ -132,7 +155,7 @@ export function connectBrowserRuntime(
 		socket = null;
 	};
 
-	const send = async (message: unknown, target: net.Socket, epoch: number): Promise<void> => {
+	const send = async (message: unknown, target: Duplex, epoch: number): Promise<void> => {
 		if (socket !== target || connectionEpoch !== epoch || target.destroyed) return;
 		const frame = `${JSON.stringify(message)}\n`;
 		if (Buffer.byteLength(frame, "utf8") > MAX_RESULT_BYTES) {
@@ -156,7 +179,7 @@ export function connectBrowserRuntime(
 
 	const sendCancelledResult = async (
 		command: BrowserRuntimeCommand,
-		target: net.Socket,
+		target: Duplex,
 		epoch: number,
 	) => {
 		try {
@@ -177,7 +200,7 @@ export function connectBrowserRuntime(
 
 	const respond = async (
 		command: BrowserRuntimeCommand,
-		target: net.Socket,
+		target: Duplex,
 		epoch: number,
 		controller: AbortController,
 	) => {
@@ -210,7 +233,7 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	const consumeLine = (line: string, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consumeLine = (line: string, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (!line.trim()) return;
 		let message:
 			| BrowserRuntimeCommand
@@ -247,6 +270,7 @@ export function connectBrowserRuntime(
 			return;
 		}
 		const command = message as BrowserRuntimeCommand;
+		command.sessionId ??= "";
 		if (
 			command.type !== "command" ||
 			typeof command.requestId !== "string" ||
@@ -266,7 +290,7 @@ export function connectBrowserRuntime(
 		});
 	};
 
-	const consume = (chunk: Buffer, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consume = (chunk: Buffer, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (socket !== target || connectionEpoch !== epoch) return;
 		buffer += decoder.write(chunk);
 		for (;;) {
@@ -303,8 +327,9 @@ export function connectBrowserRuntime(
 		buffer = "";
 		decoder = new StringDecoder("utf8");
 		const epoch = ++connectionEpoch;
-		const next = typeof address === "string" ? net.connect(address) : net.connect(address);
+		const next: Duplex = options.dial ? options.dial() : typeof address === "string" ? net.connect(address) : net.connect(address);
 		socket = next;
+		let opened = false;
 		let accepted = false;
 		let refused = false;
 		// A TCP connect is not an accepted link: only the daemon's answer to the
@@ -326,22 +351,29 @@ export function connectBrowserRuntime(
 				// malformed hello are all refusals, with different causes.
 				const reason = error ? `${error.code}: ${error.message}` : "no reason given";
 				log(
-					`browser-runtime-link: the AO daemon refused this app's browser runtime (${reason}); ` +
-						"run `ao stop`, then reopen AO.",
+					`browser-runtime-link: the Orchestrator daemon refused this app's browser runtime (${reason}); ` +
+						"run `ao stop`, then reopen Orchestrator.",
 				);
 				setState({ ...REJECTED, rejectionCode: error?.code });
+				// A refused token cannot be retried into acceptance, so the caller may
+				// have to retire the daemon it adopted instead of waiting for a redial.
+				options.onHandshakeRejected?.(handshakeRejectionReason(error));
 			},
 		};
-		next.on("connect", () => {
+		const hello = () => {
 			if (disposed) {
 				next.destroy();
 				return;
 			}
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token }, next, epoch).catch((error) => {
+			opened = true;
+			const rows = options.rows?.();
+			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
-		});
+		};
+		if (options.dial) hello();
+		else next.on("connect", hello);
 		next.on("data", (chunk) => consume(chunk, next, epoch, handshake));
 		next.on("error", (error) => log(`browser-runtime-link: error: ${error.message}`));
 		let connectionTornDown = false;
@@ -364,6 +396,11 @@ export function connectBrowserRuntime(
 				// without resetting the backoff.
 				unansweredStreak += 1;
 				if (unansweredStreak === 1) log("browser-runtime-link: link closed before the daemon answered the hello; retrying");
+				// A daemon predating hello-rejected refuses a stale token by simply
+				// hanging up, so this is the only signal the recovery path gets for it.
+				// An accepted link that drops is an ordinary disconnect, reported above
+				// instead, and must never retire a healthy daemon.
+				if (opened) options.onHandshakeRejected?.(HANDSHAKE_CLOSED_BEFORE_ACCEPT);
 				setState(BROWSER_RUNTIME_DISCONNECTED);
 			}
 			if (!disposed) scheduleReconnect();
@@ -383,6 +420,10 @@ export function connectBrowserRuntime(
 			disposed = true;
 			clearRetry();
 			destroySocket();
+		},
+		async sendRows(rows: string[]) {
+			if (!socket) return;
+			await send({ type: "rows", rows }, socket, connectionEpoch).catch(() => undefined);
 		},
 	};
 }

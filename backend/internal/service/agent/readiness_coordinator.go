@@ -2,18 +2,22 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 const (
@@ -21,12 +25,20 @@ const (
 	defaultLaunchReadinessTTL   = 30 * time.Second
 	defaultInstallCheckTimeout  = 2 * time.Second
 	opencodeInstallCheckTimeout = 12 * time.Second
+	// Gemini's --version probe runs Node through the npm launcher; the adapter
+	// allows it 10s, and on Windows a warm probe alone takes several seconds.
+	geminiInstallCheckTimeout = 12 * time.Second
 	// Hermes is a Python CLI: a warm --version identity probe takes about two
 	// seconds, and the first run after an install compiles its bytecode.
 	hermesInstallCheckTimeout = 60 * time.Second
 	// The Hermes auth check resolves the binary, then runs `hermes status`,
 	// which inspects every provider and takes several seconds even when warm.
-	hermesAuthCheckTimeout     = 45 * time.Second
+	hermesAuthCheckTimeout = 45 * time.Second
+	// The Docker Agent auth check runs `docker-agent doctor`, then asks the
+	// provider to list models with the key; each has its own bound.
+	dockerAgentAuthCheckTimeout = 30 * time.Second
+	// Limit reuse when a plugin changes its connections outside the local store.
+	opencodeV2DisplayAuthTTL   = time.Hour
 	opencodeV2MigrationTimeout = 30 * time.Minute
 	defaultAuthCheckTimeout    = 10 * time.Second
 	defaultReadinessWorkers    = 4
@@ -39,10 +51,13 @@ type readinessInvalidation uint8
 const (
 	readinessInvalidateInstallation readinessInvalidation = 1 << iota
 	readinessInvalidateAuthentication
+	readinessRecheckAuthentication
+	readinessForce
 	readinessInvalidateAll = readinessInvalidateInstallation | readinessInvalidateAuthentication
 )
 
 type readinessCoordinatorConfig struct {
+	DataDir             string
 	Agents              []agentregistry.HarnessAgent
 	Factory             func() []agentregistry.HarnessAgent
 	Context             context.Context
@@ -62,13 +77,27 @@ type readinessCoordinatorConfig struct {
 	OnAuthenticationRecovered func(agentID string)
 }
 
+type authInputs struct {
+	environment, config, store string
+}
+
+func (inputs authInputs) matches(observed authInputs) bool {
+	return inputs.environment != "" && inputs.config != "" && inputs.store != "" && inputs == observed
+}
+
 type readinessEntry struct {
 	snapshot        domain.AgentReadinessSnapshot
 	invalidated     readinessInvalidation
 	checking        readinessInvalidation
 	installVersion  uint64
 	authVersion     uint64
+	attemptVersion  uint64
+	changedVersion  uint64
+	knownInputs     authInputs
+	observedInputs  authInputs
+	preparingAuth   bool
 	failures        int
+	authFailures    int
 	nextRetryAt     time.Time
 	retryGeneration uint64
 }
@@ -79,6 +108,7 @@ type readinessCall struct {
 	checks         readinessInvalidation
 	installVersion uint64
 	authVersion    uint64
+	inputs         authInputs
 }
 
 type readinessCallKey struct {
@@ -87,6 +117,7 @@ type readinessCallKey struct {
 }
 
 type readinessCoordinator struct {
+	dataDir             string
 	ctx                 context.Context
 	factory             func() []agentregistry.HarnessAgent
 	logger              *slog.Logger
@@ -97,6 +128,7 @@ type readinessCoordinator struct {
 	authTimeout         time.Duration
 	retryDelays         []time.Duration
 	workers             int
+	storeFingerprint    func(context.Context) string
 	authenticationCheck func(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentAuthenticationObservation, bool)
 	onAuthRecovered     func(agentID string)
 
@@ -146,11 +178,13 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		}
 	}
 	c := &readinessCoordinator{
-		ctx: cfg.Context, factory: cfg.Factory, logger: cfg.Logger, now: cfg.Now,
+		dataDir: cfg.DataDir,
+		ctx:     cfg.Context, factory: cfg.Factory, logger: cfg.Logger, now: cfg.Now,
 		displayTTL: cfg.DisplayTTL, launchTTL: cfg.LaunchTTL,
 		installTimeout: cfg.InstallTimeout, authTimeout: cfg.AuthTimeout,
 		retryDelays: cfg.RetryDelays, workers: cfg.Workers,
 		authenticationCheck: cfg.AuthenticationCheck,
+		storeFingerprint:    opencodev2.AuthStoreFingerprint,
 		onAuthRecovered:     cfg.OnAuthenticationRecovered,
 		entries:             make(map[string]*readinessEntry, len(cfg.Agents)), calls: make(map[readinessCallKey]*readinessCall),
 	}
@@ -160,16 +194,15 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		if label == "" {
 			label = id
 		}
+		interrupt, canInterrupt := item.Agent.(ports.TurnInterruptKey)
+		canInterrupt = canInterrupt && interrupt.InterruptKey() != ""
 		c.entries[id] = &readinessEntry{snapshot: domain.AgentReadinessSnapshot{
-			ID: id, Label: label,
+			ID: id, Label: label, CanStopTurn: canInterrupt,
 			Installation: domain.AgentInstallationObservation{
 				State: domain.AgentInstallationUnknown, Freshness: domain.AgentReadinessStale,
 				ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Installation has not been checked yet.",
 			},
-			Authentication: domain.AgentAuthenticationObservation{
-				State: domain.AgentAuthenticationUnknown, Freshness: domain.AgentReadinessStale,
-				ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Authentication has not been checked yet.",
-			},
+			Authentication: uncheckedAuthentication(),
 		}}
 	}
 	return c
@@ -198,45 +231,47 @@ func (c *readinessCoordinator) EnsureInstallation(ctx context.Context, agentIDs 
 // reserved for explicit refresh actions; ordinary callers should use Ensure so
 // they benefit from the coordinator's freshness policy.
 func (c *readinessCoordinator) Force(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) ([]domain.AgentReadinessSnapshot, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
-	}
-	ids, err := c.normalizeIDs(agentIDs)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		c.Invalidate(id, readinessInvalidateAll)
-	}
-	return c.ensure(ctx, ids, purpose, readinessInvalidateAll)
+	return c.ensure(ctx, agentIDs, purpose, readinessInvalidateAll|readinessForce)
 }
 
 // FindInstalled returns as soon as one bounded installation-only ensure
 // confirms a harness. Compatible checks already in progress remain shared and
 // continue under the daemon context after this caller stops waiting; presence
 // checks never inherit an execution-enabled identity probe.
-func (c *readinessCoordinator) FindInstalled(ctx context.Context, purpose domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, bool) {
+//
+// It reports PresenceMissing only when every check finished with a definite
+// answer and none found an agent. A check that is still running when ctx ends,
+// timed out, or failed proves nothing, so the result is PresenceUnconfirmed.
+func (c *readinessCoordinator) FindInstalled(ctx context.Context, purpose domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, Presence) {
 	if err := ctx.Err(); err != nil || !purpose.Valid() {
-		return domain.AgentReadinessSnapshot{}, false
+		return domain.AgentReadinessSnapshot{}, PresenceUnconfirmed
 	}
 	ids, err := c.normalizeIDs(nil)
-	if err != nil || len(ids) == 0 {
-		return domain.AgentReadinessSnapshot{}, false
+	if err != nil {
+		return domain.AgentReadinessSnapshot{}, PresenceUnconfirmed
+	}
+	if len(ids) == 0 {
+		return domain.AgentReadinessSnapshot{}, PresenceMissing
 	}
 	waitCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	matches := make(chan domain.AgentReadinessSnapshot, 1)
 	done := make(chan struct{})
+	var unconfirmed atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(len(ids))
 	for _, id := range ids {
 		go func(id string) {
 			defer wg.Done()
-			snapshot, ensureErr := c.ensureOne(waitCtx, id, purpose, readinessInvalidateInstallation, true)
-			if ensureErr != nil || snapshot.Installation.State != domain.AgentInstallationInstalled {
+			snapshot, ensureErr := c.ensureOne(waitCtx, id, purpose, readinessInvalidateInstallation, true, false)
+			if ensureErr != nil {
+				unconfirmed.Store(true)
+				return
+			}
+			if snapshot.Installation.State != domain.AgentInstallationInstalled {
+				if !installationSettled(snapshot.Installation) {
+					unconfirmed.Store(true)
+				}
 				return
 			}
 			select {
@@ -252,17 +287,38 @@ func (c *readinessCoordinator) FindInstalled(ctx context.Context, purpose domain
 	}()
 	select {
 	case snapshot := <-matches:
-		return snapshot, true
+		return snapshot, PresenceFound
 	case <-done:
 		select {
 		case snapshot := <-matches:
-			return snapshot, true
+			return snapshot, PresenceFound
 		default:
-			return domain.AgentReadinessSnapshot{}, false
+			if unconfirmed.Load() {
+				return domain.AgentReadinessSnapshot{}, PresenceUnconfirmed
+			}
+			return domain.AgentReadinessSnapshot{}, PresenceMissing
 		}
 	case <-ctx.Done():
-		return domain.AgentReadinessSnapshot{}, false
+		return domain.AgentReadinessSnapshot{}, PresenceUnconfirmed
 	}
+}
+
+// installationSettled reports whether an installation observation is a
+// definite answer for the startup search. Only a fresh, completed check
+// counts: a failed, stale, or still-running check can show the state an
+// earlier check recorded, which proves nothing now. An executable whose
+// identity is not confirmed yet is present but unverified, not absent. So the
+// definite answers are a fresh installed or not-installed result, plus a
+// harness with no installation check, which can never answer.
+func installationSettled(installation domain.AgentInstallationObservation) bool {
+	if installation.Freshness != domain.AgentReadinessFresh || isReadinessFailureCode(installation.ReasonCode) {
+		return false
+	}
+	switch installation.State {
+	case domain.AgentInstallationInstalled, domain.AgentInstallationNotInstalled:
+		return true
+	}
+	return installation.ReasonCode == domain.AgentReadinessReasonInstallCheckUnsupported
 }
 
 func (c *readinessCoordinator) ensure(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) ([]domain.AgentReadinessSnapshot, error) {
@@ -274,7 +330,7 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		return nil, err
 	}
 	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
+		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
 	}
 	ids, err := c.normalizeIDs(agentIDs)
 	if err != nil {
@@ -289,6 +345,9 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 	semaphore := make(chan struct{}, c.workers)
 	for index, id := range ids {
 		go func(index int, id string) {
+			if requested&readinessForce != 0 {
+				c.invalidate(ctx, id, readinessInvalidateAll)
+			}
 			select {
 			case semaphore <- struct{}{}:
 				defer func() { <-semaphore }()
@@ -296,7 +355,22 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 				results <- result{index: index, err: ctx.Err()}
 				return
 			}
-			item, err := c.ensureOne(ctx, id, purpose, requested, presenceOnly)
+			passive := len(agentIDs) == 0 && purpose == domain.AgentReadinessPurposeDisplay && requested&readinessForce == 0
+			item, err := c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
+			for err == nil && id == string(domain.HarnessOpenCodeV2) && requested&readinessRecheckAuthentication != 0 {
+				c.mu.Lock()
+				entry := c.entries[id]
+				replaced := entry.authVersion != 0 && entry.authVersion == entry.changedVersion
+				done := entry.attemptVersion == entry.authVersion
+				if replaced && done {
+					item = c.snapshotLocked(entry, purpose)
+				}
+				c.mu.Unlock()
+				if !replaced || done {
+					break
+				}
+				item, err = c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
+			}
 			results <- result{index: index, item: item, err: err}
 		}(index, id)
 	}
@@ -308,27 +382,80 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		}
 		out[res.index] = res.item
 	}
+	if purpose == domain.AgentReadinessPurposeDisplay && requested&readinessInvalidateAuthentication != 0 {
+		if i, ok := slices.BinarySearch(ids, string(domain.HarnessOpenCodeV2)); ok {
+			c.mu.Lock()
+			if call := c.calls[readinessCallKey{id: ids[i]}]; len(ids) > 1 && call != nil && call.checks&readinessInvalidateAuthentication != 0 {
+				c.mu.Unlock()
+				select {
+				case <-call.done:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				c.mu.Lock()
+			}
+			// A later check must not leave the renderer caching a transient checking state.
+			completed := *c.entries[ids[i]]
+			completed.checking = 0
+			out[i] = c.snapshotLocked(&completed, purpose)
+			c.mu.Unlock()
+		}
+	}
 	return out, nil
 }
 
-func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation, presenceOnly bool) (domain.AgentReadinessSnapshot, error) {
+func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation, presenceOnly, passive bool) (domain.AgentReadinessSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.AgentReadinessSnapshot{}, err
 	}
+	trackAuth := id == string(domain.HarnessOpenCodeV2) && requested&readinessInvalidateAuthentication != 0
 	c.mu.Lock()
 	entry := c.entries[id]
 	if entry == nil {
 		c.mu.Unlock()
 		return domain.AgentReadinessSnapshot{}, unsupportedAgentError{id: id}
 	}
+	var inputs authInputs
+	for trackAuth {
+		version, generation, previous := entry.authVersion, entry.retryGeneration, entry.knownInputs
+		c.mu.Unlock()
+		inputs.environment, inputs.config = opencodev2.AuthConfigFingerprint(ctx)
+		inputs.store = c.storeFingerprint(ctx)
+		if err := ctx.Err(); err != nil {
+			return domain.AgentReadinessSnapshot{}, err
+		}
+		c.mu.Lock()
+		if version == entry.authVersion && generation == entry.retryGeneration && previous == entry.knownInputs {
+			break
+		}
+	}
+	if trackAuth {
+		envChanged := recordAuthFingerprint(&entry.knownInputs.environment, inputs.environment)
+		configChanged := recordAuthFingerprint(&entry.knownInputs.config, inputs.config)
+		storeChanged := !entry.preparingAuth && recordAuthFingerprint(&entry.knownInputs.store, inputs.store)
+		if (envChanged || configChanged || storeChanged) &&
+			(entry.checking&readinessInvalidateAuthentication != 0 || entry.snapshot.Authentication.AttemptedAt != nil) {
+			entry.invalidate(readinessInvalidateAuthentication)
+			entry.changedVersion = entry.authVersion
+		}
+	}
 	needed := c.neededChecksLocked(entry, purpose) & requested
-	if needed == 0 {
+	auth := entry.snapshot.Authentication
+	if passive && inputs.matches(entry.observedInputs) &&
+		entry.invalidated == 0 && auth.CheckedAt != nil &&
+		(auth.ReasonCode == domain.AgentReadinessReasonAuthorized || auth.ReasonCode == domain.AgentReadinessReasonAuthNoConnections) &&
+		auth.Freshness == domain.AgentReadinessFresh && c.now().Sub(*auth.CheckedAt) < opencodeV2DisplayAuthTTL {
+		needed &^= readinessInvalidateAuthentication
+	}
+	joiningAuth := trackAuth && entry.checking&readinessInvalidateAuthentication != 0
+	verificationDone := trackAuth && requested&readinessRecheckAuthentication != 0 && entry.attemptVersion == entry.authVersion
+	if !joiningAuth && (needed == 0 || verificationDone) {
 		snapshot := c.snapshotLocked(entry, purpose)
 		c.mu.Unlock()
 		c.logDecision(id, purpose, "cache_hit", 0, snapshot, "", time.Time{})
 		return snapshot, nil
 	}
-	if purpose == domain.AgentReadinessPurposeDisplay && !entry.nextRetryAt.IsZero() && c.now().Before(entry.nextRetryAt) {
+	if !joiningAuth && purpose == domain.AgentReadinessPurposeDisplay && !entry.nextRetryAt.IsZero() && c.now().Before(entry.nextRetryAt) {
 		snapshot := c.snapshotLocked(entry, purpose)
 		nextRetry := entry.nextRetryAt
 		c.mu.Unlock()
@@ -356,7 +483,7 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 			installMissed := remaining&readinessInvalidateInstallation != 0 && (joinedChecks&readinessInvalidateInstallation == 0 || joinedInstallVersion < wantedInstallVersion)
 			authMissed := remaining&readinessInvalidateAuthentication != 0 && (joinedChecks&readinessInvalidateAuthentication == 0 || joinedAuthVersion < wantedAuthVersion)
 			if installMissed || authMissed {
-				return c.ensureOne(ctx, id, purpose, requested, presenceOnly)
+				return c.ensureOne(ctx, id, purpose, requested, presenceOnly, passive)
 			}
 			return snapshot, nil
 		case <-ctx.Done():
@@ -382,23 +509,31 @@ func (c *readinessCoordinator) ensureOne(ctx context.Context, id string, purpose
 		c.mu.Unlock()
 		select {
 		case <-call.done:
-			return c.ensureOne(ctx, id, purpose, requested, false)
+			return c.ensureOne(ctx, id, purpose, requested, false, passive)
 		case <-ctx.Done():
 			return domain.AgentReadinessSnapshot{}, ctx.Err()
 		}
 	}
+	if !presenceOnly && requested&readinessInvalidateAuthentication != 0 && needed&readinessInvalidateInstallation != 0 &&
+		entry.snapshot.Installation.State != domain.AgentInstallationInstalled {
+		needed |= readinessInvalidateAuthentication
+	}
 	call := &readinessCall{
 		key:            key,
 		done:           make(chan struct{}),
-		checks:         needed,
+		checks:         needed | (requested & readinessRecheckAuthentication),
 		installVersion: entry.installVersion,
 		authVersion:    entry.authVersion,
 	}
 	c.calls[key] = call
+	if trackAuth && needed&readinessInvalidateAuthentication != 0 {
+		entry.preparingAuth = true
+		call.inputs = inputs
+	}
 	entry.checking = needed
 	started := c.now()
 	c.mu.Unlock()
-	go c.runCheck(id, purpose, needed, presenceOnly, requested&readinessInvalidateAuthentication != 0, call, started)
+	go c.runCheck(id, purpose, needed, presenceOnly, call, started)
 
 	select {
 	case <-call.done:
@@ -434,18 +569,13 @@ func isReadinessFailureCode(code string) bool {
 	}
 }
 
-func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadinessPurpose, needed readinessInvalidation, presenceOnly, includeAuthentication bool, call *readinessCall, started time.Time) {
+func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadinessPurpose, needed readinessInvalidation, presenceOnly bool, call *readinessCall, started time.Time) {
 	item, ok := c.freshAgent(id)
+	openCodeV2 := id == string(domain.HarnessOpenCodeV2)
 	install := domain.AgentInstallationObservation{}
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
-	previousInstallState := domain.AgentInstallationUnknown
-	if needed&readinessInvalidateInstallation != 0 {
-		c.mu.Lock()
-		previousInstallState = c.entries[id].snapshot.Installation.State
-		c.mu.Unlock()
-	}
 	if !ok {
 		now := c.now()
 		install = failedInstallation(now, domain.AgentReadinessReasonInstallCheckFailed, "Installation check failed.")
@@ -453,9 +583,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
 			install, installFailed = c.checkInstallation(item, presenceOnly)
-			if includeAuthentication && !presenceOnly && !installFailed && install.State == domain.AgentInstallationInstalled && previousInstallState != domain.AgentInstallationInstalled {
-				needed |= readinessInvalidateAuthentication
-			}
 		}
 		if !installFailed {
 			state := install.State
@@ -493,23 +620,45 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 	if installFailed {
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
+	} else if openCodeV2 && entry.authVersion != call.authVersion {
+		authFailed = false
 	} else if auth.ReasonCode != "" {
 		if authFailed {
-			preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
+			if openCodeV2 {
+				entry.invalidated |= readinessInvalidateAuthentication
+			}
+			if !openCodeV2 || call.inputs.matches(entry.observedInputs) {
+				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
+			} else {
+				entry.snapshot.Authentication = auth
+			}
 		} else {
 			recovered = entry.snapshot.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 				(auth.State == domain.AgentAuthenticationAuthorized || auth.State == domain.AgentAuthenticationConfigured)
 			entry.snapshot.Authentication = auth
+			entry.observedInputs = call.inputs
 			if entry.authVersion == call.authVersion {
 				entry.invalidated &^= readinessInvalidateAuthentication
 			}
 		}
 	}
+	if openCodeV2 && call.checks&readinessInvalidateAuthentication != 0 && call.authVersion == entry.authVersion {
+		entry.attemptVersion = call.authVersion
+	}
 	entry.checking = 0
+	entry.preparingAuth = false
 	failureCode := ""
 	if installFailed || authFailed {
-		entry.failures++
-		delay := c.retryDelays[min(entry.failures-1, len(c.retryDelays)-1)]
+		var failures int
+		if openCodeV2 && authFailed {
+			entry.failures = 0
+			entry.authFailures++
+			failures = entry.authFailures
+		} else {
+			entry.failures++
+			failures = entry.failures
+		}
+		delay := c.retryDelays[min(failures-1, len(c.retryDelays)-1)]
 		entry.nextRetryAt = c.now().Add(delay)
 		entry.retryGeneration++
 		generation := entry.retryGeneration
@@ -518,9 +667,14 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		} else {
 			failureCode = entry.snapshot.Authentication.ReasonCode
 		}
-		go c.scheduleRetry(id, generation, delay)
+		if !authFailed || !openCodeV2 || failures <= len(c.retryDelays) {
+			go c.scheduleRetry(id, generation, delay)
+		}
 	} else {
 		entry.failures = 0
+		if auth.ReasonCode != "" {
+			entry.authFailures = 0
+		}
 		entry.nextRetryAt = time.Time{}
 		entry.retryGeneration++
 	}
@@ -543,6 +697,8 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		switch item.Harness {
 		case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
 			timeout = opencodeInstallCheckTimeout
+		case domain.HarnessGemini:
+			timeout = geminiInstallCheckTimeout
 		case domain.HarnessHermes:
 			timeout = hermesInstallCheckTimeout
 		}
@@ -569,7 +725,11 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 	}
 	var incompatibleVersion *opencode.IncompatibleVersionError
 	if errors.As(err, &incompatibleVersion) {
-		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, item.Manifest.Name+" is not installed."), false
+		message := item.Manifest.Name + " is not installed."
+		if replaced := incompatibleVersion.ReplacedOpenCode1Message(); replaced != "" {
+			message = replaced
+		}
+		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return failedInstallation(attempted, domain.AgentReadinessReasonInstallCheckTimeout, "Installation check timed out."), true
@@ -580,7 +740,15 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAgent, purpose domain.AgentReadinessPurpose) (observation domain.AgentAuthenticationObservation, failed bool) {
 	var diagnostics []domain.AgentAuthDiagnostic
 	evidenceCtx, evidence := ports.WithAuthEvidence(c.ctx)
+	if c.dataDir != "" {
+		// AO exports every saved provider key to itself; the probe sees only
+		// what this harness's sessions receive, so status and sessions agree.
+		evidenceCtx = ports.WithAuthEnvironment(evidenceCtx, providerkeys.Withheld(c.dataDir, string(item.Harness)))
+	}
 	defer func() {
+		if item.Harness == domain.HarnessOpenCodeV2 && !failed && observation.CheckedAt != nil {
+			observation.CheckedAt = timePtr(c.now())
+		}
 		observation.Diagnostics = append(observation.Diagnostics, diagnostics...)
 		observation.Diagnostics = append(observation.Diagnostics, evidence.Diagnostics()...)
 		if source := evidence.Identity().Sanitized(); source != nil && source.Source != "" {
@@ -612,6 +780,16 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 			timeout = opencodeV2MigrationTimeout
 		case domain.HarnessHermes:
 			timeout = hermesAuthCheckTimeout
+		case domain.HarnessDockerAgent:
+			// `docker-agent doctor` (15s) then the provider key check (10s).
+			timeout = dockerAgentAuthCheckTimeout
+		case domain.HarnessMiMoCode:
+			// Allow separate credential detection (40s) and verification (20s) budgets.
+			timeout = 60 * time.Second
+		case domain.HarnessMiniMaxCode:
+			// `mcode provider list` has its own 20-second budget after the
+			// binary is resolved and its version probed.
+			timeout = 40 * time.Second
 		}
 	}
 	ctx, cancel := context.WithTimeout(evidenceCtx, timeout)
@@ -619,7 +797,34 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 	var status ports.AgentAuthStatus
 	var account domain.AgentAccountIdentity
 	var err error
-	if authChecker, ok := item.Agent.(ports.AgentAuthDiagnosticsChecker); ok {
+	plugin, usesStore := checker.(*opencodev2.Plugin)
+	if item.Harness == domain.HarnessOpenCodeV2 && !usesStore {
+		c.mu.Lock()
+		c.entries[string(item.Harness)].preparingAuth = false
+		c.mu.Unlock()
+	}
+	if usesStore {
+		c.mu.Lock()
+		entry := c.entries[string(item.Harness)]
+		call := c.calls[readinessCallKey{id: string(item.Harness)}]
+		c.mu.Unlock()
+		status, err = plugin.AuthStatusWithStore(ctx, func() {
+			store := c.storeFingerprint(ctx)
+			c.mu.Lock()
+			if call != nil && entry.authVersion == call.authVersion {
+				call.inputs.store = store
+				if recordAuthFingerprint(&entry.knownInputs.store, store) {
+					entry.snapshot.Authentication = uncheckedAuthentication()
+				}
+			}
+			entry.preparingAuth = false
+			c.mu.Unlock()
+		})
+	} else if runtimeChecker, ok := item.Agent.(ports.AgentRuntimeAuthChecker); ok && c.dataDir != "" {
+		// Verify the credential local session launch will use, including a
+		// login AO saved itself (Claude's setup token).
+		status, account, diagnostics, err = runtimeChecker.AuthStatusForRuntime(ctx, c.dataDir)
+	} else if authChecker, ok := item.Agent.(ports.AgentAuthDiagnosticsChecker); ok {
 		status, account, diagnostics, err = authChecker.AuthStatusWithDiagnostics(ctx)
 	} else {
 		status, err = checker.AuthStatus(ctx)
@@ -644,7 +849,7 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		// A definite observation — a credential exists — but not a verified
 		// one. It is recorded as a success so the coordinator does not retry
 		// it as a failure, and it derives to unknown readiness, not ready.
-		reason := item.Manifest.Name + " has credentials configured, but AO could not verify them."
+		reason := item.Manifest.Name + " has credentials configured, but Orchestrator could not verify them."
 		if slices.ContainsFunc(diagnostics, func(d domain.AgentAuthDiagnostic) bool { return d.Code == "token_renewal_pending" }) {
 			reason = item.Manifest.Name + " is signed in; its access token renews the next time it runs."
 		}
@@ -652,16 +857,65 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		observation.Account = account.Sanitized()
 		return observation, false
 	default:
+		if item.Harness == domain.HarnessOpenCodeV2 && status == ports.AgentAuthStatusUnknown {
+			return successfulAuthentication(attempted, domain.AgentAuthenticationUnknown, domain.AgentReadinessReasonAuthNoConnections, "OpenCode 2 reported no connections."), false
+		}
 		return failedAuthentication(attempted, domain.AgentReadinessReasonAuthCheckInconclusive, "Authentication check was inconclusive."), true
 	}
 }
 
 func (c *readinessCoordinator) Invalidate(agentID string, invalidation readinessInvalidation) {
+	c.invalidate(c.ctx, agentID, invalidation)
+}
+
+func (c *readinessCoordinator) invalidate(ctx context.Context, agentID string, invalidation readinessInvalidation) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	entry := c.entries[agentID]
 	if entry == nil {
+		c.mu.Unlock()
 		return
+	}
+	if agentID == string(domain.HarnessOpenCodeV2) && (invalidation == readinessRecheckAuthentication || invalidation == readinessInvalidateAll) {
+		call := c.calls[readinessCallKey{id: agentID}]
+		if call != nil && call.authVersion == entry.authVersion && call.checks&readinessInvalidateAuthentication != 0 {
+			share := entry.preparingAuth || (invalidation == readinessRecheckAuthentication && call.checks&readinessRecheckAuthentication != 0)
+			if invalidation == readinessInvalidateAll {
+				entry.invalidate(readinessInvalidateInstallation)
+				invalidation = readinessRecheckAuthentication
+			}
+			c.mu.Unlock()
+			if share {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-call.done:
+			}
+			c.mu.Lock()
+			if entry.authVersion != call.authVersion || ctx.Err() != nil {
+				c.mu.Unlock()
+				return
+			}
+		}
+	}
+	entry.invalidate(invalidation)
+	c.mu.Unlock()
+}
+
+func recordAuthFingerprint(previous *string, sample string) bool {
+	if sample == "" {
+		return false
+	}
+	changed := *previous != "" && *previous != sample
+	*previous = sample
+	return changed
+}
+
+func (entry *readinessEntry) invalidate(invalidation readinessInvalidation) {
+	resetAuth := invalidation == readinessInvalidateAuthentication
+	if invalidation == readinessRecheckAuthentication {
+		invalidation = readinessInvalidateAuthentication
 	}
 	entry.invalidated |= invalidation
 	if invalidation&readinessInvalidateInstallation != 0 {
@@ -670,6 +924,12 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 	}
 	if invalidation&readinessInvalidateAuthentication != 0 {
 		entry.authVersion++
+		if entry.snapshot.ID == string(domain.HarnessOpenCodeV2) {
+			entry.authFailures = 0
+			if resetAuth {
+				entry.snapshot.Authentication = uncheckedAuthentication()
+			}
+		}
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}
 	entry.nextRetryAt = time.Time{}

@@ -1,11 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useRestoreSession } from "../hooks/useRestoreSession";
+import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
-import { useNavigateToSession } from "./navigate-to-session";
+import { appI18n } from "../i18n/instance";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
+import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
 export type SessionLinkSource = {
@@ -30,7 +34,8 @@ function useCloudLinkSource(_hostId: string): SessionLinkSource {
 	}, [org?.id, projects.data, sessions.data]);
 	return {
 		ready: orgReady && Boolean(org?.id) && projects.isSuccess && sessions.isSuccess,
-		isLoading: !orgReady || projects.isLoading || sessions.isLoading,
+		// Signed out means the source is absent, not that it is on its way.
+		isLoading: orgReady && (projects.isLoading || sessions.isLoading),
 		isError: projects.isError || sessions.isError,
 		workspaces,
 	};
@@ -45,7 +50,8 @@ function useRemoteLinkSource(hostId: string): SessionLinkSource {
 	);
 	return {
 		ready: state?.status === "success",
-		isLoading: state === undefined || state.status === "pending",
+		// A host with no running query never settles on its own, so only a live fetch counts as loading.
+		isLoading: state?.status === "pending" && state.fetchStatus !== "idle",
 		isError: state?.status === "error",
 		workspaces: state?.data ?? [],
 	};
@@ -63,11 +69,16 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
+	const restoreSession = useRestoreSession();
+	const queryClient = useQueryClient();
+	const openAppLink = useAppLinkNavigation(remoteHostId);
 	return useCallback((url: string) => {
+		const place = parseAppLink(url);
+		if (place) return openAppLink(place);
 		const artifact = parseArtifactLink(url);
 		const target = parseSessionLink(url) ?? artifact;
 		if (!target) {
-			showGlobalToast("This AO session link is malformed or unsupported.", undefined, {
+			showGlobalToast("This Orchestrator-managed session link is malformed or unsupported.", undefined, {
 				tone: "error",
 				placement: "top-center",
 				dismissible: true,
@@ -76,7 +87,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		if (!source.ready) {
-			showGlobalToast(`AO could not verify that session. Check the ${remoteHostId ? "host" : sourceKind === "cloud" ? "Cloud" : "daemon"} connection and try again.`, undefined, {
+			showGlobalToast(`Orchestrator could not verify that session. Check the ${remoteHostId ? "host" : sourceKind === "cloud" ? "Cloud" : "daemon"} connection and try again.`, undefined, {
 				tone: "error",
 				placement: "top-center",
 				dismissible: true,
@@ -86,7 +97,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
 		if (!resolved) {
-			showGlobalToast("That session is missing or is not accessible in this AO workspace.", undefined, {
+			showGlobalToast("That session is missing or is not accessible in this Orchestrator workspace.", undefined, {
 				tone: "error",
 				placement: "top-center",
 				dismissible: true,
@@ -94,19 +105,137 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			});
 			return false;
 		}
-		// A terminated session's artifacts are still served, so its artifact links still open.
-		if (resolved.isTerminated && !artifact) {
-			showGlobalToast(`Session ${resolved.sessionId} is terminated`, undefined, {
-				placement: "top-center",
-				dismissible: true,
-				durationMs: 5_000,
-				dedupeKey: `session-link:${remoteHostId ? `${remoteHostId}:` : ""}${resolved.projectId}:${resolved.sessionId}`,
+		const mutationKey = ["resume-agent", remoteHostId ?? "local", resolved.sessionId];
+		if (resolved.isTerminated && !artifact && queryClient.isMutating({ mutationKey }) === 0) {
+			void queryClient.getMutationCache().build(queryClient, {
+				mutationKey,
+				mutationFn: async () => {
+					const result = await restoreSession(resolved.sessionId, remoteHostId);
+					if (result.status !== "success") throw new Error(result.message);
+				},
+			}).execute(undefined).catch((error: unknown) => {
+				showGlobalToast(error instanceof Error ? error.message : "Unable to restore session", undefined, {
+					tone: "error",
+					placement: "top-center",
+					dismissible: true,
+					dedupeKey: `session-link:${remoteHostId ? `${remoteHostId}:` : ""}${resolved.projectId}:${resolved.sessionId}`,
+				});
 			});
-			return false;
 		}
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [navigateToSession, remoteHostId, requestWorkspaceFileOpen, showGlobalToast, source, sourceKind]);
+	}, [navigateToSession, openAppLink, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
+}
+
+type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };
+
+/**
+ * The projects a link may name, read from the caches when it is clicked, so
+ * no chat subscribes to project lists just in case. A remote host's chat names
+ * that host's projects; any other chat names local, own Cloud and shared Cloud
+ * projects. `complete` is true only when every list a project could be in has
+ * loaded: only then is an unlisted project gone.
+ */
+function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined): KnownProjects {
+	if (remoteHostId) {
+		const state = queryClient.getQueryState<WorkspaceSummary[]>(remoteWorkspaceQueryKey(remoteHostId));
+		const workspaces = state?.data ?? [];
+		return { find: (id) => workspaces.some((workspace) => workspace.id === id) ? { cloud: false } : undefined, complete: state?.status === "success" };
+	}
+	const cache = queryClient.getQueryCache();
+	const local = queryClient.getQueryState<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
+	const cloud = cache.findAll({ queryKey: cloudProjectsQueryKey });
+	const shared = cache.findAll({ queryKey: sharedCloudWorkspacesQueryKey });
+	// A Cloud list that never ran (signed out, Cloud off) is no list; one still
+	// loading or failed leaves the answer open, so the link is trusted.
+	const cloudSettled = [...cloud, ...shared].every((query) => query.state.status === "success" || (query.state.status === "pending" && query.state.fetchStatus === "idle"));
+	const ids = (queries: typeof cloud) => queries.flatMap((query) => ((query.state.data ?? []) as Array<{ id: string }>).map((project) => project.id));
+	const cloudIds = new Set([...ids(cloud), ...ids(shared)]);
+	const localProjects = local?.data ?? [];
+	return {
+		find: (id) => {
+			const project = localProjects.find((workspace) => workspace.id === id);
+			if (project) return { cloud: project.kind === CLOUD_PROJECT_KIND };
+			return cloudIds.has(id) ? { cloud: true } : undefined;
+		},
+		complete: local?.status === "success" && cloudSettled,
+	};
+}
+
+/**
+ * Opens an in-app place link (app-links.ts) in this window: Settings and
+ * project settings as their dialog, the rest as routes, then its section
+ * anchor. A missing project or section lands on the nearest page and says so.
+ * A project not yet known (its lists still loading) opens at once rather than
+ * waiting: the link is trusted, as when a list fails to load.
+ */
+function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
+	const navigate = useNavigate();
+	const router = useRouter();
+	const queryClient = useQueryClient();
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	// Only the latest link's anchor may report that it was not found.
+	const latest = useRef(0);
+
+	return useCallback((target: AppLinkTarget) => {
+		const request = ++latest.current;
+		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
+		const projects = knownProjects(queryClient, remoteHostId);
+		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
+		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
+		if ("notice" in plan && plan.notice) notify(plan.notice);
+		const anchor = "anchor" in plan ? plan.anchor : undefined;
+		// Scroll to the section once its page is on screen, and only while it stays there
+		// and no newer link has replaced it. `destination` is a route's path; Settings has none.
+		const reveal = (destination?: string) => {
+			if (!anchor) return;
+			const stillThere = () => request === latest.current && (destination === undefined ? useUiStore.getState().settingsModal !== null : router.state.location.pathname === destination);
+			if (!stillThere()) return;
+			// Settings (a dialog, or a page in the new interface) draws its open page in
+			// .settings-dialog-body, beside hidden covered layers; a page's sections are in the shell's main column.
+			const root = () => !stillThere()
+				? null
+				: destination === undefined
+					? [...document.querySelectorAll<HTMLElement>(".settings-dialog-body")].filter((body) => body.getClientRects().length > 0).at(-1) ?? null
+					: document.querySelector("main");
+			void revealAnchor(anchor, root, localizedAnchorLabels(anchor)).then((found) => {
+				if (!found && stillThere()) notify(missingAnchorNotice(anchor));
+			});
+		};
+		if (plan.open === "settings") {
+			openGlobalSettings(plan.section);
+			reveal();
+		} else if (plan.open === "projectSettings") {
+			openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
+			reveal();
+		} else {
+			const to = plan.open === "project" ? projectNavigateTarget(plan.projectId, remoteHostId) : { to: plan.open };
+			// A page can hold the navigation for a confirmation (an attachment still
+			// preparing); the section is looked for once the route actually changes.
+			const destination = router.buildLocation(to).pathname;
+			void navigate(to).then(() => reveal(destination));
+		}
+		return true;
+	}, [navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
+}
+
+/**
+ * An anchor names a label as it reads in English (`#appearance`); the app may
+ * show it in another language. The labels to look for: each English string
+ * the anchor spells, as the app currently shows it.
+ */
+function localizedAnchorLabels(anchor: string): string[] {
+	const english = (appI18n.getResourceBundle("en", "translation") ?? {}) as Record<string, unknown>;
+	const labels = new Set<string>();
+	for (const [key, value] of Object.entries(english)) {
+		if (typeof value !== "string" || !anchorSpells(anchor, value)) continue;
+		// The key comes from the catalog itself, so it is one t() knows.
+		const shown = (appI18n.t as (key: string) => unknown)(key);
+		if (typeof shown === "string" && shown) labels.add(shown);
+	}
+	return [...labels];
 }

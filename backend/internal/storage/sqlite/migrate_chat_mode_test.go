@@ -1,3 +1,5 @@
+//go:build !race
+
 package sqlite
 
 import (
@@ -103,6 +105,12 @@ func TestReconcileSchemaRepairsMissingConversationCurrentSessionID(t *testing.T)
 	// Keep retry_of_turn_id absent so the later repair still exercises its column
 	// and index replay against a production-shaped prerequisite.
 	mustExec(t, db, `CREATE TABLE conversation_turns (
+		id TEXT PRIMARY KEY,
+		conversation_id TEXT NOT NULL
+	)`)
+	// Production has conversation_messages too; leave continuation absent so its
+	// repair also replays.
+	mustExec(t, db, `CREATE TABLE conversation_messages (
 		id TEXT PRIMARY KEY,
 		conversation_id TEXT NOT NULL
 	)`)

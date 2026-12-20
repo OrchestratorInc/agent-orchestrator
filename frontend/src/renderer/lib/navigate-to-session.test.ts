@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { projectNavigateTarget, sessionNavigateTarget } from "./navigate-to-session";
 
@@ -10,6 +11,10 @@ describe("sessionNavigateTarget", () => {
 		expect(sessionNavigateTarget("project-1", "session-1", "machine-a")).toEqual({
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "machine-a", projectId: "project-1", sessionId: "session-1" },
+		});
+		expect(sessionNavigateTarget("__standalone__", "standalone-1")).toEqual({
+			to: "/sessions/$sessionId",
+			params: { sessionId: "standalone-1" },
 		});
 	});
 });
