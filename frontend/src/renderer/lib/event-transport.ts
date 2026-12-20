@@ -5,7 +5,8 @@ import { setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
-import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
 import { applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, type LiveChatDelta, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
@@ -726,7 +727,23 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const next = listed;
 				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
 				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
-				if (projectLeft) invalidate(sessionScmSummaryQueryKey());
+				if (projectLeft) {
+					invalidate(sessionScmSummaryQueryKey());
+				} else if (Array.isArray(cacheEvent.query.state.data)) {
+					for (const project of cacheEvent.query.state.data as WorkspaceSummary[]) {
+						for (const session of project.sessions ?? []) {
+							const prs = session.prs ?? [];
+							if (prs.length === 0) continue;
+							const key = sessionScmSummaryQueryKey(session.id);
+							if (queryClient.getQueryState(key)?.fetchStatus === "fetching") continue;
+							const cached = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(key);
+							if (!cached) continue;
+							const cachedPrs = cached.prs ?? [];
+							const missing = prs.some((pr) => !cachedPrs.some((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url)));
+							if (missing) invalidate(key);
+						}
+					}
+				}
 				let sessionLeft = false;
 				for (const id of previous.sessions) {
 					if (!next.sessions.has(id)) {

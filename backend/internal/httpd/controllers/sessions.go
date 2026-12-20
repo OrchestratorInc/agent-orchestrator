@@ -454,7 +454,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.RequestedOutput.Valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\", \"onboarding\" or omitted", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\" or omitted", nil)
 		return
 	}
 	if len(in.Prompt) > maxPromptLen {
@@ -482,10 +482,6 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Isolation != "" && (in.Kind != domain.KindSubagent || in.Isolation != "shared" && in.Isolation != "worktree") {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
-		return
-	}
-	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
 		return
 	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
@@ -2765,6 +2761,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 			"CHAT_CONFIG_OPTION_INVALID", err.Error(), nil)
 		return
 	}
+	if errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		writeAttachmentWriteError(w, r, err)
 		return
@@ -3311,9 +3312,13 @@ func orchestratorID(r *http.Request) domain.SessionID {
 
 func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	q := r.URL.Query()
+	// Bots are retired. Refuse their filter rather than ignore it, so an old
+	// client asking for one bot's sessions never gets every session.
+	if q.Has("botId") {
+		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: bots were retired; filter by project instead")
+	}
 	filter := sessionsvc.ListFilter{
 		ProjectID:       domain.ProjectID(q.Get("project")),
-		BotID:           domain.BotID(q.Get("botId")),
 		ParentSessionID: domain.SessionID(q.Get("parentSessionId")),
 	}
 	if raw := q.Get("active"); raw != "" {

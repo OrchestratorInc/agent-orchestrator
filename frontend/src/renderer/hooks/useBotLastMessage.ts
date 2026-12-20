@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
+import { assistantMessageTimes, latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 
@@ -21,7 +21,14 @@ export const botLastMessageQueryOptions = (homeSessionId: string, hostId?: strin
 			signal,
 		});
 		if (error) throw error;
-		return latestBotMessagePreview(data?.messages ?? []) ?? null;
+		const messages = data?.messages ?? [];
+		const preview = latestBotMessagePreview(messages);
+		if (!preview) return null;
+		return {
+			...preview,
+			assistantMessageTimes: assistantMessageTimes(messages),
+			truncated: Boolean(data?.hasMoreBefore),
+		};
 	},
 });
 
