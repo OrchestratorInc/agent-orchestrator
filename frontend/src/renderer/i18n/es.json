@@ -6671,6 +6671,7 @@
 	"bots.working.web": "Buscándolo en línea",
 	"bots.working.waiting": "Esperando a la sesión",
 	"bots.working.working": "Trabajando en ello",
+	"bots.working.you": "Esperándote",
 	"chat.newMessages": "Mensajes nuevos",
 	"orchestratorView.pageTitle": "¿De qué debería encargarse este orquestador?",
 	"bots.repos.trayAdd": "Repo",

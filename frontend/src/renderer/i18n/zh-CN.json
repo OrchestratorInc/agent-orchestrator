@@ -6452,6 +6452,7 @@
 	"bots.working.web": "正在上网查找",
 	"bots.working.waiting": "正在等待会话",
 	"bots.working.working": "正在处理",
+	"bots.working.you": "等待你处理",
 	"chat.newMessages": "新消息",
 	"orchestratorView.pageTitle": "这个编排器要负责什么？",
 	"bots.repos.trayAdd": "仓库",

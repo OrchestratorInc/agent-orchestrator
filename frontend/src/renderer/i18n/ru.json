@@ -6781,6 +6781,7 @@
 	"bots.working.web": "Ищу в интернете",
 	"bots.working.waiting": "Жду сеанс",
 	"bots.working.working": "Работаю над этим",
+	"bots.working.you": "Ждёт вас",
 	"chat.newMessages": "Новые сообщения",
 	"orchestratorView.pageTitle": "Чем займётся этот оркестратор?",
 	"bots.repos.trayAdd": "Репозиторий",
