@@ -95,12 +95,14 @@ func (f *Filter) trigger(ctx context.Context, event domain.OrchestratorEvent) (r
 		names := make([]string, len(p.Routines))
 		for i, r := range p.Routines {
 			names[i] = "'" + r.Name + "'"
+			t.Routines = append(t.Routines, r.Name)
 		}
 		t.Kind, t.Why = domain.WakeTriggerRoutine, "Routine "+strings.Join(names, ", ")+" is due."
 	case domain.OrchestratorEventRoutineWorker:
 		var p domain.RoutineWorkerPayload
 		_ = json.Unmarshal(event.Payload, &p)
 		t.Kind, t.Ref = domain.WakeTriggerRoutine, string(p.SessionID)
+		t.Routines = []string{routineName(p.Name)}
 		if p.Reason == domain.RoutineWorkerTimedOut {
 			t.Why = "Routine run " + p.Name + " ran too long and is being stopped."
 		} else {
@@ -402,8 +404,8 @@ func splitPending(pending []domain.ReportRecord, id string) (domain.ReportRecord
 	return self, earlier
 }
 
-// fireFollowUps fires every open follow-up a report answers in one step: the watches it
-// matches and the timers it satisfies, so a matching watch never leaves a named timer open.
+// fireFollowUps fires every open follow-up a report answers in one step: only the one it names,
+// or, when it names none, every watch it matches and timer it satisfies.
 func (f *Filter) fireFollowUps(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
 	watches, err := f.store.ListOpenOrchestratorWatches(ctx, self.SessionID)
 	if err != nil {

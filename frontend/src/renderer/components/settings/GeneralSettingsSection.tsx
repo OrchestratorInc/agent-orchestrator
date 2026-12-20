@@ -31,7 +31,6 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
-import { BotsExperienceRow } from "./BotsExperienceRow";
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
 import { useSettings, useUpdateArchiveOnMerge, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
@@ -602,6 +601,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
+				{developerMode && <DictationToggleRow />}
 				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
@@ -609,11 +609,11 @@ export function GeneralSettingsSection({
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
 				{developerMode && <LeftSidebarV2Row />}
+				{developerMode && <NotificationsRevampRow />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
-				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
@@ -701,6 +701,17 @@ function DiagnosticsRow() {
 	return (
 		<SettingsRow label={t("settings.diagnostics")} description={t("settings.diagnosticsToggleHint")}>
 			<Switch aria-label={t("settings.diagnostics")} checked={diagnostics} onCheckedChange={setDiagnostics} />
+		</SettingsRow>
+	);
+}
+
+function DictationToggleRow() {
+	const { t } = useTranslation();
+	const dictation = useUiStore((state) => state.dictation);
+	const setDictation = useUiStore((state) => state.setDictation);
+	return (
+		<SettingsRow label={t("settings.dictation")} description={t("settings.dictationToggleHint")}>
+			<Switch aria-label={t("settings.dictation")} checked={dictation} onCheckedChange={setDictation} />
 		</SettingsRow>
 	);
 }
@@ -810,6 +821,18 @@ function LeftSidebarV2Row() {
 	return (
 		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
 			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
+function NotificationsRevampRow() {
+	const { t } = useTranslation();
+	const notificationsRevamp = useUiStore((state) => state.notificationsRevamp);
+	const setNotificationsRevamp = useUiStore((state) => state.setNotificationsRevamp);
+	return (
+		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
+			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
 		</SettingsRow>
 	);
 }

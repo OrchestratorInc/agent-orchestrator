@@ -64,13 +64,13 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 	}
 }
 
-func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
+func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"don't message it to do so", "In a wake, the user never sees the text you write"} {
+	for _, want := range []string{"don't message it to do so", "Text you write before or between commands is not sent."} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
@@ -106,14 +106,29 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 	}
 }
 
+func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"})
+	for _, want := range []string{
+		"Before adding a routine, list the existing ones (`ao orchestrator routine list <id>`).",
+		"If one already does the same or a related job, change that one instead of adding another",
+		"when the user asks to edit a routine, change only that one and never add a second beside it",
+		"remove it and add the updated one under the same name",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+}
+
 // A V2 orchestrator writes only its artifacts folder, so it is never told the
 // user can confirm direct code edits; V1 keeps that escape hatch.
 func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
 	const only = "You can write files only in your artifacts folder"
+	const merge = "Merge a pull request only when the human asks"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
-	if !strings.Contains(v2, only) || strings.Contains(v2, insists) {
+	if !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
 		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
 	}
 	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {

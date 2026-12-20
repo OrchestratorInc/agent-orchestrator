@@ -2,6 +2,7 @@ import { beforeEach, expect } from "vitest";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 import { setLoadingDelayForTest } from "../lib/loading-delay";
+import { forgetQuestionDraftsForTest } from "../components/chat/questionDrafts";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
@@ -12,6 +13,9 @@ beforeEach(() => resetAgentLoginLifecycle());
 beforeEach(() => resetTileCopyBucketForTest(99));
 
 beforeEach(() => setLoadingDelayForTest(0));
+
+// A question's unfinished answers are kept module-wide by request id, which tests reuse.
+beforeEach(() => forgetQuestionDraftsForTest());
 
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,
 // i18n catalogs, and DOM stubs unless a window exists.
@@ -210,6 +214,7 @@ if (typeof window !== "undefined") {
 			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
+			authorize: async () => ({ granted: true }),
 			onEvent: () => () => undefined,
 		},
 		app: {
@@ -282,6 +287,9 @@ if (typeof window !== "undefined") {
 			onFullScreen: () => () => undefined,
 			isFocused: async () => true,
 			onFocused: () => () => undefined,
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,

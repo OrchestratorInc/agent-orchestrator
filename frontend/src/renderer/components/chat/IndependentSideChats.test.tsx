@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
-import { typeInLexicalEditor } from "../../test/lexical";
+import { placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
 
 const side = {
 	id: "side-1",
@@ -24,6 +24,7 @@ function renderSideComposer(
 	skills = [{ name: "review", displayName: "review", source: "repo" }],
 ) {
 	const onSend = vi.fn();
+	const onAttach = vi.fn();
 	const onFocusSide = vi.fn();
 	const onCompact = vi.fn();
 	const onNavigate = vi.fn();
@@ -34,7 +35,7 @@ function renderSideComposer(
 			onChange={vi.fn()}
 			onSend={onSend}
 			onInterrupt={vi.fn()}
-			onAttach={vi.fn()}
+			onAttach={onAttach}
 			files={[]}
 			onRemoveFile={vi.fn()}
 			ready
@@ -55,6 +56,7 @@ function renderSideComposer(
 	);
 	return {
 		onSend,
+		onAttach,
 		onFocusSide,
 		onCompact,
 		onNavigate,
@@ -64,6 +66,21 @@ function renderSideComposer(
 }
 
 describe("side composer slash menu", () => {
+	it("attaches a clipboard-history image item while leaving its text in the composer", async () => {
+		const { field, onAttach } = renderSideComposer();
+		await placeLexicalCaretAtEnd(field);
+		const image = new File([new Uint8Array([137, 80, 78, 71])], "history.png", { type: "image/png" });
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+				getData: (type: string) => type === "text/plain" ? "inspect this" : "",
+			},
+		});
+		await waitFor(() => expect(onAttach).toHaveBeenCalledWith([image]));
+		await waitFor(() => expect(field).toHaveTextContent("inspect this"));
+	});
+
 	it("preserves provider commands when a new side cannot open", async () => {
 		const { onSend, onFocusSide, field } = renderSideComposer(emptySideChatDraft(), {}, false);
 		await typeInLexicalEditor(field, "/btw");

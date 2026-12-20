@@ -23,7 +23,6 @@ import {
 } from "./session-reviews";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
-import { withoutBotSessions } from "./bots";
 import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
@@ -149,6 +148,7 @@ export type CommandItem = {
 	title: string;
 	subtitle?: string;
 	lastInteractionAt?: string;
+	lastInteractionSource?: "updated";
 	/**
 	 * The other AO machine the row is on, shown as a badge beside the title. It
 	 * is not part of the subtitle: a long title would truncate it away, and on a
@@ -292,7 +292,7 @@ export function buildFileSessionCommands(
 		group: "sessions",
 		title: session.title,
 		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
-		lastInteractionAt: sessionConversationAt(session),
+		...sessionTimestampFields(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {
 			kind: "open-file-search",
@@ -385,7 +385,7 @@ export function buildChatSearchCommands(
 			group: "messages",
 			title: hit.title || title || t("command.chatFallback"),
 			subtitle: subtitle || undefined,
-			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
+			...sessionTimestampFields(session),
 			...(count > 1 ? { state: t("command.matchCount", { count }) } : {}),
 			contentMatch: true,
 			snippet,
@@ -412,14 +412,17 @@ function attentionMarkerRank(session: WorkspaceSession): number {
 	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
-/** When the person last worked in a session, as the sidebar's age shows it. */
-function sessionConversationAt(session: WorkspaceSession): string | undefined {
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	return at && Number.isFinite(Date.parse(at)) ? at : undefined;
+function sessionTimestampFields(session: WorkspaceSession | undefined): Pick<CommandItem, "lastInteractionAt" | "lastInteractionSource"> {
+	if (!session) return {};
+	const messageAt = [session.lastInteractionAt, session.lastUserMessageAt].find((at) => at && Number.isFinite(Date.parse(at)));
+	if (messageAt) return { lastInteractionAt: messageAt };
+	const fallbackAt = (session.cloud ? [session.updatedAt, session.createdAt] : [session.createdAt])
+		.find((at) => at && Number.isFinite(Date.parse(at)));
+	return fallbackAt ? { lastInteractionAt: fallbackAt, lastInteractionSource: "updated" } : {};
 }
 
 function lastInteraction(session: WorkspaceSession): number {
-	return Date.parse(sessionConversationAt(session) ?? "") || 0;
+	return Date.parse(sessionTimestampFields(session).lastInteractionAt ?? "") || 0;
 }
 
 function sessionCommand(
@@ -433,7 +436,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
-		lastInteractionAt: sessionConversationAt(session),
+		...sessionTimestampFields(session),
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
@@ -701,7 +704,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// person now (input, CI, conflicts, changes requested), then their review
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)).map((session) => ({ workspace, session })))
+		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
 		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
@@ -729,7 +732,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// Most recently worked in first, so the blank palette's few rows are the
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))
+		.flatMap((workspace) => workerSessions(workspace.sessions)
 			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
@@ -1306,7 +1309,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
-			lastInteractionAt: session ? sessionConversationAt(session) : undefined,
+			...sessionTimestampFields(session),
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),

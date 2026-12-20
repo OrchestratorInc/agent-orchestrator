@@ -7,7 +7,7 @@ export type OrchestratorMode = "v1" | "v2";
 /**
  * Which interface the app shows over the same projects: V1 (projects) or V2
  * (bots). It is this desktop's choice and covers every local and self-hosted
- * project. It fails closed to V1: settings still loading, or a daemon that
+ * project; useOrchestratorModeHostSync carries it to each self-hosted machine. It fails closed to V1: settings still loading, or a daemon that
  * predates the setting, read as V1.
  */
 export function useOrchestratorMode(enabled = true): OrchestratorMode {
@@ -21,7 +21,7 @@ export function useOrchestratorModeSupported(): boolean {
 	return settings?.orchestratorMode === "v1" || settings?.orchestratorMode === "v2";
 }
 
-/** Switches the mode. The daemon owns it, so every window agrees. */
+/** Switches the mode. The daemon owns it, so every window agrees; self-hosted machines follow it. */
 export function useUpdateOrchestratorMode() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({

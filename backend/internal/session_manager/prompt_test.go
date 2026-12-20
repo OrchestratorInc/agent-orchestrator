@@ -156,11 +156,6 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 	if strings.Contains(worker, "ao cloud suggest") {
 		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
 	}
-	// A bot's sessions cannot move to Orchestrator Cloud: its orchestrator
-	// has no advise to ask.
-	if bot := botOrchestratorRole(); strings.Contains(bot, "ao cloud advise") {
-		t.Fatal("bot orchestrator prompt carries the cloud suggestion section")
-	}
 }
 
 func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing.T) {
@@ -507,8 +502,14 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 		"These do not wake you.",
 		"## Deciding What to Do After a Wake",
 		"## Following Up With the User",
-		"Always end with `ao wake done`.",
-		"When unsure, choose digest over tell.",
+		"What you write after your last command is your reply, and Orchestrator shows it to the user in your chat.",
+		"always end with the question.",
+		"Otherwise end with no text after your last command.",
+		"Reply only about something the user asked to hear about, something that needs their decision or approval, or a must-act step that failed and you cannot fix yourself.",
+		"Do not report every wake or routine update. Stay silent about finished work the user didn't ask to hear about, review and CI rounds still in progress, and sessions the user is already talking to directly.",
+		"while it is off they are dropped, so stay silent instead: never turn such an update into a reply just to get it reported",
+		"start the reply with `[digest]`",
+		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"The commands and which one to use are in the using-ao skill's commands/follow-up.md.",
 		"Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, a follow-up you set, or a monitor or background task you started that is still running.",
 	} {
@@ -516,7 +517,7 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 			t.Errorf("V2 prompt is missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md"} {
+	for _, unwanted := range []string{"ao follow-up", "--state", "--timeout", "status.md", "ao wake done", "--outcome"} {
 		if strings.Contains(v2, unwanted) {
 			t.Errorf("V2 prompt has %q", unwanted)
 		}
