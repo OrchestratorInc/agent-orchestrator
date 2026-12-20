@@ -348,7 +348,8 @@ pin (`main.ts:64`) are in place. Do not re-implement.
   fork. Never publish to AgentWrapper from a test run.
 - **Stable asset names:** add a release-workflow step renaming each maker output to
   space-free names (`agent-orchestrator-darwin-arm64.zip`,
-  `agent-orchestrator-win32-x64.exe`, the Linux artifact per §11) before upload.
+  `agent-orchestrator-win32-x64.exe`, `agent-orchestrator-win32-arm64.exe`, the
+  Linux artifact per §11) before upload.
 - **Finalize the draft:** flip `draft: false` or add a CI publish step; the constant
   URL only resolves for a published release.
 - **`.zip` for macOS** unpacked with `ditto`; do not switch to `.tar.gz`.

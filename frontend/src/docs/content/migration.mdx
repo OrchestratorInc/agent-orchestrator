@@ -1,13 +1,13 @@
 ---
 title: Migration
-description: Move from the frozen npm CLI and older AO architecture to the desktop app.
+description: Move from the frozen npm CLI and older Orchestrator architecture to the desktop app or the current CLI.
 ---
 
 ## Move to the desktop app
 
-The desktop app is the current supported install. It runs the Go daemon and checks for updates automatically.
+The desktop app is the recommended install. It runs the Go daemon and checks for updates automatically. For a terminal-only setup, the [CLI installer](/installation#install-the-cli-only) installs the current `ao` and its daemon on macOS or Linux without the app.
 
-The npm package `@aoagents/ao` is frozen at `0.10.3`. Existing users can still use it, but it will receive no new features or fixes. New users should install the desktop app instead.
+The npm package `@aoagents/ao` is frozen at `0.10.3`. Existing users can still use it, but it will receive no new features or fixes. New users should install the desktop app or the current CLI instead.
 
 <Steps>
 <Step>
@@ -29,6 +29,8 @@ ao start
 
 The frozen CLI uses this as a bridge to fetch and open the desktop build. It no longer represents the primary product distribution.
 
+The old `ao` stays on your `PATH` at `0.10.3` and can run before the current one. Remove it with `npm uninstall -g @aoagents/ao`, then use the `ao` bundled with the app or install the CLI. `ao doctor` reports which `ao` your shell finds.
+
 </Step>
 <Step>
 
@@ -36,7 +38,9 @@ The frozen CLI uses this as a bridge to fetch and open the desktop build. It no 
 
 Open the desktop app and add each local repository you want to use.
 
-To import legacy projects with the optional CLI, first run `ao import --dry-run` to see what Orchestrator will import and which settings it will drop. Then run `ao import`. Use `--yes` only in an intentional script. Do not copy old session folders into the current database by hand.
+To import legacy projects with the optional CLI, stop the daemon first, because `ao import` writes to the database the daemon owns: quit Orchestrator completely, then run `ao stop` if `ao status` still reports a daemon. Run `ao import --dry-run` to see what Orchestrator will import from `~/.agent-orchestrator` (use `--from <path>` for another location) and which settings it will drop. Then run `ao import` and reopen Orchestrator. The import reads the legacy files without changing them and skips projects that already exist, so you can run it again. Use `--yes` only in an intentional script. Do not copy old session folders into the current database by hand.
+
+`ao import` brings over projects and settings, not agent conversations. To continue existing Claude Code, Codex, or other agent conversations from this computer in Orchestrator, see [Import existing sessions](/guides/import-sessions); for Conductor chats, see [Move from Conductor](/guides/migrate-from-conductor).
 
 </Step>
 <Step>
@@ -47,9 +51,10 @@ Confirm GitHub and at least one agent harness are still authenticated:
 
 ```bash
 gh auth status
+ao agent ls --refresh
 ```
 
-Run the agent harness once outside Orchestrator if its sign-in expired, then restart the desktop app.
+If an agent's sign-in expired, use **Login** for it in **Settings → Agents**, or sign in with the agent's own command, then run `ao agent ls --refresh` again.
 
 </Step>
 </Steps>
@@ -85,7 +90,7 @@ Do not delete the old or new data directories until you have inspected and prese
 
 ## Updates
 
-Installed desktop builds check for updates on launch and periodically while running. If an update is unavailable through the app, download the latest desktop artifact directly. Running a package-manager update cannot move the frozen npm package beyond `0.10.3`.
+Installed desktop builds check for updates on launch and periodically while running; **Settings → Updates** controls automatic updates and the channel. If an update is unavailable through the app, download the latest desktop artifact directly. A CLI-only install updates with `ao update`. Running a package-manager update cannot move the frozen npm package beyond `0.10.3`.
 
 <span id="next" />
 

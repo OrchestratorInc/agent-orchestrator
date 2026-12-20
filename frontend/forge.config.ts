@@ -445,9 +445,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),

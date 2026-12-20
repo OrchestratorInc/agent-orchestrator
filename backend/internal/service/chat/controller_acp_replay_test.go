@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/museacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -39,6 +40,10 @@ func TestMain(m *testing.M) {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		os.Exit(0)
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "acp" && os.Args[2] == "--trust-workspace" && os.Getenv("MUSE_EXPERIMENTAL_ACP") == "on" {
+		runFakeMuseACP()
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -293,4 +298,128 @@ func readACPReplayHost(t *testing.T, dataDir string) persistenthost.Descriptor {
 		t.Fatal(err)
 	}
 	return descriptor
+}
+
+type museStubPlugin struct{ bin string }
+
+func (p museStubPlugin) ResolveBinary(context.Context) (string, error) { return p.bin, nil }
+func (p museStubPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
+	return ports.AgentAuthStatusAuthorized, nil
+}
+
+func runFakeMuseACP() {
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil {
+			continue
+		}
+		switch request.Method {
+		case "initialize":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}},"authMethods":[]}}`+"\n", request.ID)
+		case "session/new":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"muse-live-session","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"onRequest","options":[{"value":"onRequest","name":"On Request"},{"value":"allowAll","name":"Allow All"}]},{"id":"model","name":"Model","category":"model","type":"select","currentValue":"muse-ember-1.1","options":[{"value":"muse-ember-1.1","name":"muse-ember-1.1"}]}]}}`+"\n", request.ID)
+		case "session/set_mode", "session/set_config_option":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+		}
+	}
+}
+
+func TestMusePickerRejectsSandboxCrossingAndKeepsHostReconnectable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	st := openStore(t)
+	dataDir, workspace := t.TempDir(), t.TempDir()
+	logger := slog.New(slog.DiscardHandler)
+	var ids atomic.Uint64
+	newService := func() *chatsvc.Service {
+		svc := chatsvc.New(chatsvc.Options{
+			Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+			Drivers: fakeRegistry{driver: museacp.New(museStubPlugin{bin: os.Args[0]}, logger)},
+			Log:     logger, NewID: func() string { return fmt.Sprintf("muse-%d", ids.Add(1)) }, DataDir: dataDir,
+		})
+		t.Cleanup(func() {
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stopCancel()
+			svc.StopAll(stopCtx)
+		})
+		return svc
+	}
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer stopCancel()
+		if err := persistenthost.Shutdown(stopCtx, dataDir, string(testSession)); err != nil {
+			t.Errorf("host cleanup: %v", err)
+		}
+	})
+
+	firstService := newService()
+	start := chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessMuse, Permissions: ports.PermissionModeDefault,
+		DataDir: dataDir, WorkspacePath: workspace,
+	}
+	first, err := firstService.Start(ctx, start)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	hostBefore := readACPReplayHost(t, dataDir)
+
+	if _, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); !errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		t.Fatalf("SetTurnSettings(default -> bypass) = %v, want ErrChatRuntimeSettingUnsupported", err)
+	}
+	stored, err := st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Settings.ApprovalMode != domain.PermissionModeDefault {
+		t.Fatalf("stored approval mode after rejected bypass = %q, want %q", stored.Settings.ApprovalMode, domain.PermissionModeDefault)
+	}
+
+	if _, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings(default -> auto): %v", err)
+	}
+	saved, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model: "muse-ember-1.1",
+	})
+	if err != nil {
+		t.Fatalf("SetTurnSettings(model with omitted approval): %v", err)
+	}
+	if saved.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("omitted ApprovalMode cleared active mode: got %q, want %q", saved.ApprovalMode, domain.PermissionModeAuto)
+	}
+	if _, err := firstService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); !errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		t.Fatalf("SetTurnSettings(auto -> bypass on sandboxed host) = %v, want ErrChatRuntimeSettingUnsupported", err)
+	}
+
+	stopCtx, stopCancel := context.WithTimeout(ctx, 5*time.Second)
+	firstService.StopAll(stopCtx)
+	stopCancel()
+
+	start.ProviderConversationID = first.ProviderConversationID()
+	start.ReconnectOnly = true
+	secondService := newService()
+	second, err := secondService.Start(ctx, start)
+	if err != nil {
+		t.Fatalf("reconnect after picker saves: %v", err)
+	}
+	hostAfter := readACPReplayHost(t, dataDir)
+	if hostAfter.PID != hostBefore.PID || !hostAfter.StartedAt.Equal(hostBefore.StartedAt) ||
+		second.ProviderConversationID() != first.ProviderConversationID() {
+		t.Fatalf("reconnect did not adopt same live host: before=%+v after=%+v", hostBefore, hostAfter)
+	}
+	if _, err := secondService.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); !errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		t.Fatalf("SetTurnSettings(bypass after reconnect) = %v, want ErrChatRuntimeSettingUnsupported", err)
+	}
 }

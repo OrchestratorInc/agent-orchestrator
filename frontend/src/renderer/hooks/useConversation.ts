@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
@@ -1504,7 +1505,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
 			return data;
 		},
-		onSuccess: () => refreshAfterProviderSwitch(queryClient, sessionId, hostId),
+		onSuccess: () => {
+			markAgentSwitched(sessionId);
+			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
+		},
 		// With no clear answer the daemon may have switched, so what it runs is read back.
 		onError: (error) => {
 			if (!(error instanceof ProviderSwitchFailed)) void refreshAfterProviderSwitch(queryClient, sessionId, hostId).catch(() => {});

@@ -137,6 +137,10 @@ var (
 // wait for the user to resume it.
 var ErrChatLaunchChanged = errors.New("chat provider launch changed")
 
+// ErrChatRuntimeSettingUnsupported means a live turn-setting change cannot be
+// applied to the running provider session and requires restarting Chat.
+var ErrChatRuntimeSettingUnsupported = errors.New("chat runtime setting change is unsupported")
+
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
 // only when every dimension is legacy hook text; trusted text and AO high-water
@@ -1476,6 +1480,13 @@ type ChatConversation interface {
 // daemon-side controller and deliberately leaves provider work alive.
 type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
+}
+
+// ChatTurnSettingsValidator is optionally implemented by a live conversation
+// that checks per-turn setting changes against the running provider process
+// before AO persists them.
+type ChatTurnSettingsValidator interface {
+	ValidateTurnSettings(settings ChatTurnSettings) error
 }
 
 // ChatProviderTerminator is optionally implemented when explicit session

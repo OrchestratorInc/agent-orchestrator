@@ -12,25 +12,60 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
-// launch refuses text-only background calls (task naming): Muse has no
-// verified way to switch off its native tools, so naming falls back at once
-// instead of running the provider with its tools on.
+const (
+	experimentalACPEnv = "MUSE_EXPERIMENTAL_ACP"
+	modeOnRequest      = "onRequest"
+	modeAllowAll       = "allowAll"
+)
+
+var hiddenCommands = acpdriver.HideCommands(
+	"manage-settings",
+	"import",
+	"migrate",
+	"resume-claude",
+	"resume-codex",
+)
+
 var launch = nativeacp.RefuseDisabledTools("Muse ACP", configure)
 
 // New launches `muse acp --trust-workspace`, matching the TUI launch, which already trusts the AO-created session workspace.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:          domain.HarnessMuse,
-		Configure:        launch,
-		SessionPreamble:  acpdriver.StandingPreamble,
-		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
+		Harness:              domain.HarnessMuse,
+		Configure:            launch,
+		SessionMode:          sessionMode,
+		SessionOptions:       acpdriver.ModelOption,
+		SessionPreamble:      acpdriver.StandingPreamble,
+		SuppressSessionModes: true,
+		HideCommand:          hiddenCommands,
+		PermissionPolicy:     acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
+		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Muse ACP sandbox", sandboxState),
 	}, log)
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"acp", "--trust-workspace"}
+	if ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeBypassPermissions {
+		args = append(args, "--disable-sandbox")
+	}
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		args = append(args, "--model", model)
 	}
-	return args, nil, nil
+	return args, map[string]string{experimentalACPEnv: "on"}, nil
+}
+
+func sessionMode(mode ports.PermissionMode) string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		return modeAllowAll
+	default:
+		return modeOnRequest
+	}
+}
+
+func sandboxState(mode ports.PermissionMode) string {
+	if ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+		return "disabled"
+	}
+	return "enabled"
 }
