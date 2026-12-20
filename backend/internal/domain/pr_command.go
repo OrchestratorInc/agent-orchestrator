@@ -43,6 +43,10 @@ func createsPR(command string) bool {
 	}
 	found := false
 	syntax.Walk(file, func(n syntax.Node) bool {
+		// Declaring a function does not execute its body.
+		if _, declaration := n.(*syntax.FuncDecl); declaration {
+			return false
+		}
 		if call, ok := n.(*syntax.CallExpr); !found && ok && len(call.Args) > 0 {
 			args := call.Args
 			found = prCreatingCommand.MatchString(command[args[0].Pos().Offset():args[len(args)-1].End().Offset()])
