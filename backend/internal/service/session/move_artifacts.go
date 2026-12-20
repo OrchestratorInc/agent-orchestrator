@@ -275,7 +275,7 @@ func copyMovedArtifact(from, to *os.Root, name string) (err error) {
 		}
 	}()
 	_, err = io.Copy(output, source)
-	if err = errors.Join(err, output.Close()); err != nil {
+	if err := errors.Join(err, output.Close()); err != nil {
 		return err
 	}
 	if info, statErr := source.Stat(); statErr == nil {
