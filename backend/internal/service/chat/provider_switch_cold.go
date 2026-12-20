@@ -123,7 +123,7 @@ func (s *Service) commitProviderSwitch(
 		if request.ResetContext {
 			started.Conversation.Settings.PlanMode = source.planMode
 		}
-		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
+		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, request); err != nil {
 			return ControllerCommit{}, err
 		}
 		committed := started.Conversation
@@ -314,8 +314,7 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 		return false, errors.Errorf("check queue hold before provider switch: %w", err)
 	}
 	if !held {
-		// A failed latest turn holds the queue too, with no stored hold when an
-		// automation wrote its prompt (#9794).
+		// A failed latest turn can explain a queue without a stored hold (#9794).
 		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
 			return false, errors.Errorf("check failed turn before provider switch: %w", err)
 		}

@@ -73,6 +73,7 @@ func TestUsageLimitHoldIsNotRestoredByAReplay(t *testing.T) {
 	s, session, conversation := seededChatConversation(t)
 	appendBranchPrompt(t, s, session, conversation, "generation-root", "limited", "finish this task")
 	mustNoError(t, s.BindTurnToProvider(ctx, "turn-limited", "provider-limited", testNow))
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "waiting", "queued prompt")
 	const refusal = "You've hit your session limit · resets 12pm (Asia/Calcutta)"
 	mustNoError(t, s.SettleTurn(ctx, conversation.ID, "provider-limited", domain.TurnStateFailed, refusal, testNow))
 	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, testNow); err != nil || !held {
@@ -80,6 +81,7 @@ func TestUsageLimitHoldIsNotRestoredByAReplay(t *testing.T) {
 	}
 	mustNoError(t, s.ReleaseConversationQueue(ctx, conversation.ID))
 	mustNoError(t, s.SettleTurn(ctx, conversation.ID, "provider-limited", domain.TurnStateFailed, "", testNow.Add(time.Minute)))
+	mustNoError(t, s.SettleOrphanedTurns(ctx, session.ID, conversation.ID, testNow))
 	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, testNow); err != nil || held {
 		t.Fatalf("queue held = %v, %v after replaying the released failure", held, err)
 	}

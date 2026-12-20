@@ -2,12 +2,10 @@ package chat_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -186,8 +184,8 @@ func holdQueueBehindUsageLimitOn(t *testing.T, h *harness, conv *fakeConversatio
 
 // limitAutomatedTurnWithMessageQueued leaves the chat idle after a usage limit
 // failed a turn an automation started (a review nudge, a CI notice), with the
-// user's message queued behind it. Only a human prompt records the stored queue
-// hold, so this chat has none; the failed turn alone holds the queue (#9794).
+// user's message queued behind it. Model a chat from before waiting user
+// messages recorded a hold, so only the failed turn explains the queue (#9794).
 func limitAutomatedTurnWithMessageQueued(t *testing.T, h *harness) {
 	t.Helper()
 	ctx := context.Background()
@@ -216,8 +214,8 @@ func limitAutomatedTurnWithMessageQueued(t *testing.T, h *harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held, err := h.st.ConversationQueueHeld(ctx, conversation.ID, h.now()); err != nil || held {
-		t.Fatalf("stored queue hold = %v, %v; the scenario needs a limit with no stored hold", held, err)
+	if err := h.st.ReleaseConversationQueue(ctx, conversation.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -307,7 +305,7 @@ func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T
 	}
 }
 
-// A usage limit that fails an automated turn records no stored queue hold, yet the
+// A chat from an earlier daemon may have no stored hold on an automated turn. The
 // failed turn holds the queue just the same: the user's message waits with nothing
 // running. The desktop picker offers the switch here, so the daemon must take it
 // and keep the queued message, as it does after a limit on the user's own prompt
@@ -630,16 +628,15 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 		name   string
 		origin domain.MessageOrigin
 	}{
-		{"stored hold", domain.MessageOriginHuman},
-		{"failed-turn hold", domain.MessageOriginAutomation},
+		{"human turn", domain.MessageOriginHuman},
+		{"automated turn", domain.MessageOriginAutomation},
 	} {
 		t.Run(hold.name+"/cold restart", func(t *testing.T) {
 			h, _, driver := newEditHarness(t, false)
 			ctx := t.Context()
 			limited := exitProviderWithHeldQueue(t, h, hold.origin, queued)
-			wantStoredHold := hold.origin == domain.MessageOriginHuman
-			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), h.now()); err != nil || held != wantStoredHold {
-				t.Fatalf("stored hold after exit = %v, %v, want %v", held, err, wantStoredHold)
+			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), h.now()); err != nil || !held {
+				t.Fatalf("stored hold after exit = %v, %v", held, err)
 			}
 			branch := loadTestSnapshot(t, h).ActiveBranch.ID
 			replacement, err := h.svc.Start(ctx, chatsvc.StartConfig{
@@ -768,56 +765,59 @@ func TestHeldQueueAfterProviderExit(t *testing.T) {
 	}
 }
 
-func TestRestartRequiresHeldQueueRecovery(t *testing.T) {
-	h, _, driver := newEditHarness(t, false)
-	ctx := t.Context()
-	exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, []string{"queued prompt"})
-	// Fail only the hold write in the harness database, leaving cleanup and drain available.
-	project, ok, err := h.st.GetProject(ctx, string(testProject))
-	if err != nil || !ok {
-		t.Fatalf("read test project: %v, %v", ok, err)
-	}
-	db, err := sql.Open("sqlite", filepath.Join(project.Path, "ao.db"))
+func TestFreshSessionAfterProviderExitLeavesHeldMessagesBehind(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	exitProviderWithHeldQueue(t, h, domain.MessageOriginHuman, []string{"old task"})
+	restarted, target := coldSwitchAfterDaemonRestart(t, h)
+	msg := ports.ChatUserMessage{Text: "new task", ClientMessageID: "fresh", Origin: domain.MessageOriginHuman}
+	_, err := restarted.SwitchProviderAndSend(t.Context(), testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, ResetContext: true, IdempotencyKey: "fresh",
+	}, msg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_hold BEFORE UPDATE OF queue_held_turn_id ON conversations
-		WHEN NEW.queue_held_turn_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'injected hold write failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	cfg := chatsvc.StartConfig{
-		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
-	}
-	if _, err := h.svc.Start(ctx, cfg); !errors.Is(err, domain.ErrQueueHoldRecovery) {
-		t.Fatalf("start without a durable hold: %v", err)
-	}
-	if _, err := h.svc.Controller(testSession); !errors.Is(err, chatsvc.ErrNoController) {
-		t.Fatalf("controller after failed recovery: %v", err)
-	}
-
-	if _, err := db.ExecContext(ctx, "DROP TRIGGER fail_hold"); err != nil {
-		t.Fatal(err)
-	}
-	resumed := newFakeConversation()
-	driver.resumed[cfg.ProviderConversationID] = resumed
-	if _, err := h.svc.Start(ctx, cfg); err != nil {
-		t.Fatalf("restart after recovery: %v", err)
-	}
-	if err := h.svc.DrainQueued(ctx, testSession); err != nil || len(resumed.sentTexts()) != 0 {
-		t.Fatalf("drain after recovery = %v, sent = %q", err, resumed.sentTexts())
-	}
-	if state := turnStateByText(t, loadTestSnapshot(t, h))["queued prompt"]; state != domain.TurnStateQueued {
-		t.Fatalf("prompt after recovery = %q, want queued", state)
+	if got := target.sentTexts(); !slices.Equal(got, []string{msg.Text}) {
+		t.Fatalf("fresh session received %q", got)
 	}
 }
 
-func TestSwitchAfterRestartReleasesTheRecoveredQueue(t *testing.T) {
+func TestHeldQueueWaitsForResumeIntake(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	limited := exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, []string{"queued behind it"})
+	restarted, target := coldSwitchAfterDaemonRestart(t, h)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	restarted.SetColdSwitchLauncher(func(launchCtx context.Context, id domain.SessionID, harness domain.AgentHarness, start func(context.Context, chatsvc.StartConfig) error) error {
+		if err := start(launchCtx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject, Harness: harness, WorkspacePath: t.TempDir()}); err != nil {
+			return err
+		}
+		// The target is published, but the Resume message is not recorded yet.
+		if _, err := restarted.Send(t.Context(), id, ports.ChatUserMessage{Text: "another window"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+			t.Fatalf("send during Resume = %v, want handoff refusal", err)
+		}
+		cancel()
+		return nil
+	})
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited, IdempotencyKey: "resume"}
+	msg := ports.ChatUserMessage{Text: "carry on", Origin: domain.MessageOriginHuman, ClientMessageID: "resume"}
+	if result, err := restarted.SwitchProviderAndSend(ctx, testSession, request, msg); !result.Switched || !errors.Is(err, context.Canceled) {
+		t.Fatalf("switch before cancellation = %v, %v", result.Switched, err)
+	}
+	if err := restarted.DrainQueued(t.Context(), testSession); err != nil || target.sendCallCount() != 0 {
+		t.Fatalf("drain after cancellation sent %q, err %v", target.sentTexts(), err)
+	}
+	if _, err := restarted.SwitchProviderAndSend(t.Context(), testSession, request, msg); err != nil {
+		t.Fatal(err)
+	}
+	assertQueuedThenSent(t, target.sentTexts(), msg.Text)
+}
+
+func TestSwitchAfterDaemonDetachReleasesTheHeldQueue(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := t.Context()
 	queued := []string{"queued prompt"}
-	exitProviderWithHeldQueue(t, h, domain.MessageOriginAutomation, queued)
+	queueBehindFakeUsageLimit(t, h, domain.MessageOriginAutomation, queued)
+	h.svc.StopAll(ctx)
 	if _, err := h.svc.Start(ctx, chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
 		WorkspacePath: t.TempDir(), ProviderConversationID: h.conv.ProviderConversationID(),
@@ -2094,7 +2094,7 @@ type failingProviderSwitchStore struct {
 	err error
 }
 
-func (s failingProviderSwitchStore) CommitProviderSwitch(context.Context, domain.SessionRecord, domain.ConversationBranch, string, domain.ConversationSettings, domain.ConversationActivity) error {
+func (s failingProviderSwitchStore) CommitProviderSwitch(context.Context, domain.SessionRecord, domain.ConversationBranch, string, domain.ConversationSettings, domain.ConversationActivity, domain.ProviderSwitchRequest) error {
 	return s.err
 }
 

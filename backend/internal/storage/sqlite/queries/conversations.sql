@@ -1168,15 +1168,6 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   AND conversation_turns.promoted_to_turn_id IS NULL
   AND conversation_turns.rolled_back_at IS NULL
   AND conversation_turns.state NOT IN ('queued', 'cancelled')
-  -- A second cleanup (EOF or a cold restart) may see a reservation that the
-  -- first cleanup failed before any provider acknowledgement. That settlement
-  -- must not hide the hold from the remaining queue.
-  AND NOT (CAST(sqlc.arg(ignore_unconfirmed_stop_failures) AS INTEGER) = 1
-           AND conversation_turns.state = 'failed'
-           AND conversation_turns.error_message = 'controller ended before the turn completed'
-           AND conversation_turns.promotion_started_at IS NOT NULL
-           AND conversation_turns.started_at IS NULL
-           AND conversation_turns.provider_turn_id = '')
   AND (path.max_sequence IS NULL OR EXISTS (
       SELECT 1 FROM conversation_messages AS lineage_message
       WHERE lineage_message.turn_id = conversation_turns.id
@@ -1462,26 +1453,19 @@ WHERE conversations.id = sqlc.arg(conversation_id)
       SELECT 1 FROM conversation_messages
       JOIN conversation_turns AS member ON member.id = conversation_messages.turn_id
       JOIN conversation_turns AS turn ON turn.id = sqlc.arg(turn_id)
-      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids')))
+      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids'))
+             -- Hold an automated turn for a direct chat prompt already waiting
+             -- behind it. Event and relay batches keep their normal delivery.
+             OR (member.conversation_id = turn.conversation_id
+                 AND member.handled_by_session_id = turn.handled_by_session_id
+                 AND member.branch_id = conversations.active_branch_id AND turn.branch_id = member.branch_id
+                 AND member.state = 'queued' AND member.promotion_started_at IS NULL AND member.rolled_back_at IS NULL
+                 AND conversation_messages.origin = 'human' AND conversation_messages.sender_session_id = ''
+                 AND EXISTS (SELECT 1 FROM conversation_messages AS prompt
+                             WHERE prompt.turn_id = turn.id AND prompt.role = 'user')))
         AND conversation_messages.role = 'user'
         AND (conversation_messages.origin = 'human' OR conversation_messages.authored_by_user = 1)
         AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
-  );
-
--- name: RestoreConversationQueueHold :exec
-UPDATE conversations SET queue_held_turn_id = sqlc.narg(turn_id)
-WHERE conversations.id = sqlc.arg(conversation_id)
-  AND conversations.current_session_id = sqlc.arg(session_id)
-  AND conversations.queue_held_turn_id IS NOT sqlc.narg(turn_id)
-  AND conversations.active_branch_id = (
-      SELECT branch_id FROM conversation_turns WHERE id = sqlc.narg(turn_id)
-  )
-  AND EXISTS (
-      SELECT 1 FROM conversation_turns AS queued
-      WHERE queued.conversation_id = conversations.id
-        AND queued.handled_by_session_id = conversations.current_session_id
-        AND queued.state = 'queued' AND queued.promotion_started_at IS NULL
-        AND queued.rolled_back_at IS NULL
   );
 
 -- name: ReleaseConversationQueue :exec

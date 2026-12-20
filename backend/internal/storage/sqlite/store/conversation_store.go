@@ -595,7 +595,7 @@ func (s *Store) CreateAndActivateConversationBranch(
 // CommitProviderSwitch atomically publishes the fresh provider branch and the
 // target harness/controller metadata. Provider startup happens before this
 // method; until it commits, the old branch remains the durable owner.
-func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity) error {
+func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity, request domain.ProviderSwitchRequest) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit provider switch", func(q *gen.Queries) error {
@@ -646,8 +646,20 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		}); err != nil {
 			return err
 		}
-		if err := q.ReleaseConversationQueue(ctx, branch.ConversationID); err != nil {
-			return errors.Errorf("release queue after provider switch: %w", err)
+		// A fresh session must not receive earlier prompts. A reset that was
+		// itself queued has already reached the front and starts the new session.
+		if request.ResetContext && request.QueuedTurnID == "" {
+			if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+				ConversationID: branch.ConversationID, CompletedAt: timeToNullTime(rec.UpdatedAt),
+			}); err != nil {
+				return errors.Errorf("interrupt queue before fresh session: %w", err)
+			}
+		}
+		// Resume releases the queue in the transaction that appends its message.
+		if request.ResumeTurnID == "" {
+			if err := q.ReleaseConversationQueue(ctx, branch.ConversationID); err != nil {
+				return errors.Errorf("release queue after provider switch: %w", err)
+			}
 		}
 		// A forced switch has cancelled its queue by now, so any turn still queued is one
 		// a held queue keeps for the new agent: it runs after this row, not where its
@@ -1281,22 +1293,14 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 // failed turn holds the queue whoever authored its prompt: only a completed turn
 // releases queued work, so queued messages behind it are not work in flight.
 func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
-	row, err := latestSettledConversationTurn(ctx, s.conversationReader(ctx), conversationID, false)
-	return row.State == domain.TurnStateFailed, err
-}
-
-func latestSettledConversationTurn(ctx context.Context, q *gen.Queries, conversationID string, ignoreUnconfirmedStopFailures bool) (gen.ConversationTurn, error) {
-	row, err := q.SelectLatestSettledConversationTurn(ctx, gen.SelectLatestSettledConversationTurnParams{
-		ConversationID:                conversationID,
-		IgnoreUnconfirmedStopFailures: boolInt(ignoreUnconfirmedStopFailures),
-	})
+	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return gen.ConversationTurn{}, nil
+		return false, nil
 	}
 	if err != nil {
-		return gen.ConversationTurn{}, errors.Errorf("select latest settled turn of %s: %w", conversationID, err)
+		return false, errors.Errorf("select latest settled turn of %s: %w", conversationID, err)
 	}
-	return row, nil
+	return row.State == domain.TurnStateFailed, nil
 }
 
 // HasDispatchedConversationTurn reports whether the active branch lineage keeps
@@ -2081,18 +2085,9 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	// Recover the hold before best-effort cleanup. Even if cleanup fails, a
-	// replacement must not drain these prompts ahead of the limited turn.
-	heldConversationID, inferredTurnID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
+	heldConversationID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
 	if err != nil {
-		return errors.Errorf("%w: %w", domain.ErrQueueHoldRecovery, err)
-	}
-	if inferredTurnID != "" {
-		if err := q.RestoreConversationQueueHold(ctx, gen.RestoreConversationQueueHoldParams{
-			ConversationID: heldConversationID, TurnID: nullableString(inferredTurnID), SessionID: &session,
-		}); err != nil {
-			return errors.Errorf("%w for %s: %w", domain.ErrQueueHoldRecovery, heldConversationID, err)
-		}
+		return err
 	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
@@ -2112,28 +2107,17 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 	return nil
 }
 
-// Read the hold on the cleanup writer before settling any turns. The latest
-// visible usage-limit failure can hold the queue without a stored hold, as
-// when an automation authored the limited prompt.
-func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (heldConversationID, inferredTurnID string, err error) {
+// The failure records the hold. Inferring one from history here would undo a
+// release or inherit the previous provider's failure after a switch.
+func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (string, error) {
 	if conversationID == "" {
-		return "", "", nil
+		return "", nil
 	}
 	held, err := conversationQueueHeld(ctx, q, conversationID, now)
-	if err != nil {
-		return "", "", err
+	if !held {
+		return "", err
 	}
-	if held {
-		return conversationID, "", nil
-	}
-	turn, err := latestSettledConversationTurn(ctx, q, conversationID, true)
-	if err != nil {
-		return "", "", err
-	}
-	if turnToDomain(turn).UsageLimit != nil {
-		return conversationID, turn.ID, nil
-	}
-	return "", "", nil
+	return conversationID, nil
 }
 
 // SettleStrandedActivities settles rows on finished turns and child runs or idle
@@ -2286,7 +2270,7 @@ func cleanupOwnedControllerWork(
 	} else {
 		var heldConversationID string
 		if keepHeldQueue && currentOwner {
-			heldConversationID, _, err = heldQueueForSettlement(ctx, q, conversationID, now)
+			heldConversationID, err = heldQueueForSettlement(ctx, q, conversationID, now)
 			if err != nil {
 				return false, err
 			}
