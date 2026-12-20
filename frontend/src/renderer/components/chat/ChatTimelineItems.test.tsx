@@ -513,6 +513,23 @@ describe("AssistantMessage streaming", () => {
 		expect(frames.size).toBe(0);
 	});
 
+	it("does not truncate an already visible opening snapshot with combining marks on spaces", () => {
+		const initial = "a".repeat(28) + " \u0301 \u0301X";
+		const full = initial + "Y and more streaming text";
+		const view = render(<AssistantMessage message={message({ text: initial })} />);
+		expect(document.querySelector("p")?.textContent).toBe(initial);
+
+		view.rerender(<AssistantMessage message={message({ text: full })} />);
+		const partial = document.querySelector("p")?.textContent ?? "";
+		expect(partial.startsWith(initial)).toBe(true);
+		expect(partial).toBe(initial + "Y");
+		expect(frames.size).toBeGreaterThan(0);
+
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(full);
+		expect(frames.size).toBe(0);
+	});
+
 	it("shows a provider correction immediately and starts a fresh drain afterward", () => {
 		const view = render(<AssistantMessage message={message()} />);
 		view.rerender(<AssistantMessage message={message({ text: "a".padEnd(2000, "x") })} />);

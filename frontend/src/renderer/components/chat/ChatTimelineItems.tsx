@@ -323,10 +323,8 @@ function openingImmediatePrefix(graphemes: string[], threshold: number): { text:
 	for (const grapheme of graphemes) {
 		text += grapheme;
 		count++;
-		if (grapheme.trim().length > 0) {
-			visible += grapheme.length;
-			if (visible >= threshold) break;
-		}
+		visible += grapheme.trim().length;
+		if (visible >= threshold) break;
 	}
 	return { text, count };
 }
