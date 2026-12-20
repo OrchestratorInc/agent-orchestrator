@@ -890,14 +890,18 @@ function $nodeOffset(target: LexicalNode): number | undefined {
 	return undefined;
 }
 
-function $caretInDictation(run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
-	const caret = $caretOffset();
+function $pointInDictation(point: RangeSelection["anchor"], run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	const offset = $pointOffset(point);
 	const anchor = $getNodeByKey(run.anchor);
-	if (caret === undefined || !anchor) return false;
+	if (offset === undefined || !anchor) return false;
 	const start = $nodeOffset(anchor);
 	if (start === undefined) return false;
 	const length = run.keys.reduce((sum, key) => sum + ($getNodeByKey(key)?.getTextContent().length ?? 0), 0);
-	return caret >= start && caret <= start + length;
+	return offset >= start && offset <= start + length;
+}
+
+function $selectionInDictation(selection: BaseSelection | null, run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	return $isRangeSelection(selection) && $pointInDictation(selection.anchor, run) && $pointInDictation(selection.focus, run);
 }
 
 function $joinsPreviousWordAfterCleanup(point: RangeSelection["anchor"], run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
@@ -1358,7 +1362,7 @@ const EditorBridge = forwardRef<
 						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
 						dictation.current = run;
 					}
-					const follow = !continuing || $caretInDictation(run);
+					const follow = !continuing || $selectionInDictation($getSelection(), run);
 					const letters = Array.from(run.prefix + text);
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
@@ -1393,7 +1397,7 @@ const EditorBridge = forwardRef<
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
 					const selection = $getSelection();
-					const moved = $isRangeSelection(selection) && !$caretInDictation(run);
+					const moved = !$selectionInDictation(selection, run);
 					if (text && $isRangeSelection(selection) && (moved || !anchor)) {
 						const body = run.prefix && text.startsWith(run.prefix) ? text.slice(run.prefix.length) : text;
 						const start = selection.isBackward() ? selection.focus : selection.anchor;

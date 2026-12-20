@@ -8,7 +8,7 @@ import { lexicalEditorText, placeLexicalCaret, placeLexicalCaretAtEnd, typeInLex
 
 function renderEditor() {
 	const ref = createRef<ComposerEditorHandle>();
-	render(
+	const view = render(
 		<TooltipProvider>
 			<ComposerEditor
 				ref={ref}
@@ -27,7 +27,7 @@ function renderEditor() {
 			/>
 		</TooltipProvider>,
 	);
-	return { ref, field: screen.getByLabelText("Message") as HTMLElement };
+	return { ref, field: screen.getByLabelText("Message") as HTMLElement, view };
 }
 
 function selectBackward(field: HTMLElement, from: number, to: number) {
@@ -105,5 +105,19 @@ describe("dictation insertion", () => {
 		act(() => ref.current?.dictate("spoken"));
 		act(() => ref.current?.endDictation(true));
 		expect(lexicalEditorText(field)).toBe("Hello spoken");
+	});
+
+	it("replaces the same range whichever direction it is selected", async () => {
+		for (const [from, to] of [[2, 6], [6, 2]] as const) {
+			const { ref, field, view } = renderEditor();
+			await typeInLexicalEditor(field, "Hello world");
+			await placeLexicalCaret(field, 5);
+			act(() => ref.current?.dictate("spoken"));
+			selectRange(field, from, to);
+			act(() => ref.current?.dictate("spoken"));
+			act(() => ref.current?.endDictation(true));
+			expect(lexicalEditorText(field)).toBe("He spoken world");
+			view.unmount();
+		}
 	});
 });
