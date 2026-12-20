@@ -446,26 +446,43 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		params["developerInstructions"] = cfg.SystemPrompt
 	}
 
+	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	if err := conv.startFreshThread(openCtx, params); err != nil {
+		_ = conv.Terminate()
+		return nil, err
+	}
+	return conv, nil
+}
+
+func (c *conversation) startFreshThread(ctx context.Context, params map[string]any) error {
 	var resp struct {
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
+		Cwd             string `json:"cwd"`
 		Model           string `json:"model"`
 		ReasoningEffort string `json:"reasoningEffort"`
 	}
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
-	defer cancel()
-	if err := conv.conn.request(openCtx, "thread/start", params, &resp); err != nil {
-		_ = conv.Terminate()
-		return nil, errors.Errorf("thread/start: %w", err)
+	if err := c.conn.request(ctx, "thread/start", params, &resp); err != nil {
+		return errors.Errorf("thread/start: %w", err)
 	}
 	if resp.Thread.ID == "" {
-		_ = conv.Terminate()
-		return nil, errors.New("thread/start returned no thread id")
+		return errors.New("thread/start returned no thread id")
 	}
-
-	conv.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
-	return conv, nil
+	// A surviving host can predate workspace-specific pools.
+	if c.workspace != "" && resp.Cwd != c.workspace {
+		if !filepath.IsAbs(resp.Cwd) {
+			return errors.New("thread/start returned no absolute workspace")
+		}
+		expected, expectedErr := os.Stat(c.workspace)
+		actual, actualErr := os.Stat(resp.Cwd)
+		if expectedErr != nil || actualErr != nil || !os.SameFile(expected, actual) {
+			return errors.Errorf("thread/start returned workspace %q, expected %q", resp.Cwd, c.workspace)
+		}
+	}
+	c.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
+	return nil
 }
 
 // addSkillRoots gives a new app-server the session's bridged skills. The roots
@@ -618,21 +635,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// had not answered), so Codex never saved it: a new thread loses nothing.
 		delete(params, "threadId")
 		delete(params, "cwd")
-		var started struct {
-			Thread struct {
-				ID string `json:"id"`
-			} `json:"thread"`
-			Model           string `json:"model"`
-			ReasoningEffort string `json:"reasoningEffort"`
-		}
-		if err = conv.conn.request(resumeCtx, "thread/start", params, &started); err == nil && started.Thread.ID == "" {
-			err = errors.New("thread/start returned no thread id")
-		}
-		if err != nil {
+		if err := conv.startFreshThread(resumeCtx, params); err != nil {
 			_ = conv.Terminate()
 			return nil, errors.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err)
 		}
-		conv.start(started.Thread.ID, started.Model, started.ReasoningEffort)
 		return conv, nil
 	}
 	if err != nil {
