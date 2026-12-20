@@ -94,6 +94,8 @@ type APIDeps struct {
 	ShellTerminals controllers.ShellTerminalService
 	RepoSetup      controllers.RepoSetupService
 	Connectors     controllers.ConnectorService
+	// AOMCP serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+	AOMCP AOMCPHandler
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -206,6 +208,11 @@ func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
 		log.Warn("mobile device roster has no liveness tracker wired; every device will report offline")
 	}
 	return deps
+}
+
+// AOMCPHandler serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+type AOMCPHandler interface {
+	ServeSession(w http.ResponseWriter, r *http.Request, sessionID string)
 }
 
 // API owns one controller per resource and is the single Register call the
@@ -413,6 +420,19 @@ func serveWithSetupBudget(next http.Handler, w http.ResponseWriter, req *http.Re
 // as muxed terminal streams stay outside this timeout group.
 func (a *API) Register(root chi.Router) {
 	a.connectors.RegisterRoot(root)
+	root.HandleFunc("/mcp/s/{sessionId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		sessionID := chi.URLParam(r, "sessionId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(sessionID); err == nil {
+				sessionID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSession(w, r, sessionID)
+	})
 	timeout := a.cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = config.DefaultRequestTimeout

@@ -183,6 +183,8 @@ type Service struct {
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
 	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+	aoMCPMu            sync.Mutex
+	aoMCP              func(sessionID string) (ports.ChatMCPServerConfig, bool)
 }
 
 // MCPServerOrigins resolves configured remote MCP server origins by server name.
@@ -638,18 +640,28 @@ func cloneStartConfig(cfg StartConfig) StartConfig {
 	cloned.AdditionalDirectories = append([]string(nil), cfg.AdditionalDirectories...)
 	cloned.MCPServers = make([]ports.ChatMCPServerConfig, len(cfg.MCPServers))
 	for index, server := range cfg.MCPServers {
-		server.Args = append([]string(nil), server.Args...)
-		server.Env = make(map[string]string, len(cfg.MCPServers[index].Env))
-		for key, value := range cfg.MCPServers[index].Env {
-			server.Env[key] = value
-		}
-		server.Headers = make(map[string]string, len(cfg.MCPServers[index].Headers))
-		for key, value := range cfg.MCPServers[index].Headers {
-			server.Headers[key] = value
-		}
-		cloned.MCPServers[index] = server
+		cloned.MCPServers[index] = cloneMCPServerConfig(server)
 	}
 	return cloned
+}
+
+func cloneMCPServerConfig(server ports.ChatMCPServerConfig) ports.ChatMCPServerConfig {
+	server.Args = append([]string(nil), server.Args...)
+	env := make(map[string]string, len(server.Env))
+	for key, value := range server.Env {
+		env[key] = value
+	}
+	server.Env = env
+	headers := make(map[string]string, len(server.Headers))
+	for key, value := range server.Headers {
+		headers[key] = value
+	}
+	server.Headers = headers
+	if server.Relay != nil {
+		relay := cloneMCPServerConfig(*server.Relay)
+		server.Relay = &relay
+	}
+	return server
 }
 
 // strandedActivitySettler is implemented by stores that can settle running rows

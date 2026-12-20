@@ -77,7 +77,26 @@ func NewDaemonClient() Daemon {
 	return daemonClient{http: &http.Client{Timeout: 2 * time.Minute}}
 }
 
-type daemonClient struct{ http *http.Client }
+// NewLoopbackDaemonClient calls a known loopback daemon base URL on behalf of cfg.
+func NewLoopbackDaemonClient(baseURL string, httpClient, streamClient *http.Client, cfg SessionConfig) Daemon {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 2 * time.Minute}
+	}
+	c := cfg
+	return daemonClient{
+		http:       httpClient,
+		streamHTTP: streamClient,
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		cfg:        &c,
+	}
+}
+
+type daemonClient struct {
+	http       *http.Client
+	streamHTTP *http.Client
+	baseURL    string
+	cfg        *SessionConfig
+}
 
 const agentTokenEnv = "AO_TOKEN"
 
@@ -142,32 +161,42 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any) (
 }
 
 func (d daemonClient) sendReader(ctx context.Context, method, path string, body io.Reader, contentType string, timeout time.Duration) (*http.Response, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
-	info, err := runfile.Read(cfg.RunFilePath)
-	if err != nil {
-		return nil, err
-	}
-	if info == nil || !processalive.Alive(info.PID) {
-		return nil, errors.New("the Orchestrator daemon is not running")
-	}
 	if body == nil {
 		body = http.NoBody
 	}
 	if !strings.HasPrefix(path, "/") {
 		path = "/api/v1/" + path
 	}
-	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
-	req, err := http.NewRequestWithContext(ctx, method, url, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	var targetURL string
+	if d.baseURL != "" {
+		targetURL = d.baseURL + path
+	} else {
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		info, err := runfile.Read(cfg.RunFilePath)
+		if err != nil {
+			return nil, err
+		}
+		if info == nil || !processalive.Alive(info.PID) {
+			return nil, errors.New("the Orchestrator daemon is not running")
+		}
+		targetURL = fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
 	if err != nil {
 		return nil, err
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	sc := SessionConfigFromEnv()
+	var sc SessionConfig
+	if d.cfg != nil {
+		sc = *d.cfg
+	} else {
+		sc = SessionConfigFromEnv()
+	}
 	if id := sc.callerSession(); id != "" {
 		req.Header.Set(caller.Header, id)
 	} else if token := sc.agentToken(); token != "" {
@@ -179,20 +208,24 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	if side := strings.TrimSpace(sc.SideConversationID); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)
 	}
-	client := *d.http
-	client.Timeout = timeout
-	if timeout == 0 {
-		// Bound stalled daemon responses after the upload body finishes without
-		// imposing a total request timeout that would cut off large uploads.
-		base, ok := client.Transport.(*http.Transport)
-		if !ok || base == nil {
-			base, _ = http.DefaultTransport.(*http.Transport)
+	var client *http.Client
+	if timeout == 0 && d.streamHTTP != nil {
+		client = d.streamHTTP
+	} else {
+		copyClient := *d.http
+		copyClient.Timeout = timeout
+		if timeout == 0 {
+			base, ok := copyClient.Transport.(*http.Transport)
+			if !ok || base == nil {
+				base, _ = http.DefaultTransport.(*http.Transport)
+			}
+			if base != nil {
+				tr := base.Clone()
+				tr.ResponseHeaderTimeout = 2 * time.Minute
+				copyClient.Transport = tr
+			}
 		}
-		if base != nil {
-			tr := base.Clone()
-			tr.ResponseHeaderTimeout = 2 * time.Minute
-			client.Transport = tr
-		}
+		client = &copyClient
 	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {

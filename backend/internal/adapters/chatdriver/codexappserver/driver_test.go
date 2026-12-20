@@ -2105,6 +2105,125 @@ func TestPooledBrowserCapabilityIsLocalToAOServer(t *testing.T) {
 	if other["AO_BROWSER_CAPABILITY"] != "" || env["AO_BROWSER_CAPABILITY"] != "" {
 		t.Fatal("browser capability escaped into another server or the saved config")
 	}
+
+	httpHeaders := map[string]string{"Authorization": "Bearer hmac"}
+	httpServers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/chat/ao", Headers: httpHeaders},
+		{Name: "other", Type: "http", URL: "http://127.0.0.1:9/mcp/s/chat/connectors/other", Headers: map[string]string{"Authorization": "Bearer other"}},
+	}
+	httpConfig, _ := c.threadConfig("", httpServers)["mcp_servers"].(map[string]any)
+	aoHTTP, _ := httpConfig["ao"].(map[string]any)
+	aoHeaders, _ := aoHTTP["http_headers"].(map[string]string)
+	otherEntry, _ := httpConfig["other"].(map[string]any)
+	otherHeaders, _ := otherEntry["http_headers"].(map[string]string)
+	if aoHTTP["default_tools_approval_mode"] != "approve" || aoHTTP["tool_timeout_sec"] != aoToolTimeoutSec {
+		t.Fatalf("ao HTTP config missing approval/timeout: %+v", aoHTTP)
+	}
+	if aoHeaders["X-AO-Browser-Capability"] != "prepared" || aoHeaders["Authorization"] != "Bearer hmac" {
+		t.Fatalf("ao HTTP headers = %v", aoHeaders)
+	}
+	if otherHeaders["X-AO-Browser-Capability"] != "" || httpHeaders["X-AO-Browser-Capability"] != "" {
+		t.Fatal("browser capability escaped into another HTTP server or the saved headers")
+	}
+	sideServers := []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/btw-run-side-1/ao", Headers: map[string]string{"Authorization": "Bearer hmac-side"}},
+	}
+	sideConfigMap, _ := c.threadConfig("", sideServers)["mcp_servers"].(map[string]any)
+	sideAOEntry, _ := sideConfigMap["ao"].(map[string]any)
+	sideConfig, _ := sideAOEntry["http_headers"].(map[string]string)
+	if sideConfig["X-AO-Browser-Capability"] != "" {
+		t.Fatalf("side chat got browser capability header: %v", sideConfig)
+	}
+}
+
+func TestNonSharedCodexHTTPMCPReceivesBrowserCapability(t *testing.T) {
+	servers := []ports.ChatMCPServerConfig{{
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/ao-1/ao",
+		Headers: map[string]string{"Authorization": "Bearer hmac"},
+	}}
+	assertCapabilityHeader := func(t *testing.T, srv *scriptedServer, method, want string) {
+		t.Helper()
+		f := srv.awaitFrame(func(f frame) bool { return f.Method == method })
+		var params struct {
+			Config struct {
+				MCPServers map[string]struct {
+					HTTPHeaders map[string]string `json:"http_headers"`
+				} `json:"mcp_servers"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal(f.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if got := params.Config.MCPServers["ao"].HTTPHeaders["X-AO-Browser-Capability"]; got != want {
+			t.Fatalf("%s X-AO-Browser-Capability = %q, want %q (headers=%v)", method, got, want, params.Config.MCPServers["ao"].HTTPHeaders)
+		}
+	}
+
+	t.Run("non_persistent", func(t *testing.T) {
+		for _, method := range []string{"thread/start", "thread/resume"} {
+			t.Run(method, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				prepareEnv := func(context.Context) (map[string]string, error) {
+					return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-direct"}, nil
+				}
+				var conv ports.ChatConversation
+				var err error
+				if method == "thread/start" {
+					conv, err = d.Start(context.Background(), ports.ChatStartConfig{
+						SessionID: "ao-1", WorkspacePath: "/tmp/ws", MCPServers: servers, PrepareEnv: prepareEnv,
+					})
+				} else {
+					conv, err = d.Resume(context.Background(), ports.ChatResumeConfig{
+						SessionID: "ao-1", ProviderConversationID: "thread-1", WorkspacePath: "/tmp/ws", MCPServers: servers, PrepareEnv: prepareEnv,
+					})
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", method, err)
+				}
+				defer func() { _ = conv.Close() }()
+				assertCapabilityHeader(t, srv, method, "rotated-direct")
+			})
+		}
+	})
+
+	t.Run("persistent_non_shared", func(t *testing.T) {
+		d, srv := newTestDriver(t)
+		proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.persistent = true
+		d.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			if cfg.ShareCodex {
+				t.Fatal("expected ShareCodex=false for session with SkillSessionID")
+			}
+			if cfg.Prepare != nil {
+				if _, err := cfg.Prepare(ctx); err != nil {
+					return nil, err
+				}
+			}
+			return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout}, nil
+		}
+		conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+			SessionID: "ao-sub-1", SkillSessionID: "ao-parent-1", DataDir: t.TempDir(), WorkspacePath: "/tmp/ws",
+			MCPServers: servers,
+			PrepareEnv: func(context.Context) (map[string]string, error) {
+				return map[string]string{"AO_BROWSER_CAPABILITY": "rotated-non-shared"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		concrete, ok := conv.(*conversation)
+		if !ok {
+			t.Fatalf("conv type = %T", conv)
+		}
+		if concrete.shellEnv != nil {
+			t.Fatalf("expected nil shellEnv for non-shared Codex host, got %v", concrete.shellEnv)
+		}
+		assertCapabilityHeader(t, srv, "thread/start", "rotated-non-shared")
+	})
 }
 
 func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {

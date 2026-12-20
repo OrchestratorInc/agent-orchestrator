@@ -6449,6 +6449,157 @@ func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.
 	if err != nil || len(servers) != 1 || servers[0].Http == nil || servers[0].Stdio != nil {
 		t.Fatalf("with HTTP support: %+v, %v", servers, err)
 	}
+
+	aoHeaders := map[string]string{"Authorization": "Bearer hmac"}
+	aoHTTP := ports.ChatMCPServerConfig{
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/mer-1/ao", Headers: aoHeaders,
+		Relay: &ports.ChatMCPServerConfig{
+			Name: "ao", Type: "stdio", Command: "/opt/ao-mcp",
+			Env: map[string]string{"AO_SESSION_ID": "mer-1"},
+		},
+	}
+	fallback, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{aoHTTP}, acpsdk.McpCapabilities{}, "cap-1")
+	if err != nil || len(fallback) != 1 || fallback[0].Stdio == nil || fallback[0].Http != nil || fallback[0].Stdio.Command != "/opt/ao-mcp" {
+		t.Fatalf("ao without HTTP support = %+v, %v", fallback, err)
+	}
+	withCap, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{aoHTTP, config}, acpsdk.McpCapabilities{Http: true}, "cap-1")
+	if err != nil || len(withCap) != 2 {
+		t.Fatalf("withCap = %+v, %v", withCap, err)
+	}
+	hasHeader := func(hs []acpsdk.HttpHeader, name, value string) bool {
+		for _, h := range hs {
+			if h.Name == name && h.Value == value {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasHeader(withCap[0].Http.Headers, "X-AO-Browser-Capability", "cap-1") {
+		t.Fatalf("ao HTTP missing browser capability header: %+v", withCap[0].Http.Headers)
+	}
+	if hasHeader(withCap[1].Http.Headers, "X-AO-Browser-Capability", "cap-1") || aoHeaders["X-AO-Browser-Capability"] != "" {
+		t.Fatalf("browser capability leaked to another server or caller map: %+v %v", withCap[1].Http.Headers, aoHeaders)
+	}
+	sideAO := ports.ChatMCPServerConfig{
+		Name: "ao", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/btw-run-side-1/ao",
+		Headers: map[string]string{"Authorization": "Bearer hmac-side"},
+	}
+	sideServers, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{sideAO}, acpsdk.McpCapabilities{Http: true}, "cap-1")
+	if err != nil || hasHeader(sideServers[0].Http.Headers, "X-AO-Browser-Capability", "cap-1") {
+		t.Fatalf("side chat got browser capability header: %+v, %v", sideServers, err)
+	}
+}
+
+func TestReattachedLiveHostPreservesBrowserCapabilityOnRollbackReopen(t *testing.T) {
+	caps := acpsdk.AgentCapabilities{
+		McpCapabilities: acpsdk.McpCapabilities{Http: true},
+		SessionCapabilities: acpsdk.SessionCapabilities{
+			Resume: &acpsdk.SessionResumeCapabilities{},
+			Close:  &acpsdk.SessionCloseCapabilities{},
+		},
+	}
+	agent := &fakeAgent{capabilities: &caps}
+	initialize, err := json.Marshal(acpsdk.InitializeResponse{
+		ProtocolVersion:   acpsdk.ProtocolVersionNumber,
+		AgentCapabilities: caps,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientToAgentR, clientToAgentW := io.Pipe()
+	agentToClientR, agentToClientW := io.Pipe()
+	agent.conn = acpsdk.NewAgentSideConnection(agent, agentToClientW, clientToAgentR)
+	agent.wire = agentToClientW
+	t.Cleanup(func() {
+		_ = clientToAgentW.Close()
+		_ = clientToAgentR.Close()
+		_ = agentToClientW.Close()
+		_ = agentToClientR.Close()
+	})
+
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+		},
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "fake"}, nil
+		},
+		Rollback: &Rollback{
+			Supported: func(acpsdk.InitializeResponse) bool { return true },
+			Run: func(context.Context, RollbackRequest) (RollbackResult, error) {
+				return RollbackResult{}, nil
+			},
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: clientToAgentW, Stdout: agentToClientR, Reconnected: true,
+			ACPState: &persistenthost.ACPState{
+				InitializeResult:  initialize,
+				SessionResult:     session,
+				SessionID:         "provider-session",
+				BrowserCapability: "cap-live",
+			},
+		}, nil
+	}
+
+	workspace := t.TempDir()
+	opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: workspace,
+		ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+		MCPServers: []ports.ChatMCPServerConfig{{
+			Name: "ao", Type: "http", URL: "http://127.0.0.1:9/mcp/s/ao-session/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac"},
+		}},
+		PrepareEnv: func(context.Context) (map[string]string, error) {
+			t.Fatal("live reconnect must not rotate launch credentials")
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events())
+	conv, ok := opened.(*conversation)
+	if !ok {
+		t.Fatalf("opened type = %T", opened)
+	}
+	if err := conv.ActivateLiveReconnect(context.Background(), ""); err != nil {
+		t.Fatalf("ActivateLiveReconnect: %v", err)
+	}
+
+	rollbacker, ok := opened.(ports.ChatMessageRollbacker)
+	if !ok {
+		t.Fatalf("opened does not implement ChatMessageRollbacker: %T", opened)
+	}
+	if err := rollbacker.RollbackToMessage(context.Background(), ports.ChatRollbackTarget{ProviderTurnID: "turn-1"}); err != nil {
+		t.Fatalf("RollbackToMessage: %v", err)
+	}
+	agent.mu.Lock()
+	resumed := agent.resumeParams
+	resumes := agent.resumeCalls
+	agent.mu.Unlock()
+	if resumes != 1 || len(resumed.McpServers) != 1 || resumed.McpServers[0].Http == nil {
+		t.Fatalf("resumeCalls=%d mcpServers=%+v", resumes, resumed.McpServers)
+	}
+	foundCap, foundAuth := false, false
+	for _, h := range resumed.McpServers[0].Http.Headers {
+		if h.Name == "X-AO-Browser-Capability" && h.Value == "cap-live" {
+			foundCap = true
+		}
+		if h.Name == "Authorization" && h.Value == "Bearer hmac" {
+			foundAuth = true
+		}
+	}
+	if !foundCap || !foundAuth {
+		t.Fatalf("reopened ao MCP headers = %+v, want X-AO-Browser-Capability=cap-live and Authorization=Bearer hmac", resumed.McpServers[0].Http.Headers)
+	}
 }
 
 // TestNormalizeMCPServersEmptyReturnsEmptySlice verifies that empty configs

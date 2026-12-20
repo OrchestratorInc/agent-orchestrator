@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
@@ -593,6 +594,106 @@ func TestWebhookRoutesServeTheUserAndAManageToken(t *testing.T) {
 		hooks.saved = webhook.Config{}
 		if w := put(who.header, who.value); w.Code != 200 || strings.Contains(w.Body.String(), "secret-key") || hooks.saved.Key != "secret-key" {
 			t.Errorf("%q: %d %s, saved %+v", who.header, w.Code, w.Body, hooks.saved)
+		}
+	}
+}
+
+func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manageGrant, _ := access.NewGrant(access.LevelManage, nil, time.Time{})
+	_, manageSecret, err := registry.Create("manage", manageGrant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aoMCP := mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
+		DataDir:      t.TempDir(),
+		Version:      "test",
+		OnToolCalled: func(string, bool) {},
+		SessionLookup: func(_ context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
+			switch sessionID {
+			case "ao-1":
+				return mcpserver.SessionConfig{SessionID: "ao-1"}, true
+			case "btw-run1-side-1":
+				return mcpserver.SessionConfig{SessionID: "btw-run1-side-1", SideConversationID: "side-1"}, true
+			default:
+				return mcpserver.SessionConfig{}, false
+			}
+		},
+	})
+	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
+		Access: registry,
+		AOMCP:  aoMCP,
+	}, ControlDeps{})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	aoMCP.SetBaseURL(srv.URL)
+
+	endpoint, headers, ok := aoMCP.ForSession("ao-1")
+	if !ok {
+		t.Fatal("ForSession(ao-1) returned ok=false")
+	}
+	sideEndpoint, sideHeaders, ok := aoMCP.ForSession("btw-run1-side-1")
+	if !ok {
+		t.Fatal("ForSession(btw-run1-side-1) returned ok=false")
+	}
+	otherToken, err := aoMCP.Token("ao-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(targetURL, authHeader, body string) *http.Response {
+		req, reqErr := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		resp, doErr := srv.Client().Do(req)
+		if doErr != nil {
+			t.Fatal(doErr)
+		}
+		return resp
+	}
+
+	const listBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	for name, tc := range map[string]struct {
+		target string
+		auth   string
+		status int
+	}{
+		"missing token":               {endpoint, "", http.StatusUnauthorized},
+		"bad token":                   {endpoint, "Bearer nope", http.StatusUnauthorized},
+		"mismatched session":          {endpoint, "Bearer " + otherToken, http.StatusUnauthorized},
+		"main token on side endpoint": {sideEndpoint, headers["Authorization"], http.StatusUnauthorized},
+		"side token on main endpoint": {endpoint, sideHeaders["Authorization"], http.StatusUnauthorized},
+		"unknown agent token":         {endpoint, "Bearer aoa_unknown", http.StatusUnauthorized},
+		"valid agent token":           {endpoint, "Bearer " + manageSecret, http.StatusForbidden},
+	} {
+		resp := post(tc.target, tc.auth, listBody)
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("%s: status = %d, want %d", name, resp.StatusCode, tc.status)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		target string
+		auth   string
+	}{
+		"valid main HMAC token": {endpoint, headers["Authorization"]},
+		"valid side HMAC token": {sideEndpoint, sideHeaders["Authorization"]},
+	} {
+		resp := post(tc.target, tc.auth, listBody)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "html_render") {
+			t.Fatalf("%s: status = %d, body = %s", name, resp.StatusCode, body)
 		}
 	}
 }

@@ -58,11 +58,12 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
-	shared          bool
-	workspace       string
-	shellEnv        map[string]string
-	threadID        string
-	historyParentID string
+	shared            bool
+	workspace         string
+	shellEnv          map[string]string
+	browserCapability string
+	threadID          string
+	historyParentID   string
 	// launchIndexes are the launches read back from each parent thread after a
 	// reattach, shared by every child recovering its chain. See launchNaming.
 	launchIndexMu   sync.Mutex

@@ -166,6 +166,7 @@ type ACPState struct {
 	InitializeResult     json.RawMessage `json:"initializeResult,omitempty"`
 	SessionResult        json.RawMessage `json:"sessionResult,omitempty"`
 	SessionID            string          `json:"sessionId,omitempty"`
+	BrowserCapability    string          `json:"browserCapability,omitempty"`
 	ActivePrompt         bool            `json:"activePrompt,omitempty"`
 	ActiveCompaction     bool            `json:"activeCompaction,omitempty"`
 	PendingResultEventID string          `json:"pendingResultEventId,omitempty"`

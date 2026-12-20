@@ -301,6 +301,7 @@ type sessionLifecycle interface {
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetAOMCP(server func(sessionID string) (ports.ChatMCPServerConfig, bool))
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
 	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))

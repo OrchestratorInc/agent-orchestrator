@@ -717,3 +717,31 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestLANBlocksAOMCPEndpoint(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = m.Stop(context.Background()) }()
+
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d/mcp/s/ao-1/ao", port), strings.NewReader(`{}`))
+		req.Host = "127.0.0.1"
+		req.Header.Set("Authorization", "Bearer secret12")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s /mcp/s/ao-1/ao: %v", method, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s /mcp/s/ao-1/ao: got %d want 404", method, resp.StatusCode)
+		}
+	}
+}

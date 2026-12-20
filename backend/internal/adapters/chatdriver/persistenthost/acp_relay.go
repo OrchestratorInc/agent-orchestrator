@@ -867,6 +867,9 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 			}
 		}
 		r.state.SessionResult = append(json.RawMessage(nil), result...)
+		if capability := acpBrowserCapability(request.params); capability != "" {
+			r.state.BrowserCapability = capability
+		}
 		if response.SessionID != "" {
 			r.state.SessionID = response.SessionID
 		} else if request.method != "session/fork" {
@@ -879,6 +882,33 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 			}
 		}
 	}
+}
+
+func acpBrowserCapability(params json.RawMessage) string {
+	var payload struct {
+		MCPServers []struct {
+			Name    string `json:"name"`
+			Type    string `json:"type"`
+			Headers []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return ""
+	}
+	for _, srv := range payload.MCPServers {
+		if srv.Name != "ao" || !strings.EqualFold(srv.Type, "http") {
+			continue
+		}
+		for _, h := range srv.Headers {
+			if strings.EqualFold(h.Name, "X-AO-Browser-Capability") {
+				return h.Value
+			}
+		}
+	}
+	return ""
 }
 
 // newestPendingPrompt returns the provider id of the newest session/prompt

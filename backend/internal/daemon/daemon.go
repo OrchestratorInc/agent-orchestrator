@@ -66,6 +66,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
@@ -1218,6 +1219,66 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
+	aoMCP := mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
+		BaseURL:         fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port),
+		DataDir:         cfg.DataDir,
+		RunFile:         cfg.RunFilePath,
+		AgentBrowserURL: cfg.AgentBrowserURL,
+		Version:         buildVersion,
+		SessionLookup: func(lookupCtx context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
+			lookupID := domain.SessionID(sessionID)
+			sideConversationID := ""
+			if strings.HasPrefix(sessionID, "btw-") {
+				side, ok := chatSvc.SideByHostID(sessionID)
+				if !ok {
+					return mcpserver.SessionConfig{}, false
+				}
+				lookupID = side.SessionID
+				sideConversationID = side.ID
+			}
+			_, ok, err := store.GetSession(lookupCtx, lookupID)
+			if err != nil || !ok {
+				return mcpserver.SessionConfig{}, false
+			}
+			sc := mcpserver.SessionConfig{
+				SessionID:          sessionID,
+				SideConversationID: sideConversationID,
+				Canvas:             settingsSvc.CanvasEnabled(lookupCtx),
+				DataDir:            cfg.DataDir,
+				RunFile:            cfg.RunFilePath,
+				AgentBrowserURL:    cfg.AgentBrowserURL,
+			}
+			if target, _, bound := computerUse.SessionBinding(lookupCtx, string(lookupID)); bound {
+				sc.ComputerUse = true
+				if target == "" {
+					target = "local"
+				}
+				sc.ComputerUseTarget = target
+			} else if hostID, _ := computerUse.CurrentTarget(lookupCtx); settingsSvc.ComputerUseEnabled(lookupCtx) || hostID != "" {
+				sc.ComputerUse = true
+				if hostID != "" {
+					sc.ComputerUseTarget = hostID
+				} else {
+					sc.ComputerUseTarget = "local"
+				}
+			}
+			return sc, true
+		},
+	})
+	aoMCPServer := func(sessionID string) (ports.ChatMCPServerConfig, bool) {
+		endpoint, headers, ok := aoMCP.ForSession(sessionID)
+		if !ok {
+			return ports.ChatMCPServerConfig{}, false
+		}
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     endpoint,
+			Headers: headers,
+		}, true
+	}
+	sessMgr.SetAOMCP(aoMCPServer)
+	chatSvc.SetAOMCP(aoMCPServer)
 	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
 		var env map[string]string
 		if agentAccountSvc != nil {
@@ -1671,6 +1732,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PaneTerminals:      shellTermSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
+		AOMCP:              aoMCP,
 		AgentAuth:          agentAuthSvc,
 		AgentMCP: agentmcp.New(agentmcp.Deps{
 			Binary: func(ctx context.Context, h domain.AgentHarness) (string, error) {
@@ -1760,6 +1822,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
+	aoMCP.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
 		Wake:         cdcPipe.sessionChanges(),

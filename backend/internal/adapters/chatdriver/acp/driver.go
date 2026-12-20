@@ -745,7 +745,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -942,7 +942,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The host opened the session for an earlier daemon. Record how, as the
 		// cold-resume path does, so a rollback can reopen it in place rather than
 		// stopping the provider.
-		if params, paramsErr := d.resumeSessionParams(launchCfg, cfg, init); paramsErr == nil {
+		if params, paramsErr := d.resumeSessionParams(conv, launchCfg, cfg, init); paramsErr == nil {
 			conv.rememberSession(params)
 		} else {
 			d.log.Warn("chat: ACP session parameters unknown after reattach; a rollback will restart the provider",
@@ -982,6 +982,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 // resumeSessionParams is how a resumed session is opened: the same directories,
 // MCP servers and metadata resumeSession sends.
 func (d *Driver) resumeSessionParams(
+	conv *conversation,
 	launchCfg LaunchConfig,
 	cfg ports.ChatResumeConfig,
 	init acpsdk.InitializeResponse,
@@ -990,7 +991,7 @@ func (d *Driver) resumeSessionParams(
 	if err != nil {
 		return sessionParams{}, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		return sessionParams{}, err
 	}
@@ -1025,7 +1026,7 @@ func (d *Driver) resumeSession(
 		}
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		conv.discard()
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -1415,6 +1416,7 @@ func (d *Driver) connectProcess(
 	}
 	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
+	var preparedBrowserCapability string
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
 		Protocol: persistenthost.ProtocolACP, OwnershipFingerprint: identity,
@@ -1427,6 +1429,7 @@ func (d *Driver) connectProcess(
 				}
 				cfg.Env = env
 			}
+			preparedBrowserCapability = cfg.Env["AO_BROWSER_CAPABILITY"]
 			// Binary resolution, generated provider files, and credential rotation
 			// are launch-only effects. None run when reconnecting to a live host.
 			launch, err := d.launch(prepareCtx, cfg)
@@ -1460,10 +1463,18 @@ func (d *Driver) connectProcess(
 		return nil, errors.Errorf("%w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
+	browserCapability := preparedBrowserCapability
+	if browserCapability == "" && transport.ACPState != nil {
+		browserCapability = transport.ACPState.BrowserCapability
+	}
+	if browserCapability == "" {
+		browserCapability = cfg.Env["AO_BROWSER_CAPABILITY"]
+	}
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
 		shared: transport.SharedClaude, reconnected: transport.Reconnected,
-		acpState: transport.ACPState,
+		browserCapability: browserCapability,
+		acpState:          transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
 	if d.cfg.QuickStop {

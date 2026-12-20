@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -645,6 +646,32 @@ const aoToolTimeoutSec = 210
 // Codex gives an MCP tool call 60 s by default, under a computer-use
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
+func (c *conversation) effectiveBrowserCapability() string {
+	if c.browserCapability != "" {
+		return c.browserCapability
+	}
+	return c.shellEnv["AO_BROWSER_CAPABILITY"]
+}
+
+func isSideAOMCPURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	rest, ok := strings.CutPrefix(parsed.Path, "/mcp/s/")
+	if !ok {
+		return false
+	}
+	sessionID, _, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	if unescaped, err := url.PathUnescape(sessionID); err == nil {
+		sessionID = unescaped
+	}
+	return strings.HasPrefix(sessionID, "btw-")
+}
+
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
 	if c.asyncCompaction {
@@ -666,7 +693,15 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 		if server.Name == "ao" {
 			entry["default_tools_approval_mode"] = "approve"
 			entry["tool_timeout_sec"] = aoToolTimeoutSec
-			if server.Type != "http" && server.Env["AO_SESSION_ID"] != "" {
+			if server.Type == "http" {
+				if capability := c.effectiveBrowserCapability(); capability != "" && !isSideAOMCPURL(server.URL) {
+					server.Headers = maps.Clone(server.Headers)
+					if server.Headers == nil {
+						server.Headers = map[string]string{}
+					}
+					server.Headers["X-AO-Browser-Capability"] = capability
+				}
+			} else if server.Env["AO_SESSION_ID"] != "" {
 				entry["env_vars"] = []string{"AO_BROWSER_CAPABILITY", "AO_AGENT_BROWSER_URL"}
 				if capability := c.shellEnv["AO_BROWSER_CAPABILITY"]; capability != "" {
 					server.Env = maps.Clone(server.Env)
@@ -708,6 +743,7 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.browserCapability = env["AO_BROWSER_CAPABILITY"]
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()
 		return nil, err
@@ -781,12 +817,14 @@ func (d *Driver) connectSession(
 		Env:           launchEnv(env),
 		Argv:          launchArgs(env),
 	}
+	var preparedBrowserCapability string
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
 			preparedEnv, prepareErr := prepareEnv(prepareCtx)
 			if prepareErr != nil {
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
+			preparedBrowserCapability = preparedEnv["AO_BROWSER_CAPABILITY"]
 			return persistenthost.PreparedProvider{
 				Env: launchEnv(preparedEnv), Argv: launchArgs(preparedEnv),
 			}, nil
@@ -823,6 +861,11 @@ func (d *Driver) connectSession(
 	conv.codexHome = env["CODEX_HOME"]
 	conv.workspace = workdir
 	conv.shellEnv = shellEnv
+	browserCapability := preparedBrowserCapability
+	if browserCapability == "" {
+		browserCapability = env["AO_BROWSER_CAPABILITY"]
+	}
+	conv.browserCapability = browserCapability
 	conv.shared = transport.SharedCodex
 	conv.backgroundObserved.SessionID = string(sessionID)
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)

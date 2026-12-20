@@ -544,13 +544,33 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	// Tool servers inherit the main session's identity too. Rewrite it on a copy
 	// (the main controller still owns the original maps) so a side's `ao` tools,
 	// such as html_render, never attach output to the main chat's turn.
-	cfg.MCPServers = cloned.MCPServers
-	for i := range cfg.MCPServers {
-		if _, ok := cfg.MCPServers[i].Env["AO_SESSION_ID"]; ok {
-			cfg.MCPServers[i].Env["AO_SESSION_ID"] = cfg.Env["AO_SESSION_ID"]
-			cfg.MCPServers[i].Env["AO_SIDE_CONVERSATION_ID"] = idNew
+	sideSessionID := cfg.Env["AO_SESSION_ID"]
+	servers := make([]ports.ChatMCPServerConfig, 0, len(cloned.MCPServers))
+	for _, server := range cloned.MCPServers {
+		if _, ok := server.Env["AO_SESSION_ID"]; ok {
+			server.Env["AO_SESSION_ID"] = sideSessionID
+			server.Env["AO_SIDE_CONVERSATION_ID"] = idNew
 		}
+		if relay := server.Relay; relay != nil {
+			if _, ok := relay.Env["AO_SESSION_ID"]; ok {
+				relay.Env["AO_SESSION_ID"] = sideSessionID
+				relay.Env["AO_SIDE_CONVERSATION_ID"] = idNew
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(server.Type), "http") && server.Name == "ao" {
+			if sideAO, ok := s.aoMCPServer(sideSessionID); ok {
+				sideAO.Relay = server.Relay
+				servers = append(servers, sideAO)
+				continue
+			}
+			if server.Relay != nil {
+				servers = append(servers, *server.Relay)
+			}
+			continue
+		}
+		servers = append(servers, server)
 	}
+	cfg.MCPServers = servers
 	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
 	if err != nil {
 		return domain.SideConversation{}, err
@@ -2334,6 +2354,35 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 	}
 	driver, err := s.drivers.Driver(side.Harness)
 	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
+}
+
+// SetAOMCP configures the loopback Streamable HTTP MCP server minting hook for side chats.
+func (s *Service) SetAOMCP(server func(sessionID string) (ports.ChatMCPServerConfig, bool)) {
+	s.aoMCPMu.Lock()
+	defer s.aoMCPMu.Unlock()
+	s.aoMCP = server
+}
+
+func (s *Service) aoMCPServer(sessionID string) (ports.ChatMCPServerConfig, bool) {
+	s.aoMCPMu.Lock()
+	server := s.aoMCP
+	s.aoMCPMu.Unlock()
+	if server == nil || sessionID == "" {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return server(sessionID)
+}
+
+// SideByHostID returns the open side conversation for a btw-* provider host ID.
+func (s *Service) SideByHostID(hostID string) (domain.SideConversation, bool) {
+	if s.sides == nil || hostID == "" {
+		return domain.SideConversation{}, false
+	}
+	store, ok := s.sides.store.(*memorySideStore)
+	if !ok {
+		return domain.SideConversation{}, false
+	}
+	return store.sideByHostID(hostID)
 }
 
 // RenameSideChat updates a user-owned title without changing its context.

@@ -5,16 +5,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 )
 
 type relayEcho struct {
@@ -301,5 +308,452 @@ func TestRelayAnswersWithAnErrorWhenTheServerGivesNoResult(t *testing.T) {
 	}
 	if got := out.String(); strings.Count(got, `"id":9`) != 1 || !strings.Contains(got, "without a result") {
 		t.Fatalf("answer = %s", got)
+	}
+}
+
+type headerRoundTripper struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (rt headerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	clone := r.Clone(r.Context())
+	for k, v := range rt.headers {
+		clone.Header.Set(k, v)
+	}
+	return rt.base.RoundTrip(clone)
+}
+
+func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
+	type recordedCall struct {
+		method string
+		path   string
+		caller string
+		side   string
+	}
+	var (
+		mu    sync.Mutex
+		calls []recordedCall
+	)
+	var httpSvc *HTTPService
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, recordedCall{
+			method: r.Method,
+			path:   r.URL.Path,
+			caller: r.Header.Get(caller.Header),
+			side:   r.Header.Get("X-AO-Side-Conversation"),
+		})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"projects":[{"id":"p1","name":"demo"}]}`)
+	})
+	mux.HandleFunc("/internal/telemetry/mcp-tool-called", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("/mcp/s/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/mcp/s/")
+		sessionID, ok := strings.CutSuffix(rest, "/ao")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		httpSvc.ServeSession(w, r, sessionID)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	sessions := map[string]SessionConfig{
+		"ao-1":             {SessionID: "ao-1", Canvas: true},
+		"btw-run1-side-42": {SessionID: "btw-run1-side-42", SideConversationID: "side-42", Canvas: true},
+	}
+	dataDir := t.TempDir()
+	httpSvc = NewHTTPService(HTTPServiceOptions{
+		BaseURL: srv.URL,
+		DataDir: dataDir,
+		Version: "test",
+		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
+			cfg, ok := sessions[sessionID]
+			return cfg, ok
+		},
+	})
+	defer httpSvc.Wait()
+
+	endpoint, headers, ok := httpSvc.ForSession("ao-1")
+	if !ok {
+		t.Fatal("ForSession(ao-1) returned ok=false")
+	}
+	if !strings.HasSuffix(endpoint, "/mcp/s/ao-1/ao") {
+		t.Fatalf("endpoint = %q", endpoint)
+	}
+	if strings.HasPrefix(strings.TrimPrefix(headers["Authorization"], "Bearer "), "aoa_") {
+		t.Fatalf("session token must not start with aoa_: %q", headers["Authorization"])
+	}
+
+	sideEndpoint, sideAuthHeaders, ok := httpSvc.ForSession("btw-run1-side-42")
+	if !ok {
+		t.Fatal("ForSession(btw-run1-side-42) returned ok=false")
+	}
+	if !strings.HasSuffix(sideEndpoint, "/mcp/s/btw-run1-side-42/ao") {
+		t.Fatalf("sideEndpoint = %q", sideEndpoint)
+	}
+	if sideAuthHeaders["Authorization"] == headers["Authorization"] {
+		t.Fatal("side session must receive a distinct HMAC token from its parent session")
+	}
+
+	otherToken, err := httpSvc.Token("ao-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownEndpoint, unknownHeaders, ok := httpSvc.ForSession("unknown-session")
+	if !ok {
+		t.Fatal("ForSession(unknown-session) returned ok=false")
+	}
+
+	post := func(targetURL, authHeader string) int {
+		req, reqErr := http.NewRequest(http.MethodPost, targetURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		resp, doErr := srv.Client().Do(req)
+		if doErr != nil {
+			t.Fatalf("%s: %v", targetURL, doErr)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	for name, tc := range map[string]struct {
+		target string
+		auth   string
+	}{
+		"missing token":               {endpoint, ""},
+		"invalid token":               {endpoint, "Bearer deadbeef"},
+		"other session token":         {endpoint, "Bearer " + otherToken},
+		"agent token prefix":          {endpoint, "Bearer aoa_secret_token"},
+		"main token on side endpoint": {sideEndpoint, headers["Authorization"]},
+		"side token on main endpoint": {endpoint, sideAuthHeaders["Authorization"]},
+		"valid token unknown session": {unknownEndpoint, unknownHeaders["Authorization"]},
+	} {
+		if status := post(tc.target, tc.auth); status != http.StatusUnauthorized {
+			t.Fatalf("%s: status = %d, want 401", name, status)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Main session sending forged side headers must not spoof a side session.
+	mainHeaders := map[string]string{
+		"Authorization":          headers["Authorization"],
+		HeaderBrowserCapability:  "browser-cap-1",
+		"X-AO-Side-Session":      "btw-run1-side-42",
+		"X-AO-Side-Conversation": "side-42",
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   endpoint,
+		HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: mainHeaders}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect main: %v", err)
+	}
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, want := range []string{"html_render", "canvas_read", "browser", "project_list"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("missing tool %q in %v", want, names)
+		}
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "project_list"})
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool project_list: err=%v res=%+v", err, res)
+	}
+	_ = session.Close()
+
+	sideHeaders := map[string]string{
+		"Authorization":         sideAuthHeaders["Authorization"],
+		HeaderBrowserCapability: "should-be-dropped",
+	}
+	sideSession, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   sideEndpoint,
+		HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: sideHeaders}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect side: %v", err)
+	}
+	sideTools, err := sideSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("side ListTools: %v", err)
+	}
+	for _, tool := range sideTools.Tools {
+		if tool.Name == "browser" {
+			t.Fatal("side chat must not offer browser tool")
+		}
+	}
+	res, err = sideSession.CallTool(ctx, &mcp.CallToolParams{Name: "project_list"})
+	if err != nil || res.IsError {
+		t.Fatalf("side CallTool: err=%v res=%+v", err, res)
+	}
+	_ = sideSession.Close()
+
+	entries, err := os.ReadDir(dataDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != httpKeyFileName {
+		t.Fatalf("key dir entries = %v, err = %v", entries, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, statErr := os.Stat(filepath.Join(dataDir, httpKeyFileName))
+		if statErr != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("key mode = %v, err = %v", info.Mode().Perm(), statErr)
+		}
+	}
+
+	restarted := NewHTTPService(HTTPServiceOptions{BaseURL: srv.URL, DataDir: dataDir, Version: "test"})
+	if !restarted.VerifyToken("ao-1", strings.TrimPrefix(headers["Authorization"], "Bearer ")) {
+		t.Fatal("restarted service rejected persisted main token")
+	}
+	if !restarted.VerifyToken("btw-run1-side-42", strings.TrimPrefix(sideAuthHeaders["Authorization"], "Bearer ")) {
+		t.Fatal("restarted service rejected persisted side token")
+	}
+
+	httpSvc.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %+v, want 2", calls)
+	}
+	if calls[0].caller != "ao-1" || calls[0].side != "" {
+		t.Fatalf("main call spoofed: %+v", calls[0])
+	}
+	if calls[1].caller != "btw-run1-side-42" || calls[1].side != "side-42" {
+		t.Fatalf("side call = %+v", calls[1])
+	}
+}
+
+func TestHTTPServiceCachesCUATools(t *testing.T) {
+	var (
+		listHits atomic.Int32
+		ready    atomic.Bool
+		callHits atomic.Int32
+	)
+	var httpSvc *HTTPService
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/computer-use/agent-tools", func(w http.ResponseWriter, _ *http.Request) {
+		listHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if !ready.Load() {
+			_, _ = io.WriteString(w, `{"tools":[]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"tools":[{"name":"list_windows","description":"List open windows","inputSchema":{"type":"object"}}]}`)
+	})
+	mux.HandleFunc("/api/v1/computer-use/call", func(w http.ResponseWriter, _ *http.Request) {
+		callHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"tool":"list_windows","result":{"windows":[]}}`)
+	})
+	mux.HandleFunc("/mcp/s/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/mcp/s/")
+		sessionID, _ := strings.CutSuffix(rest, "/ao")
+		httpSvc.ServeSession(w, r, sessionID)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	var (
+		clockMu sync.Mutex
+		now     = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	)
+	httpSvc = NewHTTPService(HTTPServiceOptions{
+		BaseURL:      srv.URL,
+		Version:      "test",
+		CUAToolsTTL:  10 * time.Second,
+		OnToolCalled: func(string, bool) {},
+		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
+			return SessionConfig{SessionID: sessionID, ComputerUse: true, ComputerUseTarget: "local"}, true
+		},
+	})
+	httpSvc.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+
+	endpoint, headers, ok := httpSvc.ForSession("cua-1")
+	if !ok {
+		t.Fatal("ForSession failed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   endpoint,
+		HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: headers}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	// Empty list is not cached: next request retries once the driver is ready.
+	if tools, err := sess.ListTools(ctx, nil); err != nil {
+		t.Fatalf("ListTools empty: %v", err)
+	} else if slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "list_windows" }) {
+		t.Fatal("unexpected list_windows before ready")
+	}
+	if got := listHits.Load(); got != 1 {
+		t.Fatalf("listHits before ready = %d, want 1", got)
+	}
+
+	ready.Store(true)
+	for range 3 {
+		tools, err := sess.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatalf("ListTools ready: %v", err)
+		}
+		if !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "list_windows" }) {
+			t.Fatal("missing list_windows tool")
+		}
+	}
+	for range 2 {
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "list_windows"})
+		if err != nil || res.IsError {
+			t.Fatalf("CallTool list_windows: err=%v res=%+v", err, res)
+		}
+	}
+	if got := listHits.Load(); got != 2 {
+		t.Fatalf("listHits after cached list/call bursts = %d, want 2", got)
+	}
+	if got := callHits.Load(); got != 2 {
+		t.Fatalf("callHits = %d, want 2", got)
+	}
+
+	clockMu.Lock()
+	now = now.Add(15 * time.Second)
+	clockMu.Unlock()
+
+	if _, err := sess.ListTools(ctx, nil); err != nil {
+		t.Fatalf("ListTools after expiry: %v", err)
+	}
+	if got := listHits.Load(); got != 3 {
+		t.Fatalf("listHits after TTL expiry = %d, want 3", got)
+	}
+}
+
+func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		called = map[string]string{}
+	)
+	var httpSvc *HTTPService
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
+		c := r.Header.Get(caller.Header)
+		side := r.Header.Get("X-AO-Side-Conversation")
+		mu.Lock()
+		called[c] = side
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"projects":[{"id":%q}]}`, c)
+	})
+	mux.HandleFunc("/mcp/s/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/mcp/s/")
+		sessionID, _ := strings.CutSuffix(rest, "/ao")
+		httpSvc.ServeSession(w, r, sessionID)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	const workers = 8
+	configs := make(map[string]SessionConfig, workers)
+	for i := range workers {
+		sessionID := fmt.Sprintf("btw-run-%d", i)
+		configs[sessionID] = SessionConfig{
+			SessionID:          sessionID,
+			SideConversationID: fmt.Sprintf("side-%d", i),
+			Canvas:             i%2 == 0,
+		}
+	}
+	httpSvc = NewHTTPService(HTTPServiceOptions{
+		BaseURL:      srv.URL,
+		Version:      "test",
+		OnToolCalled: func(string, bool) {},
+		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
+			cfg, ok := configs[sessionID]
+			return cfg, ok
+		},
+	})
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		sessionID := fmt.Sprintf("btw-run-%d", i)
+		wantCanvas := i%2 == 0
+		endpoint, headers, ok := httpSvc.ForSession(sessionID)
+		if !ok {
+			t.Fatalf("ForSession(%s) failed", sessionID)
+		}
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			client := mcp.NewClient(&mcp.Implementation{Name: sessionID, Version: "1"}, nil)
+			sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+				Endpoint:   endpoint,
+				HTTPClient: &http.Client{Transport: headerRoundTripper{base: http.DefaultTransport, headers: headers}},
+			}, nil)
+			if err != nil {
+				errs <- fmt.Errorf("%s connect: %w", sessionID, err)
+				return
+			}
+			defer func() { _ = sess.Close() }()
+			tools, err := sess.ListTools(ctx, nil)
+			if err != nil {
+				errs <- fmt.Errorf("%s tools: %w", sessionID, err)
+				return
+			}
+			hasCanvas := slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "canvas_read" })
+			if hasCanvas != wantCanvas {
+				errs <- fmt.Errorf("%s canvas=%v want %v", sessionID, hasCanvas, wantCanvas)
+				return
+			}
+			res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "project_list"})
+			if err != nil {
+				errs <- fmt.Errorf("%s call: %w", sessionID, err)
+				return
+			}
+			if res.IsError {
+				errs <- fmt.Errorf("%s call returned error: %+v", sessionID, res)
+				return
+			}
+			text, _ := res.Content[0].(*mcp.TextContent)
+			if text == nil || !strings.Contains(text.Text, sessionID) {
+				errs <- fmt.Errorf("%s unexpected result: %+v", sessionID, res.Content)
+				return
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for i := range workers {
+		sessionID := fmt.Sprintf("btw-run-%d", i)
+		if got := called[sessionID]; got != fmt.Sprintf("side-%d", i) {
+			t.Fatalf("%s side header = %q, want side-%d", sessionID, got, i)
+		}
 	}
 }

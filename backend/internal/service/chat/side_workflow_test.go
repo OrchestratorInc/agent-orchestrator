@@ -24,6 +24,13 @@ type sideWorkflow struct {
 
 func newSideWorkflow(t *testing.T, mode string, harnesses ...domain.AgentHarness) *sideWorkflow {
 	t.Helper()
+	return newSideWorkflowWithMCPServers(t, mode, []ports.ChatMCPServerConfig{{
+		Name: "exploration", Type: "stdio", Command: "test-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)},
+	}}, harnesses...)
+}
+
+func newSideWorkflowWithMCPServers(t *testing.T, mode string, servers []ports.ChatMCPServerConfig, harnesses ...domain.AgentHarness) *sideWorkflow {
+	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
 	main := newFakeConversation()
@@ -67,7 +74,7 @@ func newSideWorkflow(t *testing.T, mode string, harnesses ...domain.AgentHarness
 	var ids atomic.Int64
 	dataDir := t.TempDir()
 	svc := chatsvc.New(chatsvc.Options{Store: changed, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: driver}, AppRunID: "workflow", DataDir: dataDir, SkillSharingEnabled: func(context.Context) bool { return true }, NewID: func() string { return fmt.Sprintf("workflow-%d", ids.Add(1)) }})
-	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: harnessType, WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default", SystemPrompt: "Frozen instructions", MCPServers: []ports.ChatMCPServerConfig{{Name: "exploration", Type: "stdio", Command: "test-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}}})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: harnessType, WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default", SystemPrompt: "Frozen instructions", MCPServers: servers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,6 +771,85 @@ func TestSideCreationFromOlderExcerptUsesLatestCompletedAnchor(t *testing.T) {
 	h.driver.mu.Unlock()
 	if mainServers[0].Env["AO_SESSION_ID"] != string(testSession) {
 		t.Fatalf("main tool server env changed: %v", mainServers[0].Env)
+	}
+}
+
+func TestSideChatMintsOwnHTTPMCPTokenAndIsolatesRelay(t *testing.T) {
+	ctx := context.Background()
+	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
+	connectorRelay := &ports.ChatMCPServerConfig{Name: "linear", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_MCP_RELAY_URL": "http://127.0.0.1:1/mcp/s/s/connectors/linear"}}
+	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
+		{Name: "linear", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/connectors/linear", Headers: map[string]string{"Authorization": "Bearer conn"}, Relay: connectorRelay},
+	}, domain.HarnessClaudeCode)
+	h.svc.SetAOMCP(func(sessionID string) (ports.ChatMCPServerConfig, bool) {
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:1/mcp/s/" + sessionID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-" + sessionID},
+		}, true
+	})
+
+	ref := h.source(t)
+	side := h.side(t, "http-side", true)
+	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "Explain", ClientMessageID: "http-q", Excerpts: []ports.ChatExcerptReference{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Side.State == "ready" })
+
+	h.driver.mu.Lock()
+	cfg := h.driver.configs[0]
+	mainServers := h.driver.mainConfig.MCPServers
+	h.driver.mu.Unlock()
+	if len(cfg.MCPServers) != 2 {
+		t.Fatalf("side MCPServers = %+v", cfg.MCPServers)
+	}
+	sideSessionID := cfg.Env["AO_SESSION_ID"]
+	sideAO := cfg.MCPServers[0]
+	if sideAO.Type != "http" || sideAO.URL != "http://127.0.0.1:1/mcp/s/"+sideSessionID+"/ao" ||
+		sideAO.Headers["Authorization"] != "Bearer hmac-"+sideSessionID {
+		t.Fatalf("side ao HTTP server = %+v", sideAO)
+	}
+	if sideAO.Headers["X-AO-Side-Session"] != "" || sideAO.Headers["X-AO-Side-Conversation"] != "" {
+		t.Fatalf("side ao HTTP server must not rely on side headers: %v", sideAO.Headers)
+	}
+	if sideAO.Relay == nil || sideAO.Relay.Env["AO_SESSION_ID"] != sideSessionID || sideAO.Relay.Env["AO_SIDE_CONVERSATION_ID"] != side.ID {
+		t.Fatalf("side ao Relay = %+v", sideAO.Relay)
+	}
+	if cfg.MCPServers[1].Headers["Authorization"] != "Bearer conn" {
+		t.Fatalf("third-party connector changed: %+v", cfg.MCPServers[1])
+	}
+	if mainServers[0].Headers["Authorization"] != "Bearer hmac-main" || mainServers[0].Relay.Env["AO_SESSION_ID"] != string(testSession) {
+		t.Fatalf("main ao HTTP server was mutated: headers=%v relay=%+v", mainServers[0].Headers, mainServers[0].Relay)
+	}
+	lookedUp, ok := h.svc.SideByHostID(sideSessionID)
+	if !ok || lookedUp.ID != side.ID || lookedUp.SessionID != testSession {
+		t.Fatalf("SideByHostID(%q) = %+v, %v", sideSessionID, lookedUp, ok)
+	}
+}
+
+func TestSideChatFallsBackToStdioRelayWhenHTTPMCPUnavailable(t *testing.T) {
+	ctx := context.Background()
+	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
+	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
+	}, domain.HarnessClaudeCode)
+
+	ref := h.source(t)
+	side := h.side(t, "fallback-side", true)
+	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "Explain", ClientMessageID: "fallback-q", Excerpts: []ports.ChatExcerptReference{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Side.State == "ready" })
+
+	h.driver.mu.Lock()
+	cfg := h.driver.configs[0]
+	h.driver.mu.Unlock()
+	if len(cfg.MCPServers) != 1 || cfg.MCPServers[0].Type != "stdio" ||
+		cfg.MCPServers[0].Env["AO_SESSION_ID"] != cfg.Env["AO_SESSION_ID"] ||
+		cfg.MCPServers[0].Env["AO_SIDE_CONVERSATION_ID"] != side.ID {
+		t.Fatalf("side fallback MCPServers = %+v", cfg.MCPServers)
 	}
 }
 
