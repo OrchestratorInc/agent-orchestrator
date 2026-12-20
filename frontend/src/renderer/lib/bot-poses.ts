@@ -38,7 +38,20 @@ const poses: [width: number, front: number, depth: number][] = [
 	[12, 10, 2],
 	[12, 10, -2],
 ];
+// Each working mascot draws a new frame about 26 times a second, and the set of
+// frames is small, so every pose is built once.
+const posed = new Map<string, ReturnType<typeof buildRuns>>();
 export function mascotRuns(character: BotCharacter, instrument: boolean, frame: Pose) {
+	const key = `${character}:${instrument}:${frame.turn ?? 0}:${frame.pitch ?? 0}:${frame.eyes ?? ""}:${frame.dx ?? 0}:${frame.dy ?? 0}:${frame.play ?? 0}`;
+	let runs = posed.get(key);
+	if (!runs) {
+		if (posed.size >= 4000) posed.clear();
+		runs = buildRuns(character, instrument, frame);
+		posed.set(key, runs);
+	}
+	return runs;
+}
+function buildRuns(character: BotCharacter, instrument: boolean, frame: Pose) {
 	const { turn: pose = 0, pitch = 0, eyes, dx = 0, dy: gazeY = 0, play: t = 0 } = frame;
 	if (!pose && !pitch && !eyes && !dx && !gazeY && !t) return botPixelRuns(character, instrument);
 	const c = instrument ? character : "plain";

@@ -113,7 +113,11 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 				setPose(rest);
 				return;
 			}
-			if (working === "paused") return;
+			// A paused face rests, not frozen mid-turn or with its eyes shut.
+			if (working === "paused") {
+				setPose(rest);
+				return;
+			}
 			let gaze = rest;
 			let current = rest;
 			const frames = busy ? activeFrames : blinking ? previewBlink : sequence;
@@ -155,8 +159,9 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 				setPose(frame);
 			});
 		};
+		// Any mascot out of view (scrolled away, a hidden pane or rail) stops its loop and its tracking.
 		const observer =
-			busy && typeof IntersectionObserver !== "undefined"
+			typeof IntersectionObserver !== "undefined"
 				? new IntersectionObserver(([entry]) => {
 						if (visible === entry.isIntersecting) return;
 						visible = entry.isIntersecting;

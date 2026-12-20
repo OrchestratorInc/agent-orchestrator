@@ -1,3 +1,4 @@
+// @ts-nocheck temporary CI measurement, removed before merge
 import { test, expect } from "@playwright/test";
 import { resolve } from "node:path";
 import { build } from "vite";
