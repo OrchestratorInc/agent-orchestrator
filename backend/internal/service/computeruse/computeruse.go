@@ -357,7 +357,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Unlock()
 	select {
 	case <-probe.done:
-		return probe.status, probe.err
+		status := probe.status
+		status.RunsOn = s.runsOn()
+		return status, probe.err
 	case <-ctx.Done():
 		return Status{}, ctx.Err()
 	}

@@ -1850,3 +1850,84 @@ func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
 		}
 	})
 }
+
+func TestStatusCoalescedCallerSeesInFlightLendingChange(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "cua-driver")
+	if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blockVersion := make(chan struct{})
+	enteredVersion := make(chan struct{})
+	driver := &countingProbeDriver{
+		binaryPath:       binPath,
+		daemonUp:         true,
+		blockVersionOnce: blockVersion,
+		enteredVersion:   enteredVersion,
+	}
+	s := newTestService(t, driver, "darwin")
+	setTargetAs(t, s, "https://old.example", "Old Mac", "")
+
+	var wg sync.WaitGroup
+	results := make([]Status, 2)
+	errs := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = s.Status(context.Background())
+	}()
+	<-enteredVersion
+
+	s.UseLender(&fakeScreenLender{mac: "Studio Mac", macID: "host-mac", on: true})
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = s.Status(context.Background())
+	}()
+	waitForStatusJoined(t, s, 2)
+	close(blockVersion)
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil || results[i].RunsOn != "Studio Mac" {
+			t.Fatalf("UseLender caller %d: status=%+v err=%v, want RunsOn=Studio Mac", i, results[i], errs[i])
+		}
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 1 {
+		t.Fatalf("after UseLender probes = version:%d update:%d status:%d, want 1/1/1", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	blockPerm := make(chan struct{})
+	enteredPerm := make(chan struct{})
+	driver.blockPermOnce = blockPerm
+	driver.enteredPerm = enteredPerm
+	driver.mu.Unlock()
+
+	offLender := &fakeScreenLender{mac: "Studio Mac", macID: "host-mac", on: false}
+	s.UseLender(offLender)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = s.Status(context.Background())
+	}()
+	<-enteredPerm
+
+	offLender.onScreen()
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = s.Status(context.Background())
+	}()
+	waitForStatusJoined(t, s, 2)
+	close(blockPerm)
+	wg.Wait()
+
+	for i := range results {
+		if errs[i] != nil || results[i].RunsOn != "" {
+			t.Fatalf("dropStoredTarget caller %d: status=%+v err=%v, want empty RunsOn", i, results[i], errs[i])
+		}
+	}
+	driver.mu.Lock()
+	if driver.versionCalls != 1 || driver.updateCalls != 1 || driver.statusCalls != 2 {
+		t.Fatalf("after dropStoredTarget probes = version:%d update:%d status:%d, want 1/1/2", driver.versionCalls, driver.updateCalls, driver.statusCalls)
+	}
+	driver.mu.Unlock()
+}
