@@ -2607,8 +2607,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		sessionId,
 		enabled: Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId),
 		onEvent: (event) => {
-			if (document.hidden || !mainViewVisible || browserPopOutMounted || filesPoppedOut) return;
-			const split = takeCloudPaneSplit(event, sessionId);
+			const visible = !document.hidden && mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
+			const split = takeCloudPaneSplit(event, sessionId, visible);
 			if (split) splitNewTerminalRef.current(split.side, undefined, split.requestId);
 		},
 	});

@@ -282,11 +282,14 @@ describe("useOpenShellTerminal", () => {
 			type: "pane.split", sequence: 1, sessionId: "cloud-session", createdAt: new Date().toISOString(),
 			payload: { requestId, side: "bottom" },
 		};
-		expect(takeCloudPaneSplit(event, "another-session")).toBeUndefined();
-		expect(takeCloudPaneSplit({ ...event, createdAt: new Date(Date.now() - 31_000).toISOString() }, event.sessionId)).toBeUndefined();
-		const split = takeCloudPaneSplit(event, event.sessionId);
+		expect(takeCloudPaneSplit(event, "another-session", true)).toBeUndefined();
+		expect(takeCloudPaneSplit({ ...event, createdAt: new Date(Date.now() - 31_000).toISOString() }, event.sessionId, true)).toBeUndefined();
+		const hidden = { ...event, payload: { ...event.payload, requestId: "94ee6f94-4d25-4296-9e13-4a54cbbec11f" } };
+		expect(takeCloudPaneSplit(hidden, event.sessionId, false)).toBeUndefined();
+		expect(takeCloudPaneSplit(hidden, event.sessionId, true)).toBeUndefined();
+		const split = takeCloudPaneSplit(event, event.sessionId, true);
 		expect(split).toEqual(event.payload);
-		expect(takeCloudPaneSplit(event, event.sessionId)).toBeUndefined();
+		expect(takeCloudPaneSplit(event, event.sessionId, true)).toBeUndefined();
 		const shell = (await act(async () => open.result.current.mutateAsync({
 			projectId: "cloud-project", sessionId: event.sessionId, cloud: { orgId: "cloud-org" }, paneRequestId: split?.requestId,
 		})))!;
@@ -837,7 +840,7 @@ describe("a shell tab whose create request fails", () => {
 		takeCloudPaneSplit({
 			type: "pane.split", sequence: 2, sessionId: cloudInput.sessionId, createdAt: new Date().toISOString(),
 			payload: { requestId: paneRequestId, side: "right" },
-		}, cloudInput.sessionId);
+		}, cloudInput.sessionId, true);
 		act(() => { pending = result.current.open({ ...cloudInput, paneRequestId }); });
 		await waitFor(() => expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]));
 
