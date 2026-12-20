@@ -227,7 +227,7 @@ func TestScanFillsLargeGalleriesAndSaysWhenItStops(t *testing.T) {
 				t.Fatalf("files[%d] = %s, want a photo", i, file.Served)
 			}
 		}
-		if !reflect.DeepEqual(paths, []ScriptPath{{Shown: "photos/…", Cut: test.cut}}) {
+		if paths[0] != (ScriptPath{Shown: "photos/…", Cut: test.cut}) {
 			t.Fatalf("%d names: paths = %+v", test.count, paths)
 		}
 	}
@@ -241,5 +241,22 @@ func TestScanMarksGuessedVideos(t *testing.T) {
 	_, skipped, paths := Scan("index.html", `<video src="clips/a.mp4"></video><script>const n='a.mp4'; v.src='clips/'+n</script>`)
 	if got := append(skipped, NewGuessReport(paths).Skipped()...); !reflect.DeepEqual(got, []Skip{{Reference: "clips/a.mp4", Reason: SkipVideo}}) {
 		t.Fatalf("skipped = %+v", got)
+	}
+}
+
+func TestScanReportsWholeNamesPastTheLimit(t *testing.T) {
+	var script strings.Builder
+	for i := range MaxBareGuesses + 1 {
+		fmt.Fprintf(&script, "'p%d.png',", i)
+	}
+	last := fmt.Sprintf("p%d.png", MaxBareGuesses)
+	page := "<script>[" + script.String() + "]</script>"
+	_, _, paths := Scan("index.html", page)
+	if got := NewGuessReport(paths).Skipped(); !reflect.DeepEqual(got, []Skip{{Reference: last, Reason: SkipLimit}}) {
+		t.Errorf("skipped = %+v", got)
+	}
+	_, _, paths = Scan("index.html", `<img src="`+last+`">`+page)
+	if got := NewGuessReport(paths).Skipped(); len(got) != 0 {
+		t.Errorf("named in the markup too: skipped = %+v", got)
 	}
 }

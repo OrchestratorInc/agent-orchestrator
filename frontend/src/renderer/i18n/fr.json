@@ -4831,6 +4831,7 @@
 	"artifacts.share.pageFiles.reason.library_limit": "Au-delà de la limite de bibliothèques",
 	"artifacts.share.pageFiles.reason.cloud_session": "Pas encore pour les pages de sessions cloud",
 	"artifacts.share.pageFiles.reason.script_path": "Créé par un script ; aucun fichier correspondant trouvé",
+	"artifacts.share.pageFiles.reason.unchecked": "Créé par un script ; vérification impossible",
 	"artifacts.share.pageFiles.hostOutdated": "Certains sont sur une machine qui utilise une ancienne version d'Orchestrator : mettez-la à jour pour les inclure.",
 	"artifacts.share.unpublished": "Le lien de ce fichier a été dépublié. Le publier lui donne un nouveau lien.",
 	"artifacts.share.upgradeTitle": "Passez à une offre supérieure pour partager plus",

@@ -15,6 +15,7 @@ import {
 	importMapFiles,
 	isSharePage,
 	MAX_PAGE_FILES,
+	MAX_BARE_GUESSES,
 	MAX_PAGE_LOOKUPS,
 	MAX_SCRIPT_GUESSES,
 	pageFileReferences,
@@ -1346,6 +1347,55 @@ const icon = new Image(); icon.src = "icons/" + kind;
 		expect(skipped).toContainEqual({ reference: "late/…", reason: "limit" });
 	});
 
+	it("looks up a name written whole after all the built paths' guesses", async () => {
+		const words = Array.from({ length: MAX_SCRIPT_GUESSES + 200 }, (_, i) => `x("word${i}");`).join("");
+		const only = async (relative: string) => {
+			if (relative !== "proto/images/hero.png") throw new CloudShareError("file_missing", "gone");
+			return anyFile(relative);
+		};
+		const { files } = await findPageFiles("proto/index.html", `<script>${words}i.src = \`icons/\${n}.png\`; hero.src = "images/hero.png";</script>`, only);
+		expect(files.map((file) => file.path)).toEqual(["images/hero.png"]);
+	});
+
+	it("reports a whole name left untried, unless the page names it another way", async () => {
+		const names = Array.from({ length: MAX_BARE_GUESSES + 1 }, (_, i) => `"p${i}.png"`).join(",");
+		const last = `p${MAX_BARE_GUESSES}.png`;
+		const only = async (relative: string) => {
+			if (relative !== `proto/${last}`) throw new CloudShareError("file_missing", "gone");
+			return anyFile(relative);
+		};
+		const script = `<script>const all = [${names}];</script>`;
+		expect((await findPageFiles("proto/index.html", script, only)).skipped).toEqual([{ reference: last, reason: "limit" }]);
+		const named = await findPageFiles("proto/index.html", `<img src="${last}">${script}`, only);
+		expect(named.files.map((file) => file.path)).toEqual([last]);
+		expect(named.skipped).toEqual([]);
+	});
+
+	it.each([
+		["an outdated host", new CloudShareError("host_unsupported", "old"), "host_outdated"],
+		["a lookup that fails", new Error("host timed out"), "unchecked"],
+		["a file that isn't there", new CloudShareError("file_missing", "gone"), "script_path"],
+	])("says why a built path has no file: %s", async (_, error, reason) => {
+		const { skipped } = await findPageFiles("proto/index.html", `<script>const n = "a.png"; i.src = "icons/" + n;</script>`, async () => {
+			throw error;
+		});
+		expect(skipped).toEqual([{ reference: "icons/…", reason }]);
+	});
+
+	it("says a path built in a framed page outside the page's folder can't be shared", async () => {
+		const frame = `<script>const n = "a.png"; i.src = "icons/" + n;</script>`;
+		const read = async (file: { relativePath: string }) => (file.relativePath === "other/frame.html" ? { text: frame } : null);
+		const { files, skipped } = await findPageFiles("proto/index.html", `<iframe src="../other/frame.html"></iframe>`, anyFile, read, { outside: true });
+		expect(files.map((file) => file.path)).toEqual(["other/frame.html"]);
+		expect(skipped).toEqual([{ reference: "../other/frame.html → icons/…", reason: "unservable" }]);
+	});
+
+	it("lists a video once when the page names it and a script builds its path", async () => {
+		const html = `<video src="clips/a.ogv"></video><script>const n = "a.ogv"; v.src = "clips/" + n;</script>`;
+		const { skipped } = await findPageFiles("proto/index.html", html, anyFile);
+		expect(skipped.filter((skip) => skip.reference.startsWith("clips/"))).toEqual([{ reference: "clips/a.ogv", reason: "video_format" }]);
+	});
+
 	it("says a guessed video's format, not that no file was found", async () => {
 		const html = `<script>const n = "a.ogv"; v.src = "clips/" + n;</script>`;
 		const only = async (relative: string) => {
@@ -1422,7 +1472,7 @@ describe("scriptBuiltReferences", () => {
 		const gallery = (count: number) => `const all = [${Array.from({ length: count }, (_, i) => `"p${i}.jpg"`).join(",")}]; i.src = \`photos/\${x}\`;`;
 		expect(built(gallery(300)).filter((reference) => reference.url)).toHaveLength(300);
 		expect(built(gallery(300)).at(-1)).not.toHaveProperty("cut");
-		expect(built(gallery(1001)).at(-1)).toEqual({ url: "", fromDocument: true, guessed: true, patterns: ["photos/…"], cut: true });
+		expect(built(gallery(1001))).toContainEqual({ url: "", fromDocument: true, guessed: true, patterns: ["photos/…"], cut: true });
 	});
 	it("fills a path one inline script builds from the names another holds", () => {
 		const html = `<script>const DATA = ["a.png"];</script><script>i.src = "icons/" + DATA[0];</script>`;

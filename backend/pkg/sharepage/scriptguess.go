@@ -1,6 +1,7 @@
 package sharepage
 
 import (
+	"cmp"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,7 +12,7 @@ import (
 // Limits on guessing from scripts, the same as the desktop's.
 const (
 	MaxScriptGuesses    = 1000
-	MaxBareGuesses      = 300
+	MaxBareGuesses      = 1000
 	MaxScriptGuessTries = 20000
 	MaxScriptGuessWork  = 4_000_000
 	maxPathPart         = 200
@@ -61,6 +62,25 @@ func isPathChar(c byte) bool {
 	return c >= 0x80 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_-.~%@+/", c) >= 0
 }
 
+// units is how many UTF-16 units of c's character to count at c, so limits match the desktop's.
+func units(c byte) int {
+	switch {
+	case c >= 0x80 && c < 0xc0:
+		return 0
+	case c >= 0xf0:
+		return 2
+	}
+	return 1
+}
+
+func textUnits(s string) int {
+	total := 0
+	for i := range len(s) {
+		total += units(s[i])
+	}
+	return total
+}
+
 func isQuote(c byte) bool {
 	return c == '"' || c == '\'' || c == '`'
 }
@@ -83,9 +103,13 @@ func quotedNames(js string) (media, words []quotedName) {
 		if !isQuote(js[i]) {
 			continue
 		}
-		end := i + 1
-		for end < len(js) && end-i <= maxNameLength && strings.IndexByte("\"'`\t\r\n\\<>{}$|;", js[end]) < 0 {
+		end, length := i+1, 0
+		for end < len(js) && length <= maxNameLength && strings.IndexByte("\"'`\t\r\n\\<>{}$|;", js[end]) < 0 {
+			length += units(js[end])
 			end++
+		}
+		if length > maxNameLength {
+			continue
 		}
 		closing := end
 		if closing < len(js) && js[closing] == '\\' {
@@ -140,8 +164,9 @@ func nearest(names []quotedName, at, limit int, tries *int) (picked []quotedName
 
 func closingBrace(js string, from int, work *int) int {
 	depth := 1
-	for i := from; i < min(len(js), from+maxExpression) && *work > 0; i++ {
+	for i, read := from, 0; i < len(js) && read < maxExpression && *work > 0; i++ {
 		*work--
+		read += units(js[i])
 		switch js[i] {
 		case '{':
 			depth++
@@ -157,16 +182,17 @@ func closingBrace(js string, from int, work *int) int {
 
 func pathBefore(js string, at int) string {
 	start := at
-	for start > 0 && at-start <= maxPathPart && isPathChar(js[start-1]) {
+	for length := 0; start > 0 && length <= maxPathPart && isPathChar(js[start-1]); {
 		start--
+		length += units(js[start])
 	}
 	return js[start:at]
 }
 
 func pathAfter(js string, at int) string {
 	end := at
-	for end < len(js) && end-at <= maxPathPart && isPathChar(js[end]) {
-		end++
+	for length := 0; end < len(js) && length <= maxPathPart && isPathChar(js[end]); end++ {
+		length += units(js[end])
 	}
 	return js[at:end]
 }
@@ -174,10 +200,10 @@ func pathAfter(js string, at int) string {
 // concatSuffix reads from just past the "+" in "icons/" + name + ".png" to the ".png".
 func concatSuffix(js string, from int, work *int) string {
 	depth, last := 0, byte(0)
-	end := min(len(js), from+maxExpression)
-	for i := from; i < end && *work > 0; i++ {
+	for i, read := from, 0; i < len(js) && read < maxExpression && *work > 0; i++ {
 		*work--
 		c := js[i]
+		read += units(c)
 		switch {
 		case strings.IndexByte(" \t\r\n", c) >= 0:
 			continue
@@ -188,8 +214,9 @@ func concatSuffix(js string, from int, work *int) string {
 			if last == 0 {
 				return ""
 			}
-			for i++; i < end && js[i] != c; i++ {
+			for i++; i < len(js) && read < maxExpression && js[i] != c; i++ {
 				*work--
+				read += units(js[i])
 				if js[i] == '\\' {
 					i++
 				}
@@ -215,7 +242,7 @@ func builtPaths(js string) []*builtPath {
 	byShown := map[string]*builtPath{}
 	add := func(at int, suffix string) {
 		prefix := pathBefore(js, at)
-		if len(prefix) > maxPathPart || len(suffix) > maxPathPart || (!strings.Contains(prefix, "/") && !guessedTypes.MatchString(suffix)) {
+		if textUnits(prefix) > maxPathPart || textUnits(suffix) > maxPathPart || (!strings.Contains(prefix, "/") && !guessedTypes.MatchString(suffix)) {
 			return
 		}
 		work -= builtPathWork
@@ -230,8 +257,14 @@ func builtPaths(js string) []*builtPath {
 			found = append(found, built)
 		}
 		start := at - len(prefix)
-		ahead := js[max(0, start-maxContext):start]
-		built.loads = built.loads || loadsBefore.MatchString(ahead) && !commentedOut.MatchString(ahead)
+		from := start
+		for length := 0; from > 0 && length < maxContext; {
+			from--
+			length += units(js[from])
+		}
+		ahead := js[from:start]
+		// ${CDN}/logo.png is as likely on another site, so it is guessed but never reported.
+		built.loads = built.loads || !strings.HasPrefix(shown, "…/") && loadsBefore.MatchString(ahead) && !commentedOut.MatchString(ahead)
 	}
 	for offset := 0; work > 0; {
 		next := strings.Index(js[offset:], "${")
@@ -307,6 +340,7 @@ func scriptGuesses(js string) ([]scriptGuess, []ScriptPath) {
 			continue
 		}
 		if bare == MaxBareGuesses {
+			loaded = append(loaded, ScriptPath{Shown: name.text, Cut: true})
 			break
 		}
 		bare++
@@ -340,13 +374,14 @@ func pageScriptGuesses(page string) ([]scriptGuess, []ScriptPath) {
 
 // GuessReport collects what became of a page's guesses, to say which built paths a shared page may miss.
 type GuessReport struct {
-	paths      []ScriptPath
-	found, cut map[string]bool
+	paths []ScriptPath
+	found map[string]bool
+	left  map[string]string
 }
 
 // NewGuessReport starts a report on the paths Scan returned.
 func NewGuessReport(paths []ScriptPath) *GuessReport {
-	return &GuessReport{paths: paths, found: map[string]bool{}, cut: map[string]bool{}}
+	return &GuessReport{paths: paths, found: map[string]bool{}, left: map[string]string{}}
 }
 
 // Found records a file that exists, included or reported on its own.
@@ -356,10 +391,12 @@ func (r *GuessReport) Found(file File) {
 	}
 }
 
-// Cut records a guess that a limit left unchecked.
-func (r *GuessReport) Cut(file File) {
+// Left records why a file that exists can't go, for the built paths nothing else fills.
+func (r *GuessReport) Left(file File, reason string) {
 	for _, shown := range file.Patterns {
-		r.cut[shown] = true
+		if r.left[shown] == "" {
+			r.left[shown] = reason
+		}
 	}
 }
 
@@ -371,10 +408,10 @@ func (r *GuessReport) Skipped() []Skip {
 		// Words completing an ending are mostly not names, so untried ones matter only when nothing was found.
 		wholeNames := strings.HasSuffix(path.Shown, "…")
 		switch {
-		case (path.Cut || r.cut[path.Shown]) && (wholeNames || !found):
+		case path.Cut && (wholeNames || !found):
 			skipped = append(skipped, Skip{Reference: path.Shown, Reason: SkipLimit})
 		case !found:
-			skipped = append(skipped, Skip{Reference: path.Shown, Reason: SkipScriptPath})
+			skipped = append(skipped, Skip{Reference: path.Shown, Reason: cmp.Or(r.left[path.Shown], SkipScriptPath)})
 		}
 	}
 	return skipped

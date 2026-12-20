@@ -539,3 +539,21 @@ func TestPrepareReportsGuessesThatCannotGo(t *testing.T) {
 		t.Errorf("skipped = %v, want %v", got, want)
 	}
 }
+
+func TestPrepareLooksUpWholeNamesPastOtherGuesses(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	var words strings.Builder
+	for i := range sharepage.MaxScriptGuesses + 200 {
+		fmt.Fprintf(&words, "x('word%d');", i)
+	}
+	write(t, filepath.Join(artifacts, "images", "hero.png"), "h")
+	write(t, filepath.Join(artifacts, "index.html"), "<script>"+words.String()+"i.src = `icons/${n}.png`; hero.src = 'images/hero.png';</script>")
+	view, err := New(filepath.Join(root, "snapshots")).Prepare(context.Background(), "s1", artifacts, "index.html")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if len(view.Files) != 1 {
+		t.Errorf("files = %+v, want images/hero.png", view.Files)
+	}
+}

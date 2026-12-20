@@ -288,6 +288,12 @@ func Scan(pageRelative, page string) (files []File, skipped []Skip, scriptPaths 
 		listed[served] = len(files)
 		files = append(files, File{Reference: guess.url, Served: served, Relative: relative, Guessed: true, Video: videoPattern.MatchString(served), Patterns: guess.patterns})
 	}
+	// A whole name left untried may be one the page names another way.
+	for i, left := range scriptPaths {
+		if served, _, ok := servedPath(left.Shown); ok && !strings.Contains(left.Shown, "…") && seen["path:"+served] {
+			scriptPaths[i].Reported = true
+		}
+	}
 	return files, skipped, scriptPaths
 }
 

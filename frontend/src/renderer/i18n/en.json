@@ -4601,6 +4601,7 @@
 	"artifacts.share.pageFiles.reason.library_limit": "Over the library limit",
 	"artifacts.share.pageFiles.reason.cloud_session": "Not yet for cloud-session pages",
 	"artifacts.share.pageFiles.reason.script_path": "Built by a script; no matching file found",
+	"artifacts.share.pageFiles.reason.unchecked": "Built by a script; couldn't be checked",
 	"artifacts.share.pageFiles.hostOutdated": "Some are on a machine running an older Orchestrator: update it there to include them.",
 	"artifacts.share.unpublished": "This file's link was unpublished. Publishing gives it a new link.",
 	"artifacts.share.upgradeTitle": "Upgrade to publish more",

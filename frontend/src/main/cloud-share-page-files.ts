@@ -646,7 +646,7 @@ export function scriptLoads(js: string): ScriptLoad[] {
 
 const GUESSED_TYPES = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp|apng|mp4|webm|m4v|mov|ogv|mp3|wav|ogg|oga|m4a|aac|flac|opus|woff2?|ttf|otf)$/i;
 export const MAX_SCRIPT_GUESSES = 1000;
-export const MAX_BARE_GUESSES = 300;
+export const MAX_BARE_GUESSES = 1000;
 const MAX_SCRIPT_GUESS_TRIES = 20_000;
 const MAX_SCRIPT_GUESS_WORK = 4_000_000;
 const BUILT_PATH_WORK = 400;
@@ -738,7 +738,8 @@ function builtPaths(js: string): BuiltPath[] {
 		found.set(shown, built);
 		const start = at - prefix.length;
 		const ahead = js.slice(Math.max(0, start - MAX_CONTEXT), start);
-		built.loads ||= LOADS_BEFORE.test(ahead) && !COMMENTED_OUT.test(ahead);
+		// ${CDN}/logo.png is as likely on another site, so it is guessed but never reported.
+		built.loads ||= !shown.startsWith("…/") && LOADS_BEFORE.test(ahead) && !COMMENTED_OUT.test(ahead);
 	};
 	for (let at = js.indexOf("${"); at !== -1 && work.left > 0; at = js.indexOf("${", at + 2)) {
 		const close = closingBrace(js, at + 2, work);
@@ -810,7 +811,9 @@ export function scriptBuiltReferences(js: string): PageReference[] {
 			if (built.loads) load(built.shown, cut);
 		}
 	}
-	const bare = [...new Set(media.map(({ text }) => text))].filter((text) => !guesses.has(text)).slice(0, MAX_BARE_GUESSES);
+	const bare = [...new Set(media.map(({ text }) => text))].filter((text) => !guesses.has(text));
+	const [untried] = bare.splice(MAX_BARE_GUESSES);
+	if (untried !== undefined) load(untried, true);
 	return [...guesses.values(), ...bare.map((url): PageReference => ({ url, fromDocument: true, guessed: true })), ...loaded];
 }
 
@@ -1479,7 +1482,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	/** documentServed: the page the file was found from, which a script it is would run in; runs: some reference runs it, not only fetches it. */
 	type Lookup = { reference: string; served: string; relative: string; documentServed: string; writings: Writing[]; runs: boolean; guessed: boolean; patterns: Set<string> };
 	/** What is skipped as written, and the files that name it. */
-	type Skipped = { skip: PageFileSkip; namers: Map<string, Namer> };
+	type Skipped = { skip: PageFileSkip; namers: Map<string, Namer>; patterns: Set<string> };
 	// A script running in a page, by both: served paths hold no "\0".
 	const runKey = (script: string, document: string) => `${script}\0${document}`;
 	const namerKey = (namer: Namer) => (namer.runIn === undefined ? namer.parent : runKey(namer.parent, namer.runIn));
@@ -1532,10 +1535,15 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const promoted: Lookup[] = [];
 	// Links back to the page that climb above its folder: the link's root must hold each.
 	const selfWritings: Writing[] = [];
-	const loadedPaths = new Map<string, { reference: string; namers: Namer[]; cut: boolean }>();
+	const loadedPaths = new Map<string, { reference: string; namers: Namer[]; cut: boolean; served?: string }>();
+	// Why files a built path may mean can't go, for one nothing else fills.
+	const leftBuilt = new Map<string, PageFileSkipReason>();
 	// A built path resolves from the page its script runs in, so each page has its own.
 	const builtKey = (documentServed: string, pattern: string) => `${documentServed}\0${pattern}`;
-	let guessesLookedUp = 0;
+	const guessesLookedUp = { built: 0, bare: 0 };
+	const leaveBuilt = (patterns: Iterable<string>, reason: PageFileSkipReason) => {
+		for (const pattern of patterns) if (!leftBuilt.has(pattern)) leftBuilt.set(pattern, reason);
+	};
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
@@ -1547,7 +1555,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const earlier = byKey.get(key);
 			if (earlier && "skip" in earlier) earlier.namers.set(namerKey(namer), namer);
 			if (earlier) return;
-			const entry: Skipped = { skip: { reference, reason }, namers: new Map([[namerKey(namer), namer]]) };
+			const entry: Skipped = { skip: { reference, reason }, namers: new Map([[namerKey(namer), namer]]), patterns: new Set() };
 			byKey.set(key, entry);
 			found.push(entry);
 		};
@@ -1555,7 +1563,9 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			if (guessed && !url) {
 				for (const pattern of patterns ?? []) {
 					const key = builtKey(scanned.documentServed, pattern);
-					const built = loadedPaths.get(key) ?? { reference: from === pageRelativePath ? pattern : `${fromFolder(folder, from)} → ${pattern}`, namers: [], cut: false };
+					// A whole name left untried may be one the page names another way.
+					const whole = pattern.includes("…") ? null : referencedPath(pattern, from);
+					const built = loadedPaths.get(key) ?? { ...(whole && "path" in whole ? { served: whole.path } : {}), reference: from === pageRelativePath ? pattern : `${fromFolder(folder, from)} → ${pattern}`, namers: [], cut: false };
 					built.namers.push(namer);
 					built.cut ||= cut === true;
 					loadedPaths.set(key, built);
@@ -1623,6 +1633,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			if (earlier) {
 				if ("skip" in earlier) {
 					if (!guessed) earlier.namers.set(namerKey(namer), namer);
+					for (const pattern of patterns ?? []) earlier.patterns.add(builtKey(scanned.documentServed, pattern));
 				} else {
 					// Looked up again as named: its earlier lookup as a guess skipped the named limits and the outside-files question.
 					if (!guessed && earlier.guessed) {
@@ -1662,7 +1673,10 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				if (sharedFolder(folder, writing.climbed) !== folder) selfWritings.push(writing);
 				continue;
 			}
-			if (guessed && !inFolder(served)) continue;
+			if (guessed && !inFolder(served)) {
+				leaveBuilt((patterns ?? []).map((pattern) => builtKey(scanned.documentServed, pattern)), "unservable");
+				continue;
+			}
 			const lookup: Lookup = { reference, served, relative: served, documentServed: scanned.documentServed, writings: [writing], runs, guessed: guessed === true, patterns: new Set((patterns ?? []).map((pattern) => builtKey(scanned.documentServed, pattern))) };
 			byKey.set(key, lookup);
 			found.push(lookup);
@@ -1711,44 +1725,45 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	};
 	while (scanning.length > 0 && !stopped()) {
 		const lookups = [...new Set(scanning.flatMap(take))];
+		const guesses = lookups.filter((lookup) => lookup.guessed);
 		// Past what a page has without asking: whether it may have more is asked once.
-		const named = lookups.filter((lookup) => !lookup.guessed).length;
-		const fills = includable + named + (lookups.length > named ? 1 : 0);
+		const named = lookups.length - guesses.length;
+		const fills = includable + named + (guesses.length > 0 ? 1 : 0);
 		if (askLimits && (lookedUp + named > limits.lookups || fills > limits.files)) {
 			limits = await askLimits();
 			askLimits = undefined;
 		}
-		await eachAtOnce(
-			lookups,
-			async (lookup) => {
-				const { relative } = lookup;
-				if (lookup.guessed) {
-					if (guessesLookedUp >= MAX_PAGE_LOOKUPS) return;
-					guessesLookedUp += 1;
-				} else lookedUp += 1;
-				try {
-					const file = await resolve(relative);
-					// Beside the page's folder: whether it can go is asked once, when first needed.
-					if (!lookup.guessed && outsideAllowed === undefined && !(inFolder(relative) && inFolder(file.relativePath)) && typeof options.outside === "function") {
-						asking ??= options.outside();
-						outsideAllowed = await asking;
-					}
-					resolved.set(relative, file);
-					// A path the link cannot serve (_ao/, ~) from the page's folder, or from any root for one beside it, is dropped later: it takes no place.
-					// Nor does a guess: what the page names, found in any later round, goes before it.
-					if (!lookup.guessed && !isUnplayableShareVideo(relative) && allowed(relative, file) && (inFolder(relative) ? validServedPath(underRoot(folder, relative)) : servableSomewhere(relative))) includable += 1;
-				} catch (error) {
-					const reason = error instanceof CloudShareError ? FILE_ERRORS[error.code] : undefined;
-					if (!reason && lookup.guessed && !stopped()) {
-						resolved.set(relative, "missing");
-						return;
-					}
-					if (!reason) throw error;
-					resolved.set(relative, reason);
+		const lookUp = async (lookup: Lookup) => {
+			const { relative } = lookup;
+			if (lookup.guessed) {
+				const kind = lookup.patterns.size > 0 ? "built" : "bare";
+				if (guessesLookedUp[kind] >= MAX_PAGE_LOOKUPS) return;
+				guessesLookedUp[kind] += 1;
+			} else lookedUp += 1;
+			try {
+				const file = await resolve(relative);
+				// Beside the page's folder: whether it can go is asked once, when first needed.
+				if (!lookup.guessed && outsideAllowed === undefined && !(inFolder(relative) && inFolder(file.relativePath)) && typeof options.outside === "function") {
+					asking ??= options.outside();
+					outsideAllowed = await asking;
 				}
-			},
-			() => includable < limits.files && lookedUp < limits.lookups,
-		);
+				resolved.set(relative, file);
+				// A path the link cannot serve (_ao/, ~) from the page's folder, or from any root for one beside it, is dropped later: it takes no place.
+				// Nor does a guess: what the page names, found in any later round, goes before it.
+				if (!lookup.guessed && !isUnplayableShareVideo(relative) && allowed(relative, file) && (inFolder(relative) ? validServedPath(underRoot(folder, relative)) : servableSomewhere(relative))) includable += 1;
+			} catch (error) {
+				const reason = error instanceof CloudShareError ? FILE_ERRORS[error.code] : undefined;
+				if (!reason && lookup.guessed && !stopped()) {
+					resolved.set(relative, "unchecked");
+					return;
+				}
+				if (!reason) throw error;
+				resolved.set(relative, reason);
+			}
+		};
+		await eachAtOnce(lookups.filter((lookup) => !lookup.guessed), lookUp, () => includable < limits.files && lookedUp < limits.lookups);
+		// Looked up even when no more files can go, to say which were left out.
+		await eachAtOnce(guesses, lookUp);
 		if (!read) break;
 		// What the stylesheets, scripts and pages just found use is looked for next; one the link can never serve is not read.
 		const toRead: Array<{ lookup: Lookup; file: T; kind: "html" | "css" | "js"; key: string }> = [];
@@ -1924,7 +1939,9 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	if (askLimits && existing > limits.files && !stopped()) limits = await askLimits();
 	for (const entry of ranked.flat()) {
 		if ("skip" in entry) {
-			if ([...entry.namers.values()].some(live)) skipped.push(entry.skip);
+			if (![...entry.namers.values()].some(live)) continue;
+			skipped.push(entry.skip);
+			for (const pattern of entry.patterns) filled.add(pattern);
 			continue;
 		}
 		// Named only by files left out: the shared page never asks for it.
@@ -1934,12 +1951,14 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		if (guessOnly(entry)) {
 			const file = resolved.get(entry.relative);
 			if (file === undefined) {
-				for (const pattern of entry.patterns) {
-					const built = loadedPaths.get(pattern);
-					if (built) built.cut = true;
-				}
+				leaveBuilt(entry.patterns, "limit");
+				if (entry.patterns.size === 0) skipped.push({ reference, reason: "limit" });
+				continue;
 			}
-			if (file === undefined || typeof file === "string" || !keepsGuess(entry.relative, file)) continue;
+			if (typeof file === "string" || !keepsGuess(entry.relative, file)) {
+				if (file !== "missing") leaveBuilt(entry.patterns, typeof file === "string" ? file : "unservable");
+				continue;
+			}
 		}
 		for (const pattern of entry.patterns) filled.add(pattern);
 		if (isUnplayableShareVideo(entry.served)) {
@@ -1973,11 +1992,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		if (!inFolder(relative) || !inFolder(result.file.relativePath)) outside.push({ referencedPath: relative, relativePath: result.file.relativePath });
 		for (const failed of new Set(writings.filter(broken).map((writing) => writing.reference))) skipped.push({ reference: failed, reason: brokenReason });
 	}
-	for (const [key, { reference, namers, cut }] of loadedPaths) {
-		if (!namers.some(live)) continue;
+	for (const [key, { reference, namers, cut, served }] of loadedPaths) {
+		if (!namers.some(live) || (served !== undefined && byKey.has(`path:${served}`))) continue;
 		// Words completing an ending are mostly not names, so untried ones matter only when nothing was found.
 		if (cut && (reference.endsWith("…") || !filled.has(key))) skipped.push({ reference, reason: "limit" });
-		else if (!filled.has(key)) skipped.push({ reference, reason: "script_path" });
+		else if (!filled.has(key)) skipped.push({ reference, reason: leftBuilt.get(key) ?? "script_path" });
 	}
 	const backLinks = new Set(selfWritings.filter((writing) => live(writing) && broken(writing)).map((writing) => writing.reference));
 	for (const reference of backLinks) skipped.push({ reference, reason: brokenReason });

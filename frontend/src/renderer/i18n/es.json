@@ -4831,6 +4831,7 @@
 	"artifacts.share.pageFiles.reason.library_limit": "Supera el límite de bibliotecas",
 	"artifacts.share.pageFiles.reason.cloud_session": "Aún no para páginas de sesiones en la nube",
 	"artifacts.share.pageFiles.reason.script_path": "Lo crea un script; no se encontró un archivo que coincida",
+	"artifacts.share.pageFiles.reason.unchecked": "Lo crea un script; no se pudo comprobar",
 	"artifacts.share.pageFiles.hostOutdated": "Algunos están en un equipo con una versión anterior de Orchestrator: actualízala allí para incluirlos.",
 	"artifacts.share.unpublished": "El enlace de este archivo dejó de publicarse. Al publicarlo, tendrá un enlace nuevo.",
 	"artifacts.share.upgradeTitle": "Mejora tu plan para compartir más",

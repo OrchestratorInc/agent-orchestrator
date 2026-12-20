@@ -669,7 +669,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			switch {
 			case used.Video:
 				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipVideo+")")
-			case index >= sharepage.MaxLookups || len(files) >= sharepage.MaxFiles:
+			case (!used.Guessed && index >= sharepage.MaxLookups) || len(files) >= sharepage.MaxFiles:
 				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipLimit+")")
 			case !ok:
 				versions[used.Relative] = ""

@@ -288,9 +288,12 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 	total := snap.main.size
 	report := sharepage.NewGuessReport(scriptPaths)
 	leave := func(lookup sharepage.File, reason string) {
-		if !lookup.Guessed {
+		switch {
+		case !lookup.Guessed:
 			report.Found(lookup)
 			skipped = append(skipped, sharepage.Skip{Reference: lookup.Reference, Reason: reason})
+		case reason != sharepage.SkipMissing:
+			report.Left(lookup, reason)
 		}
 	}
 	for index, lookup := range lookups {
@@ -298,11 +301,9 @@ func (s *Store) fillPageFiles(ctx context.Context, snap *snapshot, realRoot, pag
 			return err
 		}
 		full := len(snap.pageFiles) >= sharepage.MaxFiles
-		if index >= sharepage.MaxLookups || (full && !lookup.Guessed) {
+		// Guesses have their own limits, and are looked up even when full, to say which were left out.
+		if !lookup.Guessed && (index >= sharepage.MaxLookups || full) {
 			leave(lookup, sharepage.SkipLimit)
-			if lookup.Guessed {
-				report.Cut(lookup)
-			}
 			continue
 		}
 		relative, source, info, err := resolve(realRoot, lookup.Relative)
