@@ -8602,7 +8602,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	if m.agentBrowserURL != "" {
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
-	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive)
+	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values
 	// already folded in and validated, and never looked up again here: the
@@ -8633,11 +8633,11 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 // applyAgentAccountEnv runs each provider's CLI under the session's account.
 // A provider whose accounts serve only its own harness (Antigravity) adds
 // nothing to another harness's launch.
-// It wins over project env, because a project value would silently launch the
-// agent under a different login than the one the session shows. A nonempty
+// Account login variables win over project env so the process uses the login
+// shown by the session. The SQLite directory can be set by the project. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
-func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive bool) error {
+func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) error {
 	// A session without an ID is a Chat admission check before the session
 	// exists: resolving an account would bind the provider default to "".
 	if m.agentAccounts == nil || id == "" {
@@ -8653,6 +8653,9 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.Agent
 		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id, harness)
 	}
 	for key, value := range accountEnv {
+		if key == "CODEX_SQLITE_HOME" && projectSQLiteHome {
+			continue
+		}
 		setProtectedEnv(env, key, value, caseInsensitive)
 	}
 	return err

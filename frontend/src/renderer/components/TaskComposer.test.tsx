@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+	routerNavigate: vi.fn(),
 	realPermissionDiscovery: false,
 	delete: vi.fn(),
 	get: vi.fn(),
@@ -114,6 +115,10 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useRouter: () => ({ navigate: h.routerNavigate }),
+}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -1479,6 +1484,25 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ interfaceMode: "chat" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("caps a cloud task's name at 100 code units without splitting an emoji", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
+		const start = async (brief: string) => {
+			const view = render(<Wrap><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: brief } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const body = h.cloudCreateSession.mock.calls.at(-1)?.[1];
+			view.unmount();
+			h.cloudCreateSession.mockClear();
+			return body.displayName;
+		};
+
+		expect(await start(`${"a".repeat(99)}😀 done`)).toBe("a".repeat(99));
+		expect(await start(`${"a".repeat(98)}😀 done`)).toBe(`${"a".repeat(98)}😀`);
 	});
 
 	it("asks the control plane to name a cloud task from its brief only when it offers to", async () => {
@@ -5400,7 +5424,7 @@ describe("useTaskLaunch compute refusals", () => {
 		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: expect.any(Number) } });
 	});
 
 	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.
