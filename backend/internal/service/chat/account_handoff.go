@@ -277,7 +277,11 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 		}
 		return s.giveUpAfter(h, err)
 	}
-	changed, err := store.SessionAgentAccountChangedSince(ctx, h.sessionID, source.RequestedAt)
+	dispatchedAt := source.RequestedAt
+	if source.StartedAt != nil && !source.StartedAt.IsZero() {
+		dispatchedAt = *source.StartedAt
+	}
+	changed, err := store.SessionAgentAccountChangedSince(ctx, h.sessionID, dispatchedAt)
 	if err != nil {
 		return s.giveUpAfter(h, err)
 	}

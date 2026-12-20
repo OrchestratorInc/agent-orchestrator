@@ -464,28 +464,71 @@ func TestAccountHandoffSkipsRetryWhenTheSessionLeftTheTarget(t *testing.T) {
 	}
 }
 
-func TestAccountHandoffSkipsRetryWhileAnotherAccountStarts(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessCodex)
+func (hh *handoffHarness) startAccountMove(t *testing.T, target string) domain.SessionInterfaceTransition {
+	t.Helper()
 	ctx := context.Background()
-	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
-	hh.tick(t)
-	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
-	next, err := hh.mover.StartAccountTransition(ctx, testSession, "acct-c", domain.SessionInterfaceTransitionDrain)
+	next, err := hh.mover.StartAccountTransition(ctx, testSession, target, domain.SessionInterfaceTransitionDrain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ok, err := hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, next.Phase, domain.SessionInterfaceTransitionTargetStarting, "", "", "", hh.now())
-	if err != nil || !ok || hh.boundAccount(t) != handoffTarget {
+	if err != nil || !ok || hh.boundAccount(t) != next.SourceAccountID {
 		t.Fatalf("start successor before binding: %v %v", ok, err)
 	}
-	hh.tick(t)
-	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, next.TargetAccountID, hh.now().Add(time.Second)); err != nil {
+	return next
+}
+
+func (hh *handoffHarness) commitAccountMove(t *testing.T, next domain.SessionInterfaceTransition) {
+	t.Helper()
+	ctx := context.Background()
+	hh.advance(time.Second)
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, next.TargetAccountID, hh.now()); err != nil {
 		t.Fatal(err)
 	}
-	ok, err = hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, domain.SessionInterfaceTransitionTargetStarting, domain.SessionInterfaceTransitionCompleted, "", "", "", hh.now().Add(time.Second))
+	ok, err := hh.st.AdvanceSessionInterfaceTransition(ctx, next.ID, domain.SessionInterfaceTransitionTargetStarting, domain.SessionInterfaceTransitionCompleted, "", "", "", hh.now())
 	if err != nil || !ok {
 		t.Fatalf("commit successor: %v %v", ok, err)
 	}
+}
+
+func TestAccountHandoffUsesAccountThatStartedQueuedPrompt(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	move := hh.startAccountMove(t, handoffTarget)
+	queued, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "continue the task", Origin: domain.MessageOriginHuman, ClientMessageID: uuid.NewString(), Parked: true,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued || len(hh.conv.sentMessages()) != 0 {
+		t.Fatalf("queue during account move: %s %v", queued.State, err)
+	}
+	hh.commitAccountMove(t, move)
+	committed := hh.now()
+	hh.advance(time.Second)
+	if err := hh.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	running, err := hh.st.TurnByID(ctx, queued.ID)
+	if err != nil || !running.RequestedAt.Before(committed) || running.StartedAt == nil || !running.StartedAt.After(committed) {
+		t.Fatalf("requested=%v committed=%v started=%v err=%v", running.RequestedAt, committed, running.StartedAt, err)
+	}
+	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: running.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitMessage(domain.HarnessCodex, false, hh.now()))})
+	failedTurnSnapshot(t, hh.harness, running.ID)
+	hh.accounts.target = "acct-c"
+	hh.tick(t)
+	if moves := hh.mover.moves(); len(moves) != 2 || moves[1].SourceAccountID != handoffTarget || moves[1].TargetAccountID != "acct-c" {
+		t.Fatalf("moves=%d, want a handoff from the account that ran the queued prompt", len(moves))
+	}
+}
+
+func TestAccountHandoffSkipsRetryWhileAnotherAccountStarts(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	source := failUsageLimitedEvent(t, hh.harness, "CI is failing", usageLimitMessage(domain.HarnessCodex, false, hh.now()))
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	next := hh.startAccountMove(t, "acct-c")
+	hh.tick(t)
+	hh.commitAccountMove(t, next)
 	hh.tick(t)
 	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" || len(hh.conv.sentMessages()) != 1 {
 		t.Fatalf("retry=%q dispatches=%d while another account starts", retry, len(hh.conv.sentMessages()))
