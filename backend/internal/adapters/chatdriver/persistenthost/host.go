@@ -80,6 +80,8 @@ const (
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
 	ACPSteerPromptMetaKey = "ao.steerPrompt"
+	// ACPReplacePendingResultMetaKey atomically replaces a matching pending result receipt on continuation.
+	ACPReplacePendingResultMetaKey = "ao.replacePendingResultEventId"
 	// ACPSteerKeepsTurnMetaKey also marks a steer prompt that the agent answers
 	// at once while the turn's earlier prompt keeps the work, as Hermes'
 	// `/steer` command is. Its answer is never the turn's result: the turn
@@ -175,6 +177,8 @@ type ACPState struct {
 	// before it forwards the notification to the agent, so a controller sends
 	// it only when this is set.
 	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ReplacesPendingResult says the host supports atomic ACPReplacePendingResultMetaKey handoffs.
+	ReplacesPendingResult bool `json:"replacesPendingResult,omitempty"`
 	// ClientState is the latest state a controller asked the host to keep for
 	// SessionID: what it learned from the agent's frames and needs to read
 	// later ones, such as the subagents the agent announced.
@@ -890,7 +894,14 @@ func Run(ctx context.Context, cfg Config) error {
 	// A surviving descendant can keep child.Wait blocked on the stderr-copy
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
-	_ = wait()
+	waitErr := wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) && child.ProcessState != nil && child.ProcessState.Success() {
+		waitErr = nil
+	}
+	// The provider's output ends when it exits, so report its exit status instead.
+	if errors.Is(runErr, io.EOF) {
+		runErr = waitErr
+	}
 	return errors.WithStack(runErr)
 }
 
@@ -907,6 +918,7 @@ type host struct {
 	cond             *sync.Cond
 	client           net.Conn
 	clientGeneration uint64
+	detachedSince    time.Time
 	detached         [][]byte
 	detachedBytes    int
 	pendingRequests  map[string]*pendingRequest
@@ -1092,6 +1104,7 @@ func (h *host) detach(conn net.Conn) {
 	h.mu.Lock()
 	if h.client == conn {
 		h.client = nil
+		h.detachedSince = time.Now()
 		h.bufferPendingRequestsLocked()
 	}
 	h.mu.Unlock()
@@ -1103,19 +1116,32 @@ func (h *host) detach(conn net.Conn) {
 func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	detachedSince := time.Now()
+	h.mu.Lock()
+	if h.detachedSince.IsZero() {
+		h.detachedSince = time.Now()
+	}
+	h.mu.Unlock()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+		h.mu.Lock()
+		attached := h.client != nil
+		if attached {
+			h.detachedSince = time.Now()
+		}
+		h.mu.Unlock()
+		if attached {
+			continue
+		}
 		d, err := readDescriptor(dataDir, sessionID)
 		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
 		h.mu.Lock()
 		if h.client != nil {
-			detachedSince = time.Now()
-		} else if lost || time.Since(detachedSince) >= detachedLimit {
+			h.detachedSince = time.Now()
+		} else if lost || time.Since(h.detachedSince) >= detachedLimit {
 			h.shutdownOnce.Do(func() { close(h.shutdown) })
 		}
 		h.mu.Unlock()
@@ -1145,6 +1171,7 @@ func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 		if _, writeErr := h.client.Write(frame); writeErr != nil {
 			_ = h.client.Close()
 			h.client = nil
+			h.detachedSince = time.Now()
 			h.bufferPendingRequestsLocked()
 			if _, pending := serverRequestID(frame); !pending && !retainedByACP {
 				h.bufferFrameLocked(frame)

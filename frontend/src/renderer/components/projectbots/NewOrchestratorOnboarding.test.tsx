@@ -1,0 +1,334 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
+import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
+
+const { state, navigate, create, createCloud, addRepos, startChat, prepare, upgrade } = vi.hoisted(() => ({
+	state: {
+		cloud: true,
+		features: [] as string[],
+		offeringLoading: false,
+		session: "authenticated" as string,
+		signIn: vi.fn(),
+		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
+		connected: true,
+		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
+	},
+	navigate: vi.fn(),
+	create: vi.fn(),
+	createCloud: vi.fn(),
+	addRepos: vi.fn(),
+	startChat: vi.fn(),
+	prepare: vi.fn(),
+	upgrade: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: state.cloud, loading: false }) }));
+vi.mock("../../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map(), projectAvatarKey: (project: { id: string }) => project.id }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: state.workspaces }),
+}));
+vi.mock("../../hooks/useProjectBot", () => ({
+	ORCHESTRATOR_OBJECTIVE_MAX_LENGTH: 16384,
+	useCreateOrchestratorProject: () => ({ mutateAsync: create }),
+	useCreateCloudOrchestrator: () => ({ mutateAsync: createCloud }),
+	useAddNewOrchestratorRepos: () => addRepos,
+	useStartNewOrchestratorChat: () => startChat,
+}));
+vi.mock("../../hooks/useCloudOffering", () => ({
+	useCloudOffering: () => ({ ready: true, isLoading: state.offeringLoading, org: { id: "org-1", displayName: "Acme" }, features: state.features }),
+}));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: undefined, refetch: async () => ({}) }) }));
+vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: state.session, signIn: state.signIn }) }));
+vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
+vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async () => ({ ready: true }), isRepoFolderRefusal: () => false }));
+vi.mock("../../hooks/usePreparedClone", () => ({
+	usePreparedClone: () => ({
+		checkDestination: async () => ({ path: "", exists: false, canUseExisting: false }),
+		prepare,
+		cleanup: async () => undefined,
+		matches: () => false,
+		current: () => null,
+	}),
+}));
+vi.mock("../bots/CloudRepoSources", () => ({
+	cloudRepoAccount: () => undefined,
+	useCloudRepoSources: ({ onRepo }: { onRepo: (url: string) => void }) => ({
+		granted: state.granted,
+		connected: state.connected,
+		connecting: false,
+		connect: () => onRepo("https://github.com/acme/api"),
+		openFolder: () => undefined,
+		busy: false,
+		progress: undefined,
+		asking: false,
+		element: null,
+	}),
+}));
+vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
+
+import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName } from "./NewOrchestratorOnboarding";
+
+const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
+const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
+const next = () => userEvent.click(screen.getByRole("button", { name: "Continue" }));
+/** Opens it and picks PR Reviewer, which brings the violet Listener. */
+const start = async () => {
+	renderOnboarding();
+	await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+};
+
+describe("NewOrchestratorOnboarding", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		window.localStorage.clear();
+		resetBotSetupCache();
+		state.cloud = true;
+		state.features = [];
+		state.offeringLoading = false;
+		state.session = "authenticated";
+		state.granted = [];
+		state.connected = true;
+		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
+		create.mockResolvedValue("orchestrator-3");
+		createCloud.mockResolvedValue("cloud-orchestrator");
+		startChat.mockResolvedValue(undefined);
+	});
+
+	it("asks the objective, then the character, then the repos, and makes it only at the last Continue", async () => {
+		renderOnboarding();
+		expect(screen.getByRole("heading", { name: "What should this orchestrator work toward?" })).toBeInTheDocument();
+		const objectives = screen.getByRole("radiogroup", { name: "Objective" });
+		expect(within(objectives).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+			expect.stringContaining("Start from scratch"),
+			expect.stringContaining("PR Reviewer"),
+			expect.stringContaining("QA Engineer"),
+			expect.stringContaining("Security Engineer"),
+			expect.stringContaining("Migration Engineer"),
+			expect.stringContaining("Latency Optimizer"),
+			expect.stringContaining("Cost Cutter"),
+			expect.stringContaining("Metric Optimizer"),
+			expect.stringContaining("iOS Engineer"),
+			expect.stringContaining("Android Engineer"),
+		]);
+		// It starts from scratch; the objective is written, or a template's edited, on the next step.
+		expect(within(objectives).getAllByRole("radio").map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", ...Array(9).fill("false")]);
+		expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+		await userEvent.click(within(objectives).getByRole("radio", { name: /QA Engineer/ }));
+		// The pick previews on the left by name.
+		expect(screen.getByRole("heading", { name: "QA Engineer" })).toBeInTheDocument();
+		await next();
+
+		expect(screen.getByRole("heading", { name: "Meet your orchestrator" })).toBeInTheDocument();
+		// Named after the template until the name is edited, with its objective ready to edit.
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA Engineer");
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue(QA_TEXT);
+		await next();
+
+		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
+		expect(create).not.toHaveBeenCalled();
+		expect(screen.getByRole("checkbox", { name: "web-app" })).toBeChecked();
+		await next();
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT) });
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
+		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { names: ["web-app"], paths: ["/src/web"] }, done: true });
+		expect(startChat).toHaveBeenCalledWith("orchestrator-3");
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+	});
+
+	it("still opens the new orchestrator when its chat fails to start, where the chat says why", async () => {
+		startChat.mockRejectedValue(new Error("no agent"));
+		renderOnboarding();
+		await next();
+		await next();
+		await next();
+		await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } }));
+	});
+
+	it("stays on the last step until the new orchestrator's chat is up, then opens it", async () => {
+		let up: () => void = () => undefined;
+		startChat.mockImplementation(() => new Promise<void>((resolve) => { up = resolve; }));
+		renderOnboarding();
+		await next();
+		await next();
+		await next();
+		expect(startChat).toHaveBeenCalledWith("orchestrator-3");
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.getByRole("heading", { name: "Which repos should I coordinate?" })).toBeInTheDocument();
+		up();
+		await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } }));
+	});
+
+	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
+		renderOnboarding();
+		expect(screen.getByText("Start from scratch", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
+		await next();
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
+		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
+		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the docs site");
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
+		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true });
+	});
+
+	it("fills the objective from a template, keeps an edit through Back, and starts over on another template", async () => {
+		await start();
+		await next();
+		const objective = () => screen.getByRole("textbox", { name: "Objective" });
+		expect(objective()).toHaveValue("Keep my PR review queue clear and tell me which reviews need me.");
+		await userEvent.clear(objective());
+		await userEvent.type(objective(), "Review only the API PRs");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await next();
+		expect(objective()).toHaveValue("Review only the API PRs");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await userEvent.click(screen.getByRole("radio", { name: /QA Engineer/ }));
+		await next();
+		expect(objective()).toHaveValue(QA_TEXT);
+		await userEvent.clear(objective());
+		await userEvent.type(objective(), "Test the checkout flow");
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow" });
+	});
+
+	it("makes one from scratch with no objective when the box is left empty", async () => {
+		renderOnboarding();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
+		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "" });
+	});
+
+	it("keeps an edited name, and the picked repos, through Back", async () => {
+		await start();
+		await next();
+		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "Kiki");
+		await next();
+		await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await userEvent.click(screen.getByRole("radio", { name: /Security Engineer/ }));
+		await next();
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Kiki");
+		await next();
+		expect(screen.getByRole("checkbox", { name: "web-app" })).not.toBeChecked();
+	});
+
+	it("picks a character from the grid and makes it in that look", async () => {
+		await start();
+		await next();
+		const characters = screen.getByRole("radiogroup", { name: "Character" });
+		expect(within(characters).getAllByRole("radio")).toHaveLength(10);
+		await userEvent.click(within(characters).getByRole("radio", { name: "Drummer" }));
+		expect(within(characters).getByRole("radio", { name: "Drummer" })).toHaveAttribute("aria-checked", "true");
+		await next();
+		await next();
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ color: "violet.drummer" }));
+	});
+
+	it("filters a long list of repos and keeps the picks of rows it hides", async () => {
+		state.workspaces = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"].map((name) => ({ id: name, name, path: `/src/${name}`, sessions: [] }));
+		await start();
+		await next();
+		await next();
+		expect(screen.getByText("1 selected")).toBeInTheDocument();
+		await userEvent.type(screen.getByRole("textbox", { name: "Filter repos" }), "ta");
+		expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["beta", "delta", "zeta", "eta"]);
+		await userEvent.click(screen.getByRole("checkbox", { name: "zeta" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Filter repos" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Filter repos" }), "nothing");
+		expect(screen.getByText("No repos match “nothing”.")).toBeInTheDocument();
+		await next();
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/alpha", "/src/zeta"]);
+	});
+
+	it("clones a link added with Clone from URL in its row when Continue is pressed", async () => {
+		prepare.mockResolvedValue({ path: "/Users/me/ao/projects/agent-orchestrator", remoteUrl: "" });
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Repository URL" }), "https://github.com/OrchestratorInc/agent-orchestrator.git");
+		// Where it will be cloned shows in its own row, with a button to change the folder.
+		expect(screen.getByText("~/ao/projects/agent-orchestrator")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Change folder" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Clone" }));
+		expect(screen.getByRole("checkbox", { name: "agent-orchestrator" })).toBeChecked();
+		expect(prepare).not.toHaveBeenCalled();
+		await next();
+		expect(prepare).toHaveBeenCalledWith("https://github.com/OrchestratorInc/agent-orchestrator.git", "~/ao/projects", expect.any(Function));
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/Users/me/ao/projects/agent-orchestrator"]);
+	});
+
+	it("asks a signed-out user to sign in on the repos step before Cloud can make it", async () => {
+		state.session = "unauthenticated";
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
+		expect(state.signIn).toHaveBeenCalled();
+		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	it("offers an upgrade where the Cloud plan has no orchestrators", async () => {
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
+		expect(upgrade).toHaveBeenCalledWith("plan_refusal");
+		expect(createCloud).not.toHaveBeenCalled();
+	});
+
+	it("waits for the Cloud plan to load before offering an upgrade", async () => {
+		state.offeringLoading = true;
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.queryByRole("button", { name: "Upgrade plan" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	it("makes it in Cloud with the repos picked from GitHub", async () => {
+		state.features = ["orchestrators"];
+		state.connected = false;
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
+		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+		await next();
+		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear") });
+		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
+		expect(startChat).not.toHaveBeenCalled();
+		expect(create).not.toHaveBeenCalled();
+	});
+
+	it("opens over the page from the store, and ✕ closes it without making one", async () => {
+		useUiStore.getState().openNewOrchestrator();
+		render(<TooltipProvider><NewOrchestratorDialog /></TooltipProvider>);
+		expect(screen.getByRole("dialog", { name: "New orchestrator" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(useUiStore.getState().newOrchestratorOpen).toBe(false);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(create).not.toHaveBeenCalled();
+	});
+
+	it("names it after the first free number, or the objective with the first free number after it", () => {
+		expect(nextOrchestratorName(["web-app", "Orchestrator 2"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 3");
+		expect(nextOrchestratorName(["Orchestrator 3", "a"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 4");
+		expect(uniqueOrchestratorName("QA Engineer", ["web-app"])).toBe("QA Engineer");
+		expect(uniqueOrchestratorName("QA Engineer", ["qa engineer", "QA Engineer 2"])).toBe("QA Engineer 3");
+	});
+});

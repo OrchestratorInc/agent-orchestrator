@@ -174,6 +174,116 @@ func TestAccountTransitionResumesTheSameChatConversationOnTheNewAccount(t *testi
 	}
 }
 
+func TestAccountTransitionFencesTheChatAWakeIsStarting(t *testing.T) {
+	manager, store, _, chat, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan error, 1)
+	var transition domain.SessionInterfaceTransition
+	go func() {
+		var err error
+		transition, err = manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+		accepted <- err
+	}()
+	awaitMoveStarted(t, store, chat)
+	select {
+	case policy := <-chat.armed:
+		t.Fatalf("armed %s before the wake's controller existed", policy)
+	case err := <-accepted:
+		t.Fatalf("move accepted before the wake's controller existed: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	manager.endAgentResume("session-1")
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the move never returned after the wake ended")
+	}
+	select {
+	case <-chat.armed:
+	default:
+		t.Fatal("the move never fenced the woken chat")
+	}
+	if settled := awaitTransition(t, store, transition.ID); settled.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("phase = %s, error = %s %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if accounts.boundTo("session-1") != "acct-b" {
+		t.Fatal("binding did not move to acct-b")
+	}
+}
+
+func awaitMoveStarted(t *testing.T, store *transitionStore, chat *transitionChat) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active || len(chat.armed) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the move never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestAccountTransitionCancelledBehindAWakeDoesNotFenceTheChat(t *testing.T) {
+	manager, store, _, chat, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		_, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+		accepted <- err
+	}()
+	awaitMoveStarted(t, store, chat)
+	if err := manager.CancelInterfaceTransition(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	manager.endAgentResume("session-1")
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the move never returned after the wake ended")
+	}
+	select {
+	case <-chat.armed:
+		t.Fatal("a cancelled move fenced the chat")
+	default:
+	}
+	if accounts.boundTo("session-1") != "device-claude" {
+		t.Fatal("a cancelled move changed the binding")
+	}
+}
+
+func TestAccountTransitionFailsBeforeStoppingWhenTheWakeOutlastsTheWait(t *testing.T) {
+	manager, store, _, chat, accounts, log := newAccountTransitionManager(t, domain.SessionModeChat)
+	manager.killResumeWait = 50 * time.Millisecond
+	if err := manager.beginAgentResume(context.Background(), "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.endAgentResume("session-1")
+	if _, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain); !errors.Is(err, ErrResumeInProgress) {
+		t.Fatalf("err = %v, want ErrResumeInProgress", err)
+	}
+	if len(chat.armed) != 0 || len(*log) != 0 {
+		t.Fatalf("armed = %d, controllers = %v, want the source untouched", len(chat.armed), *log)
+	}
+	if _, active, _ := store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); active {
+		t.Fatal("the refused move still claims the session")
+	}
+	if accounts.boundTo("session-1") != "device-claude" {
+		t.Fatal("the refused move changed the binding")
+	}
+}
+
 // A chat that was never messaged has no native conversation to name, yet its
 // session row still holds the reserved provider handle. The move must resume
 // (replacing that unpersisted provider) rather than start fresh, which blanked

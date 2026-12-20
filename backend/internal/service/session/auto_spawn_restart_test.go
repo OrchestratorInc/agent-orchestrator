@@ -329,3 +329,38 @@ func TestAutoSpawnShutdownCancelledProbeClearsStoredStreak(t *testing.T) {
 		t.Fatalf("stored streaks after a cancelled probe = %+v, %v; want none", rows, err)
 	}
 }
+
+// Agent-originated starts use the same launch configuration as intake but a
+// separate, in-memory streak. Their failures must not replace an intake row.
+func TestAgentSpawnPauseDoesNotReplaceStoredIntakeStreak(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" {
+		t.Fatalf("intake start = %v, want WORKSPACE_CREATE_FAILED", err)
+	}
+
+	lab.fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		lab.now = lab.now.Add(15 * time.Second)
+		if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) != "UNSUPPORTED_MODEL" {
+			t.Fatalf("agent attempt %d = %v, want UNSUPPORTED_MODEL", i+1, err)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), agentStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("agent before restart = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+
+	svc = lab.daemon()
+	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 0 {
+		t.Fatalf("pauses after restart = %+v, want no persisted agent pause", pauses)
+	}
+	lab.fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)
+	for i := 1; i < autoSpawnFailureLimit; i++ {
+		if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" {
+			t.Fatalf("intake attempt %d after restart = %v, want WORKSPACE_CREATE_FAILED", i, err)
+		}
+	}
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after restart = %v, want retained streak to pause launch", err)
+	}
+}

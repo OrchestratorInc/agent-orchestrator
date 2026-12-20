@@ -281,8 +281,8 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
-	// branchRemotes caches each repository's remote URLs for matching a PR to
-	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	// branchRemotes caches each worktree's remote URLs for matching a PR to
+	// its remote, keyed by the worktree's git dir. Guarded by branchStateMu.
 	branchRemotes map[string]branchRemoteURLs
 	// branchMissingBases holds, per session, a PR base snapshot whose commit
 	// was not local at the last reconcile, so an idle pass rechecks it.
@@ -712,6 +712,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	if project.ID == "" && cfg.Kind == domain.KindWorker && !cfg.DisplayNameExplicit && !rec.DisplayNameExplicit &&
+		(s.titleRefinementSlots != nil || s.runBackground != nil) &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
+		s.refineSessionTitleInBackground(rec.ID, rec.DisplayName, DelegateTaskInput{
+			Brief:       cfg.Prompt,
+			Attachments: cfg.Attachments,
+		})
+	}
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -743,7 +751,8 @@ func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
-		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
+		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
@@ -847,7 +856,7 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 // can be the install's first: the first-run onboarding chat's own agent is
 // not (docs/onboarding.md), so it neither takes nor blocks the claim.
 func claimsFirstSession(output domain.RequestedOutput) bool {
-	return output != domain.RequestedOutputOnboarding
+	return output != domain.RequestedOutputOnboarding && output != domain.RequestedOutputRoutine
 }
 
 // finishFirstSession is firstSession.finish for a spawn that takes part in the
@@ -1226,6 +1235,8 @@ func (s *Service) spawnOrchestratorLocked(
 			return newestSession(existing), nil
 		}
 	}
+	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
+	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1241,6 +1252,9 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
+	}
+	if greet {
+		s.greetOrchestrator(ctx, projectID, project, sess.ID)
 	}
 	return sess, nil
 }
@@ -2197,7 +2211,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
+	if rec.IsTaskPreparation || rec.RequestedOutput == domain.RequestedOutputRoutine || (rec.Kind == domain.KindSubagent) != (filter.Kind == domain.KindSubagent) {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -2497,6 +2511,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
 			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
+		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):

@@ -346,13 +346,17 @@ describe("file cards in the timeline", () => {
 		expect(screen.getByRole("button", { name: "Copy file" })).toBeInTheDocument();
 	});
 
-	it("opens another agent's read, known by its kind, onto the same file card", () => {
+	it.each([
+		["ReadFile src/lib/money.ts", { absolute_path: `${root}/src/lib/money.ts` }],
+		// Antigravity capitalizes the key and sends no location.
+		[`File ${root}/src/lib/money.ts`, { Path: `${root}/src/lib/money.ts` }],
+	])("opens another agent's read, known by its kind, onto the same file card (%s)", (summary, input) => {
 		render(
 			<ActivityRow
 				activity={activity({
 					activityKind: "mcp_tool",
-					summary: "ReadFile src/lib/money.ts",
-					detail: { protocol: "acp", toolKind: "read", input: { absolute_path: `${root}/src/lib/money.ts` }, output: "export const one = 1;\nexport const two = 2;" },
+					summary,
+					detail: { protocol: "acp", toolKind: "read", input, output: "export const one = 1;\nexport const two = 2;" },
 				} as Partial<ConversationActivity>)}
 			/>,
 		);
