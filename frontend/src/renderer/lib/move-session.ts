@@ -17,12 +17,22 @@ export interface MoveTarget {
 	chat?: boolean;
 }
 
-export type MoveStep = "project" | "clone" | "stop" | "export" | "import" | "complete";
+/** The feature AO Cloud advertises once createSession takes the session's artifact files. */
+export const CLOUD_ARTIFACTS_FEATURE = "session.artifactImport";
 
-/** The session's artifact files, which no move carries. */
+export type MoveStep = "project" | "clone" | "stop" | "export" | "artifacts" | "import" | "complete";
+
+/** A number of artifact files, such as the ones a move left behind. */
 export interface MoveArtifacts {
 	files: number;
 	bytes: number;
+	/** The files, when they are known by name. */
+	paths?: string[];
+}
+
+/** Files that did not copy, as a count for the person. */
+export function leftArtifacts(left: readonly { path: string; size: number }[]): MoveArtifacts {
+	return { files: left.length, bytes: left.reduce((sum, file) => sum + file.size, 0), paths: left.map((file) => file.path) };
 }
 
 /** Something the move left behind. */
@@ -148,6 +158,10 @@ export interface MoveCloudRequest {
 	 * finds the agent stopped by the first.
 	 */
 	agentWasRunning?: boolean;
+	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
+	artifactImportId?: string;
+	/** The artifact files current does not carry. */
+	artifactsLeft?: MoveArtifacts;
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -214,7 +228,7 @@ export interface MoveDeps {
 	 * keep it past a quit: a relaunch then finishes this move under the same
 	 * key instead of starting a second Cloud session.
 	 */
-	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed }) => void;
+	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifactsLeft?: MoveArtifacts }) => void;
 	/**
 	 * Uploads the agent's conversation, gzipped, under importId for the Cloud
 	 * session to resume. Unset when Cloud cannot resume it, which leaves the
@@ -223,6 +237,12 @@ export interface MoveDeps {
 	uploadTranscript?: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => Promise<void>;
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
+	/**
+	 * Uploads the session's artifact files under importId, answers with the id
+	 * createSession names them by (absent when none arrived) and the files that
+	 * stay here. Unset when Cloud cannot take them, which leaves them all here.
+	 */
+	uploadArtifacts?: (importId: string) => Promise<{ importId?: string; left: { path: string; size: number }[] }>;
 }
 
 /**
@@ -331,7 +351,7 @@ export async function moveSession(
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
-		deps.onCreate?.({ request, key, pushed });
+		deps.onCreate?.({ request, key, pushed, ...(state.artifactsLeft ? { artifactsLeft: state.artifactsLeft } : {}) });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
 				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
@@ -348,6 +368,9 @@ export async function moveSession(
 				// then, under a fresh key.
 				state.current = undefined;
 				state.key = crypto.randomUUID();
+				state.artifactsLeft = undefined;
+				// Expired or already used: the files upload again under another id.
+				if (errorCode(failure) === "artifact_import_not_found") state.artifactImportId = undefined;
 				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
@@ -374,6 +397,7 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
+		artifacts = state.artifactsLeft ?? artifacts;
 		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
 		return {
 			projectId: request.projectId,
@@ -406,15 +430,28 @@ export async function moveSession(
 		() =>
 			deps.source.POST("/api/v1/sessions/{sessionId}/move/export", {
 				...path,
-				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}) },
+				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}), ...(deps.uploadArtifacts ? { artifactsCopied: true } : {}) },
 			}),
 		"export",
 	);
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
-	deps.onStep?.("import");
 	const m = exported.data.manifest;
 	artifacts = exported.data.artifacts ?? artifacts;
+	// Not a reason to stop the move: what does not arrive stays here and is named.
+	let artifactImportId: string | undefined;
+	if (deps.uploadArtifacts && artifacts?.files && !state.current) {
+		deps.onStep?.("artifacts");
+		state.artifactImportId ??= crypto.randomUUID();
+		try {
+			const uploaded = await deps.uploadArtifacts(state.artifactImportId);
+			artifactImportId = uploaded.importId;
+			state.artifactsLeft = leftArtifacts(uploaded.left);
+		} catch {
+			state.artifactsLeft = artifacts;
+		}
+	}
+	deps.onStep?.("import");
 	const sameAgent = target.harness === cloudHarness(m.harness);
 	const effort = sameAgent ? cloudReasoningEffort(m.effort) : undefined;
 	// The approval mode is a session setting like review and CI: it moves with the session.
@@ -439,6 +476,7 @@ export async function moveSession(
 		...(effort ? { reasoningEffort: effort } : {}),
 		...(approvalMode ? { approvalMode } : {}),
 		...(transcriptImportId ? { transcriptImportId } : {}),
+		...(artifactImportId ? { artifactImportId } : {}),
 	};
 	state.current = request;
 	state.pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
@@ -525,7 +563,11 @@ export interface MoveHereDeps {
 	 * importUnsettled on every later attempt of this move.
 	 */
 	onImportUnsettled?: () => void;
+	/** Downloads the session's artifact files for the import here to place, and answers with the ones that did not arrive. */
+	downloadArtifacts?: (files: MoveCloudArtifactFile[]) => Promise<{ files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] }>;
 }
+
+type MoveCloudArtifactFile = NonNullable<CloudCpMoveExportResponse["artifacts"]>["files"][number];
 
 /** The repository to clone when no project here has it, and the folder to clone it into. */
 export interface MoveHereClone {
@@ -547,6 +589,10 @@ export interface MoveHereResult {
 	deleteError?: string;
 	/** The Cloud session is kept: it holds the only full copy of a conversation that did not all move here. */
 	keptInCloud?: true;
+	/** Artifact files that did not arrive here; the Cloud session, which has them, is kept. */
+	artifactsLeft?: MoveArtifacts;
+	/** Cloud could not confirm its artifact files were up to date, so the Cloud session is kept. */
+	artifactsUnconfirmed?: true;
 	/** The Cloud session is kept because it was restarted or used after the move's export. */
 	copyInUse?: true;
 	/** The export's id, which deletes the Cloud session only as the copy this move left. */
@@ -700,6 +746,14 @@ export async function moveSessionHere(
 	// abandoned it runs a new export, as the agent may have run again by then.
 	deps.onExportMove?.(undefined);
 
+	const artifactFiles = exported.artifacts?.files ?? [];
+	let downloaded: { files: { path: string; registered: boolean }[]; left: { path: string; size: number }[] } = { files: [], left: artifactFiles };
+	if (artifactFiles.length > 0 && deps.downloadArtifacts) {
+		deps.onStep?.("artifacts");
+		// A file that does not arrive is still in Cloud, which then keeps the session.
+		downloaded = await deps.downloadArtifacts(artifactFiles).catch(() => downloaded);
+	}
+
 	deps.onStep?.("import");
 	const { interface: cloudInterface, ...m } = exported.manifest;
 	const pushed = { branch: m.branch, tip: m.tip, wip: m.wip };
@@ -714,6 +768,7 @@ export async function moveSessionHere(
 			manifest: { ...m, ...input.settings, ...(mode ? { mode } : {}) },
 			handoffNote: exported.handoffNote,
 			...(exported.transcript ? { transcript: exported.transcript } : {}),
+			...(downloaded.files.length > 0 ? { artifacts: downloaded.files } : {}),
 		},
 	});
 	// No answer may still mean the session started here, and Try again returns
@@ -753,17 +808,24 @@ export async function moveSessionHere(
 		);
 	}
 
+	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
+	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
+	const artifactsUnconfirmed = exported.artifacts?.complete === false;
 	const moved = {
 		projectId,
 		sessionId: imported.data.session.id,
 		conversation: exported.transcript ? "transcript" : "note",
 		warnings: imported.data.warnings ?? [],
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
+		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
+		...(artifactsUnconfirmed ? { artifactsUnconfirmed: true } : {}),
 	} as const;
 	// The Cloud session holds the only full copy of a conversation that did not
 	// all move here, or that Cloud's preview listed and its export left out.
 	const conversationMissing = Boolean(input.expectTranscript && !exported.transcript);
 	if (imported.data.conversationIncomplete || conversationMissing) return { ...moved, keptInCloud: true };
+	// The caller says why: these files are only in Cloud.
+	if (artifactsLeft.files > 0 || artifactsUnconfirmed) return moved;
 
 	deps.onStep?.("complete");
 	let deleteError: string | undefined;

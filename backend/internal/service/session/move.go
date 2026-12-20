@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -22,7 +21,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
@@ -32,7 +30,8 @@ const CloudPromptMaxBytes = 65_536
 // MoveNoter renders the handoff note a moved session starts from.
 type MoveNoter interface {
 	// wipCommit is the commit the move made of the uncommitted work, or "".
-	MoveNote(ctx context.Context, rec domain.SessionRecord, movedFrom, wipCommit string, maxBytes int) (string, error)
+	// artifactsCopied says the caller copies the artifact files too.
+	MoveNote(ctx context.Context, rec domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error)
 }
 
 type sessionMoveStore interface {
@@ -54,6 +53,9 @@ func (s *Service) SetMoveNoter(n MoveNoter) { s.moveNotes = n }
 type MoveExportInput struct {
 	MoveID      string
 	SourceLabel string
+	// ArtifactsCopied says the caller copies the session's artifact files to
+	// the destination, so the handoff note does not say they stayed here.
+	ArtifactsCopied bool
 }
 
 // MoveManifest is what the destination needs to start the session again.
@@ -85,8 +87,8 @@ type MoveExport struct {
 	HandoffNote string
 	Changes     int
 	Submodules  []string
-	// Artifacts counts the artifact files the move leaves on this computer;
-	// nil when they cannot be read.
+	// Artifacts counts the session's artifact files, which are not on the
+	// branch; nil when they cannot be read.
 	Artifacts *domain.ArtifactTotals
 }
 
@@ -99,6 +101,9 @@ type MoveImportInput struct {
 	// Transcript is the agent's conversation in AO Cloud. The session resumes
 	// it, and starts from HandoffNote only when it cannot be placed.
 	Transcript *MoveImportTranscript
+	// Artifacts are the session's artifact files, which the app downloaded to
+	// <dataDir>/move-artifacts/<moveID> before the import.
+	Artifacts []MoveImportArtifact
 }
 
 // MoveImportTranscript is an agent conversation an AO Cloud sandbox kept.
@@ -121,6 +126,9 @@ type MoveImportOutcome struct {
 	// came with the move but was not placed here, so the source holds the
 	// only full copy.
 	ConversationIncomplete bool
+	// ArtifactsMissing lists the files of MoveImportInput.Artifacts the new
+	// session does not have.
+	ArtifactsMissing []string
 }
 
 // MoveCompleteInput records the AO Cloud session a session moved to.
@@ -169,7 +177,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		AutoInjectReview: rec.AutoInjectReview, AutoInjectCI: rec.AutoInjectCI,
 	}
 	if s.moveNotes != nil {
-		if out.HandoffNote, err = s.moveNotes.MoveNote(ctx, rec, label, c.Commit, CloudPromptMaxBytes); err != nil {
+		if out.HandoffNote, err = s.moveNotes.MoveNote(ctx, rec, label, c.Commit, in.ArtifactsCopied, CloudPromptMaxBytes); err != nil {
 			return MoveExport{}, err
 		}
 	}
@@ -199,23 +207,9 @@ type MovePreview struct {
 	// Withheld lists the secret environment files that stay on this computer.
 	Withheld   []string
 	Transcript MoveTranscriptInfo
-	// Artifacts counts the artifact files that stay on this computer; nil when
-	// they cannot be read.
+	// Artifacts counts the session's artifact files, which are not on the
+	// branch; nil when they cannot be read.
 	Artifacts *domain.ArtifactTotals
-}
-
-// artifactTotals counts a session's artifact files, which no move carries.
-func (s *Service) artifactTotals(ctx context.Context, rec domain.SessionRecord) *domain.ArtifactTotals {
-	files, err := sessionartifacts.ListAll(ctx, cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, rec.ID)))
-	if err != nil {
-		s.moveLog().WarnContext(ctx, "move: count the session's artifacts", "session", rec.ID, "err", err)
-		return nil
-	}
-	totals := &domain.ArtifactTotals{Files: len(files)}
-	for _, file := range files {
-		totals.Bytes += file.Size
-	}
-	return totals
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation.
@@ -353,7 +347,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		// Only a placement recorded after the spawn counts: a crash or a failed
 		// write in between leaves the source's copy in place.
 		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
-		return MoveImportOutcome{Session: sess, ConversationIncomplete: incomplete}, err
+		return MoveImportOutcome{Session: sess, ConversationIncomplete: incomplete, ArtifactsMissing: s.placeMovedArtifacts(ctx, rec, in)}, err
 	}
 	project, found, err := s.store.GetProject(ctx, string(in.ProjectID))
 	if err != nil {
@@ -454,6 +448,11 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if err != nil {
 		return MoveImportOutcome{}, err
 	}
+	// Straight after the start, so the agent finds them when it looks.
+	missingArtifacts := artifactPaths(in.Artifacts)
+	if rec, err := s.GetRecord(ctx, sess.ID); err == nil {
+		missingArtifacts = s.placeMovedArtifacts(ctx, rec, in)
+	}
 	if chat && cfg.Transfer != nil {
 		if err := s.switchMovedSessionToChat(ctx, sess.ID); err != nil {
 			s.moveLog().WarnContext(ctx, "move: the moved session stays in the terminal", "move", in.MoveID, "err", err)
@@ -464,7 +463,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 		warnings = append(warnings, "The conversation could not be placed here, so the session starts from the handoff note.")
 		incomplete = true
 	}
-	out := MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete}
+	out := MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missingArtifacts}
 	// A replay reads this; without it the replay reports the conversation
 	// incomplete, which only keeps the source's copy. So a failed write needs no warning.
 	if store, ok := s.store.(sessionMoveImportStore); ok && carriesConversation(in) && !incomplete {

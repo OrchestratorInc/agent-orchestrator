@@ -6092,6 +6092,17 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/artifacts", id: "listSessionMoveArtifacts", tag: "sessions",
+			summary:    "List every artifact file of a session, for the app to copy them where the session moves",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveArtifactsResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/move/targets", id: "listSessionMoveTargets", tag: "sessions",
 			summary:    "List the projects here a session from Orchestrator Cloud could move into, and why one cannot",
 			pathParams: []any{controllers.MoveTargetsQuery{}},

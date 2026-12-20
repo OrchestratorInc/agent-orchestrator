@@ -223,8 +223,9 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const changes = move.changes.length;
 	const untracked = move.changes.filter((change) => change.untracked).length;
 	const withheld = move.withheld.length;
-	const artifactFiles = move.artifacts?.files ?? 0;
-	const artifactBytes = move.artifacts?.bytes ?? 0;
+	// Only the files that stay: the rest are copied with their session.
+	const artifactFiles = move.copiesArtifacts ? 0 : (move.artifacts?.files ?? 0);
+	const artifactBytes = move.copiesArtifacts ? 0 : (move.artifacts?.bytes ?? 0);
 	const access = status === "unavailable" ? move.access : undefined;
 	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
 	const completeFailed = Boolean(move.result?.completeError);

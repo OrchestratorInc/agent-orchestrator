@@ -75,6 +75,9 @@ type HandoffNoteInput struct {
 	// MovedFrom names the machine a moved session came from. Its note leaves
 	// out paths and commands that only work on that machine.
 	MovedFrom string
+	// MovedArtifactsCopied says the move copies Artifacts into the session's
+	// artifact directory where it continues, instead of leaving them behind.
+	MovedArtifactsCopied bool
 	// MovedWIP says the branch's top commit holds the work that was not
 	// committed on MovedFrom.
 	MovedWIP bool
@@ -160,6 +163,6 @@ func BuildHandoffNote(in HandoffNoteInput) string {
 		UnfinishedRequest: in.UnfinishedRequest,
 		HistoryFiles:      history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
 		FullHistory: fullHistory, MaxChars: handoffNoteMaxChars,
-		MovedFrom: in.MovedFrom, MovedWIP: in.MovedWIP, MovedWIPCommit: in.MovedWIPCommit, MovedWIPSHA: in.MovedWIPSHA, HomeDir: in.HomeDir, MaxBytes: in.MaxBytes,
+		MovedFrom: in.MovedFrom, MovedArtifactsCopied: in.MovedArtifactsCopied, MovedWIP: in.MovedWIP, MovedWIPCommit: in.MovedWIPCommit, MovedWIPSHA: in.MovedWIPSHA, HomeDir: in.HomeDir, MaxBytes: in.MaxBytes,
 	})
 }

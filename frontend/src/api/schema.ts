@@ -5825,6 +5825,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/move/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every artifact file of a session, for the app to copy them where the session moves */
+        get: operations["listSessionMoveArtifacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/move/complete": {
         parameters: {
             query?: never;
@@ -9860,6 +9877,23 @@ export interface components {
         ControllersListKeptArtifactsResponse: {
             sets: components["schemas"]["ControllersKeptArtifactsView"][];
         };
+        ControllersMoveArtifactFile: {
+            /** Format: date-time */
+            modifiedAt: string;
+            /** @description Relative to the session's artifact directory, with / between folders. */
+            path: string;
+            /** @description The agent registered the file, or a bundle that holds it, as a deliverable. */
+            registered: boolean;
+            /** Format: int64 */
+            size: number;
+        };
+        ControllersMoveArtifactsResponse: {
+            files: components["schemas"]["ControllersMoveArtifactFile"][];
+        };
+        ControllersMoveImportArtifact: {
+            path: string;
+            registered?: boolean;
+        };
         ControllersMoveImportTranscript: {
             agentSessionId: string;
             /** @description The folder the transcript was in on Orchestrator Cloud. For Claude Code its paths, and the sandbox's working directory, become this machine's. */
@@ -11744,6 +11778,7 @@ export interface components {
             session: components["schemas"]["ControllersSessionView"];
         };
         MoveExportRequest: {
+            artifactsCopied?: boolean;
             moveId: string;
             sourceLabel?: string;
         };
@@ -11756,6 +11791,7 @@ export interface components {
             submodules?: string[];
         };
         MoveImportRequest: {
+            artifacts?: components["schemas"]["ControllersMoveImportArtifact"][];
             handoffNote?: string;
             manifest: components["schemas"]["MoveManifest"];
             moveId: string;
@@ -11763,6 +11799,8 @@ export interface components {
             transcript?: components["schemas"]["ControllersMoveImportTranscript"];
         };
         MoveImportResponse: {
+            /** @description The paths in the request's artifacts the session does not have here. */
+            artifactsMissing?: string[];
             /** @description The conversation, or its subagent transcripts and saved tool output, came with the move but was not placed here. The source holds the only full copy, so keep it. */
             conversationIncomplete?: boolean;
             session: components["schemas"]["ControllersSessionView"];
@@ -36783,6 +36821,56 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSessionMoveArtifacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersMoveArtifactsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

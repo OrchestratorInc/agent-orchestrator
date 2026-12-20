@@ -170,6 +170,15 @@ export const aoBridge: AoBridge =
 			};
 		})(),
 		// Publishing reads local files in the main process: desktop only.
+		cloudMove: {
+			uploadArtifacts: async () => {
+				throw new Error("Copying artifact files requires the desktop app.");
+			},
+			downloadArtifacts: async () => {
+				throw new Error("Copying artifact files requires the desktop app.");
+			},
+			onArtifactsProgress: () => () => undefined,
+		},
 		cloudShare: {
 			available: async () => false,
 			inspect: async () => {

@@ -17535,6 +17535,46 @@ paths:
       summary: End a move to AO Cloud that will not finish, leaving the agent stopped
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move/artifacts:
+    get:
+      operationId: listSessionMoveArtifacts
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersMoveArtifactsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List every artifact file of a session, for the app to copy them where
+        the session moves
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/complete:
     post:
       operationId: completeSessionMove
@@ -28912,6 +28952,47 @@ components:
       required:
       - sets
       type: object
+    ControllersMoveArtifactFile:
+      properties:
+        modifiedAt:
+          format: date-time
+          type: string
+        path:
+          description: Relative to the session's artifact directory, with / between
+            folders.
+          type: string
+        registered:
+          description: The agent registered the file, or a bundle that holds it, as
+            a deliverable.
+          type: boolean
+        size:
+          format: int64
+          type: integer
+      required:
+      - path
+      - size
+      - modifiedAt
+      - registered
+      type: object
+    ControllersMoveArtifactsResponse:
+      properties:
+        files:
+          items:
+            $ref: '#/components/schemas/ControllersMoveArtifactFile'
+          type: array
+      required:
+      - files
+      type: object
+    ControllersMoveImportArtifact:
+      properties:
+        path:
+          minLength: 1
+          type: string
+        registered:
+          type: boolean
+      required:
+      - path
+      type: object
     ControllersMoveImportTranscript:
       properties:
         agentSessionId:
@@ -33770,6 +33851,8 @@ components:
       type: object
     MoveExportRequest:
       properties:
+        artifactsCopied:
+          type: boolean
         moveId:
           maxLength: 64
           minLength: 1
@@ -33804,6 +33887,10 @@ components:
       type: object
     MoveImportRequest:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/ControllersMoveImportArtifact'
+          type: array
         handoffNote:
           type: string
         manifest:
@@ -33825,6 +33912,12 @@ components:
       type: object
     MoveImportResponse:
       properties:
+        artifactsMissing:
+          description: The paths in the request's artifacts the session does not have
+            here.
+          items:
+            type: string
+          type: array
         conversationIncomplete:
           description: The conversation, or its subagent transcripts and saved tool
             output, came with the move but was not placed here. The source holds the

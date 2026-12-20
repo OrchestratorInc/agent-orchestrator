@@ -585,7 +585,7 @@ export async function clearShareSnapshots(snapshotDir: string): Promise<void> {
  * file's device and inode with the resolved ones refuses a folder on the way
  * swapped for a symlink, which O_NOFOLLOW does not see.
  */
-async function openResolved(file: ResolvedShareFile): Promise<fs.FileHandle> {
+export async function openResolved(file: ResolvedShareFile): Promise<fs.FileHandle> {
 	const handle = await fs.open(file.realPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	try {
 		const stat = await handle.stat();

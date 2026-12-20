@@ -31,7 +31,7 @@ type Observation struct {
 // Observe lists dir as ListRegistered does and records each path's identity.
 func Observe(ctx context.Context, dir string, registered []string) (Observation, error) {
 	quick := make(map[string]domain.FileIdentity)
-	files, err := listRegistered(ctx, dir, registered, quick)
+	files, err := listRegistered(ctx, dir, registered, quick, MaxFiles, MaxVisited)
 	if err != nil {
 		return Observation{}, err
 	}

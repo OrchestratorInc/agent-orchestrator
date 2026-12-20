@@ -5,7 +5,7 @@ import { useUiStore } from "../stores/ui-store";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { clientForSessionHost } from "./host-clients";
-import type { CloudSessionRequest, MovePushed } from "./move-session";
+import type { CloudSessionRequest, MoveArtifacts, MovePushed } from "./move-session";
 import { useCloudCp } from "../hooks/useCloudCp";
 
 /**
@@ -231,6 +231,8 @@ export interface UnsettledMove {
 	/** The createSession idempotency key; the move id when absent. */
 	key?: string;
 	pushed?: MovePushed;
+	/** The artifact files the request does not carry. */
+	artifactsLeft?: MoveArtifacts;
 	/** A Cloud project this move created. */
 	projectId?: string;
 	/** The Orchestrator Cloud account that made the move. */
