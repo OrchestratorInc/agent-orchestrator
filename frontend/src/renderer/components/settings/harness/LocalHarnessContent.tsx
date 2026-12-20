@@ -42,7 +42,7 @@ import { useSettings, useUpdateAgentOrder } from "../../../hooks/useSettings";
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, otherOpenCode, type AgentId } from "../../../lib/agent-options";
-import { agentOrderRank, compareByAgentOrder, isUnusedBuiltInAgent, listedAgentId, moveAgentInOrder, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
+import { agentOrderRank, compareByAgentOrder, isUnusedBuiltInAgent, listedAgentId, moveAgentOrder, unknownAgentReadiness, withOneOpenCode } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -273,7 +273,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		.sort(byAgentOrder);
 	const orderedAgentIds = [...shownAgentIds].sort(byAgentOrder);
 	const moveAgent = (agentId: AgentId, direction: -1 | 1) => {
-		void updateAgentOrder.update(moveAgentInOrder(orderedAgentIds, agentId, direction)).catch(() => undefined);
+		void updateAgentOrder.update(moveAgentOrder(agentOrder, orderedAgentIds, agentId, direction)).catch(() => undefined);
 	};
 	const updateAuthState = useCallback((agentId: AgentId, patch: Partial<AgentAuthState>) => {
 		setAuthStates((current) => ({

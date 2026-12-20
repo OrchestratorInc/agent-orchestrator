@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { buildRankedAgentOptions, composerAgentChoices, defaultProjectAgents, isLaunchableAgent, listedAgentId, moveAgentInOrder, preferredAgentList, preferredAgentNeedsChecks, sortedByAgentOrder, withOneOpenCode } from "./agent-select-options";
+import { buildRankedAgentOptions, composerAgentChoices, defaultProjectAgents, isLaunchableAgent, listedAgentId, moveAgentOrder, preferredAgentList, preferredAgentNeedsChecks, sortedByAgentOrder, withOneOpenCode } from "./agent-select-options";
 
 type Agent = components["schemas"]["AgentReadinessSnapshot"];
 
@@ -234,12 +234,23 @@ describe("a saved agent order", () => {
 		expect(sortedByAgentOrder(items, undefined).map((item) => item.id)).toEqual(["b", "a", "c"]);
 	});
 
-	it("moves an agent one place and stays put at the edges", () => {
-		expect(moveAgentInOrder(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
-		expect(moveAgentInOrder(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
-		expect(moveAgentInOrder(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
-		expect(moveAgentInOrder(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
-		expect(moveAgentInOrder(["a", "b", "c"], "missing", 1)).toEqual(["a", "b", "c"]);
+	it("moves in the saved order without freezing the displayed automatic order", () => {
+		// Both listed: a plain swap in the saved order.
+		expect(moveAgentOrder(["a", "b", "c"], ["a", "b", "c", "x"], "b", -1)).toEqual(["b", "a", "c"]);
+		// Listed moving down past the listed block pins only the neighbour it passed.
+		expect(moveAgentOrder(["a", "b"], ["a", "b", "x", "y"], "b", 1)).toEqual(["a", "x", "b"]);
+		// Unlisted moving up past the last listed joins the order before it.
+		expect(moveAgentOrder(["a", "b"], ["a", "b", "x", "y"], "x", -1)).toEqual(["a", "x", "b"]);
+		// Both unlisted: only the pair is pinned, at the end of the saved order.
+		expect(moveAgentOrder(["a"], ["a", "x", "y", "z"], "y", -1)).toEqual(["a", "y", "x"]);
+		expect(moveAgentOrder(["a"], ["a", "x", "y", "z"], "x", 1)).toEqual(["a", "y", "x"]);
+		// From no saved order, one move pins only the moved agent and its neighbour.
+		expect(moveAgentOrder([], ["a", "b", "c"], "b", -1)).toEqual(["b", "a"]);
+		// Saved ids the display does not show keep their places.
+		expect(moveAgentOrder(["a", "unknown", "b"], ["a", "b", "x"], "b", -1)).toEqual(["b", "a", "unknown"]);
+		// Edges stay put.
+		expect(moveAgentOrder(["a", "b"], ["a", "b"], "a", -1)).toEqual(["a", "b"]);
+		expect(moveAgentOrder(["a", "b"], ["a", "b"], "b", 1)).toEqual(["a", "b"]);
 	});
 });
 
@@ -314,6 +325,46 @@ describe("one OpenCode entry", () => {
 		expect(withOneOpenCode(agents).map(({ id, label }) => [id, label])).toEqual(listed);
 		expect(listedAgentId("opencode", agents)).toBe(savedV1);
 		expect(listedAgentId("opencode-v2", agents)).toBe(savedV2);
+	});
+});
+
+describe("a saved agent order with one OpenCode entry", () => {
+	const bothInstalled = [agent("opencode"), agent("opencode-v2"), agent("claude-code"), agent("codex")];
+
+	it("ranks the listed OpenCode by a saved order naming its hidden sibling and collapses duplicates", () => {
+		const options = buildRankedAgentOptions({
+			agents: bothInstalled,
+			priorityRank,
+			agentOrder: ["opencode", "codex", "opencode-v2"],
+			fallbackAgents: [],
+		});
+		expect(options.map((option) => option.id)).toEqual(["opencode-v2", "codex", "claude-code"]);
+	});
+
+	it("keeps a launchable composer choice in the listed OpenCode's saved place", () => {
+		const reasons = { notInstalled: "Not installed", notSignedIn: "Not signed in", needsSetup: "Needs setup" };
+		const choices = composerAgentChoices({
+			agents: bothInstalled,
+			cloud: false,
+			chatAgents: [],
+			agentOrder: ["opencode"],
+			fallbackAgents: [],
+			reasons,
+		});
+		expect(choices.map(({ id }) => id)).toEqual(["opencode-v2", "claude-code", "codex"]);
+	});
+
+	it("ranks preferred agents and plain picker lists through the listed OpenCode", () => {
+		expect(preferredAgentList(withOneOpenCode(bothInstalled), ["opencode"])).toEqual(["opencode-v2", "claude-code", "codex"]);
+		const items = [{ id: "claude-code" }, { id: "opencode-v2" }, { id: "codex" }];
+		expect(sortedByAgentOrder(items, ["opencode"]).map((item) => item.id)).toEqual(["opencode-v2", "claude-code", "codex"]);
+	});
+
+	it("moves the listed OpenCode when the saved order names the hidden sibling", () => {
+		const displayed = ["opencode-v2", "codex"];
+		expect(moveAgentOrder(["opencode", "codex"], displayed, "codex", -1)).toEqual(["codex", "opencode-v2"]);
+		expect(moveAgentOrder(["opencode", "opencode-v2", "codex"], displayed, "codex", -1)).toEqual(["codex", "opencode-v2"]);
+		expect(moveAgentOrder(["opencode", "codex"], displayed, "opencode-v2", 1)).toEqual(["codex", "opencode-v2"]);
 	});
 });
 

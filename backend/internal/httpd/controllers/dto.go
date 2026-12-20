@@ -5296,7 +5296,7 @@ type SettingsResponse struct {
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// AgentOrder is the user's harness order by id. The first harness in it is
 	// the default fallback where nothing else names one. Empty is the automatic order.
-	AgentOrder []string `json:"agentOrder" description:"The user's agent order, first agent first. Agents not listed keep their automatic relative order after the listed ones. An empty list is the automatic order." maxItems:"44"`
+	AgentOrder []string `json:"agentOrder" description:"The user's agent order, first agent first. Agents not listed keep their automatic relative order after the listed ones. An empty list is the automatic order."`
 	// CloudEnabled reports whether the cloud offering is available: on for
 	// everyone unless AO_CLOUD_OFFERING switches it off, given a configured
 	// control plane.
@@ -5357,7 +5357,7 @@ type UpdateSessionRetentionRequest struct {
 // UpdateAgentOrderRequest sets the user's agent order by harness id. An empty
 // list restores the automatic order.
 type UpdateAgentOrderRequest struct {
-	AgentOrder *[]string `json:"agentOrder" description:"Harness ids, first agent first. Unknown or repeated ids are rejected or de-duplicated by the daemon." maxItems:"44"`
+	AgentOrder *[]string `json:"agentOrder" description:"Harness ids, first agent first. Unknown ids are rejected; repeated ids are de-duplicated by the daemon."`
 }
 
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.

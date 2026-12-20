@@ -170,6 +170,7 @@ var catalog = []Action{
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),
 	everyProject("settings.account-handoff", LevelManage, http.MethodPatch, "/api/v1/settings/account-handoff"),
 	everyProject("settings.version-refresh", LevelManage, http.MethodPatch, "/api/v1/settings/version-refresh"),
+	everyProject("settings.agent-order", LevelManage, http.MethodPatch, "/api/v1/settings/agent-order"),
 
 	machine("webhook.get", LevelRead, http.MethodGet, "/api/v1/webhook"),
 	machine("webhook.test", LevelOperate, http.MethodPost, "/api/v1/webhook/test"),

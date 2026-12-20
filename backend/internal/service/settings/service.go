@@ -575,9 +575,6 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 // SetAgentOrder sets the user's harness order; an empty order restores the
 // automatic order. Ids are trimmed and de-duplicated, keeping the given order.
 func (s *Service) SetAgentOrder(ctx context.Context, order []string) (Snapshot, error) {
-	if len(order) > len(domain.AllHarnesses) {
-		return Snapshot{}, apierr.Invalid("AGENT_ORDER_INVALID", fmt.Sprintf("agent order must list at most %d agents", len(domain.AllHarnesses)), nil)
-	}
 	known := make(map[string]struct{}, len(domain.AllHarnesses))
 	for _, harness := range domain.AllHarnesses {
 		known[string(harness)] = struct{}{}

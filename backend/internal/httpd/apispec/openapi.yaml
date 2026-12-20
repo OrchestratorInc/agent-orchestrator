@@ -39873,7 +39873,6 @@ components:
             is the automatic order.
           items:
             type: string
-          maxItems: 44
           type: array
         archiveOnMerge:
           description: A worker session is archived once all its pull requests merge.
@@ -41642,11 +41641,10 @@ components:
     UpdateAgentOrderRequest:
       properties:
         agentOrder:
-          description: Harness ids, first agent first. Unknown or repeated ids are
-            rejected or de-duplicated by the daemon.
+          description: Harness ids, first agent first. Unknown ids are rejected; repeated
+            ids are de-duplicated by the daemon.
           items:
             type: string
-          maxItems: 44
           type:
           - "null"
           - array

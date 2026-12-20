@@ -14714,7 +14714,7 @@ export interface components {
             name?: null | string;
         };
         UpdateAgentOrderRequest: {
-            /** @description Harness ids, first agent first. Unknown or repeated ids are rejected or de-duplicated by the daemon. */
+            /** @description Harness ids, first agent first. Unknown ids are rejected; repeated ids are de-duplicated by the daemon. */
             agentOrder: null | string[];
         };
         UpdateArchiveOnMergeRequest: {

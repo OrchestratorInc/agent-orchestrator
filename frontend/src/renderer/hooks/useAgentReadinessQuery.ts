@@ -7,6 +7,7 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { readProjectDefaults, withChosenAgents } from "../lib/project-defaults";
+import { settingsQueryOptions, type Settings } from "./useSettings";
 
 export type AgentReadiness = components["schemas"]["AgentReadinessResponse"];
 export type AgentReadinessSnapshot = components["schemas"]["AgentReadinessSnapshot"];
@@ -61,6 +62,10 @@ export const agentReadinessQueryOptions = {
 	gcTime: Number.POSITIVE_INFINITY,
 };
 
+function cachedAgentOrder(queryClient: QueryClient, hostId?: string): string[] | undefined {
+	return queryClient.getQueryData<Settings>(settingsQueryOptions(hostId).queryKey)?.agentOrder;
+}
+
 // Bounds the readiness wait so creating or starting a project never hangs on
 // a daemon that accepted the request and stopped answering.
 const PROJECT_AGENT_DEFAULTS_DEADLINE_MS = 5000;
@@ -81,7 +86,7 @@ async function readProjectAgentSnapshot(queryClient: QueryClient, hostId?: strin
 	const noInstalled = !hasInstalledAgent(agents);
 	const checkAll = preferredAgentNeedsChecks(agents) || noInstalled;
 	const chosen = hostId ? null : readProjectDefaults();
-	const checkOpenCode = [chosen?.workerAgent, chosen?.orchestratorAgent, defaultProjectAgents(agents).workerAgent].includes("opencode-v2")
+	const checkOpenCode = [chosen?.workerAgent, chosen?.orchestratorAgent, defaultProjectAgents(agents, cachedAgentOrder(queryClient, hostId)).workerAgent].includes("opencode-v2")
 		&& agents.some((agent) => agent.id === "opencode-v2" && agent.installation.state === "installed");
 	if (checkAll || checkOpenCode) {
 		try {
@@ -142,7 +147,7 @@ async function readProjectAgentSnapshotWithDeadline(queryClient: QueryClient, ho
  */
 export async function loadProjectAgentDefaults(queryClient: QueryClient, hostId?: string): Promise<ProjectAgentDefaults> {
 	const agents = (await readProjectAgentSnapshotWithDeadline(queryClient, hostId)) ?? [];
-	const ranked = defaultProjectAgents(agents);
+	const ranked = defaultProjectAgents(agents, cachedAgentOrder(queryClient, hostId));
 	// The orchestrator and worker agents picked during onboarding are this
 	// machine's; a remote host ranks its own.
 	return hostId ? ranked : withChosenAgents(ranked, agents, readProjectDefaults());
