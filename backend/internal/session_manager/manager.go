@@ -928,9 +928,6 @@ func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map
 	var paths []string
 	if configDir != "" {
 		paths = append(paths, filepath.Join(configDir, "settings.json"))
-		if !sameAsWorkspace {
-			paths = append(paths, filepath.Join(configDir, "settings.local.json"))
-		}
 	}
 	if wsClaudeDir != "" {
 		if !sameAsWorkspace {

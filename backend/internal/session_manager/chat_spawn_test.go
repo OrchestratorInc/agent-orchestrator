@@ -2600,10 +2600,15 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			want:         "zai",
 		},
 		{
-			name:          "settings.local.json overrides settings.json",
-			homeSettings:  `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
-			localSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
-			want:          "zai",
+			name:          "configDir settings.local.json is ignored for a separate workspace",
+			localSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:          "anthropic",
+		},
+		{
+			name:                   "workspace settings.local.json applies while configDir settings.local.json is ignored",
+			localSettings:          `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:                   "zai",
 		},
 		{
 			name:              "workspace settings.json overrides home settings.json",
@@ -2801,16 +2806,21 @@ func TestClaudeChatRouteWriteFencedToLatestLaunch(t *testing.T) {
 
 func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) {
 	dir := t.TempDir()
+	workspace := t.TempDir()
+	wsClaudeDir := filepath.Join(workspace, ".claude")
 	if err := os.Mkdir(filepath.Join(dir, "settings.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","CLAUDE_CODE_USE_VERTEX":null}}`), 0o600); err != nil {
+	if err := os.MkdirAll(wsClaudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsClaudeDir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","CLAUDE_CODE_USE_VERTEX":null}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	got := readClaudeSettingsEnv(context.Background(), dir, "")
+	got := readClaudeSettingsEnv(context.Background(), dir, workspace)
 	if got["CLAUDE_CODE_USE_BEDROCK"] != "1" {
-		t.Fatalf("readClaudeSettingsEnv with directory settings.json = %v, want bedrock from settings.local.json", got)
+		t.Fatalf("readClaudeSettingsEnv with directory settings.json = %v, want bedrock from workspace settings.local.json", got)
 	}
 	if _, ok := got["CLAUDE_CODE_USE_VERTEX"]; ok {
 		t.Fatalf("readClaudeSettingsEnv included null env entry: %v", got)
@@ -2818,7 +2828,7 @@ func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) 
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := readClaudeSettingsEnv(cancelled, dir, ""); got != nil {
+	if got := readClaudeSettingsEnv(cancelled, dir, workspace); got != nil {
 		t.Fatalf("readClaudeSettingsEnv(cancelled) = %v, want nil", got)
 	}
 
@@ -3214,9 +3224,9 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 			want:        pricing.UnidentifiedBillingRoute,
 		},
 		{
-			name:       "selected HKCU policyHelper resolves to unidentified when no admin policy exists",
-			osUserJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
-			want:       pricing.UnidentifiedBillingRoute,
+			name:       "HKCU policyHelper is ignored when no admin policy exists",
+			osUserJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"},"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:       "zai",
 		},
 		{
 			name:        "suppressed HKCU policyHelper does not force unidentified when admin policy exists",
@@ -3232,11 +3242,17 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 			want:        "anthropic",
 		},
 		{
-			name:        "merged managed-settings.json policyHelper resolves to unidentified",
-			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
+			name:        "OS admin bedrock route preserved when lower managed-settings.json sets policyHelper",
+			osAdminJSON: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
 			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        "bedrock",
+		},
+		{
+			name:        "merged managed-settings.json policyHelper ignored when OS admin policy is present",
+			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"},"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
 			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
-			want:        pricing.UnidentifiedBillingRoute,
+			want:        "zai",
 		},
 		{
 			name:        "OS admin policy suppresses Windows HKCU user policy",

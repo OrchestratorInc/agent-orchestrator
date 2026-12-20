@@ -75,7 +75,7 @@ func resolveClaudeManagedPolicy(ctx context.Context, launchEnv map[string]string
 	}
 	hasAdmin := osAdmin.hasPolicyContent || fileDoc.hasPolicyContent || fileDoc.blocksUserPolicy
 	if !hasAdmin {
-		if osUser.unreadable || osUser.hasPolicyHelper {
+		if osUser.unreadable {
 			return claudeManagedPolicyResult{indeterminate: true}
 		}
 		return claudeManagedPolicyResult{env: osUser.env}
@@ -86,9 +86,6 @@ func resolveClaudeManagedPolicy(ctx context.Context, launchEnv map[string]string
 		}
 		if claudeAdminEnvUnionDisabled(launchEnv) && !osAdmin.mergeSources {
 			return claudeManagedPolicyResult{env: osAdmin.env}
-		}
-		if fileDoc.hasPolicyHelper {
-			return claudeManagedPolicyResult{indeterminate: true}
 		}
 		return claudeManagedPolicyResult{env: mergeClaudeAdminEnv(osAdmin.env, fileDoc.env)}
 	}
