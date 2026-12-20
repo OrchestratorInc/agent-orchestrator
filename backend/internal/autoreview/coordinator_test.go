@@ -506,6 +506,11 @@ func TestResetDuringATriggerDoesNotCountItsFailure(t *testing.T) {
 		if res, _ := coord.EvaluateSession(context.Background(), "s1"); res.Reason == "trigger_paused" {
 			t.Fatalf("sweep %d paused; the failure in flight during the reset must not count", i+1)
 		}
+		if i+1 == trigger.resetOnRun {
+			if d, _, _ := coord.InspectSession(context.Background(), "s1"); triggerFailureCode(d.Code) {
+				t.Fatalf("decision after the reset = %+v, want the stale failure not shown", d)
+			}
+		}
 	}
 	if trigger.calls != triggerFailureLimit+2 {
 		t.Fatalf("trigger calls = %d, want %d", trigger.calls, triggerFailureLimit+2)
