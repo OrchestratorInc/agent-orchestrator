@@ -24,6 +24,7 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
+import { isAppActive, subscribeAppActive } from "../appStatePoll";
 import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
@@ -1911,9 +1912,25 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	useEffect(() => {
 		if (!running) return;
-		setNowMs(Date.now());
-		const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-		return () => clearInterval(timer);
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const start = () => {
+			setNowMs(Date.now());
+			if (!timer) timer = setInterval(() => setNowMs(Date.now()), 1_000);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((active) => {
+			if (active) start();
+			else stop();
+		});
+		return () => {
+			stop();
+			unsubscribe();
+		};
 	}, [running, turn.id]);
 	const duration = elapsed(turn.startedAt ?? turn.requestedAt, turn.completedAt);
 	const workingDuration = running ? workingElapsedLabel(turn.startedAt ?? turn.requestedAt, nowMs) : undefined;

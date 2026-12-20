@@ -12,7 +12,7 @@ import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
-import { useApp } from "../store";
+import { useAppSelector, useAppSnapshot } from "../store";
 import { FreshnessLine } from "../FreshnessLine";
 import { useRefreshActions } from "../useRefreshActions";
 import {
@@ -153,14 +153,31 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, setWorkerRead, kill, waitForConnection } = useApp();
+	const getAppState = useAppSnapshot();
+	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.machine);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const connection = useAppSelector((state) => state.connection);
+	const unreachable = useAppSelector((state) => state.unreachable);
+	const linkHealth = useAppSelector((state) => state.linkHealth);
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
 	// to the app, or a re-race) wait for it rather than failing.
 	// This screen shows the machine's status line, so a read the machine does
 	// not answer stays quiet here (see quietUnanswered).
-	const boardRow = sessions.find((row) => row.id === session.id);
+	const boardRow = useAppSelector(
+		(state) => {
+			const row = state.sessions.find((item) => item.id === session.id);
+			return row ? { id: row.id, unread: row.unread, replyAt: row.replyAt } : undefined;
+		},
+		(a, b) => a?.id === b?.id && a?.unread === b?.unread && a?.replyAt === b?.replyAt,
+	);
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
+	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
+	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
+	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
 		boardReplyAt: boardRow?.replyAt,
 		waitForConnection,
@@ -183,7 +200,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [loadTurnOptionsOnView, refreshOnView]);
 	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
-	const markChatRead = useCallback((id: string, replyAt: string) => setWorkerRead(id, true, replyAt), [setWorkerRead]);
+	const markChatRead = useCallback((id: string, replyAt: string) => getAppState().setWorkerRead(id, true, replyAt), [getAppState]);
 	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
 	useMarkChatRead(chatViewing && conversationShown, boardRow && { ...boardRow, replyAt: conversation.shownReplyAt }, markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
@@ -203,7 +220,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	shownSessionId.current = session.id;
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
 		const tappedIn = session.id;
-		if (currentHostId) await refreshHost(currentHostId);
+		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		if (shownSessionId.current !== tappedIn) return;
 		await conversation.refresh();
 	});
@@ -587,7 +604,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
 	const title = sessionName || conversation.snapshot?.title || session.id;
-	const projectName = conversationProjectLabel(session, projects);
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
 	// What this chat's agent offers on "/", kept for the New task page's list
 	// (see rememberedSkills), so a task started next lists the same skills.
@@ -730,7 +746,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [config?.host, currentHostId, router]);
 	// A session the board leaves out (archived, say) is read once for its name.
 	const [readSessionNames, setReadSessionNames] = useState<Readonly<Record<string, string>>>({});
-	const nameOfSession = useCallback((sessionId: string) => sessions.find((candidate) => candidate.id === sessionId)?.displayName || readSessionNames[sessionId] || undefined, [readSessionNames, sessions]);
+	const nameOfSession = useCallback(
+		(sessionId: string) => getAppState().sessions.find((candidate) => candidate.id === sessionId)?.displayName || readSessionNames[sessionId] || undefined,
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- sessionNamesKey changes whenever any session's displayName changes
+		[getAppState, readSessionNames, sessionNamesKey],
+	);
 	const wantSessionName = useCallback((sessionId: string) => {
 		if (!config) return;
 		void readSession(config, sessionId).then((read) => {
@@ -1017,7 +1037,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		},
 		pin: () => {
 			if ("projectName" in session) return;
-			void setWorkerPinned(session.id, !session.isPinned).catch(() => {});
+			void getAppState().setWorkerPinned(session.id, !session.isPinned).catch(() => {});
 		},
 		compact: () => void conversation.compact().catch(() => {}),
 		account: async () => {
@@ -1059,7 +1079,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					{ text: ARCHIVE_SESSION_CONFIRM.cancel, style: "cancel" },
 					// Leave first: the session this screen is showing is about to stop
 					// existing, and the board is where its row disappears from.
-					{ text: ARCHIVE_SESSION_CONFIRM.confirm, style: "destructive", onPress: () => { backOr(router); void kill(session.id).catch(() => {}); } },
+					{ text: ARCHIVE_SESSION_CONFIRM.confirm, style: "destructive", onPress: () => { backOr(router); void getAppState().kill(session.id).catch(() => {}); } },
 				],
 			);
 		},
@@ -1195,7 +1215,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const active = snapshot.turns.some((turn) => turn.state === "running" || turn.state === "queued");
 	// An orchestrator's chat speaks of the workers it starts, not as a worker's would.
 	// The store lists workers apart from orchestrators, so any session on the project is one.
-	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: sessions.some((worker) => worker.projectId === session.projectId) } : undefined);
+	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
 	const idlePlaceholder = orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
 	const brokenServers = brokenMcpServers(snapshot);
 	// Once per run of the session, like the desktop: a restart starts its tool servers again.

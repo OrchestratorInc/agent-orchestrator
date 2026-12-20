@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive, subscribeAppActive } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
 import type { CloudClient } from "./client";
 import { appendCloudEvents, cloudConversationSnapshot } from "./conversation";
@@ -66,9 +67,24 @@ export function useCloudReviewerConversation(input: {
 	const [error, setError] = useState<string>();
 	const held = useRef<CloudClientEvent[]>([]);
 	const loading = useRef(false);
+	const pendingRefresh = useRef(false);
+	const mounted = useRef(true);
+	const activeRef = useRef(active);
+	activeRef.current = active;
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			pendingRefresh.current = false;
+		};
+	}, []);
 
-	const refresh = useCallback(async () => {
-		if (!orgId || !sessionId || !reviewRunId || loading.current) return;
+	const refresh = useCallback(async (retainIfBusy = false) => {
+		if (!orgId || !sessionId || !reviewRunId) return;
+		if (loading.current) {
+			if (retainIfBusy) pendingRefresh.current = true;
+			return;
+		}
 		loading.current = true;
 		try {
 			const next = await loadReviewChatEvents(client, orgId, sessionId, reviewRunId, held.current);
@@ -80,6 +96,12 @@ export function useCloudReviewerConversation(input: {
 			setEvents((current) => current ?? held.current);
 		} finally {
 			loading.current = false;
+			if (pendingRefresh.current && mounted.current && activeRef.current && isAppActive()) {
+				pendingRefresh.current = false;
+				void refresh();
+			} else {
+				pendingRefresh.current = false;
+			}
 		}
 	}, [client, orgId, reviewRunId, sessionId]);
 
@@ -92,9 +114,22 @@ export function useCloudReviewerConversation(input: {
 
 	useEffect(() => {
 		if (!active) return;
-		void refresh();
-		const timer = setInterval(() => void refresh(), POLL_MS);
-		return () => clearInterval(timer);
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const start = () => {
+			void refresh(true);
+			if (!timer) timer = setInterval(() => void refresh(), POLL_MS);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((appActive) => {
+			if (appActive) start();
+			else stop();
+		});
+		return () => { pendingRefresh.current = false; stop(); unsubscribe(); };
 	}, [active, refresh]);
 
 	const snapshot = useMemo(() => {

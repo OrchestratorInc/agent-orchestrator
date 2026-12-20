@@ -18,7 +18,7 @@ import {
 	sessionRouteView,
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { useSessionSurface } from "../../lib/telemetry/useSessionSurface";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
@@ -47,6 +47,12 @@ export default function MobileSessionRoute() {
 	return hostId ? <HostScope key={hostId} hostId={hostId}><SessionRouteContent /></HostScope> : <SessionRouteContent />;
 }
 
+function sameSessionItem<T>(a: T | undefined, b: T | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function SessionRouteContent() {
 	const { id: rawId, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
 	const id = String(rawId ?? "");
@@ -54,9 +60,21 @@ function SessionRouteContent() {
 	// `machine` and `paired`, not `config`: the verified connection drops on every
 	// app switch and endpoint race, and this screen must stay mounted through
 	// both (see viewMachine.ts).
-	const { sessions, orchestrators, projects, config, machine, paired, unreachable, currentHostId, connection, error, errorStatus, loading } = useApp();
+	const getAppState = useAppSnapshot();
+	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.machine);
+	const paired = useAppSelector((state) => state.paired);
+	const unreachable = useAppSelector((state) => state.unreachable);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const connection = useAppSelector((state) => state.connection);
+	const error = useAppSelector((state) => state.error);
+	const errorStatus = useAppSelector((state) => state.errorStatus);
+	const loading = useAppSelector((state) => state.loading);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
-	const listed = hostMatches ? sessions.find((item) => item.id === id) ?? orchestrators.find((item) => item.id === id) : undefined;
+	const listed = useAppSelector(
+		(state) => (hostMatches ? state.sessions.find((item) => item.id === id) ?? state.orchestrators.find((item) => item.id === id) : undefined),
+		sameSessionItem,
+	);
 	const isListed = Boolean(listed);
 	const key = sessionLookupKey(machine, id);
 	const [stored, setStored] = useState<KeyedSessionLookup | null>(null);
@@ -110,6 +128,7 @@ function SessionRouteContent() {
 		) {
 			return;
 		}
+		if (!now.config || getAppState().config !== now.config) return;
 		// A failure from before the reconnect would otherwise stay on screen, Retry
 		// and all, while this request is in flight.
 		setStored(null);
@@ -123,7 +142,7 @@ function SessionRouteContent() {
 		// `attempt` is read only through this list: bumping it is how Retry asks
 		// again. `connection` turning "open" is how a lookup that failed, or was
 		// rejected, gets asked again once the board has reconnected.
-	}, [attempt, connection, hostMatches, id, isListed, key, machine]);
+	}, [attempt, connection, getAppState, hostMatches, id, isListed, key, machine]);
 
 	// The board is already under this page, so this goes back down to its Workers
 	// tab; navigating there from a pushed page stacked a second board on top.
@@ -140,7 +159,8 @@ function SessionRouteContent() {
 	// The session on screen, listed or looked up. A session can outlive its
 	// project; only a project still listed is worth starting in.
 	const shownProjectId = view.kind === "screen" ? view.session.projectId : undefined;
-	const rememberedProjectId = shownProjectId && projects.some((project) => project.id === shownProjectId) ? shownProjectId : undefined;
+	const projectListed = useAppSelector((state) => Boolean(shownProjectId && state.projects.some((project) => project.id === shownProjectId)));
+	const rememberedProjectId = projectListed ? shownProjectId : undefined;
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
 	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`);
 

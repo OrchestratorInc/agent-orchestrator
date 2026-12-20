@@ -2,7 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { isAppActive } from "../../lib/appStatePoll";
+import { isAppActive, subscribeAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
 import { type DashboardSession, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
 import { AoError } from "../../../shared/telemetry/ao-error";
@@ -619,10 +619,23 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	const [failure, setFailure] = useState("");
 	useEffect(() => {
 		let current = true;
+		let timer: ReturnType<typeof setInterval> | undefined;
 		const read = () => void backend.mergeRequested?.(sessionId, pr.url).then((pending) => { if (current) setRequested(pending); }, () => undefined);
-		read();
-		const timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
-		return () => { current = false; clearInterval(timer); };
+		const start = () => {
+			read();
+			if (!timer) timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((active) => {
+			if (active) start();
+			else stop();
+		});
+		return () => { current = false; stop(); unsubscribe(); };
 	}, [backend, pr.url, refreshKey, sessionId]);
 	const ask = async () => {
 		if (!backend.requestMerge || busy || requested) return;
