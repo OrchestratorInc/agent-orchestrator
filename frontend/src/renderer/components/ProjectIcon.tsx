@@ -20,7 +20,8 @@ const PROJECT_LETTER_TILE_COLORS = [
 	"bg-pink-400/20",
 ] as const;
 
-function projectTileColor(seed: string): string {
+/** A project's letter-tile colour, the same for its path wherever it shows. */
+export function projectTileColor(seed: string): string {
 	let hash = 0;
 	for (let index = 0; index < seed.length; index++) hash = (hash * 31 + seed.charCodeAt(index)) | 0;
 	return PROJECT_LETTER_TILE_COLORS[Math.abs(hash) % PROJECT_LETTER_TILE_COLORS.length];

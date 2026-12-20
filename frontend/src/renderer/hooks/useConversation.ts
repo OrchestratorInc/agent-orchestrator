@@ -33,6 +33,7 @@ import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
+import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -595,7 +596,10 @@ function conversationPageQuery(hostId: string | undefined, beforeSequence?: numb
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
-	return toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	// A sidebar hover reads the chat before it opens: its photos and videos load then too.
+	if (!hostId) warmChatMedia(page.items);
+	return page;
 }
 
 export async function fetchRecentConversation(sessionId: string, hostId?: string): Promise<ConversationSnapshot> {
@@ -2579,6 +2583,7 @@ function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
 	return {
 		status: "not-accepted",
 		reason: steerRefusal(error) ?? apiErrorMessage(error),
+		code,
 	};
 }
 

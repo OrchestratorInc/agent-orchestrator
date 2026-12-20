@@ -74,6 +74,10 @@ type Service struct {
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
 	prCreated              func(domain.SessionID, []string)
+	notify                 func(context.Context, ports.NotificationIntent) error
+	resolveNotification    func(context.Context, ports.NotificationResolution) error
+	repliesNotify          func(context.Context) bool
+	orchestratorReply      func(context.Context, domain.SessionRecord) (string, bool, bool)
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -98,6 +102,8 @@ type Service struct {
 	resumeAgent        func(context.Context, domain.SessionID) error
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
+	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
+	orchestratorsBypass func(context.Context) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -397,6 +403,18 @@ type Options struct {
 	// without the agent claiming them. It must not block. Nil leaves them to
 	// branch attribution and the agent's own claim.
 	PRCreated func(domain.SessionID, []string)
+	// Notify raises a bell notification: here, a session finishing a reply to
+	// a message the user sent it. Nil sends none.
+	Notify func(context.Context, ports.NotificationIntent) error
+	// ResolveNotification reads a session's earlier reply notification when a
+	// newer one arrives, so each session keeps at most one.
+	ResolveNotification func(context.Context, ports.NotificationResolution) error
+	// RepliesNotify reports whether a finished reply may notify: the app's
+	// Notifications revamp preview is on. Nil, or false, sends none.
+	RepliesNotify func(context.Context) bool
+	// OrchestratorReply gives a V2 orchestrator's name and whether its questions
+	// are muted; ok is false for any other session.
+	OrchestratorReply func(ctx context.Context, rec domain.SessionRecord) (name string, muted, ok bool)
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -406,6 +424,10 @@ type Options struct {
 	ReconcileOutputType func(context.Context, domain.SessionID) error
 	// HibernationEnabled reads the daemon-owned feature gate. Nil is disabled.
 	HibernationEnabled func() bool
+	// OrchestratorPermissionsFixed reports whether orchestrator chats always run
+	// with permissions bypassed (Orchestrator V2). Nil leaves the mode to the user;
+	// an error (the mode could not be read) fails the start.
+	OrchestratorPermissionsFixed func(context.Context) (bool, error)
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
@@ -440,6 +462,10 @@ func New(opts Options) *Service {
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
 		prCreated:              opts.PRCreated,
+		notify:                 opts.Notify,
+		resolveNotification:    opts.ResolveNotification,
+		repliesNotify:          opts.RepliesNotify,
+		orchestratorReply:      opts.OrchestratorReply,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
@@ -451,6 +477,7 @@ func New(opts Options) *Service {
 		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,
 		hibernationEnabled:     opts.HibernationEnabled,
+		orchestratorsBypass:    opts.OrchestratorPermissionsFixed,
 		versionRefresh:         opts.VersionRefresh,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
@@ -740,6 +767,31 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	owner := conversationOwner(cfg)
 	if owner.Kind == domain.ConversationOwnerReview {
 		cfg.ReadOnly = true
+	}
+	fixedPermissions, permissionsFixed, err := s.fixedOrchestratorPermissions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	chosenPermissions := cfg.Permissions
+	if permissionsFixed {
+		cfg.Permissions = fixedPermissions
+	}
+	// A V2 orchestrator and its subagents coordinate workers; the code and its
+	// edits are theirs. They write only their artifacts and run only ao and
+	// read-only shell commands.
+	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if writesOnlyArtifacts {
+		cfg.NoFileEdits = true
+	}
+	// The mode V2 gave this session; the user's own returns once V2 no longer does.
+	v2Mode := permissionsFixed || (writesOnlyArtifacts && cfg.Kind == domain.KindSubagent)
+	if writesOnlyArtifacts && cfg.Kind == domain.KindSubagent && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
+		if chosenPermissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
+			return nil, err
+		}
 	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
@@ -1162,8 +1214,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if cfg.ProviderConversationID != "" && cfg.ForkFirstStart && cfg.ProviderSwitch == nil {
 		conversation.Settings.Model = cfg.Model
 		conversation.Settings.ReasoningEffort = cfg.Effort
-		conversation.Settings.ApprovalMode = cfg.Permissions
-		if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+		if err := s.saveStartSettings(ctx, &conversation, chosenPermissions, cfg.Permissions); err != nil {
 			return nil, errors.Errorf("record initial conversation settings: %w", err)
 		}
 	}
@@ -1171,7 +1222,39 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
 	if cfg.ProviderConversationID != "" {
+		modeChanged := !v2Mode && restoreReplacedMode(&conversation)
 		applyConversationSettings(&cfg, conversation.Settings)
+		// A V2 orchestrator's saved mode gives way to the fixed one, and is saved
+		// so every reader agrees. The user's own returns once nothing fixes it.
+		if permissionsFixed && conversation.Settings.ApprovalMode != fixedPermissions {
+			cfg.Permissions = fixedPermissions
+			modeChanged = true
+		}
+		if modeChanged {
+			// A provider still running from before was launched in the old mode,
+			// and some agents (Cursor, Grok) refuse to be adopted in another one.
+			// Stop it so this resume launches a fresh one in the new mode.
+			if s.stopProviderHost != nil {
+				if err := s.stopProviderHost(ctx, cfg.SessionID); err != nil {
+					return nil, errors.Errorf("stop provider before changing orchestrator permissions: %w", err)
+				}
+			}
+			if permissionsFixed {
+				conversation.Settings.ApprovalMode = fixedPermissions
+				err = s.store.FixConversationApprovalMode(ctx, conversation.ID, fixedPermissions, s.now())
+			} else {
+				err = s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now())
+			}
+			if err != nil {
+				return nil, errors.Errorf("record orchestrator permissions: %w", err)
+			}
+			if cfg.ReconnectOnly {
+				// The provider it would reconnect to is gone; the next start launches
+				// one. Close what the stopped provider left open first.
+				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
+			}
+		}
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
@@ -1182,7 +1265,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		conversation.Settings.ApprovalMode = cfg.Permissions
 		// A switch target's settings are saved by the switch's commit.
 		if cfg.ProviderSwitch == nil && (cfg.Harness != domain.HarnessAgy || providerBoundaryID == "" || cfg.ControllerReady == nil) {
-			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+			if err := s.saveStartSettings(ctx, &conversation, chosenPermissions, cfg.Permissions); err != nil {
 				return nil, errors.Errorf("record initial conversation settings: %w", err)
 			}
 		}
@@ -1328,7 +1411,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// No native history exists to import; continue as a fresh start.
 		cfg.ProviderConversationID = ""
 	}
-	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" {
+	// A fixed orchestrator keeps the bypass default: a saved OpenCode agent, tier
+	// or custom, could run it in another mode.
+	if !liveReconnect && !permissionsFixed && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" {
 		if err := restoreOpenCodeMode(ctx, conv, conversation.Settings.OpenCodeMode); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 			return nil, err
@@ -1464,6 +1549,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
+	controller.onTurnFinished = s.notifyTurnFinished
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
@@ -3620,6 +3706,215 @@ func (s *Service) SetTurnSettings(
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
 var ErrReviewerPermissionsFixed = errors.New("reviewer approval permissions are fixed")
 
+// ErrOrchestratorPermissionsFixed rejects changes to a V2 orchestrator's approval mode.
+var ErrOrchestratorPermissionsFixed = errors.New("orchestrator approval permissions are fixed")
+
+// fixedOrchestratorPermissions is the mode a V2 orchestrator chat always runs
+// in: permissions bypassed, so it starts and steers workers without asking.
+// An agent that cannot run bypassed keeps the user's choice. A failed probe of
+// the agent's modes fails the start rather than running in a saved mode.
+func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartConfig) (ports.PermissionMode, bool, error) {
+	if cfg.Kind != domain.KindOrchestrator || conversationOwner(cfg).Kind != domain.ConversationOwnerSession {
+		return "", false, nil
+	}
+	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+}
+
+// subagentModeOutsideV2 is the mode a V2 orchestrator's subagent would start in
+// had V2 not bypassed its orchestrator: no looser than the mode V2 replaced.
+func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (ports.PermissionMode, error) {
+	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		record, ok, err := s.sessions.GetSession(ctx, id)
+		if err != nil {
+			return "", errors.Errorf("read session %s for its permission mode: %w", id, err)
+		}
+		if !ok {
+			return cfg.Permissions, nil
+		}
+		if record.Kind == domain.KindSubagent && record.ParentSessionID != "" {
+			id = record.ParentSessionID
+			continue
+		}
+		conversation, err := s.store.ConversationForSession(ctx, id)
+		if errors.Is(err, domain.ErrNoConversation) {
+			return cfg.Permissions, nil
+		}
+		if err != nil {
+			return "", errors.Errorf("read conversation of %s for its permission mode: %w", id, err)
+		}
+		if conversation.ReplacedApprovalMode == nil {
+			return cfg.Permissions, nil
+		}
+		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto))
+		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
+	}
+	return cfg.Permissions, nil
+}
+
+// loosestWithin is mode when it is no looser than ceiling, else the loosest the agent supports that is.
+func (s *Service) loosestWithin(ctx context.Context, harness domain.AgentHarness, mode, ceiling ports.PermissionMode) (ports.PermissionMode, error) {
+	rank := func(mode ports.PermissionMode) int {
+		return slices.Index(ports.PermissionModesStrictestFirst, domain.PortablePermissionMode(harness, mode))
+	}
+	limit := slices.Index(ports.PermissionModesStrictestFirst, ceiling)
+	if rank(cmp.Or(mode, ports.PermissionModeAuto)) <= limit {
+		return mode, nil
+	}
+	supported, err := s.PermissionModes(ctx, harness)
+	if err != nil {
+		return "", errors.Errorf("permission modes for %s: %w", harness, err)
+	}
+	best := ceiling
+	found := false
+	for _, candidate := range supported {
+		if rank(candidate) <= limit && (!found || rank(candidate) > rank(best)) {
+			best, found = candidate, true
+		}
+	}
+	return best, nil
+}
+
+// releasedSettings is the source's settings, with the mode V2 replaced put back
+// when V2 no longer sets it: a chat still running from V2 holds the old one.
+func (s *Service) releasedSettings(ctx context.Context, source *Controller) domain.ConversationSettings {
+	settings := source.Settings()
+	conversation, err := s.store.ConversationForSession(ctx, source.sessionID)
+	if err != nil || conversation.ReplacedApprovalMode == nil || s.sessions == nil {
+		return settings
+	}
+	record, ok, err := s.sessions.GetSession(ctx, source.sessionID)
+	if err != nil || !ok {
+		return settings
+	}
+	if held, err := s.heldByV2(ctx, record, source.harness); err != nil || held {
+		return settings
+	}
+	settings.ApprovalMode = cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto)
+	return settings
+}
+
+// heldByV2 reports whether V2 still sets this session's mode.
+func (s *Service) heldByV2(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness) (bool, error) {
+	if record.Kind == domain.KindSubagent {
+		return s.orchestratorWritesOnlyArtifacts(ctx, StartConfig{SessionID: record.ID, Kind: record.Kind, Harness: harness})
+	}
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, harness)
+	return fixed, err
+}
+
+// restoreReplacedMode puts back the user's mode that V2 replaced, and reports
+// whether there was one.
+func restoreReplacedMode(conversation *domain.ConversationRecord) bool {
+	if conversation.ReplacedApprovalMode == nil {
+		return false
+	}
+	conversation.Settings.ApprovalMode = *conversation.ReplacedApprovalMode
+	conversation.ReplacedApprovalMode = nil
+	return true
+}
+
+// saveStartSettings saves what a new provider conversation starts with. When
+// launched is not the mode chosen for it, the chosen one is kept to restore.
+func (s *Service) saveStartSettings(ctx context.Context, conversation *domain.ConversationRecord, chosen, launched ports.PermissionMode) error {
+	if chosen != launched && conversation.ReplacedApprovalMode != nil {
+		chosen = *conversation.ReplacedApprovalMode
+	}
+	conversation.Settings.ApprovalMode = chosen
+	if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+		return err
+	}
+	if chosen == launched {
+		return nil
+	}
+	conversation.Settings.ApprovalMode = launched
+	return s.store.FixConversationApprovalMode(ctx, conversation.ID, launched, s.now())
+}
+
+// orchestratorWritesOnlyArtifacts reports an Orchestrator V2 orchestrator's own
+// chat, or a subagent working for one, which may not edit files outside its
+// artifacts folder. A subagent whose parents cannot be read does not start.
+func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg StartConfig) (bool, error) {
+	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil ||
+		(cfg.Kind != domain.KindOrchestrator && cfg.Kind != domain.KindSubagent) {
+		return false, nil
+	}
+	v2, err := s.orchestratorsBypass(ctx)
+	if err != nil {
+		return false, errors.Errorf("read orchestrator mode for edit access: %w", err)
+	}
+	if !v2 {
+		return false, nil
+	}
+	switch cfg.Kind {
+	case domain.KindOrchestrator:
+		return true, nil
+	case domain.KindSubagent:
+	default:
+		return false, nil
+	}
+	if s.sessions == nil {
+		return false, nil
+	}
+	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		record, ok, err := s.sessions.GetSession(ctx, id)
+		if err != nil {
+			return false, errors.Errorf("read session %s for its edit access: %w", id, err)
+		}
+		if !ok {
+			return false, nil
+		}
+		if record.Kind != domain.KindSubagent || record.ParentSessionID == "" {
+			return record.Kind == domain.KindOrchestrator, nil
+		}
+		id = record.ParentSessionID
+	}
+	return false, nil
+}
+
+// sessionPermissionsFixed reports whether the controller's session is a V2
+// orchestrator whose approval mode cannot be changed. A session that cannot be
+// read is an error, not a session whose mode may change.
+func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Controller) (bool, error) {
+	if s.orchestratorsBypass == nil || s.sessions == nil {
+		return false, nil
+	}
+	record, ok, err := s.sessions.GetSession(ctx, controller.sessionID)
+	if err != nil {
+		return false, errors.Errorf("read session %s for its permission mode: %w", controller.sessionID, err)
+	}
+	if !ok {
+		return false, nil
+	}
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	// An unknown answer keeps the mode: the picker is hidden for this chat.
+	return fixed || err != nil, nil
+}
+
+func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
+	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil {
+		return "", false, nil
+	}
+	v2, err := s.orchestratorsBypass(ctx)
+	if err != nil {
+		return "", false, errors.Errorf("read orchestrator mode: %w", err)
+	}
+	if !v2 {
+		return "", false, nil
+	}
+	modes, err := s.PermissionModes(ctx, harness)
+	if err != nil {
+		return "", false, errors.Errorf("permission modes for V2 orchestrator: %w", err)
+	}
+	if !slices.Contains(modes, ports.PermissionModeBypassPermissions) {
+		return "", false, nil
+	}
+	return ports.PermissionModeBypassPermissions, true, nil
+}
+
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
 func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	controller, err := s.ControllerForOwner(owner)
@@ -3642,6 +3937,19 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	previous := controller.Settings()
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
+	}
+	if owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode {
+		fixed, err := s.sessionPermissionsFixed(ctx, controller)
+		if err != nil {
+			return domain.ConversationSettings{}, err
+		}
+		if fixed {
+			// A request that leaves the mode out changes something else.
+			if settings.ApprovalMode != "" {
+				return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
+			}
+			settings.ApprovalMode = previous.ApprovalMode
+		}
 	}
 	settings.OpenCodeMode = previous.OpenCodeMode
 	// A choice the agent cannot take is refused. Only a change is checked, so a

@@ -134,6 +134,7 @@ function RestartToUpdateDialogBody() {
 		installStartedStatus.current = status;
 		setConfirmedBuild({ version, releaseNotes });
 		setPending(true);
+		setTargetChanged(false);
 		setFailureDetail(null);
 		try {
 			const result = await aoBridge.updates.install(version);

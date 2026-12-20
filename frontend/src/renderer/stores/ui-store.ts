@@ -535,6 +535,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** Whether the New orchestrator pop-up is open. */
+	newOrchestratorOpen: boolean;
+	openNewOrchestrator: () => void;
+	closeNewOrchestrator: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
 	openLeaveShare: (target: LeaveShareTarget) => void;
@@ -1197,6 +1201,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ moveSessionTarget: session });
 	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	newOrchestratorOpen: false,
+	openNewOrchestrator: () => set({ newOrchestratorOpen: true }),
+	closeNewOrchestrator: () => set({ newOrchestratorOpen: false }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
 	closeLeaveShare: () => set({ leaveShareTarget: null }),

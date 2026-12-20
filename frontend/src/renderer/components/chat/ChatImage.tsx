@@ -13,12 +13,13 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
@@ -55,14 +56,20 @@ export function ChatImageGallery({ children }: { children: ReactNode }) {
 	const { t } = useTranslation();
 	return (
 		<div role="group" aria-label={t("chat.image.gallery")} className="my-2 flex flex-wrap gap-2 first:mt-0 last:mb-0">
-			<InGallery.Provider value={true}>{children}</InGallery.Provider>
+			<InGallery.Provider value={true}>
+				<MediaGalleryProvider>{children}</MediaGalleryProvider>
+			</InGallery.Provider>
 		</div>
 	);
 }
 
 /** A message's attached images: each is a tile the same height as any other attachment. */
 export function ChatImageAttachmentRow({ children }: { children: ReactNode }) {
-	return <InAttachmentRow.Provider value={true}>{children}</InAttachmentRow.Provider>;
+	return (
+		<InAttachmentRow.Provider value={true}>
+			<MediaGalleryProvider>{children}</MediaGalleryProvider>
+		</InAttachmentRow.Provider>
+	);
 }
 
 export function ChatImageLinkScope({ children }: { children: ReactNode }) {
@@ -131,11 +138,26 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 	const inLink = useContext(InLink);
 	const [open, setOpen] = useState(false);
 	const focusBeforePress = useRef<HTMLElement | null>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
 	const url = useChatImageSrc(rawUrl);
 	const label = alt ?? "";
+	const usable = Boolean(url && url !== failedSrc && !inLink);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		usable && url
+			? {
+				kind: "image",
+				src: url,
+				name: label || t("chat.image.untitled"),
+				wrapMedia: (media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>,
+			}
+			: null,
+		triggerRef,
+	);
 
 	if (!url || url === failedSrc)
 		return (
@@ -174,13 +196,15 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
+					ref={triggerRef}
 					onMouseDown={(event) => {
 						if (event.button === 0) focusBeforePress.current = document.activeElement as HTMLElement | null;
 					}}
 					onClick={(event) => {
 						if (event.detail > 0) focusBeforePress.current?.focus({ preventScroll: true });
 						focusBeforePress.current = null;
-						setOpen(true);
+						if (openInGallery) openInGallery();
+						else setOpen(true);
 					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
@@ -225,7 +249,7 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 					)}
 				</Pressable>
 			</ChatImageMenu>
-			<ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />
+			{openInGallery ? null : <ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />}
 		</>
 	);
 }
