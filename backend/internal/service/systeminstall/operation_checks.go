@@ -184,6 +184,9 @@ type installedBaseline struct {
 	latest   string
 	expected string
 	scheme   versionScheme
+	// commandFailed marks an update whose command exited non-zero but may have
+	// installed anyway; only a newer version proves it did.
+	commandFailed bool
 }
 
 // confirmInstalledOwner refuses an update through a method that
@@ -290,6 +293,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 		return "The update finished, but on a different release channel.", note
 	}
 	if !beforeOK {
+		if baseline.commandFailed && baseline.expected == "" && baseline.latest == "" {
+			return "The update command failed, and Orchestrator could not confirm a newer version.", note
+		}
 		return "", strings.TrimSpace(fmt.Sprintf("Verified version %s. %s", after.display, note))
 	}
 	comparison, canCompare := baseline.scheme.compare(after, before)
@@ -303,6 +309,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 	}
 	if comparison > 0 {
 		return "", strings.TrimSpace(fmt.Sprintf("Updated %s to %s. %s", before.display, after.display, note))
+	}
+	if baseline.commandFailed {
+		return fmt.Sprintf("The update command failed, and the version is unchanged at %s.", after.display), note
 	}
 	return "", strings.TrimSpace(fmt.Sprintf("Version unchanged at %s. %s", after.display, note))
 }

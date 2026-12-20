@@ -1100,7 +1100,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 }
 
 /* The divider: a 9px hit strip with negative margins, so it takes no room,
- * centred on the Orchestrators section's bottom margin (mb-2). Its hairline
+ * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
  * (::before) shows while the pointer is anywhere over the sidebar; over the
  * strip itself, the cursor turns to row-resize and the pane split grip
  * (::after) shows. Everything shows at once, with no fade. */
@@ -1108,8 +1108,8 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	position: relative;
 	z-index: 1;
 	height: 9px;
-	margin-top: calc(var(--space-2) / -2 - 4.5px);
-	margin-bottom: calc(var(--space-2) / 2 - 4.5px);
+	margin-top: -4.5px;
+	margin-bottom: -4.5px;
 	flex: none;
 	cursor: row-resize;
 	touch-action: none;
@@ -1123,8 +1123,8 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 .sidebar-section-divider::after {
 	content: "";
 	position: absolute;
-	left: 0;
-	right: 0;
+	left: var(--space-2);
+	right: var(--space-2);
 	pointer-events: none;
 	opacity: 0;
 }
@@ -3033,6 +3033,18 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 	);
 }
 
+.edge-fade[data-fade-start][data-fade-start-offset] {
+	mask-image: linear-gradient(
+		var(--edge-fade-direction),
+		#000,
+		#000 var(--edge-fade-start-offset),
+		transparent var(--edge-fade-start-offset),
+		#000 calc(var(--edge-fade-start-offset) + var(--edge-fade-start)),
+		#000 calc(100% - var(--edge-fade-end)),
+		transparent
+	);
+}
+
 /* Over opaque surfaces (the default non-translucent window), large scroll
    containers that host live animations (.chat-scroll-viewport, sidebar section
    scrollers) paint lightweight top/bottom gradient caps instead of wrapping the
@@ -3067,7 +3079,7 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-inst
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--start,
 html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
-	top: 0;
+	top: var(--edge-fade-start-offset, 0px);
 	height: var(--edge-fade-start-size, var(--edge-fade-size, 24px));
 	background: linear-gradient(to bottom, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
 }
@@ -3415,6 +3427,11 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 /* ── Global resize state (sidebar / inspector drag) ─────────────────────── */
+@property --ao-sidebar-w {
+	syntax: "*";
+	inherits: false;
+}
+
 /* No grip is painted on resize handles — DO NOT restore
    `body.is-resizing-x [data-slot="resize-handle"]::after` (rejected chrome). */
 body.is-resizing-x {
@@ -3652,6 +3669,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 
 	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row) {
 		--nav-row-reach: 2px;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):first-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		top: 0;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):last-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		bottom: 0;
 	}
 
 	/* A project's list sits 4px under its row and ends 4px above the next
