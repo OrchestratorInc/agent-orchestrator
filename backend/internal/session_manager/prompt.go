@@ -306,6 +306,10 @@ type orchestratorScope struct {
 	noProjectLinks bool
 	// workersStopThemselves drops asking a finished worker to stop its monitors: V2 workers stop them on their own.
 	workersStopThemselves bool
+	// writesOnlyArtifacts says the orchestrator can write only its artifacts folder
+	// and run only ao and read-only shell commands: V2 orchestrators have
+	// everything else refused, so the user cannot insist.
+	writesOnlyArtifacts bool
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -403,8 +407,14 @@ Your job is to coordinate work, not to perform implementation. `)
 - Never edit source files, resolve merge conflicts, run implementation-focused changes, create feature commits, push, or open PRs from the orchestrator session.
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 `)
-	b.WriteString(`- If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
+	if s.writesOnlyArtifacts {
+		b.WriteString(`- You can write files only in your artifacts folder, the one Session Artifacts names, and in a temp folder. Your shell runs only ` + "`" + `ao` + "`" + ` and read-only commands (reading files, ` + "`" + `git` + "`" + ` status/log/diff/show, ` + "`" + `gh` + "`" + ` view/list/checks). Everything else, in the repos or anywhere else, is refused even if the human insists, so start or redirect a worker for code changes.
+- Merge a pull request only when the human asks, with ` + "`" + `ao pr merge` + "`" + `.
 `)
+	} else {
+		b.WriteString(`- If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
+`)
+	}
 	b.WriteString(`- Delegate implementation, fixes, tests, and PR ownership to worker sessions.
 - Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
 - When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
@@ -592,7 +602,7 @@ Report to `+s.reportsTo+` only when it matters. Every report needs a state and `
 - When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. It wakes the orchestrator. This does not end the session.
 - When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`. It wakes the orchestrator.
 - When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
-- When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes the follow-up.
+- When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
 
 There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	} else if s.reports {

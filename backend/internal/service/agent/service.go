@@ -708,9 +708,9 @@ func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID,
 		request.CredentialType = credentialType
 		return request, nil
 	}
-	if agentID == string(domain.HarnessClaudeCode) && s.savedDefaultLaunchEnv != nil {
+	if (agentID == string(domain.HarnessClaudeCode) || agentID == string(domain.HarnessAgy)) && s.savedDefaultLaunchEnv != nil {
 		var err error
-		request.Env, err = s.savedDefaultLaunchEnv(ctx, domain.HarnessClaudeCode)
+		request.Env, err = s.savedDefaultLaunchEnv(ctx, domain.AgentHarness(agentID))
 		if err != nil {
 			return ports.AgentModelDiscoveryRequest{}, err
 		}

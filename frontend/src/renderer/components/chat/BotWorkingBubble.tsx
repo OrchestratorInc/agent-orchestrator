@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "../../lib/utils";
 import type { ActivityKind } from "../../types/conversation";
 import type { StepIcon } from "./activity-step";
-import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { WorkingMascot } from "../bots/useMascotPose";
+import { WorkingSweep } from "./WorkingSweep";
 
 export type WorkingPhrase =
 	| "thinking" | "reading" | "searching" | "editing" | "checking" | "installing"
@@ -23,7 +23,7 @@ const BY_ICON: Partial<Record<StepIcon, WorkingPhrase>> = {
 /**
  * What a bot says it is doing, in place of the step itself: a few plain words
  * for the kind of work, never the command or the file. Nothing to say (the turn
- * has started, or the reply is being written) is undefined: the bubble shows only its dots.
+ * has started, or the reply is being written) is undefined: the row shows only the face.
  */
 export function workingPhrase(step: { kind: ActivityKind; icon?: StepIcon; verb?: string } | undefined, task: string | undefined): WorkingPhrase | undefined {
 	if (!step) return task === undefined ? undefined : task === "Thinking" ? "thinking" : "working";
@@ -35,17 +35,18 @@ export function workingPhrase(step: { kind: ActivityKind; icon?: StepIcon; verb?
 }
 
 /**
- * The live edge of a bot's turn in a bubbles chat: its face and one small bubble
- * with three moving dots and, beside them, what it is doing. No timer, command
- * or output; the dots never restart, the bubble's width follows the words and
- * the words fade in as they change.
+ * The live edge of a bot's turn in a bubbles chat: its face, moving while it
+ * works, and beside it, outside any bubble, what
+ * it is doing, with the light sweep the live row has in every chat. No timer,
+ * command or output; the words fade in as they change. The line is as tall as a
+ * line of reply, so the reply takes its place without moving the turn.
  */
 export function BotWorkingBubble({ face, phrase, label, away }: {
 	face: ReactNode;
 	phrase?: WorkingPhrase;
 	/** Said as given in place of the phrase: setup, or a compaction. */
 	label?: string;
-	/** The bubble is fading out or hidden: it keeps the words it left with, so it does not resize as it goes. */
+	/** The row is fading out or hidden: it keeps the words it left with, so they do not change as it goes. */
 	away?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -53,28 +54,20 @@ export function BotWorkingBubble({ face, phrase, label, away }: {
 	const left = useRef(current);
 	if (!away) left.current = current;
 	const text = away ? left.current : current;
-	const words = useRef<HTMLSpanElement>(null);
-	const wasAway = useRef(Boolean(away));
-	// Coming back, the bubble is already the size of its new words: only words that change in view ease the width.
-	const [size, setSize] = useState<{ width?: number; snap: boolean }>({ snap: true });
-	useLayoutEffect(() => {
-		if (words.current) setSize({ width: words.current.offsetWidth, snap: wasAway.current });
-		wasAway.current = Boolean(away);
-	}, [text, away]);
 	return (
-		<div className="bot-typing-enter flex min-w-0 items-center gap-2" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
-			<span aria-hidden="true" className="flex w-5 shrink-0 justify-center">{face}</span>
-			<div className={cn(REPLY_BUBBLE_CLASS, "select-none text-muted-foreground")}>
-				<div className={cn("overflow-hidden", !size.snap && "transition-[width] duration-200 ease-out motion-reduce:transition-none")} style={{ width: size.width }}>
-					<span ref={words} className="inline-flex items-center gap-2 whitespace-nowrap">
-						<span aria-hidden="true" data-testid="bot-working-dots" className="inline-flex h-5 items-center gap-1.5 px-0.5">
-							<span className="bot-typing-dot" />
-							<span className="bot-typing-dot" />
-							<span className="bot-typing-dot" />
-						</span>
-						{text ? <span key={text} className="chat-live-label inline-block">{text}</span> : null}
+		<div className="bot-typing-enter flex min-w-0 items-center gap-3" role="status" aria-label={text ?? t("bots.working.working")} data-testid="bot-working-bubble" data-working={phrase ?? (label ? "label" : "quiet")}>
+			<span aria-hidden="true" className="flex w-5 shrink-0 justify-center" data-testid="bot-working-face">
+				<WorkingMascot.Provider value={away ? "paused" : "working"}>{face}</WorkingMascot.Provider>
+			</span>
+			{/* The reply bubble's type and vertical padding (styles.css), so this line and a
+			    line of reply stand the same height; the line is kept with nothing to say. */}
+			<div className="bot-working-label chat-bubble flex min-w-0 select-none text-sm leading-body-md">
+				{text ? (
+					<span key={text} className="chat-live-label chat-working-sweep-host min-w-0 truncate">
+						<span className="text-muted-foreground">{text}</span>
+						<WorkingSweep text={text} />
 					</span>
-				</div>
+				) : <span className="min-h-lh" />}
 			</div>
 		</div>
 	);

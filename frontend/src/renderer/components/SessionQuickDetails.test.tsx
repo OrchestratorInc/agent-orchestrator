@@ -577,6 +577,23 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
+	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
+		let slot: HTMLDivElement | null = null;
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				connectorsRef={(node) => { slot = node; }}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+		expect(slot).not.toBeNull();
+		expect(slot!.className).not.toContain("h-7");
+	});
+
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
@@ -610,8 +627,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(toggle).toHaveTextContent("Show less");
 	});
 
-	it("pauses and resumes a bot's routine from the switch beside its row", () => {
-		const onRoutinePaused = vi.fn();
+	it("shows a paused routine as Paused, with no switch", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botRoutines={[
@@ -620,23 +636,14 @@ describe("SessionQuickDetailsPanel", () => {
 				]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
-				onRoutinePaused={onRoutinePaused}
 				orchestrator
-				routinePausing={["r2"]}
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
 			/>,
 		);
 
-		const [on, off] = screen.getAllByRole("switch");
-		expect(on).toBeChecked();
-		expect(off).not.toBeChecked();
-		expect(off).toBeDisabled();
 		expect(screen.getAllByTestId("quick-details-bot-routine")[1]).toHaveTextContent("Paused");
-		fireEvent.click(on!);
-		expect(onRoutinePaused).toHaveBeenLastCalledWith("r1", true);
-		// The switch is not inside the row's button.
-		expect(on!.closest("[data-quick-details-row]")).toBeNull();
+		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
