@@ -36,8 +36,15 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		return () => setBarThreads(false);
 	}, [setBarThreads, shownInBar]);
 	const [open, setOpen] = useState(false);
+	const [error, setError] = useState("");
 	const rootRef = useRef<HTMLSpanElement>(null);
 	const endRef = useRef<HTMLSpanElement>(null);
+	// A thread's card opens where the list and its error are: only one of them shows.
+	useEffect(() => {
+		if (!shownId) return;
+		setOpen(false);
+		setError("");
+	}, [shownId]);
 	// The list closes on a press outside the pill and its list, and on Esc once no thread is open.
 	useEffect(() => {
 		if (!open) return;
@@ -72,11 +79,12 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 	const [markedId, setMarkedId] = useState<string | null>(null);
 	useEffect(() => {
 		if (!listed) return;
+		setShown(null);
 		setOpen(true);
 		setShowResolved(true);
 		setMarkedId(listed);
 		useArtifactCommentsStore.getState().setListed(null);
-	}, [listed]);
+	}, [listed, setShown]);
 	useEffect(() => {
 		if (!open) setMarkedId(null);
 		else if (markedId) rootRef.current?.querySelector("[data-marked-thread]")?.scrollIntoView?.({ block: "nearest" });
@@ -84,7 +92,6 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 	const openThreads = useMemo(() => threads.filter((thread) => !thread.resolvedAt), [threads]);
 	const resolved = useMemo(() => threads.filter((thread) => thread.resolvedAt), [threads]);
 	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
-	const [error, setError] = useState("");
 	useEffect(() => {
 		if (status !== "sent") return;
 		const timer = setTimeout(() => setStatus("idle"), SENT_SHOWN_MS);
@@ -177,10 +184,11 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 						{openThreads.map((thread, index) => row(thread, index + 1))}
 						{showResolved ? resolved.map((thread) => row(thread, null)) : null}
 					</div>
+					{error ? <p className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-error" role="alert">{error}</p> : null}
 				</div>
 			) : null}
-			{error ? <p className={cn(PANEL, "absolute bottom-full left-1/2 mb-2 w-max max-w-80 -translate-x-1/2 px-2.5 py-1.5 text-xs text-error", open && "hidden")} role="alert">{error}</p> : null}
-			<Button aria-expanded={open} aria-label={t("artifactComments.local.review")} onClick={() => setOpen((value) => !value)} size="xs" type="button" variant="quiet">
+			{error && !open ? <p className={cn(PANEL, "absolute bottom-full left-1/2 mb-2 w-max max-w-80 -translate-x-1/2 px-2.5 py-1.5 text-xs text-error")} role="alert">{error}</p> : null}
+			<Button aria-expanded={open} aria-label={t("artifactComments.local.review")} onClick={() => { if (!open) setShown(null); setOpen(!open); }} size="xs" type="button" variant="quiet">
 				<MessageSquare aria-hidden="true" className="size-icon-sm" />
 				{t("artifactComments.local.footerThreads", { count: openThreads.length })}
 				{open ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronUp aria-hidden="true" className="size-icon-sm" />}

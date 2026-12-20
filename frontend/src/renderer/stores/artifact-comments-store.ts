@@ -229,7 +229,11 @@ function readPending(): Record<string, PendingArtifact> {
 			savePending(pending);
 		}
 	} catch {}
-	return pending;
+	// A thread edited or deleted while its note was on its way left the note's text as sent: nothing is on its way now.
+	return Object.fromEntries(Object.entries(pending).flatMap(([key, entry]) => {
+		const comments = freshNotes(entry.comments, entry.threads ?? [], []);
+		return comments.length > 0 || entry.threads?.length ? [[key, { ...entry, comments }]] : [];
+	}));
 }
 
 /** The earlier version's copy is still on disk, its lists already in memory. */

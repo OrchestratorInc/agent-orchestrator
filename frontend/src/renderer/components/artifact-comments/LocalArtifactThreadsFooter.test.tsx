@@ -22,7 +22,7 @@ function WideFooter({ path }: { path: string }) {
 }
 
 describe("LocalArtifactThreadsFooter", () => {
-	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], outdated: {} }));
+	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], outdated: {}, shown: null }));
 
 	it("sends this file's open threads in chat at once, and keeps them on the file", async () => {
 		const store = useArtifactCommentsStore.getState();
@@ -156,6 +156,35 @@ describe("LocalArtifactThreadsFooter", () => {
 		expect(closed).toBe(true);
 		expect(review).toHaveAttribute("aria-expanded", "false");
 		expect(closeOneNoteLayer(view.container, key)).toBe(false);
+	});
+
+	it("gives its place to the card of a thread opened from it, and takes it back", async () => {
+		const id = useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
+		render(<Footer send={vi.fn()} />);
+		const review = screen.getByRole("button", { name: "Review" });
+		await userEvent.click(review);
+		await userEvent.click(screen.getByRole("button", { name: /Tighten it/ }));
+		expect(useArtifactCommentsStore.getState().shown).toEqual({ key, id });
+		expect(review).toHaveAttribute("aria-expanded", "false");
+
+		review.focus();
+		await userEvent.keyboard("{Enter}");
+		expect(review).toHaveAttribute("aria-expanded", "true");
+		expect(useArtifactCommentsStore.getState().shown).toBeNull();
+	});
+
+	it("says why a send failed while its list is open", async () => {
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
+		render(<Footer send={async () => { throw new Error("Agent is offline"); }} />);
+		const review = screen.getByRole("button", { name: "Review" });
+		await userEvent.click(review);
+		await userEvent.click(screen.getByRole("button", { name: "Send 1 in chat" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Agent is offline");
+		expect(alert).not.toHaveClass("hidden");
+		expect(review).toHaveAttribute("aria-expanded", "true");
+		await userEvent.click(review);
+		expect(screen.getByRole("alert")).toHaveTextContent("Agent is offline");
 	});
 
 	it("marks an open thread on text the file no longer has as outdated in its list", async () => {

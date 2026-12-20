@@ -1042,6 +1042,7 @@ export function SessionArtifactsView({
 		untilListed.current = false;
 		setEditingPath(null);
 		setHtmlSourcePath(null);
+		setPreviewVersion(null);
 		setSelectedPath(request.path);
 		setAwaitedPath(request.path);
 	}, [request]);
@@ -1345,8 +1346,8 @@ export function SessionArtifactsView({
 				</div>
 				{/* Full screen hides the session's chat, and a session in a terminal has none: its notes
 				    and a line to the agent come along. */}
-				{/* Not on a published file, whether or not its comments can be shown now. */}
-				{(fullscreen || !hasChatSurface) && owner && !archived && !publishedUrl ? (
+				{/* Only where the file takes notes for the agent: not while its published comments are here. */}
+				{(fullscreen || !hasChatSurface) && owner && !archived && !commentsSlug ? (
 					<ArtifactChatDock hostId={hostId} maxBytes={cloud ? undefined : DAEMON_SEND_MAX_BYTES} onOpenSession={fullscreen ? exitFullscreen : undefined} send={dockSend} sessionId={session.id} />
 				) : null}
 			</ArtifactViewerFrame>

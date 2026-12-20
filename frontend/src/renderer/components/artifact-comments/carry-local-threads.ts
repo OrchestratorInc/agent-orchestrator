@@ -4,11 +4,14 @@ import {
 	ARTIFACT_COMMENT_EMPTY_TEXT_HASH,
 	ARTIFACT_COMMENT_MAX_BODY_LENGTH,
 	ARTIFACT_COMMENT_MAX_EXCERPT_LENGTH,
+	imageCommentAnchor,
+	videoCommentAnchor,
 	type ArtifactCommentAnchor,
 } from "../../../shared/artifact-comments";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { CloudCpClient } from "../../lib/cloud-cp";
 import { useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
+import { artifactCommentsKind } from "./ArtifactComments";
 
 /** The whole published page: where a thread goes when its place has no element on the page yet. */
 const WHOLE_PAGE = { path: "body", tag: "body", textHash: ARTIFACT_COMMENT_EMPTY_TEXT_HASH } as const;
@@ -23,13 +26,22 @@ function placeText(place: ArtifactCommentPlace): string | null {
 	}
 }
 
-/** Non-media threads go on the whole published page, quoting their place: it has no element to name yet. */
-export function publishedThreadStart(thread: LocalArtifactThread, emptyText: string): { anchor: ArtifactCommentAnchor; body: string } {
+/** The whole of a published file: a picture's page shows comments on the picture only, a video's at a moment only. */
+function wholeFileAnchor(path: string, excerpt: string): ArtifactCommentAnchor {
+	switch (artifactCommentsKind(path)) {
+		case "image": return imageCommentAnchor({ x: 0, y: 0, w: 1, h: 1 });
+		case "video": return videoCommentAnchor(0);
+		default: return { ...WHOLE_PAGE, excerpt };
+	}
+}
+
+/** Non-media threads go on the whole published file, quoting their place: it has no element to name yet. */
+export function publishedThreadStart(thread: LocalArtifactThread, emptyText: string, path: string): { anchor: ArtifactCommentAnchor; body: string } {
 	const first = thread.comments[0]?.body.trim() || emptyText;
 	if (thread.place.kind === "media") return { anchor: thread.place.anchor, body: first };
 	const quoted = placeText(thread.place)?.trim();
 	const excerpt = (quoted ?? first).slice(0, ARTIFACT_COMMENT_MAX_EXCERPT_LENGTH);
-	return { anchor: { ...WHOLE_PAGE, excerpt }, body: quoted ? withQuote(quoted, first) : first };
+	return { anchor: wholeFileAnchor(path, excerpt), body: quoted ? withQuote(quoted, first) : first };
 }
 
 // The quote is shortened, never the comment, to fit the body limit.
@@ -85,8 +97,9 @@ export function carryLocalThreads(client: CloudCpClient, linkId: string, key: st
 
 /** Safe to retry: each write's id comes from the thread and page version, so the server keeps one copy. */
 async function carryThreads(client: CloudCpClient, linkId: string, key: string, emptyText: string): Promise<CarryOutcome> {
-	const threads = (useArtifactCommentsStore.getState().pending[key]?.threads ?? []).filter((thread) => !thread.resolvedAt);
-	if (threads.length === 0) return { carried: 0, failed: 0, partial: 0 };
+	const artifact = useArtifactCommentsStore.getState().pending[key];
+	const threads = (artifact?.threads ?? []).filter((thread) => !thread.resolvedAt);
+	if (!artifact || threads.length === 0) return { carried: 0, failed: 0, partial: 0 };
 	const listed = await client.listArtifactShareComments(linkId);
 	const version = listed.notModified ? 1 : listed.snapshot.version;
 	const current = (id: string) => useArtifactCommentsStore.getState().pending[key]?.threads?.find((item) => item.id === id);
@@ -99,7 +112,7 @@ async function carryThreads(client: CloudCpClient, linkId: string, key: string, 
 		if (!thread || thread.resolvedAt) continue;
 		const made: string[] = [];
 		try {
-			const { anchor, body } = publishedThreadStart(thread, emptyText);
+			const { anchor, body } = publishedThreadStart(thread, emptyText, artifact.path);
 			const created = await client.createArtifactShareThread(linkId, { version, anchor, body, clientId: await versionClientId(thread.id, version) });
 			if (created.version !== version) throw new AoError("ARTIFACT_THREAD_OTHER_VERSION", "The thread is on another version.");
 			// A retry gets back what an earlier try made: text edited here since then is brought over.

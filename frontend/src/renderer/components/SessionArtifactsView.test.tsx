@@ -1423,6 +1423,23 @@ describe("SessionArtifactsView", () => {
 		await waitFor(() => expect(screen.getByTestId("bar-probe")).toHaveAttribute("data-bar", "false"));
 	});
 
+	it("leaves an older version for the live file when the file is asked for, as by a chat note on it", async () => {
+		const { client, rerender } = renderView(<SessionArtifactsView request={{ key: 1, path: "reports/plan.md" }} session={session()} />);
+		const key = ["session-artifact-versions", "", "sess-1", "reports/plan.md"];
+		const versions = [2, 1].map(version => ({ version, source: "agent", harness: "codex", createdAt: new Date(version * 60000).toISOString(), size: 10, fileFingerprint: String(version) }));
+		client.setQueryDefaults(key, { staleTime: Infinity });
+		client.setQueryData(key, versions);
+		client.setQueryData([...key, 1], { ...versions[1], content: "# Older revision" });
+		await userEvent.click(await screen.findByRole("button", { name: "plan.md" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Version history" }));
+		const history = await screen.findByRole("menu", { name: "Version history" });
+		await userEvent.click(within(history).getAllByRole("menuitem")[1]!);
+		await waitFor(() => expect(screen.getByTestId("bar-probe")).toHaveAttribute("data-bar", "false"));
+
+		rerender(<SessionArtifactsView request={{ key: 2, path: "reports/plan.md" }} session={session()} />);
+		await waitFor(() => expect(screen.getByTestId("bar-probe")).toHaveAttribute("data-bar", "true"));
+	});
+
 	it("keeps the modal open and interactive when interacting with a portaled artifact comment composer", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
@@ -1744,6 +1761,18 @@ describe("SessionArtifactsView comments", () => {
 		expect(client.list).not.toHaveBeenCalled();
 		// Without the published flow, the file takes local comments.
 		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "false");
+	});
+
+	it("brings a terminal session's chat box to a published file that takes local comments, not to one showing its published ones", async () => {
+		chatComposer.open = false;
+		onTestFinished(() => { chatComposer.open = true; });
+		const files = published([...artifacts, { kind: "file", name: "report.pdf", path: "report.pdf", size: 1, updatedAt: "2026-09-22T00:00:00Z" }]);
+		const { rerender } = renderWithComments(<SessionArtifactsView request={{ key: 1, path: "report.pdf" }} session={session(files)} />);
+		expect(await screen.findByTestId("artifact-chat-dock")).toBeInTheDocument();
+
+		rerender(<SessionArtifactsView request={{ key: 2, path: "notes.md" }} session={session(files)} />);
+		await screen.findByRole("button", { name: "Comments, 2 open" });
+		expect(screen.queryByTestId("artifact-chat-dock")).not.toBeInTheDocument();
 	});
 
 	it("shows Comments for the owner's published cloud file", async () => {

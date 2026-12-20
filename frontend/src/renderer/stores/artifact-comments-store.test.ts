@@ -131,6 +131,29 @@ describe("artifact comments store", () => {
 		expect((await restart()).pending[key]?.threads).toHaveLength(2);
 	});
 
+	it("comes back from a restart mid-send with each note as its thread reads now, and none for a deleted thread", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const edited = store.addThread(key, notes, { place: { kind: "file" }, body: "Before" });
+		const deleted = store.addThread(key, notes, { place: { kind: "file" }, body: "Deleted" });
+		store.addThreadToChat(key, edited);
+		store.addThreadToChat(key, deleted);
+		store.markSending(useArtifactCommentsStore.getState().pending[key]!.comments.map((note) => note.id));
+		store.editThreadComment(key, edited, useArtifactCommentsStore.getState().pending[key]!.threads![0]!.comments[0]!.id, "After");
+		store.deleteThread(key, deleted);
+		expect(useArtifactCommentsStore.getState().pending[key]!.comments.map((note) => note.feedback)).toEqual(["Before", "Deleted"]);
+
+		expect((await restart()).pending[key]!.comments.map((note) => note.feedback)).toEqual(["After"]);
+	});
+
+	it("comes back from a restart with no list for a file whose only thread was deleted mid-send", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(key, notes, { place: { kind: "file" }, body: "Deleted" });
+		store.addThreadToChat(key, id);
+		store.markSending(useArtifactCommentsStore.getState().pending[key]!.comments.map((note) => note.id));
+		store.deleteThread(key, id);
+		expect((await restart()).pending).toEqual({});
+	});
+
 	it("keeps an artifact's threads across a restart, with no notes in the chat box", async () => {
 		const { addThread, replyThread, setThreadResolved } = useArtifactCommentsStore.getState();
 		const id = addThread(key, notes, { place: { kind: "file" }, body: "Tighten it" });

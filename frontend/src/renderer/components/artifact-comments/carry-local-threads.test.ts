@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { imageCommentAnchor } from "../../../shared/artifact-comments";
+import { imageCommentAnchor, isArtifactCommentAnchor, videoCommentAnchor, type ArtifactCommentAnchor } from "../../../shared/artifact-comments";
 import type { CloudCpClient } from "../../lib/cloud-cp";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { carryLocalThreads, publishedThreadStart } from "./carry-local-threads";
@@ -34,14 +34,31 @@ describe("carryLocalThreads", () => {
 	it("keeps an image box's place, and puts a comment on text on the whole page quoting it", () => {
 		const anchor = imageCommentAnchor({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 });
 		const media = { id: "a", createdAt: "", place: { kind: "media" as const, anchor }, comments: [{ id: "c", body: "Crop", createdAt: "" }] };
-		expect(publishedThreadStart(media, EMPTY)).toEqual({ anchor, body: "Crop" });
+		expect(publishedThreadStart(media, EMPTY, "plan.md")).toEqual({ anchor, body: "Crop" });
 		// A pin with no comment, only replies, still makes a thread on the link.
-		expect(publishedThreadStart({ ...media, comments: [{ id: "c", body: " ", createdAt: "" }] }, EMPTY)).toEqual({ anchor, body: EMPTY });
+		expect(publishedThreadStart({ ...media, comments: [{ id: "c", body: " ", createdAt: "" }] }, EMPTY, "plan.md")).toEqual({ anchor, body: EMPTY });
 		const text = { id: "b", createdAt: "", place: { kind: "selection" as const, quote: "Ship on Friday." }, comments: [{ id: "c", body: "Which Friday?", createdAt: "" }] };
-		expect(publishedThreadStart(text, EMPTY)).toEqual({
+		expect(publishedThreadStart(text, EMPTY, "plan.md")).toEqual({
 			anchor: { path: "body", tag: "body", textHash: "e3b0c44298fc1c14", excerpt: "Ship on Friday." },
 			body: "> Ship on Friday.\n\nWhich Friday?",
 		});
+	});
+
+	it.each([
+		["shot.png", imageCommentAnchor({ x: 0, y: 0, w: 1, h: 1 })],
+		["chart.svg", imageCommentAnchor({ x: 0, y: 0, w: 1, h: 1 })],
+		["demo.mp4", videoCommentAnchor(0)],
+	])("puts a comment on the whole of %s where its published page shows it", async (path, anchor) => {
+		const mediaKey = artifactCommentsKey("sess-1", path);
+		const store = useArtifactCommentsStore.getState();
+		store.addThread(mediaKey, { sessionId: "sess-1", path, name: path }, { place: { kind: "file" }, body: "Too dark" });
+		store.addThread(mediaKey, { sessionId: "sess-1", path, name: path }, { place: { kind: "line", line: 2, code: "<rect/>" }, body: "Wider" });
+		const { client, createArtifactShareThread } = fakeClient();
+		expect(await carryLocalThreads(client, "link-1", mediaKey, EMPTY)).toEqual({ carried: 2, failed: 0, partial: 0 });
+		const sent = createArtifactShareThread.mock.calls.map(([, body]) => body as unknown as { anchor: ArtifactCommentAnchor; body: string });
+		expect(sent.map((item) => item.anchor)).toEqual([anchor, anchor]);
+		expect(sent.every((item) => isArtifactCommentAnchor(item.anchor))).toBe(true);
+		expect(sent.map((item) => item.body)).toEqual(["Too dark", "> <rect/>\n\nWider"]);
 	});
 
 	it("puts each open thread and its replies on the link's version, and takes them off this computer", async () => {
@@ -113,12 +130,12 @@ describe("carryLocalThreads", () => {
 	it("shortens the quote, never the comment, to fit the body limit", () => {
 		const comment = "x".repeat(4990);
 		const thread = { id: "b", createdAt: "", place: { kind: "selection" as const, quote: "Ship on Friday." }, comments: [{ id: "c", body: comment, createdAt: "" }] };
-		const { body } = publishedThreadStart(thread, EMPTY);
+		const { body } = publishedThreadStart(thread, EMPTY, "plan.md");
 		expect(body.endsWith(comment)).toBe(true);
 		expect(body.length).toBeLessThanOrEqual(5000);
 		expect(body.startsWith("> Ship…\n\n")).toBe(true);
 		const full = { ...thread, comments: [{ id: "c", body: "y".repeat(5000), createdAt: "" }] };
-		expect(publishedThreadStart(full, EMPTY).body).toBe("y".repeat(5000));
+		expect(publishedThreadStart(full, EMPTY, "plan.md").body).toBe("y".repeat(5000));
 	});
 
 	it("keeps a thread replied to while it was being carried, so the reply is not lost", async () => {
