@@ -6,6 +6,14 @@ To set Orchestrator up or add the user's first project, read [setup.md](setup.md
 first. To bring in a repository's Conductor settings, read
 [conductor.md](conductor.md) first.
 
+In Orchestrator V2, sessions cannot add, clone, remove or move projects, or add,
+change or remove their repos: the daemon refuses with `PROJECT_ADMIN_USER_ONLY`.
+Ask the user to do it in the app. `set-config` still saves rules, routines and
+other settings, but a change to a permission mode, `--env` or a hook command is
+refused with `ORCHESTRATOR_ACCESS_USER_ONLY`. App-wide permission defaults, the
+orchestrator mode, computer and browser access, and agent tokens are the user's
+too (`SETTINGS_USER_ONLY`).
+
 ## Syntax
 
 ```

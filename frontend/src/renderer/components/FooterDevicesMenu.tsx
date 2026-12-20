@@ -7,7 +7,7 @@ import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { isExpectedTimeout, markExpectedTimeout } from "../lib/reported-errors";
 import { cn } from "../lib/utils";
-import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NavRowHighlight } from "./NavRowHighlight";
 import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, qrIsReady, qrValueFor } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey, type MobileDevice } from "./settings/MobileDevicesSection";
@@ -907,26 +907,24 @@ function MenuCopy({ body, title, ...rest }: { body?: string; title: string } & R
 	);
 }
 
-/** Connect, left aligned, with Stay Awake as an icon toggle at the row's end. */
-function ConnectRow({ className, label, onSelect, primary, stay }: {
-	className?: string;
+function ConnectRow({ label, onSelect, primary, stay }: {
 	label: string;
 	onSelect: (event: Event) => void;
 	primary?: boolean;
 	stay: ReturnType<typeof useFooterStayAwake>;
 }) {
 	return (
-		<div className={cn("flex gap-1", className)}>
+		<>
 			<DropdownMenuItem
-				className={cn("min-w-0 flex-1", primary && "bg-interactive-hover text-foreground [&_svg]:text-foreground")}
+				className={primary ? "bg-interactive-hover text-foreground [&_svg]:text-foreground" : undefined}
 				data-testid="devices-connect"
 				onSelect={onSelect}
 			>
 				<QrCode aria-hidden="true" />
 				<span className="truncate">{label}</span>
 			</DropdownMenuItem>
-			<AwakeMenuIconItem stay={stay} />
-		</div>
+			<AwakeMenuItem stay={stay} />
+		</>
 	);
 }
 

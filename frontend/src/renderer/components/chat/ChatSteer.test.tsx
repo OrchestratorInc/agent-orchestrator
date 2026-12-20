@@ -118,7 +118,7 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
 
-	it("does not steer the message just queued when Cmd/Ctrl+Enter follows right after sending", async () => {
+	it("steers the message just queued when Cmd/Ctrl+Enter follows right after sending, but ignores plain Enter", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(
@@ -143,10 +143,121 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("just queued"));
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await userEvent.keyboard("{Enter}");
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+	});
+
+	it("waits to steer a queued message when Cmd/Ctrl+Enter is pressed while it is still pending confirmation", async () => {
+		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		const pending = { ...queuedMessage("pending-1", "just queued"), pending: true };
+		const { rerender } = render(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending
+				steerNextRequest={0}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+
+		rerender(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		rerender(
+			<QueuedMessageDock
+				messages={[pending]}
+				canSteer
+				canSteerNext
+				sending={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		rerender(
+			<QueuedMessageDock
+				messages={[queuedMessage("queued-1", "just queued")]}
+				canSteer
+				canSteerNext
+				sending={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+	});
+
+	it("does not skip the next Cmd/Ctrl+Enter when canSteerNext toggles off during an in-flight steer", async () => {
+		let resolveFirst!: () => void;
+		const first = new Promise<void>((resolve) => {
+			resolveFirst = resolve;
+		});
+		const onPromoteQueuedTurn = vi
+			.fn()
+			.mockImplementationOnce(() => first)
+			.mockResolvedValueOnce(undefined);
+		const messages = [queuedMessage("queued-1", "first"), queuedMessage("queued-2", "second")];
+		const { rerender } = render(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext
+				steerNextRequest={0}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages}
+				canSteer
+				canSteerNext={false}
+				steerNextRequest={1}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
 		await act(async () => {});
 
-		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+		resolveFirst();
+		await act(async () => {});
+
+		rerender(
+			<QueuedMessageDock
+				messages={messages.slice(1)}
+				canSteer
+				canSteerNext
+				steerNextRequest={2}
+				onPromoteQueuedTurn={onPromoteQueuedTurn}
+			/>,
+		);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenNthCalledWith(2, "queued-2"));
 	});
 
 	it("does not steer the next queued message from a held Enter key", async () => {
@@ -1133,7 +1244,7 @@ describe("ChatWorkspace steering", () => {
 				}}
 			/>,
 		);
-		const carried = screen.getByText(/Rename the pairing helper/);
+		const carried = screen.getByText("Automation update");
 		const answer = screen.getByText("Writing the explainer first.");
 		expect(carried.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -1396,7 +1507,7 @@ describe("ChatWorkspace steering", () => {
 			fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		});
 		const echo = await screen.findByText("Then update the docs", { selector: ":not([contenteditable] *)" });
-		expect(screen.getByText(/Rename the pairing helper/).compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Automation update").compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("keeps each steer's carried rows before the next row when many steers carry turns", () => {

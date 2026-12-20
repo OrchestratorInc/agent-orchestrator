@@ -2,8 +2,12 @@ import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
 import { surfaceOf } from "../../lib/ui-surfaces";
+import { isMacPlatform } from "../../lib/platform";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
+import { useDictationUpgrade } from "./DictationUpgradeDialog";
+import { ProgressRing } from "../ui/progress-ring";
+import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
@@ -63,7 +67,6 @@ import {
 } from "react";
 import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { isMacPlatform } from "../../lib/platform";
 import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
@@ -163,6 +166,7 @@ import {
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerTileRemove } from "./ComposerAttachmentTile";
+import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
@@ -195,6 +199,16 @@ const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+
+export function clipboardFiles(clipboard: DataTransfer | null | undefined): File[] {
+	const files = Array.from(clipboard?.files ?? []);
+	if (files.length > 0) return files;
+	return Array.from(clipboard?.items ?? []).flatMap((item) => {
+		if (item.kind !== "file") return [];
+		const file = item.getAsFile();
+		return file ? [file] : [];
+	});
+}
 
 // The artifact list and Browse all load on demand (the + menu starts loading
 // them as it opens), so a chat that never picks an artifact never loads them.
@@ -272,14 +286,6 @@ type HeldSubmit = {
 	/** The message in the unsent strip when this was held, if any. */
 	unsentId?: string;
 };
-
-/**
- * How long after a send Cmd/Ctrl+Enter in the empty box is ignored instead of
- * steering the next queued message. A send clears the box at once and lands in
- * milliseconds, so a double-tapped Cmd/Ctrl+Enter would otherwise steer the
- * message it just queued.
- */
-const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
 export const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
@@ -774,7 +780,20 @@ export const ChatComposer = memo(function ChatComposer({
 	// beside it, so a restored draft draws them as chips again.
 	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
 	const formRef = useRef<HTMLFormElement>(null);
+	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
 	const dictation = useDictation({
+		ownerKey: attachmentScopeKey,
+		onSubmit: (event) => {
+			// Enter belongs to whatever else has it: an open dialog or menu, or a control outside this composer.
+			if (isDialogOrMenuOpen()) return false;
+			const origin = event.target;
+			if (origin instanceof Element && origin !== document.body && !formRef.current?.contains(origin)) return false;
+			if (origin instanceof Element && origin.closest("button, a, [role='button'], [role='menuitem'], [role='option']"))
+				return false;
+			if (event.shiftKey || (!enterSends && !event.metaKey && !event.ctrlKey)) return false;
+			void submit(undefined, enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft);
+			return true;
+		},
 		onText: (text) => editor.current?.dictate(text),
 		onEnd: (keep) => editor.current?.endDictation(keep),
 	});
@@ -785,8 +804,16 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
-	// Dictation is in preview: macOS only, behind Developer mode.
-	const canDictate = useUiStore((state) => state.developerMode) && isMacPlatform();
+	// Dictation remains in preview while native platform coverage expands.
+	const canDictate = useUiStore((state) => state.developerMode && state.dictation);
+	// A model download carries on in the background: the mic button shows how far along it is.
+	const dictationInstall = useDictationInstall();
+	useEffect(() => {
+		if (canDictate) void refreshDictationStatus();
+	}, [canDictate]);
+	const downloadingModel = canDictate && dictationInstall.model !== "" && !dictating;
+	const loadingModel = canDictate && !downloadingModel && dictationInstall.preparing && !dictating;
+	const downloadPercent = Math.round(dictationInstall.fraction * 100);
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
@@ -859,8 +886,6 @@ export const ChatComposer = memo(function ChatComposer({
 	// from a repeat Enter on the message being sent.
 	const editorClears = useRef(0);
 	const editorClearsAtSubmit = useRef(0);
-	// When the last submit started or settled, for the empty-Enter steer guard.
-	const lastSubmitAt = useRef(0);
 	// Disabling the active editor can move focus to the document body. Remember
 	// keyboard-origin submissions so focus can return once the editor is enabled.
 	const restoreFocusAfterSubmission = useRef(false);
@@ -1413,7 +1438,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const acceptedClearFailed = composerMutation.accepted?.result.ok === false;
 	const draftMutationPending =
 		submitting || composerMutation.pending || acceptedMutationWaiting || Boolean(durableDelivery);
-	const editorDisabled = Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
+	const editorDisabled = Boolean(dictating || disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
 	const attachBlocked = !takesNextFiles && (fileAttachments.preparing || draftMutationPending);
 	const canRecoverDelivery = Boolean(
 		durableDelivery &&
@@ -1496,7 +1521,7 @@ export const ChatComposer = memo(function ChatComposer({
 	};
 	const canSteerNext =
 		Boolean(canSteer && onSteer) &&
-		!controlsDisabled &&
+		!disabled &&
 		!hasDraft &&
 		!savingQueuedEdit &&
 		Boolean(queuedDock);
@@ -2403,26 +2428,30 @@ export const ChatComposer = memo(function ChatComposer({
 			setSendError({ message: t("mention.tooMany", { max: MAX_MENTIONS }), code: "MENTION_LIMIT" });
 			return Promise.resolve();
 		}
-		countSend();
 		setHeldSubmit(null);
 		heldDuringSubmit.current = null;
 		submitAccepted.current = false;
 		editorClearsAtSubmit.current = editorClears.current;
-		lastSubmitAt.current = Date.now();
-		// Sending keeps what was dictated so far and stops listening.
-		dictation.detach();
+		// Sending waits for dictation to finish, so the message carries the final words.
+		const dictationCompletion = dictation.finish("send");
+		if (!dictationCompletion) countSend();
 		// Sending a recalled message makes it the message, not a history position.
 		historyBrowse.current = null;
 		restoreFocusAfterSubmission.current =
 			typeof document !== "undefined" &&
 			document.activeElement?.getAttribute("aria-label") === "Message the agent";
 		setSubmitting(true);
-		const pending = performSubmit(forceSteer);
+		const pending = dictationCompletion
+			? dictationCompletion.then((completed) => {
+					if (!completed) return undefined;
+					countSend();
+					return performSubmit(forceSteer);
+				})
+			: performSubmit(forceSteer);
 		submitInFlight.current = pending;
 		const release = () => {
 			if (submitInFlight.current !== pending) return;
 			submitInFlight.current = null;
-			lastSubmitAt.current = Date.now();
 			const held = heldDuringSubmit.current;
 			heldDuringSubmit.current = null;
 			// A message entered during a send that did not go through stays in the box:
@@ -3007,15 +3036,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 
 			if (enterSends && canSteerNext && !textRef.current.trim() && !fileAttachments.hasPendingReads()) {
-				// Cmd/Ctrl+Enter steers, as it does for a typed draft: here the next queued
-				// message. A plain Enter in the empty box does nothing, so a double tap
-				// after a send never steers. Neither does a held key, or a Cmd/Ctrl+Enter
-				// right after a send, which would steer the message just queued.
-				if (
-					(event.metaKey || event.ctrlKey) &&
-					!event.repeat &&
-					Date.now() - lastSubmitAt.current >= STEER_NEXT_AFTER_SEND_MS
-				) {
+				if ((event.metaKey || event.ctrlKey) && !event.repeat) {
 					setSteerNextRequest((request) => request + 1);
 				}
 				return true;
@@ -3228,7 +3249,7 @@ export const ChatComposer = memo(function ChatComposer({
 		plainPasteShortcut.current = false;
 		if (!acceptsFiles()) return;
 		const clipboard = event.clipboardData;
-		const files = Array.from(clipboard?.files ?? []);
+		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
 		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
@@ -3573,7 +3594,8 @@ export const ChatComposer = memo(function ChatComposer({
 					>
 						{contextChip}
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 ? (
-							<ul className="contents" aria-label="Attached files">
+							<MediaGalleryProvider>
+								<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
 									const removeLabel = `Remove ${file.name}`;
@@ -3655,7 +3677,8 @@ export const ChatComposer = memo(function ChatComposer({
 								{artifactPreviews.map((row, index) => (
 									<ComposerArtifactTile key={`preview:${row.sessionId}:${row.path}:${index}`} row={row} status={`Attaching ${row.name}`} />
 								))}
-							</ul>
+								</ul>
+							</MediaGalleryProvider>
 						) : null}
 						{pendingCanvasComments.length > 0 ? (
 							<ul className="contents" aria-label="Canvas comments">
@@ -3720,6 +3743,7 @@ export const ChatComposer = memo(function ChatComposer({
 				<ComposerEditor
 					ref={editor}
 					dictating={dictating}
+					finishing={dictation.phase === "finishing"}
 					images={composerImages}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
 					disabled={editorDisabled}
@@ -3949,21 +3973,32 @@ export const ChatComposer = memo(function ChatComposer({
 											// Keep focus in the editor, where the words appear.
 											onMouseDown={(event) => event.preventDefault()}
 											onClick={() => {
+												// A download blocks dictation; Settings has its percentage and Cancel.
+												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
 												editor.current?.focus();
-												dictation.toggle();
+												if (dictating) dictation.toggle();
+												else void dictationUpgrade.requestStart(dictation.toggle);
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Stop dictation" : "Dictate"}
+											aria-label={
+												dictating
+													? "Stop dictation"
+													: downloadingModel
+														? `Downloading dictation model, ${downloadPercent}%. Open Dictation settings`
+														: loadingModel
+															? "Dictate, the model is still loading"
+															: "Dictate"
+											}
 											aria-pressed={dictating}
 											className={cn(
-												"h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
+												"relative h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
 												dictating ? "w-24 justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
 												<>
-													<DictationMeter listening={dictation.phase === "listening"} />
+													<DictationMeter listening={dictation.phase === "listening"} working={dictation.phase !== "listening"} />
 													{/* The whole pill stops dictation; the square shows where. */}
 													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
 														<span className="size-2 rounded-(--radius-swatch) bg-current" />
@@ -3972,10 +4007,17 @@ export const ChatComposer = memo(function ChatComposer({
 											) : (
 												<Mic aria-hidden="true" className="size-icon-sm" />
 											)}
+											{/* The download's progress, drawn along the button's own border. */}
+											{downloadingModel || loadingModel ? (
+												<ProgressRing
+													className="pointer-events-none absolute inset-0 size-full text-logo-accent"
+													percent={loadingModel ? 100 : dictationInstall.fraction * 100}
+												/>
+											) : null}
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictation.phase === "starting" ? "Starting dictation…" : dictation.phase === "finishing" ? "Finishing dictation…" : dictating ? "Stop dictation" : downloadingModel ? `Downloading dictation model… ${downloadPercent}%. Click for details.` : loadingModel ? "Getting the model ready. You can dictate now; the first result may take a few seconds." : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>
@@ -4008,6 +4050,7 @@ export const ChatComposer = memo(function ChatComposer({
 						</Tooltip>
 					</div>
 				</div>
+			{dictationUpgrade.dialog}
 			</form>,
 	);
 });

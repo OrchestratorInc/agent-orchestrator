@@ -710,6 +710,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	if project.ID == "" && cfg.Kind == domain.KindWorker && !cfg.DisplayNameExplicit && !rec.DisplayNameExplicit &&
+		(s.titleRefinementSlots != nil || s.runBackground != nil) &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
+		s.refineSessionTitleInBackground(rec.ID, rec.DisplayName, DelegateTaskInput{
+			Brief:       cfg.Prompt,
+			Attachments: cfg.Attachments,
+		})
+	}
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -741,7 +749,8 @@ func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
-		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
+		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
@@ -1224,6 +1233,8 @@ func (s *Service) spawnOrchestratorLocked(
 			return newestSession(existing), nil
 		}
 	}
+	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
+	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1239,6 +1250,9 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
+	}
+	if greet {
+		s.greetOrchestrator(ctx, projectID, project, sess.ID)
 	}
 	return sess, nil
 }
@@ -2495,6 +2509,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
 			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
+		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
 		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):

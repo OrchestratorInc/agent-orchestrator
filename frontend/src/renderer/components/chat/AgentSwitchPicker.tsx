@@ -526,6 +526,7 @@ export function AgentModelPicker({
 		? (leadRow ? [leadRow, ...shownModels.filter((model) => model !== leadRow)] : shownModels)
 			.map((model) => ({ id: `${shownHarness} ${model.id}`, label: model.label, harness: shownHarness, model }))
 		: [];
+	const showGroupHeadings = new Set(browseRows.map((row) => row.model?.group || "")).size > 1;
 	// Rows are memoized, so a keystroke only renders the ones that appear or change.
 	const pickRef = useRef<(event: Event, harness: string, id: string) => void>(() => {});
 	pickRef.current = (event, harness, id) => { stayOpen(event); pickModel(harness, id); };
@@ -812,9 +813,8 @@ export function AgentModelPicker({
 										const model = row.model;
 										if (!model) return null;
 										const active = model.id === source.modelId;
-										// The model listed first sits above the group headings; the rest keep theirs.
 										const previous = listed[index - 1];
-										const heading = model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
+										const heading = showGroupHeadings && model.group && model !== leadRow && model.group !== previous?.model?.group;
 										return (
 											<Fragment key={row.id}>
 												{heading ? (

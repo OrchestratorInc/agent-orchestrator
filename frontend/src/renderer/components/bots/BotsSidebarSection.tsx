@@ -6,7 +6,8 @@ import { useStartBotCreation } from "../../hooks/useBotCreation";
 import { type Bot, useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { isSessionRowWorking } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
@@ -45,37 +46,52 @@ function saveOpen(open: boolean) {
 	} catch {}
 }
 
+type SectionProps = { workspaces?: readonly WorkspaceSummary[]; renderHeader: (props: BotsSectionHeaderProps) => ReactNode };
+type RailProps = {
+	workspaces: readonly WorkspaceSummary[];
+	renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; working: boolean; open: () => void }) => ReactNode;
+};
+
+function workingHomes(workspaces: readonly WorkspaceSummary[]) {
+	const ids = new Set<string>();
+	for (const workspace of workspaces) {
+		for (const session of workspace.sessions) {
+			if (!session.isTerminated && isSessionRowWorking(session)) ids.add(session.id);
+		}
+	}
+	return ids;
+}
+
 /**
  * The sidebar's Bots section: one row per bot (mascot in its colour, name,
  * the newest line of its chat and when it came) and the + that starts a new
  * bot. Nothing renders while Bots Experience is off.
  */
-export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {
+export function BotsSidebarSection({ renderHeader, workspaces = [] }: SectionProps) {
 	const enabled = useBotsExperience();
 	const mode = useOrchestratorMode();
 	// In Orchestrator V2 the project list shows every project as its
 	// orchestrator, so neither this section nor the old bots show.
 	if (mode === "v2") return null;
 	if (!enabled) return null;
-	return <BotsSection renderHeader={renderHeader} />;
+	return <BotsSection workspaces={workspaces} renderHeader={renderHeader} />;
 }
 
 /**
  * The bots as faces only, for the collapsed sidebar rail (Interface v2), each
  * drawn by `renderBot` in the rail's own button. Nothing while Bots is off.
  */
-export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; open: () => void }) => ReactNode }) {
+export function BotsSidebarRail({ renderBot, workspaces }: RailProps) {
 	const enabled = useBotsExperience();
 	const mode = useOrchestratorMode();
 	// In Orchestrator V2 the faces are the projects' orchestrators.
-	if (mode === "v2") return <ProjectOrchestratorsRail renderBot={renderBot} />;
+	if (mode === "v2") return <ProjectOrchestratorsRail workspaces={workspaces} renderBot={renderBot} />;
 	if (!enabled) return null;
-	return <BotsRail renderBot={renderBot} />;
+	return <BotsRail workspaces={workspaces} renderBot={renderBot} />;
 }
 
-function ProjectOrchestratorsRail({ renderBot }: { renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; open: () => void }) => ReactNode }) {
+function ProjectOrchestratorsRail({ renderBot, workspaces }: RailProps) {
 	const navigate = useNavigate();
-	const { data: workspaces = [] } = useWorkspaceQuery();
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
 	const showing = useRouterState({
 		select: (state) => {
@@ -89,7 +105,9 @@ function ProjectOrchestratorsRail({ renderBot }: { renderBot: (props: { bot: Pic
 		<>
 			{workspaces.filter(isProjectBotWorkspace).map((workspace) => {
 				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
+				const session = newestActiveOrchestrator(workspace.sessions);
 				return renderBot({
+					working: !!session && isSessionRowWorking(session),
 					bot: { id: key, name: workspace.identity?.name ?? workspace.name, color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
@@ -99,21 +117,23 @@ function ProjectOrchestratorsRail({ renderBot }: { renderBot: (props: { bot: Pic
 	);
 }
 
-function BotsRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
+function BotsRail({ renderBot, workspaces }: RailProps) {
 	const navigate = useNavigate();
 	const bots = useBots();
+	const homes = workingHomes(workspaces);
 	// A bot being deleted leaves the rail, as its sidebar row turns into a status row.
 	const deleting = useBotPendingStore((state) => state.deleting);
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
 	});
-	return <>{(bots.data ?? []).filter((bot) => !deleting[bot.id]).map((bot) => renderBot({ bot, active: bot.id === activeBotId, open: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id } }) }))}</>;
+	return <>{(bots.data ?? []).filter((bot) => !deleting[bot.id]).map((bot) => renderBot({ bot, working: homes.has(bot.homeSessionId ?? ""), active: bot.id === activeBotId, open: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id } }) }))}</>;
 }
 
-function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {
+function BotsSection({ renderHeader, workspaces = [] }: SectionProps) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(readOpen);
 	const bots = useBots();
+	const homes = workingHomes(workspaces);
 	const { start } = useStartBotCreation();
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
@@ -160,7 +180,7 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 			{open && list.length > 0 ? (
 				<ul className="flex flex-col gap-0.5 py-0.5" data-testid="sidebar-bots-list">
 					{list.map((bot) => (
-						<BotRow key={bot.id} bot={bot} active={bot.id === activeBotId} />
+						<BotRow working={homes.has(bot.homeSessionId ?? "")} key={bot.id} bot={bot} active={bot.id === activeBotId} />
 					))}
 				</ul>
 			) : null}
@@ -172,21 +192,21 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 function PendingBotRow({ name, color, status }: { name: string; color: string; status: string }) {
 	return (
 		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">
-			<BotMascot color={color} baton={false} size="xs" />
+			<BotMascot sidebar color={color} size="xs" />
 			<span className="min-w-0 truncate text-sm font-medium">{name}</span>
 			<span className="ml-auto shrink-0 text-caption text-passive">{status}</span>
 		</li>
 	);
 }
 
-function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
+function BotRow({ bot, active, working }: { bot: Bot; active: boolean; working: boolean }) {
 	const { t } = useTranslation();
 	const deleting = useBotPendingStore((state) => Boolean(state.deleting[bot.id]));
 	if (deleting) return <PendingBotRow name={bot.name} color={bot.color} status={t("bots.delete.busy")} />;
-	return <LiveBotRow bot={bot} active={active} />;
+	return <LiveBotRow working={working} bot={bot} active={active} />;
 }
 
-function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
+function LiveBotRow({ bot, active, working }: { bot: Bot; active: boolean; working: boolean }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const [confirming, setConfirming] = useState(false);
@@ -231,7 +251,7 @@ function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
 						>
-							<BotMascot color={bot.color} baton={false} size="xs" />
+							<BotMascot sidebar working={working} color={bot.color} size="xs" />
 							<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
 						</Pressable>
 						{/* The row's actions, outside its navigation surface: shown on hover or

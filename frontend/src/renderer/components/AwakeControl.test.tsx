@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { awakeQueryKey, type AwakeState } from "../hooks/useAwake";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
-import { AwakeControl, AwakeMenuIconItem, AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { AwakeControl, AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ConnectMobileContent } from "./settings/ConnectMobileContent";
 import { TooltipProvider } from "./ui/tooltip";
@@ -595,6 +595,37 @@ describe("shared Stay Awake controls", () => {
 		}
 	});
 
+	it("keeps confirming a start after the control that started it unmounts", async () => {
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => {
+			const result = await post(path, options);
+			if (path !== "/api/v1/awake/sessions") return result;
+			state.active = false;
+			state.reason = "starting";
+			return { data: snapshot() };
+		});
+		const view = render(<QueryClientProvider client={client}><AwakeControl /></QueryClientProvider>);
+		await waitFor(() => expect(coffee()).toBeEnabled());
+		const reads = () => test.get.mock.calls.filter(([path]) => path === "/api/v1/awake").length;
+		vi.useFakeTimers();
+		try {
+			fireEvent.click(coffee());
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(state.sessions).toHaveLength(1);
+			// Picking the footer menu row closes the menu, so no mounted query
+			// observer is left to lend the confirmation read its queryFn.
+			view.unmount();
+			const before = reads();
+			state.active = true;
+			await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+			expect(reads()).toBeGreaterThan(before);
+			expect(client.getQueryState(awakeQueryKey)?.error ?? null).toBeNull();
+		} finally {
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("releases legacy desktop lid ownership when the lid option is turned off", async () => {
 		state.sessions = [awakeSession({ id: "legacy", lidClosed: true })];
 		mobile.keepAwake.enabled = true;
@@ -741,34 +772,8 @@ describe("footer Stay Awake menu row", () => {
 		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
 		await user.click(row);
 		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
+		expect(screen.getByRole("alert")).toHaveTextContent(/Couldn’t update Stay Awake\./);
 		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
-	});
-
-	it("says what the next click does after a failed toggle in the icon row, not to try again", async () => {
-		const user = userEvent.setup();
-		const post = test.post.getMockImplementation()!;
-		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
-			? { error: "helper unavailable" } : post(path, options));
-		function IconMenu() {
-			const stay = useFooterStayAwake();
-			return (
-				<DropdownMenu>
-					<DropdownMenuTrigger>Devices</DropdownMenuTrigger>
-					<DropdownMenuContent>
-						<AwakeMenuIconItem stay={stay} />
-					</DropdownMenuContent>
-				</DropdownMenu>
-			);
-		}
-		render(<QueryClientProvider client={client}><IconMenu /></QueryClientProvider>);
-		await user.click(screen.getByRole("button", { name: "Devices" }));
-		const row = await screen.findByTestId("awake-menu-item");
-		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
-		await user.click(row);
-		await waitFor(() => expect(row).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./));
-		expect(row).not.toHaveAccessibleDescription(/Try again/);
-		// Focus stays on the row, so the failure is announced, not only described.
-		expect(screen.getByRole("alert")).toHaveTextContent("helper unavailable");
 	});
 
 	it("keeps a failed toggle badged and explained after the menu closes", async () => {

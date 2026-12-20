@@ -11,7 +11,7 @@ import (
 )
 
 func TestErrorCarriesOriginStack(t *testing.T) {
-	_, err := (&Service{}).SetHarnessDefault(context.Background(), domain.AgentHarness("not-a-harness"), domain.HarnessDefault{})
+	_, err := (&Service{}).UpdateHarnessDefault(context.Background(), domain.AgentHarness("not-a-harness"), nil, nil)
 	errorstest.RequireOriginStack(t, err, "service/settings")
 	errorstest.RequireStackless(t, ErrUnknownHarness)
 	if !errors.Is(err, ErrUnknownHarness) {
