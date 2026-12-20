@@ -87,12 +87,18 @@ type Nodes = {
 	band: SVGPathElement | null;
 	back: SVGGElement[];
 	front: SVGGElement[];
+	/** What each hand holds, in the back and front copies (null for fixed pieces and empty hands). */
+	holdBack: (SVGGElement | null)[];
+	holdFront: (SVGGElement | null)[];
 	rings: SVGPathElement[];
 };
 
 function nodesOf(svg: SVGSVGElement): Nodes {
 	const all = <T extends Element>(part: string) => [...svg.querySelectorAll<T>(`[data-figure="${part}"]`)];
 	const one = <T extends Element>(part: string) => svg.querySelector<T>(`[data-figure="${part}"]`);
+	const back = all<SVGGElement>("back");
+	const front = all<SVGGElement>("front");
+	const hold = (g: SVGGElement) => g.querySelector<SVGGElement>('[data-figure="hold"]');
 	return {
 		float: one<SVGGElement>("float")!,
 		body: one<SVGGElement>("body")!,
@@ -104,8 +110,10 @@ function nodesOf(svg: SVGSVGElement): Nodes {
 		lids: all<SVGPathElement>("lid"),
 		mouth: one<SVGEllipseElement>("mouth"),
 		band: one<SVGPathElement>("band"),
-		back: all<SVGGElement>("back"),
-		front: all<SVGGElement>("front"),
+		back,
+		front,
+		holdBack: back.map(hold),
+		holdFront: front.map(hold),
 		rings: all<SVGPathElement>("ring"),
 	};
 }
@@ -157,6 +165,7 @@ function paint(nodes: Nodes, at: FigureFrame) {
 		show(nodes.back[i], piece.back);
 		show(nodes.front[i], !piece.back);
 		(piece.back ? nodes.back[i] : nodes.front[i]).setAttribute("transform", piece.transform);
+		if (piece.hold) (piece.back ? nodes.holdBack[i] : nodes.holdFront[i])?.setAttribute("transform", piece.hold);
 	});
 	if (nodes.band && at.band) nodes.band.setAttribute("d", at.band);
 	for (const ring of nodes.rings) ring.setAttribute("opacity", String(at.ring));
@@ -191,13 +200,13 @@ function ShapeView({ shape, fills }: { shape: Shape; fills: Record<Paint, string
 }
 
 /** One piece of the figure: an instrument part, or a hand and what it holds. */
-function PartView({ figure, index, fills }: { figure: Figure; index: number; fills: Record<Paint, string> }) {
+function PartView({ figure, index, fills, hold }: { figure: Figure; index: number; fills: Record<Paint, string>; hold: string | null }) {
 	const part = figureParts(figure)[index];
 	const shapes = "piece" in part ? part.piece.shapes : part.shapes;
 	return (
 		<>
 			{shapes.length ? (
-				<g data-part="instrument">
+				<g data-part="instrument" data-figure={"hand" in part ? "hold" : undefined} transform={"hand" in part ? (hold ?? undefined) : undefined}>
 					{shapes.map((shape, i) => (
 						<ShapeView key={i} shape={shape} fills={fills} />
 					))}
@@ -332,7 +341,7 @@ export function BotMascot({
 				<g data-figure="body" transform={first.body}>
 					{parts.map((_, i) => (
 						<g key={i} data-figure="back" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? undefined : "none" }}>
-							<PartView figure={figure} index={i} fills={fills} />
+							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}
 					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" style={{ fill: fills.C, stroke: fills.C }} />
@@ -361,7 +370,7 @@ export function BotMascot({
 					) : null}
 					{parts.map((_, i) => (
 						<g key={i} data-figure="front" transform={first.pieces[i].transform} style={{ display: first.pieces[i].back ? "none" : undefined }}>
-							<PartView figure={figure} index={i} fills={fills} />
+							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}
 				</g>

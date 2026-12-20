@@ -569,7 +569,8 @@ export type FigureFrame = {
 	eyes: EyeFrame[];
 	mouth: { cx: number; cy: number; rx: number; ry: number } | null;
 	/** One per piece, then the left and right hands. */
-	pieces: { transform: string; back: boolean }[];
+	/** `hold` stretches what a hand holds along its length as the figure turns. */
+	pieces: { transform: string; hold: string | null; back: boolean }[];
 	band: string | null;
 	ring: number;
 };
@@ -643,25 +644,36 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 		let scale = 1;
 		let ox = 0;
 		let oy = 0;
+		let hold: string | null = null;
 		if ("hand" in part) {
 			const h = part.hand;
 			x = s[`${h}x`].x;
 			y = s[`${h}y`].x;
 			z = s[`${h}z`].x;
-			angle = s[`${h}a`].x;
-			if (h === "r" && buzz) angle += Math.sin(clock * 0.13) * 0.12 * buzz;
+			let turned = s[`${h}a`].x;
+			if (h === "r" && buzz) turned += Math.sin(clock * 0.13) * 0.12 * buzz;
+			// A held stick points along its hand's angle on the front plane. Turned with
+			// the body about its middle, its sideways reach narrows by cos(yaw) and flips
+			// behind, so from the back it points the other way and edge-on it stands up
+			// shorter; the mitten keeps its shape.
+			const across = Math.sin(turned) * co;
+			const along = Math.cos(turned);
+			angle = Math.atan2(across, along);
+			hold = `scale(1 ${f(Math.max(0.05, Math.hypot(across, along)))})`;
 		} else {
 			[x, y, z] = part.piece.at;
 			ox = x;
 			oy = y;
 			if (part.piece.tool) angle = s.tool.x;
-			if (part.piece.flat) scale = Math.max(0.12, Math.abs(co));
+			// Seen from behind, a piece on the front is mirrored, not just narrowed.
+			if (part.piece.flat) scale = (co < 0 ? -1 : 1) * Math.max(0.12, Math.abs(co));
 			y += pitch * 1.5;
 		}
 		const [px, py, pz] = at(x - 50, y, z > 0 ? z * 0.68 : z);
 		if (!("hand" in part) && part.piece.side) cups.push(px);
 		return {
 			transform: `translate(${f(px)} ${f(py)}) scale(${f(scale)} 1) rotate(${f((angle * 180) / Math.PI)}) translate(${f(-ox)} ${f(-oy)})`,
+			hold,
 			back: pz < -1,
 		};
 	});
