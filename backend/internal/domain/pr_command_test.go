@@ -52,6 +52,8 @@ func TestCreatedPRURLs(t *testing.T) {
 		{"short repo", "gh -R acme/repo pr create", pr7, []string{pr7}},
 		{"attached repo", "gh -Racme/repo pr create", pr7, []string{pr7}},
 		{"long repo", "gh --repo=acme/repo pr create", pr7, []string{pr7}},
+		{"unused function", "open_pr() { gh pr --repo acme/repo create --fill; }\necho " + pr7, pr7, nil},
+		{"direct call after declaration", "noop() { :; }\ngh pr --repo acme/repo create --fill", pr7, []string{pr7}},
 		{"quoted separator", "printf '%s\\n' 'run; gh -R acme/repo pr create --fill'", pr7, nil},
 		{"quoted newline", "printf 'run\ngh pr create'", pr7, nil},
 		{"repo mention", "echo gh -R acme/repo pr create", pr7, nil},
