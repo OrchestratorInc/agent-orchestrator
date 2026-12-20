@@ -1328,6 +1328,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
 	cfg.Harness = resolvedHarness
+	NoteSpawnHarness(ctx, cfg.Harness)
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}

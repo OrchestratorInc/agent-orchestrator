@@ -733,7 +733,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	start := s.monoNow()
 	// The manager records step timings and the launch it chose here; the
 	// outcome event reads them, from the background for an async Chat start.
-	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
+	ctx, trace := sessionmanager.WithSpawnTrace(ctx)
 	// The first-run chat's own agent never takes the install's first-session
 	// claim: the person's first session of their own keeps it.
 	exempt := !claimsFirstSession(cfg.RequestedOutput)
@@ -768,7 +768,11 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		}
 		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
+		harness := trace.Facts().Harness
+		if harness == "" {
+			harness = autoSpawnHarness(cfg, project)
+		}
+		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	s.recordCreatedBy(ctx, rec.ID, createdBy)

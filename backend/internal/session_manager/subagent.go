@@ -80,6 +80,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.Harness == "" {
 		cfg.Harness = parent.Harness
 	}
+	NoteSpawnHarness(ctx, cfg.Harness)
 	if cfg.Harness == parent.Harness {
 		if cfg.AgentConfig.Model == "" {
 			cfg.AgentConfig.Model = settings.Model

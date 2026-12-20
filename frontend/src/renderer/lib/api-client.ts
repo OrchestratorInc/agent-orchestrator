@@ -314,7 +314,21 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	// daemon keeps these 502s out of its own Sentry too.
 	"LINK_PREVIEW_FETCH_FAILED",
 	"PR_PREVIEW_FETCH_FAILED",
+	"NO_MOVE_REQUEST",
+	"REMOTE_ACCESS_OFF",
+	"CHAT_PROMPT_SUGGESTION_STALE",
+	"WORKSPACE_SNAPSHOT_STALE",
 ]);
+
+// A connected computer answers through its proxy at /<token>/api/..., which
+// normalizes to /:id/. An older or mobile-scoped host refuses these routes.
+const EXPECTED_REMOTE_HOST_API_ERROR_CODES = new Set(["ATTENTION_REQUIRES_DESKTOP", "ROUTE_NOT_FOUND"]);
+
+function expectedApiErrorCode(operation: string, code?: string): boolean {
+	if (!code) return false;
+	if (EXPECTED_API_ERROR_CODES.has(code)) return true;
+	return EXPECTED_REMOTE_HOST_API_ERROR_CODES.has(code) && operation.slice(operation.indexOf(" ") + 1).startsWith("/:id/");
+}
 
 // Conversation probes that 409 while the chat controller is not ready.
 // Exact normalized operations only, so a later 409 on another skills or
@@ -372,7 +386,7 @@ async function reportResponseError(operation: string, response: Response): Promi
 	} catch {
 		// Non-JSON or empty body: fall back to status-only classification.
 	}
-	if (!(code && EXPECTED_API_ERROR_CODES.has(code)) && !expectedProbeConflict(operation, response.status)) reportApiError(
+	if (!expectedApiErrorCode(operation, code) && !expectedProbeConflict(operation, response.status)) reportApiError(
 		operation,
 		response.status >= 500 ? "http_5xx" : "http_4xx",
 		response.status,
