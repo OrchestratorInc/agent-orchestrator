@@ -261,6 +261,7 @@ func TestBuildSystemPrompt_WorkerStartedByAnotherSessionReportsToIt(t *testing.T
 		ParentSessionID: "mer-7",
 	})
 	for _, want := range []string{
+		"## Worker Reports",
 		"Report meaningful progress to the session that started you (`mer-7`):",
 		"send your final report (`ao report --done`)",
 	} {
@@ -270,6 +271,24 @@ func TestBuildSystemPrompt_WorkerStartedByAnotherSessionReportsToIt(t *testing.T
 	}
 	if strings.Contains(got, "the active project orchestrator") {
 		t.Fatalf("worker started by another session still reports to the orchestrator:\n%s", got)
+	}
+}
+
+func TestBuildSystemPrompt_SoloWorkerOmitsWorkerReports(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		got := buildSystemPromptText(systemPromptConfig{
+			Role:    sessionPromptRoleWorker,
+			Project: promptProject{ID: "mer", Name: "Mercury"},
+			V2:      v2,
+		})
+		for _, unwanted := range []string{"## Worker Reports", "ao report --"} {
+			if strings.Contains(got, unwanted) {
+				t.Fatalf("v2=%v: solo worker prompt included %q:\n%s", v2, unwanted, got)
+			}
+		}
+		if !strings.Contains(got, "tell the human the outcome") {
+			t.Fatalf("v2=%v: solo worker prompt missing human handoff:\n%s", v2, got)
+		}
 	}
 }
 

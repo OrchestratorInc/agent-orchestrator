@@ -8145,31 +8145,31 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one",
+		"Create a deliverable only when the user asks for a durable output or needs one to make a decision",
 		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"chat or terminal reply",
-		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
-		"Other working material goes in the system temp directory unless the user asked for it",
-		"the scripts that generate the deliverable",
-		"Register and attach only the entry file",
-		"Leave supporting files unregistered unless separately requested",
+		"plans, status notes and test evidence",
+		"never into the git workspace",
+		"system temp directory",
+		"registering only the entry file",
 		"does not authorize publishing it",
-		"it makes a private link only the user can open, and only the user makes a link public",
-		// A feedback round revises the artifact it already made.
-		"A later round on the same thread or topic is a revision, not a new deliverable",
-		"to retitle it, rename it with `mv` to an unused name",
-		// A terminal session has no thread, so a requested before/after goes on the page.
-		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Keep internal review visuals in the system temp directory.",
-		"neither `ao report --artifact` nor a kept render registers one",
+		"run `ao artifact share <path>` only when the user asks for a link or project rules require one",
+		"only the user makes a link public",
 		"the `commands/artifact.md` guide",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
 		}
 	}
-	if strings.Contains(sp, "naturally document-shaped") {
-		t.Fatal("system prompt must not require files for ordinary summaries")
+	for _, unwanted := range []string{
+		"naturally document-shaped",
+		"embed small assets",
+		"Download saves only the selected file",
+		"rename it with `mv` to an unused name",
+	} {
+		if strings.Contains(sp, unwanted) {
+			t.Fatalf("system prompt retained verbose artifact mechanics %q", unwanted)
+		}
 	}
 	// Only a chat session has a thread to show a page in.
 	const inThread = "A chart, table, or diagram that answers a question goes in the thread with `html_render`, not here."
@@ -8182,14 +8182,6 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	}
 	if !strings.Contains(chatPrompt, inThread) {
 		t.Fatalf("chat session prompt missing %q", inThread)
-	}
-	for _, want := range []string{
-		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Show one-off feedback visuals in the thread with `html_render`.",
-	} {
-		if !strings.Contains(chatPrompt, want) {
-			t.Fatalf("chat session prompt missing %q", want)
-		}
 	}
 }
 

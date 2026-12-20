@@ -570,7 +570,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	}
 	return workerPromptText(workerScope{
 		owner:       "project",
-		reports:     true,
+		reports:     hasOrchestrator || parentID != "",
 		reportsTo:   reportsTo,
 		v2Reports:   v2Reports,
 		links:       true,
