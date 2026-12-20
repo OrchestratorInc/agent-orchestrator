@@ -2,15 +2,16 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { MousePointer2 } from "@/components/app-icons";
-import demoVideo from "../../assets/agent-switch-demo.mp4";
 import { CloseButton } from "../ui/close-button";
 
 /** Cursor travel between targets. */
 const MOVE_MS = 850;
 /** Pause on a target after its click, before the next move. */
 const SETTLE_MS = 500;
-/** The demo ends by itself if the clip never ends (it failed to load or play). */
-const FALLBACK_MS = 16_000;
+/** How long it rests on the second click before it ends. */
+const HOLD_MS = 2_500;
+/** It ends by itself after this, whatever happened (the menu never opened). */
+const FALLBACK_MS = 8_000;
 const EASE = "cubic-bezier(0.77, 0, 0.175, 1)";
 /** Another agent in the open selector's rail: the second click's target. */
 const OTHER_AGENT = '[role="menu"] [role="radiogroup"] [role="radio"][aria-checked="false"]';
@@ -28,9 +29,9 @@ const centre = (box: DOMRect): Point => ({ x: box.left + box.width / 2, y: box.t
  * Show me, from the agent switch coachmark: a cursor glides to the real agent
  * selector and clicks it (the menu really opens), then glides to another
  * agent's logo in the menu and shows the second click there (nothing is
- * picked), while a short clip of a real agent switch plays in a popup beside
- * the cursor. Ends when the clip ends, on Escape, on any click, or with its
- * close button, and closes the menu it opened.
+ * picked), with a one-line caption riding beside the cursor. Ends a moment
+ * after the second click, on Escape, on any click, or with its close button,
+ * and closes the menu it opened.
  */
 export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElement; from: Point; onDone: () => void }) {
 	const { t } = useTranslation();
@@ -39,7 +40,6 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 	const bubble = useRef<HTMLDivElement>(null);
 	const ring = useRef<HTMLDivElement>(null);
 	const ripple = useRef<HTMLDivElement>(null);
-	const video = useRef<HTMLVideoElement>(null);
 	const done = useRef(onDone);
 	done.current = onDone;
 
@@ -54,7 +54,8 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			own = true;
 			try { target?.dispatchEvent(event); } finally { own = false; }
 		};
-		const wait = (ms: number) => new Promise<void>((resolve) => { timers.push(window.setTimeout(resolve, still ? 0 : ms)); });
+		// Reduced motion drops the glides and the fade, not the pauses: each click still holds long enough to see.
+		const wait = (ms: number) => new Promise<void>((resolve) => { timers.push(window.setTimeout(resolve, ms)); });
 		// Positions come from the measured page, so they go on the elements, not into classes.
 		const place = (element: HTMLElement | null, to: Point, duration: number) => {
 			if (!element) return;
@@ -62,11 +63,11 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			element.animate?.([{ transform: element.style.transform || transform }, { transform }], { duration: still ? 0 : duration, easing: EASE, fill: "forwards" });
 			element.style.transform = transform;
 		};
-		// The popup rides beside the cursor: above and to its right, or right of the open menu.
+		// The caption rides beside the cursor: above and to its right, or beside the open menu.
 		const bubbleAt = (point: Point, menu?: DOMRect): Point => {
 			const box = bubble.current?.getBoundingClientRect();
-			const width = box?.width || 384;
-			const height = box?.height || 380;
+			const width = box?.width || 288;
+			const height = box?.height || 40;
 			// Beside the open menu on whichever side has room, so it never covers the second click.
 			const x = menu
 				? (menu.right + GAP + width <= window.innerWidth - GAP ? menu.right + GAP : menu.left - GAP - width)
@@ -109,8 +110,6 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 		const run = async () => {
 			place(cursor.current, from, 0);
 			place(bubble.current, bubbleAt(from), 0);
-			// Start the clip now, whatever the autoplay attribute did.
-			void video.current?.play?.()?.catch?.(() => {});
 			// Click 1: the selector, which really opens.
 			const selector = trigger.getBoundingClientRect();
 			const first = centre(selector);
@@ -139,28 +138,25 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			await wait(MOVE_MS);
 			if (stopped) return;
 			click(target);
+			await wait(HOLD_MS);
+			finish();
 		};
 		void run();
 
 		timers.push(window.setTimeout(finish, FALLBACK_MS));
 		const onKey = (event: KeyboardEvent) => { if (!own && event.key === "Escape") finish(); };
 		const onPointer = (event: PointerEvent) => {
-			// Its own close button and video are inside; a real click anywhere else ends it.
+			// Its own close button is inside; a real click anywhere else ends it.
 			if (!own && !root.current?.contains(event.target as Node)) finish();
 		};
 		window.addEventListener("keydown", onKey, true);
 		window.addEventListener("pointerdown", onPointer, true);
-		const clip = video.current;
-		clip?.addEventListener("ended", finish);
-		clip?.addEventListener("error", finish);
 		return () => {
 			stopped = true;
 			for (const timer of timers) window.clearTimeout(timer);
 			window.clearTimeout(ending);
 			window.removeEventListener("keydown", onKey, true);
 			window.removeEventListener("pointerdown", onPointer, true);
-			clip?.removeEventListener("ended", finish);
-			clip?.removeEventListener("error", finish);
 		};
 		// Runs once per demo: from and trigger are fixed when it starts.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -175,13 +171,10 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 				ref={bubble}
 				role="group"
 				aria-label={label}
-				className="pointer-events-auto absolute left-0 top-0 w-96 overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay shadow-(--shadow-popover)"
+				className="pointer-events-auto absolute left-0 top-0 flex w-72 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay px-3 py-2 shadow-(--shadow-popover)"
 			>
-				<video ref={video} src={demoVideo} autoPlay muted playsInline preload="auto" aria-label={label} className="block aspect-[640/570] w-full bg-background" />
-				<div className="flex items-center gap-2 px-3 py-2">
-					<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.demoCaption")}</p>
-					<CloseButton size="icon-xs" aria-label={t("agentSwitchCoachmark.dismiss")} title={t("agentSwitchCoachmark.dismiss")} onClick={() => done.current()} />
-				</div>
+				<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.demoCaption")}</p>
+				<CloseButton size="icon-xs" aria-label={t("agentSwitchCoachmark.dismiss")} title={t("agentSwitchCoachmark.dismiss")} onClick={() => done.current()} />
 			</div>
 			<div ref={cursor} aria-hidden="true" className="absolute left-0 top-0">
 				<MousePointer2 className="size-icon-lg -translate-x-0.5 -translate-y-0.5 text-foreground drop-shadow-md" />

@@ -119,6 +119,15 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 		dismissCoachmark("show_me");
 		setDemo({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
 	};
+	// It arrives from a blur to sharp over 300ms rather than at once.
+	const content = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!open || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+		content.current?.animate?.(
+			[{ opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0)" }],
+			{ duration: 300, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+		);
+	}, [open]);
 	const anchor = useMemo(() => ({ current: trigger }), [trigger]);
 	const label = t("agentSwitchCoachmark.dismiss");
 	return (
@@ -128,6 +137,7 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 				<Popover open={open}>
 					<PopoverAnchor virtualRef={anchor as React.RefObject<HTMLElement>} />
 					<PopoverContent
+						ref={content}
 						side="top"
 						align="start"
 						sideOffset={10}
@@ -135,7 +145,7 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						data-agent-switch-coachmark=""
 						data-testid="agent-switch-coachmark"
 						aria-label={t("agentSwitchCoachmark.title")}
-						className="flex w-64 items-start gap-2 p-3"
+						className="flex w-64 items-start gap-2 p-3 data-[state=open]:animate-none"
 						// It teaches, it never takes the composer's focus or its keys.
 						onOpenAutoFocus={(event) => event.preventDefault()}
 						onCloseAutoFocus={(event) => event.preventDefault()}
@@ -150,9 +160,12 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						<div className="min-w-0 flex-1">
 							<p className="text-control font-medium text-foreground">{t("agentSwitchCoachmark.title")}</p>
 							<p className="mt-1 text-xs text-muted-foreground">{t("agentSwitchCoachmark.body")}</p>
-							<Button type="button" size="xs" variant="secondary" className="mt-2" onClick={(event) => showMe(event.currentTarget)}>
-								{t("agentSwitchCoachmark.showMe")}
-							</Button>
+							<div className="mt-2 flex justify-end">
+								{/* Set close inside the tip's corner, so it takes the nested control radius. */}
+								<Button type="button" size="xs" variant="secondary" className="rounded-(--radius-control-nested)" onClick={(event) => showMe(event.currentTarget)}>
+									{t("agentSwitchCoachmark.showMe")}
+								</Button>
+							</div>
 						</div>
 						<CloseButton size="icon-xs" aria-label={label} title={label} className="-my-1 -mr-1" onClick={() => dismissCoachmark("close")} />
 						<PopoverArrow />

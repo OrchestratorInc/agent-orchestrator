@@ -87,7 +87,7 @@ test("Show me ends the tip and plays the demo over the real selector", async ({ 
 	await coachmark(page).getByRole("button", { name: "Show me" }).click();
 	await expect(coachmark(page)).toHaveCount(0);
 	const demo = page.getByTestId("agent-switch-demo");
-	await expect(demo.locator("video")).toBeVisible();
+	await expect(demo).toBeVisible();
 	// Click 1 opens the real selector; click 2 lands on another agent's logo without picking it.
 	await expect(page.getByRole("radiogroup", { name: "Agents" })).toBeVisible();
 	await page.waitForTimeout(2500);
