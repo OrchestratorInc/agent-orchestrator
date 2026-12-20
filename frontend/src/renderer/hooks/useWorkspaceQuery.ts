@@ -25,6 +25,7 @@ import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { cloudPoll } from "../lib/cloud-poll";
 import { beginOrgSessionsRead, noteOrgSessionsRead, orgSessionsStreamOpen, subscribeOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
+import { useFollowOrgSessions } from "./useFollowOrgSessions";
 import { cloudLifecycleStage } from "../../../../packages/shared/cloud/session-lifecycle";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
@@ -1352,14 +1353,17 @@ export function useCloudSessionQuery(
 	const { client, ready, baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
+	const lookupEnabled = enabled && ready && orgId !== undefined && sessionId !== "";
+	const followStartedAt = useRef(0);
 	const lookup = useQuery({
 		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
-		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
+		enabled: lookupEnabled,
 		// A session the control plane does not have (deleted) is not asked for
 		// again.
 		retry: (failures, error) => failures < 1 && !isCloudNotFound(error),
 		queryFn: async (): Promise<CloudCpSession | undefined> => {
 			if (orgId === undefined) return undefined;
+			followStartedAt.current = beginOrgSessionsRead();
 			const readStartedAt = renameReadStarted();
 			const response = await client.getSession(orgId, sessionId);
 			return withOptimisticCloudSessionTitle(response.session, readStartedAt);
@@ -1368,13 +1372,18 @@ export function useCloudSessionQuery(
 		// control plane unreachable: a window focus refetch resumes it once it
 		// answers again) or the session is terminated, whose lifecycle no longer
 		// moves on its own. Every 5 s only while the session starts or wakes,
-		// which the person waits on; 30 s otherwise.
+		// which the person waits on; 30 s otherwise, as a fallback: while it
+		// polls, it is also read after each read of the organization's list
+		// that came after a change (useFollowOrgSessions below).
 		refetchInterval: (query) => {
 			const session = query.state.data;
 			if (!poll || query.state.status === "error" || session?.isTerminated) return cloudPoll(query, false);
 			return cloudPoll(query, !session || cloudSessionStarting(session, Date.now()) ? 5_000 : 30_000, { userDriven: true });
 		},
 	});
+	// The list's stream announces every change to a session's fields, so
+	// while the lookup polls it shows one as soon as the list does.
+	useFollowOrgSessions(baseUrl, orgId, ["cloud-session", baseUrl, orgId ?? "", sessionId], poll && lookupEnabled && lookup.status !== "error" && lookup.data?.isTerminated !== true, followStartedAt);
 	// A session of a project made elsewhere (opened from a link, or right after
 	// the API made it) brings that project into the list. Checked once both are
 	// in, whichever arrives last.

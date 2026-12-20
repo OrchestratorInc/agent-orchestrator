@@ -6,7 +6,9 @@ import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
 import type { PresenceLevel } from "../lib/app-presence";
 import { aoBridge } from "../lib/bridge";
 import { resetOrgSessionsHubsForTests, sessionListPollMs } from "../lib/cloud-cp/org-sessions-hub";
-import { useCloudSessionsQuery } from "./useWorkspaceQuery";
+import { useOrchestratorChildren } from "./useOrchestratorChildren";
+import { useCloudSessionQuery, useCloudSessionsQuery } from "./useWorkspaceQuery";
+import type { WorkspaceSession } from "../types/workspace";
 
 // A control plane that counts session list reads: it answers If-None-Match
 // with 304 while the list is unchanged and can send X-AO-Poll-Interval and
@@ -22,14 +24,34 @@ const cp = vi.hoisted(() => ({
 	changesIn: undefined as string | undefined,
 	/** The If-None-Match of each list read, null when unconditional. */
 	reads: [] as (string | null)[],
+	/** When each list read, each one session's read and each read of an orchestrator's children began (Date.now()). */
+	readAt: [] as number[],
+	lookupAt: [] as number[],
+	childrenAt: [] as number[],
 }));
 
 vi.mock("./useCloudCp", async () => {
 	const { createCloudCpClient } = await import("../lib/cloud-cp/client");
+	const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 	// Answers from the list as it is when the request arrives, 100 ms later.
+	// One session's read and an orchestrator's children are answered too;
+	// anything else (projects) is an empty page.
 	const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+		const one = /\/sessions\/([^/]+)(\/children)?$/.exec(path);
+		if (one) {
+			(one[2] ? cp.childrenAt : cp.lookupAt).push(Date.now());
+			const at = new Date(Date.now()).toISOString();
+			const body = one[2]
+				? { items: [], page: { hasMore: false } }
+				: { session: { id: one[1], orgId: cp.orgId, projectId: "p-1", kind: "worker", status: "working", runtimeConnected: true, observedState: "running", desiredState: "running", isTerminated: false, createdAt: at, updatedAt: at } };
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			return json(body);
+		}
+		if (!path.endsWith("/sessions")) return json({ items: [], page: { hasMore: false } });
 		const ifNoneMatch = new Headers(input instanceof Request ? input.headers : init?.headers).get("If-None-Match");
 		cp.reads.push(ifNoneMatch);
+		cp.readAt.push(Date.now());
 		const etag = `W/"v${cp.version}"`;
 		const headers: Record<string, string> = {
 			ETag: etag,
@@ -129,6 +151,9 @@ beforeEach(() => {
 	cp.hint = undefined;
 	cp.changesIn = undefined;
 	cp.reads = [];
+	cp.readAt = [];
+	cp.lookupAt = [];
+	cp.childrenAt = [];
 	stream.mode = "up";
 	stream.retryAfterSeconds = 300;
 	stream.connectDelayMs = 0;
@@ -565,6 +590,118 @@ describe("a list that changes by time alone", () => {
 		cp.changesIn = undefined;
 		await advance(2 * MINUTE);
 		expect(await readsDuring(HOUR)).toBe(0);
+	});
+});
+
+describe("reads that follow the list", () => {
+	// An orchestrator in the organization, and a session the list does not show
+	// (one the person opened before the list had it, or past its first page).
+	const orchestrator = () => ({ id: "o-1", kind: "orchestrator", cloud: { orgId: cp.orgId } }) as unknown as WorkspaceSession;
+	const since = (times: number[], at: number) => times.filter((time) => time >= at).length;
+	const counts = (at: number) => [since(cp.readAt, at), since(cp.lookupAt, at), since(cp.childrenAt, at)];
+
+	/** Mounts a view of the list, a lookup of a session it does not show and an orchestrator's children; settles for 10 s. */
+	async function mountFollowers(poll = true) {
+		const view = renderHook(() => ({
+			list: useCloudSessionsQuery(),
+			lookup: useCloudSessionQuery(cp.orgId, "s-9", true, poll),
+			children: useOrchestratorChildren(orchestrator()),
+		}), { wrapper });
+		await advance(10 * SECOND);
+		return view;
+	}
+
+	it("reads them right after the list takes in a change, not on their timers", async () => {
+		await mountFollowers();
+		const at = Date.now();
+		cp.version = 2;
+		send("v2");
+		// The list is read first; they follow once it has the change.
+		await advance(50);
+		expect(counts(at)).toEqual([1, 0, 0]);
+		await advance(SECOND);
+		expect(counts(at)).toEqual([1, 1, 1]);
+	});
+
+	it("reads them at most once every 3 s while the list changes every second", async () => {
+		await mountFollowers();
+		const at = Date.now();
+		for (let version = 2; version <= 61; version++) {
+			cp.version = version;
+			send(`v${version}`);
+			await advance(SECOND);
+		}
+		await advance(SECOND);
+		const [list, lookups, children] = counts(at);
+		expect(list).toBeGreaterThanOrEqual(19);
+		expect(list).toBeLessThanOrEqual(21);
+		expect([lookups, children]).toEqual([list, list]);
+	});
+
+	it("reads them when the list changes by time alone", async () => {
+		cp.changesIn = "40";
+		await mountFollowers();
+		cp.changesIn = undefined;
+		const at = Date.now();
+		cp.version = 2;
+		await advance(40 * SECOND);
+		expect(since(cp.readAt, at)).toBe(1);
+		const read = cp.readAt.at(-1)!;
+		const right = (time: number) => time >= read && time <= read + 300;
+		expect([cp.lookupAt.some(right), cp.childrenAt.some(right)]).toEqual([true, true]);
+	});
+
+	it("reads nothing while away, and each once when someone is back", async () => {
+		await mountFollowers();
+		const at = Date.now();
+		setHidden(true);
+		cp.version = 2;
+		send("v2");
+		await advance(2 * MINUTE);
+		expect(counts(at)).toEqual([0, 0, 0]);
+		setHidden(false);
+		await advance(SECOND);
+		expect(counts(at)).toEqual([1, 1, 1]);
+	});
+
+	it("reads them after the stream comes back when the list changed while it was down", async () => {
+		const { result } = await mountFollowers();
+		const at = Date.now();
+		stream.connectDelayMs = 3 * SECOND;
+		act(() => stream.listener?.({ type: "end" }));
+		cp.version = 2;
+		// The stream opens again 3.75 s later; a read after that, before its first event, takes the change in.
+		await advance(5 * SECOND);
+		act(() => {
+			void result.current.list.refetch();
+		});
+		await advance(500);
+		expect(counts(at)).toEqual([1, 0, 0]);
+		// Its first event names the version that read already had.
+		await advance(2500);
+		expect(counts(at)).toEqual([1, 1, 1]);
+	});
+
+	it("leaves a session the list shows to the list", async () => {
+		await mountFollowers(false);
+		const at = Date.now();
+		cp.version = 2;
+		send("v2");
+		await advance(SECOND);
+		expect(counts(at)).toEqual([1, 0, 1]);
+	});
+
+	it("opens no stream of its own without a view of the list", async () => {
+		renderHook(() => ({
+			lookup: useCloudSessionQuery(cp.orgId, "s-9", true, true),
+			children: useOrchestratorChildren(orchestrator()),
+		}), { wrapper });
+		await advance(MINUTE);
+		expect(stream.opens).toBe(0);
+		expect(cp.reads).toHaveLength(0);
+		// Each is read on its own timer instead.
+		expect(cp.lookupAt.length).toBeGreaterThanOrEqual(2);
+		expect(cp.childrenAt.length).toBeGreaterThanOrEqual(2);
 	});
 });
 

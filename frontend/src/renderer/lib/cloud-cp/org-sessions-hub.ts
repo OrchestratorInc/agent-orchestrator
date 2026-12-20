@@ -11,6 +11,10 @@
 // read once when someone is back. A change that comes from time alone (a
 // session going silent, a hold that resets) moves no stream version; the list
 // says when the next one is due (X-AO-List-Changes-In) and is read again then.
+// Reads of other data those changes reach, such as one session's own read,
+// follow the list: after each read of the list, each is read again if a change
+// came since its own newest read began, so it is as current as the list and
+// its own timer is only a fallback.
 
 import type { CloudCpError } from "./errors";
 import { subscribeOrgSessionEventsBridged, type CloudCpStreamBridge } from "./stream-bridge";
@@ -67,6 +71,17 @@ export interface OrgSessionsTarget {
 export interface OrgSessionsReader {
 	/** Reads the list now. Resolves once the read is over, whether it worked or not. */
 	read: () => Promise<unknown>;
+}
+
+export interface OrgSessionsFollower {
+	/**
+	 * Called after a read of the list. `changedBy` is the clock tick (see
+	 * beginOrgSessionsRead) of the newest change the hub knows of: a version
+	 * the stream sent, or a change by time alone that came due. A follower
+	 * whose newest read began before it reads again; one that began after it
+	 * already shows the change.
+	 */
+	read: (changedBy: number) => Promise<unknown>;
 }
 
 export interface OrgSessionsReadFacts {
@@ -143,6 +158,8 @@ let clock = 0;
 const tick = (): number => ++clock;
 const hubs = new Map<string, Hub>();
 const lastReads = new Map<string, LastRead>();
+/** By hub key: what is offered a read after each read of that list (followOrgSessions). */
+const followers = new Map<string, Set<OrgSessionsFollower>>();
 
 function hubKey(target: OrgSessionsTarget): string {
 	return `${target.baseUrl.replace(/\/+$/, "")}|${target.orgId}`;
@@ -155,6 +172,16 @@ function clear(timer: Timer | undefined): undefined {
 
 function streamOpen(hub: Hub): boolean {
 	return hub.stream?.openedAt !== undefined;
+}
+
+/**
+ * Offers every follower of the organization a read for the newest change,
+ * made by clock tick `changedBy`. Offered only after a read of the list, so
+ * the stream's changes reach followers at the list's pace: at most one read
+ * per gap, none while away.
+ */
+function readFollowers(hub: Hub, changedBy: number): void {
+	for (const follower of [...(followers.get(hub.key) ?? [])]) void follower.read(changedBy).catch(() => undefined);
 }
 
 /** Arms the fallback read while someone can see the app and the stream does not keep the list current. */
@@ -246,9 +273,13 @@ function onVersion(hub: Hub, stream: Stream, version: string): void {
 	const covered = version === hub.syncedVersion
 		|| (first && stream.openedAt !== undefined && (lastReads.get(hub.key)?.token ?? 0) > stream.openedAt);
 	if (covered) {
+		// A read that began after the stream opened again took in what changed
+		// while it was down, before anyone knew it had: its followers have not.
+		const moved = hub.syncedVersion !== undefined && version !== hub.syncedVersion;
 		hub.syncedVersion = version;
 		hub.behind = false;
 		schedulePoll(hub);
+		if (moved) readFollowers(hub, hub.seenAt);
 		return;
 	}
 	hub.behind = true;
@@ -410,7 +441,11 @@ export function subscribeOrgSessions(
 	};
 }
 
-/** Call when a read of the list starts, whoever starts it; pass the result to noteOrgSessionsRead. */
+/**
+ * Call when a read of the list starts, whoever starts it, and pass the result
+ * to noteOrgSessionsRead; a follower calls it when its own read starts, to
+ * compare with the tick its read() is given.
+ */
 export function beginOrgSessionsRead(): number {
 	return tick();
 }
@@ -444,6 +479,35 @@ export function noteOrgSessionsRead(target: OrgSessionsTarget, facts: OrgSession
 	if (newest) armClock(hub);
 	// The fallback timer counts from the newest read, whoever made it.
 	if (!hub.reading) schedulePoll(hub);
+	// A follower read that starts now shows every change seen so far, even one
+	// that came after this read of the list began: while the list changes every
+	// second, no read of it catches up with the newest version.
+	const changedBy = Math.max(hub.seenAt, hub.clockDueAt);
+	if (changedBy > 0) readFollowers(hub, changedBy);
+}
+
+/**
+ * After each read of the organization's session list, offers `follower` a
+ * read for the newest change the stream announced (or one by time alone):
+ * data those changes reach (one session's own read, an orchestrator's
+ * children) is then as current as the list, read at the list's pace. A
+ * follower opens no stream and is offered reads only while a view of the list
+ * keeps the organization's; its own timer is the fallback. Returns the
+ * unfollow.
+ */
+export function followOrgSessions(target: OrgSessionsTarget, follower: OrgSessionsFollower): () => void {
+	const key = hubKey(target);
+	let set = followers.get(key);
+	if (!set) {
+		set = new Set();
+		followers.set(key, set);
+	}
+	const current = set;
+	current.add(follower);
+	return () => {
+		current.delete(follower);
+		if (current.size === 0 && followers.get(key) === current) followers.delete(key);
+	};
 }
 
 /** Whether the organization's session list stream is open, so the cached list is current. */
@@ -456,4 +520,5 @@ export function orgSessionsStreamOpen(target: OrgSessionsTarget): boolean {
 export function resetOrgSessionsHubsForTests(): void {
 	for (const hub of [...hubs.values()]) teardown(hub);
 	lastReads.clear();
+	followers.clear();
 }
