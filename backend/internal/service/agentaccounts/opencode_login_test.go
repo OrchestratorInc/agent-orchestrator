@@ -67,3 +67,29 @@ func TestOpencodeLoginIsRefusedWithoutLeavingAFolder(t *testing.T) {
 		t.Fatalf("method sign-in err = %v, want ErrAgentAccountMethodInvalid", err)
 	}
 }
+
+// fakeSignedOutOpencode is device-only like fakeDeviceOnly, but its usage
+// reading reports no Console login.
+type fakeSignedOutOpencode struct{ fakeDeviceOnly }
+
+func (fakeSignedOutOpencode) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+	return domain.AgentAccountIdentityCheck{}, nil
+}
+
+// TestOpencodeBindsWithoutAGoLogin: OpenCode runs free models without a
+// Console login, so a signed-out Go usage reading must not refuse a new
+// session with ErrAgentAccountDefaultUnusable; the device binding stands.
+func TestOpencodeBindsWithoutAGoLogin(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessOpenCodeV2} {
+		ctx := context.Background()
+		store := &memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}
+		svc := New(store, []ports.AgentAccountProviderCLI{fakeSignedOutOpencode{}}, t.TempDir(), fakeTerminals{}, nil)
+		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderOpencode), Provider: domain.AgentAccountProviderOpencode})
+		if err := svc.BindSession(ctx, "session-1", harness, ""); err != nil {
+			t.Fatalf("%s: BindSession = %v, want the device login bound", harness, err)
+		}
+		if got := store.bindings["session-1"]; got != "device-opencode" {
+			t.Fatalf("%s: bound = %q, want device-opencode", harness, got)
+		}
+	}
+}

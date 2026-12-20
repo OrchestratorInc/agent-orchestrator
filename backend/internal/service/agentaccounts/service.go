@@ -1164,6 +1164,11 @@ func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAc
 	if active, _ := s.observeEndpointPolicy(p); active {
 		return account, nil, nil
 	}
+	// OpenCode runs its free models without a Console login; the Go usage
+	// reading names the subscription, not whether the CLI can launch.
+	if p == domain.AgentAccountProviderOpencode {
+		return account, nil
+	}
 	r := s.cachedReading(account.ID)
 	if !r.knownUnusable() {
 		return account, nil, nil
