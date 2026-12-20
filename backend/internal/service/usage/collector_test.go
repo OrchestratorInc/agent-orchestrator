@@ -2534,3 +2534,51 @@ func TestCollectorUnlimitedPassIncludesEarlierBinding(t *testing.T) {
 		t.Fatalf("unlimited pass skipped the earlier binding: sources=%d want=1", len(sources))
 	}
 }
+
+func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	workspace := t.TempDir()
+	const nativeID = "claude-chat-no-hooks"
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "usage-test",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Mode:      domain.SessionModeChat,
+		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().UTC()},
+		Metadata: domain.SessionMetadata{
+			WorkspacePath:          workspace,
+			ProviderConversationID: nativeID,
+		},
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	})
+	mustNoError(t, err)
+
+	claudeProjects := filepath.Join(t.TempDir(), "projects")
+	collector := NewCollector(store, SourceRoots{ClaudeProjects: claudeProjects}, nil)
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "bedrock"))
+
+	binding, found, err := store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "bedrock" || binding.State != domain.UsageBindingDiscovering {
+		t.Fatalf("binding after RecordChatRoute = %+v (found=%v), want discovering with ProviderHint=bedrock", binding, found)
+	}
+
+	resolvedWorkspace := canonicalUsagePath(t, workspace)
+	transcriptPath := filepath.Join(claudeProjects, claudeProjectDirName(resolvedWorkspace), nativeID+".jsonl")
+	writeUsageFixture(t, transcriptPath,
+		`{"type":"assistant","timestamp":"2026-12-18T12:00:00Z","uuid":"u1","requestId":"req-1","message":{"id":"msg-1","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":5}}}`+"\n")
+	mustNoError(t, collector.ReconcileSources(ctx, -1))
+
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "bedrock" || binding.State != domain.UsageBindingActive {
+		t.Fatalf("binding after reconcile = %+v (found=%v), want active with ProviderHint=bedrock", binding, found)
+	}
+	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+	mustNoError(t, err)
+	if len(sources) != 1 {
+		t.Fatalf("sources = %d, want 1 discovered transcript without hooks", len(sources))
+	}
+}

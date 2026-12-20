@@ -760,6 +760,67 @@ func trustedClaudeProviderHint(harness domain.AgentHarness, raw string) string {
 	return pricing.TrustedClaudeRoute(boundedUsageMetadata(raw))
 }
 
+// RecordChatRoute persists a Claude chat session's billing route hint without SessionStart hooks.
+func (c *Collector) RecordChatRoute(
+	ctx context.Context,
+	sessionID domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	providerHint string,
+) error {
+	if harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	providerHint = trustedClaudeProviderHint(harness, providerHint)
+	nativeSessionID = boundedUsageMetadata(nativeSessionID)
+	if providerHint == "" || nativeSessionID == "" {
+		return nil
+	}
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+
+	session, ok, err := c.store.GetSession(ctx, sessionID)
+	if err != nil || !ok || session.IsTerminated || session.Harness != harness {
+		return err
+	}
+	existing, exists, err := c.store.GetUsageBinding(ctx, sessionID, harness, nativeSessionID)
+	if err != nil {
+		return err
+	}
+	state := domain.UsageBindingDiscovering
+	lastErrorCode := domain.UsageErrorSourceDiscoveryPending
+	if exists {
+		state = existing.State
+		lastErrorCode = existing.LastErrorCode
+	}
+	routeResolved := exists &&
+		(existing.ProviderHint == "" || existing.ProviderHint == pricing.UnidentifiedBillingRoute) &&
+		existing.ProviderHint != providerHint
+	if _, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
+		SessionID:      sessionID,
+		Harness:        harness,
+		NativeRootID:   nativeSessionID,
+		InitialModelID: existing.InitialModelID,
+		ProviderHint:   providerHint,
+		State:          state,
+		LastErrorCode:  lastErrorCode,
+		UpdatedAt:      c.now().UTC(),
+	}); err != nil {
+		return err
+	}
+	if routeResolved {
+		if notify := c.routeResolvedHandler(); notify != nil {
+			notify()
+		}
+	}
+	if !exists {
+		c.notifySourceInventory(false)
+	}
+	return nil
+}
+
 // BackgroundTaskEvent records a provider call AO made for a session, such as a title or a prompt suggestion.
 const BackgroundTaskEvent = "background-task"
 

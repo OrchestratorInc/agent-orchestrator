@@ -10,12 +10,14 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
@@ -2266,6 +2268,9 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			if got.WorkspacePath != wsDir {
 				t.Errorf("hook workspace = %q, want %q", got.WorkspacePath, wsDir)
 			}
+			if !got.ChatMode {
+				t.Error("hook install did not mark ChatMode for chat spawn")
+			}
 			if got.SystemPrompt == "" {
 				t.Error("hook install carried no system prompt; SessionStart would inject nothing")
 			}
@@ -2460,6 +2465,188 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 			}
 			if len(launcher.started) != 1 || launcher.started[0].Permissions != tc.want {
 				t.Fatalf("launch = %+v; want %s", launcher.started, tc.want)
+			}
+		})
+	}
+}
+
+type recordedChatRoute struct {
+	sessionID    domain.SessionID
+	harness      domain.AgentHarness
+	nativeID     string
+	providerHint string
+}
+
+type recordingChatRouteUsage struct {
+	mu      sync.Mutex
+	records []recordedChatRoute
+}
+
+func (r *recordingChatRouteUsage) RecordChatRoute(_ context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) error {
+	r.mu.Lock()
+	r.records = append(r.records, recordedChatRoute{
+		sessionID:    sessionID,
+		harness:      harness,
+		nativeID:     nativeSessionID,
+		providerHint: providerHint,
+	})
+	r.mu.Unlock()
+	return nil
+}
+
+func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "bedrock", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}, want: "bedrock"},
+		{name: "vertex", env: map[string]string{"CLAUDE_CODE_USE_VERTEX": "true"}, want: "vertex_ai"},
+		{name: "foundry", env: map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "1"}, want: pricing.UnidentifiedBillingRoute},
+		{name: "zai", env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/v1", "ANTHROPIC_API_KEY": "sk-test"}, want: "zai"},
+		{name: "default anthropic", env: nil, want: "anthropic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			launcher := &recordingLauncher{providerConversationID: "claude-native-1"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = tc.env
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].harness != domain.HarnessClaudeCode || got[0].nativeID != "claude-native-1" || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry for (%s, claude-code, claude-native-1, %q)", got, rec.ID, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T) {
+	writeSettings := func(t *testing.T, dir, name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name          string
+		homeSettings  string
+		localSettings string
+		customDirJSON string
+		projectEnv    map[string]string
+		want          string
+	}{
+		{
+			name:         "bedrock from default home settings.json",
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			want:         "bedrock",
+		},
+		{
+			name:         "base url from settings.json",
+			homeSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/api/anthropic"}}`,
+			want:         "zai",
+		},
+		{
+			name:          "settings.local.json overrides settings.json",
+			homeSettings:  `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			localSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:          "zai",
+		},
+		{
+			name:         "foundry from settings.json",
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_FOUNDRY":"1"}}`,
+			want:         pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:         "explicit launch env overrides settings.json",
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "0",
+				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
+			},
+			want: "anthropic",
+		},
+		{
+			name:          "launch env CLAUDE_CONFIG_DIR overrides default home",
+			homeSettings:  `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			customDirJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:          "zai",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeHome := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			t.Setenv("USERPROFILE", fakeHome)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+
+			defaultConfigDir := filepath.Join(fakeHome, ".claude")
+			if tc.homeSettings != "" {
+				writeSettings(t, defaultConfigDir, "settings.json", tc.homeSettings)
+			}
+			if tc.localSettings != "" {
+				writeSettings(t, defaultConfigDir, "settings.local.json", tc.localSettings)
+			}
+
+			env := make(map[string]string, len(tc.projectEnv)+1)
+			for k, v := range tc.projectEnv {
+				env[k] = v
+			}
+			if tc.customDirJSON != "" {
+				customDir := t.TempDir()
+				writeSettings(t, customDir, "settings.json", tc.customDirJSON)
+				env["CLAUDE_CONFIG_DIR"] = customDir
+			}
+
+			launcher := &recordingLauncher{providerConversationID: "claude-native-settings"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = env
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
 			}
 		})
 	}

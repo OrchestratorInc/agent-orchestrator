@@ -266,7 +266,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		// SessionStart hook, which injects the standing instructions from the
 		// prompt file) a fresh chat session would start with no AO role or
 		// coordination context.
-		if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}); err != nil {
+		if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}, !in.record.BorrowsWorkspace()); err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnPrepare, err)
 		}
@@ -296,6 +296,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -327,6 +328,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			routeTracker.update(in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -361,6 +363,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			)
 			completionErr = commitErr
 			controllerCommitted = completionErr == nil
+			if commitErr == nil && !started.LiveReconnect {
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, routeTracker.current())
+			}
 			return ChatControllerCommit{
 				Conversation: committedConversation,
 				ControllerOwner: chatControllerOwner(
@@ -696,7 +701,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		// env is applied again first.
 		m.applyImportedConfigEnv(ctx, rec, env)
 		if agent, ok := m.agents.Agent(rec.Harness); ok {
-			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, "", agentConfig, env, workspaceRestoreContext{}); err != nil {
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, "", agentConfig, env, workspaceRestoreContext{}, !rec.BorrowsWorkspace()); err != nil {
 				return RestoreResult{}, relaunchFailed("import workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 		}
@@ -717,7 +722,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if rec.Harness == domain.HarnessKimi {
 				restoreCtx = workspaceRestoreContext{}
 			}
-			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx); err != nil {
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx, !rec.BorrowsWorkspace()); err != nil {
 				return RestoreResult{}, relaunchFailed("workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 			m.clearWorkspacePrepOwed(rec.ID)
@@ -738,6 +743,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
 	}
+	routeTracker := newChatRouteEnvTracker(rec.Harness, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		AwakeReconnectTarget:    awakeTarget,
 		ReconnectOnly:           reconnectOnly,
@@ -764,6 +770,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 					return nil, prepareErr
 				}
 				rec = prepared
+				routeTracker.update(rec.Harness, env)
 				return maps.Clone(env), nil
 			}
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -776,6 +783,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
 			m.applyImportedConfigEnv(launchCtx, rec, launchEnv)
+			routeTracker.update(rec.Harness, launchEnv)
 
 			rec = prepared
 			return launchEnv, nil
@@ -851,6 +859,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				// adopted live one keeps the launch it was recorded with.
 				if !started.LiveReconnect {
 					m.forgetClaudeChatLaunch(rec.ID)
+					m.recordChatUsageRoute(rec.ID, rec.Harness, started.ProviderConversationID, routeTracker.current())
 				}
 				// Chat retains this callback for controller rebuilds. Consume the
 				// reservation after publication so those rebuilds resume normally.

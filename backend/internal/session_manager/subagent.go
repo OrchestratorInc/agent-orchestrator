@@ -314,6 +314,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	var commitErr error
+	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProjectID:               in.record.ProjectID,
@@ -337,6 +338,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			routeTracker.update(in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -349,6 +351,9 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 				ctx, id, metadata, started.Conversation, started.ProviderBoundary,
 				started.CommitProviderHistory, nil, started.LiveReconnect)
 			commitErr = err
+			if commitErr == nil && !started.LiveReconnect {
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, routeTracker.current())
+			}
 			return ChatControllerCommit{
 				Conversation: conversation,
 				ControllerOwner: chatControllerOwner(
@@ -410,6 +415,7 @@ func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch,
 func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
 	hooks := ports.WorkspaceHookConfig{
 		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
+		ChatMode: !in.record.BorrowsWorkspace(),
 	}
 	// Cursor keeps one instructions file per folder, which would replace the owner's; its Chat driver passes them itself.
 	if in.cfg.Harness != domain.HarnessCursor {

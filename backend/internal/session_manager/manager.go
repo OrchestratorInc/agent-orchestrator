@@ -5,7 +5,9 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -34,6 +36,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -474,6 +477,7 @@ type Manager struct {
 	// agentReadiness is late-bound by SetAgentReadiness.
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
+	chatUsageRoute      ChatUsageRouteRecorder
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -774,6 +778,176 @@ type BackgroundTaskUsage interface {
 // SetBackgroundTaskUsage completes daemon wiring before request handling begins.
 func (m *Manager) SetBackgroundTaskUsage(usage BackgroundTaskUsage) {
 	m.backgroundTaskUsage = usage
+}
+
+// ChatUsageRouteRecorder records the resolved billing route for a chat session.
+type ChatUsageRouteRecorder interface {
+	RecordChatRoute(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) error
+}
+
+// SetChatUsageRouteRecorder completes daemon wiring before request handling begins.
+func (m *Manager) SetChatUsageRouteRecorder(recorder ChatUsageRouteRecorder) {
+	m.chatUsageRoute = recorder
+}
+
+type chatRouteEnvTracker struct {
+	mu    sync.Mutex
+	route string
+}
+
+func newChatRouteEnvTracker(harness domain.AgentHarness, env map[string]string) *chatRouteEnvTracker {
+	t := &chatRouteEnvTracker{}
+	t.update(harness, env)
+	return t
+}
+
+func (t *chatRouteEnvTracker) update(harness domain.AgentHarness, env map[string]string) {
+	if harness != domain.HarnessClaudeCode {
+		return
+	}
+	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(env))
+	t.mu.Lock()
+	t.route = route
+	t.mu.Unlock()
+}
+
+func (t *chatRouteEnvTracker) current() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.route
+}
+
+func effectiveClaudeLaunchEnv(launchEnv map[string]string) func(string) string {
+	settingsEnv := readClaudeSettingsEnv(claudeConfigDirForLaunch(launchEnv))
+	return func(key string) string {
+		if v, ok := lookupEnvValue(launchEnv, key); ok {
+			return v
+		}
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		if v, ok := lookupEnvValue(settingsEnv, key); ok {
+			return v
+		}
+		return ""
+	}
+}
+
+func lookupEnvValue(env map[string]string, key string) (string, bool) {
+	if len(env) == 0 {
+		return "", false
+	}
+	if v, ok := env[key]; ok {
+		return v, true
+	}
+	if envKeysCaseInsensitive {
+		for k, v := range env {
+			if strings.EqualFold(k, key) {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
+
+func claudeConfigDirForLaunch(launchEnv map[string]string) string {
+	if v, ok := lookupEnvValue(launchEnv, "CLAUDE_CONFIG_DIR"); ok {
+		if dir := strings.TrimSpace(v); dir != "" {
+			return filepath.Clean(dir)
+		}
+	} else if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+		return filepath.Clean(dir)
+	}
+	homeKey := "HOME"
+	if runtime.GOOS == "windows" {
+		homeKey = "USERPROFILE"
+	}
+	if home, ok := lookupEnvValue(launchEnv, homeKey); ok && strings.TrimSpace(home) != "" {
+		return filepath.Join(strings.TrimSpace(home), ".claude")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+func readClaudeSettingsEnv(configDir string) map[string]string {
+	if configDir == "" {
+		return nil
+	}
+	var merged map[string]string
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		entries := readClaudeSettingsEnvFile(filepath.Join(configDir, name))
+		if len(entries) == 0 {
+			continue
+		}
+		if merged == nil {
+			merged = make(map[string]string, len(entries))
+		}
+		for k, v := range entries {
+			if envKeysCaseInsensitive {
+				for existing := range merged {
+					if strings.EqualFold(existing, k) {
+						delete(merged, existing)
+					}
+				}
+			}
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+func readClaudeSettingsEnvFile(path string) map[string]string {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(raw) > limit {
+		return nil
+	}
+	var payload struct {
+		Env map[string]json.RawMessage `json:"env"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || len(payload.Env) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(payload.Env))
+	for k, rawVal := range payload.Env {
+		var value string
+		if json.Unmarshal(rawVal, &value) == nil {
+			out[k] = value
+		}
+	}
+	return out
+}
+
+func (m *Manager) recordChatUsageRoute(id domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) {
+	if harness != domain.HarnessClaudeCode || strings.TrimSpace(nativeSessionID) == "" || providerHint == "" {
+		return
+	}
+	recorder := m.chatUsageRoute
+	if recorder == nil {
+		recorder, _ = m.backgroundTaskUsage.(ChatUsageRouteRecorder)
+	}
+	if recorder == nil {
+		return
+	}
+	base := m.backgroundContext
+	if base == nil {
+		base = context.Background()
+	}
+	m.runInBackground(func() {
+		ctx, cancel := context.WithTimeout(base, 15*time.Second)
+		defer cancel()
+		if err := recorder.RecordChatRoute(ctx, id, harness, nativeSessionID, providerHint); err != nil {
+			m.logger.Debug("usage: record chat route failed", "sessionID", id, "error", err)
+		}
+	})
 }
 
 // UsageFlusher stores the usage AO has not read yet.
@@ -1910,7 +2084,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w", id, ports.ErrAgentAuthRequired)
 		}
 	}
-	if err := m.prepareWorkspace(ctx, agent, id, ws.Path, systemPrompt, systemPromptFile, adapterConfig, env, workspaceRestoreContext{}); err != nil {
+	if err := m.prepareWorkspace(ctx, agent, id, ws.Path, systemPrompt, systemPromptFile, adapterConfig, env, workspaceRestoreContext{}, false); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
 	}
@@ -4938,8 +5112,14 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 		}
-		return m.resumeChatController(
-			ctx, operation, rec, project, ws, requireNativeHistory, false, reservedGeneration, historyPolicy,
+		prepareOnSwitch := false
+		if operation == "switch interface" && ws.Path != "" {
+			if info, statErr := os.Stat(ws.Path); statErr == nil && info.IsDir() {
+				prepareOnSwitch = true
+			}
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
 	launch := launchSource{env: project.Config.Env}
@@ -5027,7 +5207,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
 	}
-	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh)); err != nil {
+	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if requireNativeHistory && !forceFresh {
@@ -9131,7 +9311,7 @@ func (m *Manager) augmentAgentRuntimeEnv(agent ports.Agent, env map[string]strin
 // startup hooks can update the already-created session row), then any optional
 // PreLaunch step. Shared by Spawn and Restore. A restore passes the native
 // identity it continues, so hooks can apply an import's workspace rules.
-func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, env map[string]string, restore workspaceRestoreContext) error {
+func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, env map[string]string, restore workspaceRestoreContext, chatMode bool) error {
 	hookCfg := ports.WorkspaceHookConfig{
 		SessionID:        string(id),
 		WorkspacePath:    workspacePath,
@@ -9140,6 +9320,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id do
 		SystemPrompt:     systemPrompt,
 		SystemPromptFile: systemPromptFile,
 		Config:           agentConfig,
+		ChatMode:         chatMode,
 	}
 	restore.apply(&hookCfg)
 	if err := agent.GetAgentHooks(ctx, hookCfg); err != nil {
