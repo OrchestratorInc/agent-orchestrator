@@ -29,14 +29,14 @@ test("@T0 sample visible mascot animation cost", async ({ page }) => {
  await devtools.send("Performance.enable",{timeDomain:"threadTicks"});
  const metrics=async()=>Object.fromEntries((await devtools.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
  for(const busy of [5,0,1,5,5,1,0,0,5,1]){
-  await page.evaluate(n=>window.show(n),busy);
+  await page.evaluate(n=>(window as unknown as {show:(busy:number)=>void}).show(n),busy);
   await expect(page.locator("nav svg")).toHaveCount(10);
   await page.waitForTimeout(450);
   const before=await metrics();
   const sample=await page.evaluate(async()=>{
    let changes=0;
    const observer=new MutationObserver(()=>changes++);
-   observer.observe(document.querySelector("nav"),{subtree:true,attributes:true,childList:true});
+   observer.observe(document.querySelector("nav") as HTMLElement,{subtree:true,attributes:true,childList:true});
    const start=performance.now();
    await new Promise(resolve=>setTimeout(resolve,4000));
    observer.disconnect();
