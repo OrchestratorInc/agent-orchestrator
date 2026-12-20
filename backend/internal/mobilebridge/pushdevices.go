@@ -169,13 +169,13 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 	defer r.mu.Unlock()
 
 	byInstall, hasInstall := r.devices[dev.InstallID]
+	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
 	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
-		(len(dev.Platform) > maxPushPlatformBytes && dev.Platform != byInstall.Platform) ||
-		(len(dev.DeviceName) > maxPushNameBytes && dev.DeviceName != byInstall.DeviceName) ||
-		(len(dev.HostName) > maxPushNameBytes && dev.HostName != byInstall.HostName) {
+		oversizedPushField(dev.Platform, maxPushPlatformBytes, byInstall.Platform, byToken.Platform) ||
+		oversizedPushField(dev.DeviceName, maxPushNameBytes, byInstall.DeviceName, byToken.DeviceName) ||
+		oversizedPushField(dev.HostName, maxPushNameBytes, byInstall.HostName, byToken.HostName) {
 		return ErrPushFieldTooLong
 	}
-	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
 	if !hasInstall && !hasToken && len(r.devices) >= maxPushDevices {
 		return ErrPushRegistryFull
 	}
@@ -205,6 +205,10 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 		}
 		r.devices[dev.InstallID] = dev
 	})
+}
+
+func oversizedPushField(value string, limit int, byInstall, byToken string) bool {
+	return len(value) > limit && value != byInstall && value != byToken
 }
 
 // findByTokenLocked returns the row holding token, ignoring the row already

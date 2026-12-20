@@ -142,8 +142,9 @@ func TestRegisterPushDeviceRejectsBadToken(t *testing.T) {
 
 func TestRegisterPushDeviceLimits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.json")
-	var rows []string
-	for i := range 64 {
+	legacyFields := `"token":"ExpoPushToken[legacy]","deviceName":"` + strings.Repeat("d", 257) + `"`
+	rows := []string{`{"installId":"legacy-old",` + legacyFields + `}`}
+	for i := range 63 {
 		rows = append(rows, fmt.Sprintf(`{"installId":"phone-%d"}`, i))
 	}
 	fixture := `{"devices":[` + strings.Join(rows, ",") + `]}`
@@ -174,6 +175,7 @@ func TestRegisterPushDeviceLimits(t *testing.T) {
 		t.Error("rejected registrations changed stored devices")
 	}
 
+	register(`{`+legacyFields+`}`, http.StatusOK)
 	register(refresh+strings.Repeat(" ", 4096-len(refresh)), http.StatusOK)
 	register(`{"installId":"phone-0","token":"ExpoPushToken[a]"}`, http.StatusOK)
 	register(`{"installId":"replacement","token":"ExpoPushToken[a]"}`, http.StatusOK)

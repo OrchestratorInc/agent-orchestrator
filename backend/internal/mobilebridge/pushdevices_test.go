@@ -210,11 +210,13 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 		t.Fatalf("rotate token with unchanged metadata: %v", err)
 	}
 	for name, changed := range map[string]PushDevice{
-		"install":          {InstallID: "x" + dev.InstallID[1:], Token: dev.Token},
-		"platform":         {InstallID: dev.InstallID, Platform: "x" + dev.Platform[1:]},
-		"device":           {InstallID: dev.InstallID, DeviceName: dev.HostName},
-		"host":             {InstallID: dev.InstallID, HostName: dev.DeviceName},
-		"token match only": {InstallID: "other", Token: dev.Token, DeviceName: dev.DeviceName},
+		"install":                   {InstallID: "x" + dev.InstallID[1:], Token: dev.Token},
+		"platform":                  {InstallID: dev.InstallID, Platform: "x" + dev.Platform[1:]},
+		"device":                    {InstallID: dev.InstallID, DeviceName: dev.HostName},
+		"host":                      {InstallID: dev.InstallID, HostName: dev.DeviceName},
+		"changed name by token":     {InstallID: "other", Token: dev.Token, DeviceName: dev.HostName},
+		"changed host by token":     {InstallID: "other", Token: dev.Token, HostName: dev.DeviceName},
+		"changed platform by token": {InstallID: "other", Token: dev.Token, Platform: "x" + dev.Platform[1:]},
 	} {
 		if err := reg.Upsert(changed); !errors.Is(err, ErrPushFieldTooLong) {
 			t.Errorf("%s: expected field limit error, got %v", name, err)
@@ -225,7 +227,14 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := reloaded.List(); len(got) != 1 || got[0] != dev {
-		t.Error("expected only the rotated token to change on disk")
+		t.Fatal("expected only the rotated token to change on disk")
+	}
+	dev.InstallID = LegacyInstallIDPrefix + "replacement"
+	if err := reloaded.Upsert(dev); err != nil {
+		t.Fatalf("refresh unchanged metadata by token: %v", err)
+	}
+	if got := reloaded.List(); len(got) != 1 || got[0] != dev {
+		t.Error("token refresh should re-key the existing row and preserve its metadata")
 	}
 }
 
