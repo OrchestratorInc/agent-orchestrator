@@ -152,6 +152,37 @@ func TestUpsertRejectsInvalidToken(t *testing.T) {
 	}
 }
 
+func TestUpsertFieldLimits(t *testing.T) {
+	reg, err := LoadRegistry(PushDevicesPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atLimit := PushDevice{
+		InstallID:  strings.Repeat("i", 256),
+		Token:      "ExpoPushToken[" + strings.Repeat("t", 512-len("ExpoPushToken[]")) + "]",
+		Platform:   strings.Repeat("p", 32),
+		DeviceName: strings.Repeat("é", 128),
+		HostName:   strings.Repeat("h", 256),
+	}
+	if err := reg.Upsert(atLimit); err != nil {
+		t.Fatal(err)
+	}
+	for name, dev := range map[string]PushDevice{
+		"install":  {InstallID: atLimit.InstallID + "x"},
+		"token":    {InstallID: "a", Token: strings.Replace(atLimit.Token, "]", "x]", 1)},
+		"platform": {InstallID: "a", Platform: atLimit.Platform + "x"},
+		"device":   {InstallID: "a", DeviceName: atLimit.DeviceName + "x"},
+		"host":     {InstallID: "a", HostName: atLimit.HostName + "x"},
+	} {
+		if err := reg.Upsert(dev); err == nil {
+			t.Errorf("accepted oversized %s", name)
+		}
+	}
+	if got := reg.List(); len(got) != 1 || got[0] != atLimit {
+		t.Error("rejected fields changed registry")
+	}
+}
+
 func TestRegistryFileMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// Windows does not honor Unix file-permission bits; os.Chmod only toggles

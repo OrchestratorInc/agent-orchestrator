@@ -16,6 +16,21 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	maxPushDevices        = 64
+	maxPushTokenBytes     = 512
+	maxPushPlatformBytes  = 32
+	maxPushInstallIDBytes = 256
+	maxPushNameBytes      = 256
+)
+
+var (
+	// ErrPushFieldTooLong indicates oversized registration metadata.
+	ErrPushFieldTooLong = errors.New("push device field exceeds its size limit")
+	// ErrPushRegistryFull indicates that only existing devices can be updated.
+	ErrPushRegistryFull = errors.New("push device registry is full")
+)
+
 // PushDevice is one registered phone that should receive push notifications.
 // InstallID is the unique key: a phone generates it once per install and keeps
 // it across push-token rotations, so a rotated Expo push token updates the
@@ -46,7 +61,7 @@ var expoPushTokenRE = regexp.MustCompile(`^Expo(nent)?PushToken\[[^\]]+\]$`)
 // ValidPushToken reports whether tok is a well-formed Expo push token. The daemon
 // rejects anything else before storing so garbage can't accumulate in the registry.
 func ValidPushToken(tok string) bool {
-	return expoPushTokenRE.MatchString(tok)
+	return len(tok) <= maxPushTokenBytes && expoPushTokenRE.MatchString(tok)
 }
 
 // LegacyInstallIDPrefix marks an install ID the daemon synthesized rather than
@@ -144,8 +159,12 @@ func LoadRegistry(path string) (*DeviceRegistry, error) {
 // A row represents a paired phone, not a push registration: Token is optional.
 // When non-empty it must still be a well-formed Expo push token.
 func (r *DeviceRegistry) Upsert(dev PushDevice) error {
+	if len(dev.InstallID) > maxPushInstallIDBytes || len(dev.Platform) > maxPushPlatformBytes ||
+		len(dev.DeviceName) > maxPushNameBytes || len(dev.HostName) > maxPushNameBytes {
+		return ErrPushFieldTooLong
+	}
 	if dev.Token != "" && !ValidPushToken(dev.Token) {
-		return errors.Errorf("invalid push token %q", dev.Token)
+		return errors.New("invalid push token")
 	}
 	if dev.InstallID == "" {
 		return errors.Errorf("install id required")
@@ -155,6 +174,9 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 
 	byInstall, hasInstall := r.devices[dev.InstallID]
 	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
+	if !hasInstall && !hasToken && len(r.devices) >= maxPushDevices {
+		return ErrPushRegistryFull
+	}
 
 	return r.commitLocked(func() {
 		switch {

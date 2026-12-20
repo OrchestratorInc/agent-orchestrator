@@ -2,16 +2,22 @@ package controllers_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -132,6 +138,50 @@ func TestRegisterPushDeviceRejectsBadToken(t *testing.T) {
 	if len(reg.upserts) != 0 {
 		t.Fatalf("bad token reached the registry: %+v", reg.upserts)
 	}
+}
+
+func TestRegisterPushDeviceLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.json")
+	var rows []string
+	for i := range 64 {
+		rows = append(rows, fmt.Sprintf(`{"installId":"phone-%d"}`, i))
+	}
+	fixture := `{"devices":[` + strings.Join(rows, ",") + `]}`
+	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := mobilebridge.LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	(&controllers.PushController{Registry: reg}).Register(router)
+	register := func(body string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/push/devices", strings.NewReader(body))
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("registration status = %d, want %d", w.Code, want)
+		}
+	}
+
+	const refresh = `{"installId":"phone-0"}`
+	register(refresh+strings.Repeat(" ", 4097-len(refresh)), http.StatusRequestEntityTooLarge)
+	register(`{"installId":"phone-0","hostName":"`+strings.Repeat("h", 257)+`"}`, http.StatusBadRequest)
+	register(`{"installId":"new"}`, http.StatusConflict)
+	if got, err := os.ReadFile(path); err != nil || string(got) != fixture || len(reg.List()) != 64 {
+		t.Error("rejected registrations changed stored devices")
+	}
+
+	register(refresh+strings.Repeat(" ", 4096-len(refresh)), http.StatusOK)
+	register(`{"installId":"phone-0","token":"ExpoPushToken[a]"}`, http.StatusOK)
+	register(`{"installId":"replacement","token":"ExpoPushToken[a]"}`, http.StatusOK)
+	register(`{"installId":"phone-1","token":"ExpoPushToken[a]"}`, http.StatusOK)
+	if got := len(reg.List()); got != 63 {
+		t.Fatalf("after identity merge got %d devices, want 63", got)
+	}
+	register(`{"installId":"new"}`, http.StatusOK)
 }
 
 func TestUnregisterPushDevice(t *testing.T) {
