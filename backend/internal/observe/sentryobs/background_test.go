@@ -277,3 +277,21 @@ func TestCaptureBackgroundGivesAStacklessErrorTheReportingStack(t *testing.T) {
 		t.Fatalf("background event frames = %q, want the reporting caller", functions)
 	}
 }
+
+func TestCreatedPRRetryIsInformational(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	CreatedPRRetry(t.Context())
+	select {
+	case event := <-transport.events:
+		if event.Level != sentry.LevelInfo || len(event.Exception) != 0 || event.Tags["operation"] != "created_pr_retry" {
+			t.Fatalf("retry event = %+v", event)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing retry telemetry")
+	}
+}

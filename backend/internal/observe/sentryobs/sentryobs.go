@@ -814,6 +814,8 @@ func capture(level sentry.Level, err error, tags map[string]string, fingerprint 
 			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
 		} else if helper := (*helperError)(nil); errors.As(err, &helper) {
 			event.Exception = []sentry.Exception{{Stacktrace: helper.stack}}
+		} else if err == nil {
+			event.Message = operationLabels[tags["operation"]]
 		} else {
 			event.SetException(err, 10)
 			// SetException adds a reporting-goroutine stack when no error stack exists.

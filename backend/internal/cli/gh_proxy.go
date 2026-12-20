@@ -87,9 +87,14 @@ func ghCreatesPR(args []string) bool {
 			if len(args) < 2 || args[0] != "pr" || (args[1] != "create" && args[1] != "new") {
 				return false
 			}
-			for _, arg := range args[2:] {
-				if arg == "--help" || arg == "-h" || arg == "--web" || arg == "-w" || arg == "--dry-run" {
+			for i := 2; i < len(args); i++ {
+				switch args[i] {
+				case "--help", "-h", "--web", "-w", "--dry-run", "--web=true", "--dry-run=true", "--help=true":
 					return false
+				case "-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file",
+					"-H", "--head", "-l", "--label", "-m", "--milestone", "-p", "--project",
+					"-r", "--reviewer", "-T", "--template", "-t", "--title", "-R", "--repo", "--recover":
+					i++ // A separate value can itself look like a flag.
 				}
 			}
 			return true
@@ -124,6 +129,11 @@ func (c *commandContext) registerGHPR(ctx context.Context, sessionID, ref string
 	// Hand off once. The daemon owns provider verification and retry policy.
 	req := setActivityAPIRequest{PRMayHaveChanged: true, CreatedPRs: []string{ref}}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/activity", req, nil); err != nil {
-		c.reportHookFailure("gh", "pr-create", sessionID, fmt.Errorf("PR created, but could not report it: %w; attach with ao session claim-pr %s %s", err, sessionID, ref))
+		warning := fmt.Errorf("PR created, but could not report it: %w; attach with ao session claim-pr %s %s", err, sessionID, ref)
+		if errors.Is(err, errDaemonNotRunning) {
+			// Ordinary hooks suppress this warning; a created PR needs recovery.
+			_, _ = fmt.Fprintln(c.deps.Err, warning)
+		}
+		c.reportHookFailure("gh", "pr-create", sessionID, warning)
 	}
 }

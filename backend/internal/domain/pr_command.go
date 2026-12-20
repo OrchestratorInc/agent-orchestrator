@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // A repository override can precede the subcommand, including the attached -R form.
@@ -24,16 +26,30 @@ func CommandMayChangePR(command string) bool {
 	return prChangingCommand.MatchString(command)
 }
 
-// prCreatingCommand matches `gh pr create` or `glab mr create` (and their `new`
-// aliases) where the shell runs a command: at the start, or after a separator,
-// behind any environment assignments and prefix words. A mention inside a
-// quoted string or a sentence (`echo "gh pr create"`) is not a command. A quote
-// that opens the whole command is allowed: a shell wrapper a provider did not
-// fully unwrap leaves one there.
+// Only match the start of an actual shell call. A separator inside a quoted
+// argument or a here-document must not turn printed examples into ownership.
 var prCreatingCommand = regexp.MustCompile(
-	"(?:^['\"]?|[\\n;&|(){}`])\\s*" +
-		`(?:(?:command|exec|env|time|noglob|if|then|else|do|while|until|!)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*` +
-		`(?:\S*[/\\])?(?:gh(?:\.exe)?` + repoFlag + `\s+pr|glab(?:\.exe)?` + repoFlag + `\s+mr)\s+(?:create|new)(?:[\s;&|)]|$)`)
+	`^(?:(?:command|exec|env|noglob)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*` +
+		`(?:\S*[/\\])?(?:gh(?:\.exe)?` + repoFlag + `\s+pr|glab(?:\.exe)?` + repoFlag + `\s+mr)\s+(?:create|new)(?:\s|$)`)
+
+func createsPR(command string) bool {
+	command = strings.TrimSpace(command)
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		// A provider may leave an unmatched opening quote around a command.
+		// In that case trust only a create at the very start.
+		return len(command) > 0 && (command[0] == '\'' || command[0] == '"') && prCreatingCommand.MatchString(command[1:])
+	}
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if call, ok := n.(*syntax.CallExpr); !found && ok && len(call.Args) > 0 {
+			args := call.Args
+			found = prCreatingCommand.MatchString(command[args[0].Pos().Offset():args[len(args)-1].End().Offset()])
+		}
+		return !found
+	})
+	return found
+}
 
 var (
 	// createdPRURL is a whole output line holding one GitHub PR or GitLab MR
@@ -58,7 +74,7 @@ const maxCreatedPRURLs = 16
 // is the one `gh` prints when it refuses because a PR already exists for the
 // branch.
 func CreatedPRURLs(command, output string) []string {
-	if !prCreatingCommand.MatchString(command) {
+	if !CommandMayChangePR(command) || !createsPR(command) {
 		return nil
 	}
 	var urls []string

@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -156,6 +157,13 @@ func hookShellCommand(payload []byte) string {
 	var command string
 	var argv []string
 	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		for i, arg := range argv {
+			quoted, err := syntax.Quote(arg, syntax.LangBash)
+			if err != nil {
+				return ""
+			}
+			argv[i] = quoted
+		}
 		return strings.Join(argv, " ")
 	}
 	return command

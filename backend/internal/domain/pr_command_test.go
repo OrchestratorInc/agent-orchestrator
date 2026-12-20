@@ -52,6 +52,8 @@ func TestCreatedPRURLs(t *testing.T) {
 		{"short repo", "gh -R acme/repo pr create", pr7, []string{pr7}},
 		{"attached repo", "gh -Racme/repo pr create", pr7, []string{pr7}},
 		{"long repo", "gh --repo=acme/repo pr create", pr7, []string{pr7}},
+		{"quoted separator", "printf '%s\\n' 'run; gh -R acme/repo pr create --fill'", pr7, nil},
+		{"quoted newline", "printf 'run\ngh pr create'", pr7, nil},
 		{"repo mention", "echo gh -R acme/repo pr create", pr7, nil},
 		{"gh prints the url last", "gh pr create --draft --fill", "Creating pull request for perf/a into main in acme/repo\n\n" + pr7 + "\n", []string{pr7}},
 		{"after other commands", "git push -u origin HEAD && gh pr create --fill", "branch set up\n" + pr7, []string{pr7}},

@@ -268,7 +268,7 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 		if s.logger != nil {
 			s.logger.Warn("retrying provider lookup for created PR", "session", id, "retry", i+1, "delay", wait, "err", err)
 		}
-		sentryobs.CaptureBackground(ctx, err, "scm", "created_pr_retry", nil)
+		sentryobs.CreatedPRRetry(ctx)
 		_, err = s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
 	}
 	if s.logger == nil {

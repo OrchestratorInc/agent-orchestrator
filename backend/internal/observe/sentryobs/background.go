@@ -119,6 +119,14 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, site, operation)
 }
 
+// CreatedPRRetry reports a retry as an informational event, not a provider
+// exception: the PR may simply not be visible yet. Never include the URL.
+func CreatedPRRetry(ctx context.Context) {
+	const op = "created_pr_retry"
+	tags := map[string]string{"component": "scm", "operation": op}
+	captureAsync(ctx, nil, tags, telemetrymeta.Fingerprint("background", "scm", op), telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, op)
+}
+
 // captureAsync shares bounded admission across HTTP and background reports.
 // Admission pins consent. Errors and owned metadata cross the goroutine boundary.
 func captureAsync(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
@@ -145,7 +153,11 @@ func captureAsync(ctx context.Context, err error, tags map[string]string, finger
 	go func() {
 		defer leaveCapture()
 		defer func() { <-backgroundSends }()
-		capture(sentry.LevelError, err, tags, fingerprint, route, site, false)
+		level := sentry.LevelError
+		if err == nil {
+			level = sentry.LevelInfo
+		}
+		capture(level, err, tags, fingerprint, route, site, false)
 	}()
 }
 
