@@ -170,45 +170,38 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 
 	byInstall, hasInstall := r.devices[dev.InstallID]
 	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
+	existing := byInstall
+	if !hasInstall {
+		existing = byToken
+	}
+	merged := existing
+	if hasInstall && hasToken {
+		merged = mergeIdentities(byInstall, byToken)
+	}
+	if dev.HostName == "" {
+		dev.HostName = merged.HostName
+	}
 	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
-		oversizedPushField(dev.Platform, maxPushPlatformBytes, byInstall.Platform, byToken.Platform) ||
-		oversizedPushField(dev.DeviceName, maxPushNameBytes, byInstall.DeviceName, byToken.DeviceName) ||
-		oversizedPushField(dev.HostName, maxPushNameBytes, byInstall.HostName, byToken.HostName) {
+		oversizedPushField(dev.Platform, existing.Platform, maxPushPlatformBytes) ||
+		oversizedPushField(dev.DeviceName, existing.DeviceName, maxPushNameBytes) ||
+		oversizedPushField(dev.HostName, existing.HostName, maxPushNameBytes) {
 		return ErrPushFieldTooLong
 	}
 	if !hasInstall && !hasToken && len(r.devices) >= maxPushDevices {
 		return ErrPushRegistryFull
 	}
 
+	dev.CreatedAt, dev.Token = carryOver(merged, dev)
 	return r.commitLocked(func() {
-		switch {
-		case hasInstall && hasToken:
-			// Same phone, two identities. Fold them together before writing, so the
-			// token is never left behind on the row being abandoned.
-			merged := mergeIdentities(byInstall, byToken)
-			dev.CreatedAt, dev.Token = carryOver(merged, dev)
-			if dev.HostName == "" {
-				dev.HostName = merged.HostName
-			}
+		if hasToken {
 			delete(r.devices, tokenKey)
-		case hasInstall:
-			dev.CreatedAt, dev.Token = carryOver(byInstall, dev)
-			if dev.HostName == "" {
-				dev.HostName = byInstall.HostName
-			}
-		case hasToken:
-			dev.CreatedAt, dev.Token = carryOver(byToken, dev)
-			if dev.HostName == "" {
-				dev.HostName = byToken.HostName
-			}
-			delete(r.devices, tokenKey) // re-key from the legacy/synthesized id
 		}
 		r.devices[dev.InstallID] = dev
 	})
 }
 
-func oversizedPushField(value string, limit int, byInstall, byToken string) bool {
-	return len(value) > limit && value != byInstall && value != byToken
+func oversizedPushField(value, existing string, limit int) bool {
+	return len(value) > limit && value != existing
 }
 
 // findByTokenLocked returns the row holding token, ignoring the row already

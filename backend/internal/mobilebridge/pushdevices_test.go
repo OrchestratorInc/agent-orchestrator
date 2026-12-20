@@ -185,16 +185,10 @@ func TestUpsertFieldLimits(t *testing.T) {
 	}
 }
 
-func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
+func loadPushFixture(t *testing.T, devices ...PushDevice) *DeviceRegistry {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "push-devices.json")
-	dev := PushDevice{
-		InstallID:  strings.Repeat("i", maxPushInstallIDBytes+1),
-		Token:      "ExpoPushToken[old]",
-		Platform:   strings.Repeat("p", maxPushPlatformBytes+1),
-		DeviceName: strings.Repeat("d", maxPushNameBytes+1),
-		HostName:   strings.Repeat("h", maxPushNameBytes+1),
-	}
-	data, err := json.Marshal(pushDevicesFile{Devices: []PushDevice{dev}})
+	data, err := json.Marshal(pushDevicesFile{Devices: devices})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,6 +199,18 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return reg
+}
+
+func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
+	dev := PushDevice{
+		InstallID:  strings.Repeat("i", maxPushInstallIDBytes+1),
+		Token:      "ExpoPushToken[old]",
+		Platform:   strings.Repeat("p", maxPushPlatformBytes+1),
+		DeviceName: strings.Repeat("d", maxPushNameBytes+1),
+		HostName:   strings.Repeat("h", maxPushNameBytes+1),
+	}
+	reg := loadPushFixture(t, dev)
 	dev.Token = "ExpoPushToken[new]"
 	if err := reg.Upsert(dev); err != nil {
 		t.Fatalf("rotate token with unchanged metadata: %v", err)
@@ -222,7 +228,7 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 			t.Errorf("%s: expected field limit error, got %v", name, err)
 		}
 	}
-	reloaded, err := LoadRegistry(path)
+	reloaded, err := LoadRegistry(reg.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +241,47 @@ func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
 	}
 	if got := reloaded.List(); len(got) != 1 || got[0] != dev {
 		t.Error("token refresh should re-key the existing row and preserve its metadata")
+	}
+}
+
+func TestUpsertMergeChecksLegacyFieldsAgainstInstallRow(t *testing.T) {
+	legacy := PushDevice{
+		InstallID:  "legacy-old",
+		Token:      "ExpoPushToken[old]",
+		Platform:   strings.Repeat("p", maxPushPlatformBytes+1),
+		DeviceName: strings.Repeat("d", maxPushNameBytes+1),
+		HostName:   strings.Repeat("h", maxPushNameBytes+1),
+	}
+	target := PushDevice{InstallID: "phone", Platform: "ios", DeviceName: "Phone"}
+	for name, dev := range map[string]PushDevice{
+		"platform":       {Platform: legacy.Platform, HostName: "Host"},
+		"device":         {DeviceName: legacy.DeviceName, HostName: "Host"},
+		"host":           {HostName: legacy.HostName},
+		"inherited host": {},
+	} {
+		reg := loadPushFixture(t, legacy, target)
+		dev.InstallID, dev.Token = target.InstallID, legacy.Token
+		if err := reg.Upsert(dev); !errors.Is(err, ErrPushFieldTooLong) {
+			t.Errorf("%s: expected field limit error, got %v", name, err)
+		}
+		reloaded, err := LoadRegistry(reg.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, registry := range []*DeviceRegistry{reg, reloaded} {
+			if registry.devices[target.InstallID] != target || registry.devices[legacy.InstallID] != legacy {
+				t.Errorf("%s: rejected merge changed stored devices", name)
+			}
+		}
+	}
+	target.DeviceName = strings.Repeat("x", maxPushNameBytes+1)
+	reg := loadPushFixture(t, legacy, target)
+	target.Token, target.HostName = legacy.Token, "Host"
+	if err := reg.Upsert(target); err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.List(); len(got) != 1 || got[0] != target {
+		t.Error("valid merge should keep only the updated install row")
 	}
 }
 
