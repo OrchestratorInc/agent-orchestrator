@@ -833,10 +833,10 @@ func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, 
 		if v, ok := lookupEnvValue(managed.env, key); ok {
 			return v
 		}
-		if v, ok := lookupEnvValue(launchEnv, key); ok {
+		if v, ok := lookupEnvValue(settingsEnv, key); ok {
 			return v
 		}
-		if v, ok := lookupEnvValue(settingsEnv, key); ok {
+		if v, ok := lookupEnvValue(launchEnv, key); ok {
 			return v
 		}
 		if v := os.Getenv(key); v != "" {

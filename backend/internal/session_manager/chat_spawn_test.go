@@ -2630,14 +2630,40 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			want:         pricing.UnidentifiedBillingRoute,
 		},
 		{
-			name:                   "explicit launch env overrides workspace settings.local.json",
-			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
-			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			name:         "user settings.json overrides plain launch env",
+			homeSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/api/anthropic"}}`,
 			projectEnv: map[string]string{
-				"CLAUDE_CODE_USE_BEDROCK": "0",
+				"ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+			},
+			want: "zai",
+		},
+		{
+			name:              "workspace settings.json overrides plain launch env",
+			workspaceSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "1",
 				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
 			},
-			want: "anthropic",
+			want: "zai",
+		},
+		{
+			name:                   "workspace settings.local.json overrides plain launch env",
+			workspaceLocalSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "1",
+				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
+			},
+			want: "zai",
+		},
+		{
+			name:         "explicit launch env overrides daemon env when settings omit key",
+			daemonEnv:    map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_VERTEX":"0"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "0",
+				"ANTHROPIC_BASE_URL":      "https://api.z.ai/v1",
+			},
+			want: "zai",
 		},
 		{
 			name:          "launch env CLAUDE_CONFIG_DIR overrides default home",
@@ -2908,7 +2934,7 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromManagedSettings(t *testing.
 			want: pricing.UnidentifiedBillingRoute,
 		},
 		{
-			name:           "managed-settings.json overrides launch, user/workspace settings, and daemon env",
+			name:           "managed-settings.json overrides user/workspace settings, launch env, and daemon env",
 			managedJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
 			homeSettings:   `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
 			workspaceLocal: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
@@ -3169,7 +3195,7 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.
 			want:      pricing.UnidentifiedBillingRoute,
 		},
 		{
-			name:           "OS admin policy overrides managed-settings.json, launch, user/workspace settings, and daemon env",
+			name:           "OS admin policy overrides managed-settings.json, user/workspace settings, launch env, and daemon env",
 			osAdminJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
 			managedJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
 			homeSettings:   `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
