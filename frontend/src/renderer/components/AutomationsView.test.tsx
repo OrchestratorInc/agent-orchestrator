@@ -278,6 +278,14 @@ describe("AutomationsView", () => {
 		expect(mocks.update).toHaveBeenCalledWith({ id: "nightly", hostId: "https://nuc.example", body: { enabled: false } });
 	});
 
+	it("keeps creating here when a remote machine's list fails", () => {
+		mocks.remoteAutomations = [{ hostId: "https://nuc.example", isLoading: false, error: new Error("offline"), data: undefined }];
+		renderView();
+
+		expect(screen.getByRole("alert")).toHaveTextContent("NUC: offline");
+		expect(screen.getByRole("button", { name: "New automation" })).toBeInTheDocument();
+	});
+
 	it("preselects the project's resolved default worker like New Task", async () => {
 		renderView();
 		await openBlankCreate(userEvent);

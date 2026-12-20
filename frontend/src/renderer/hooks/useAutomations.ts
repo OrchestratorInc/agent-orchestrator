@@ -16,7 +16,7 @@ export type UpdateAutomationInput = components["schemas"]["UpdateAutomationReque
 export const automationsQueryKey = ["automations"] as const;
 
 function listKey(hostId?: HostId): readonly unknown[] {
-	return hostId ? [...automationsQueryKey, "host", hostId] : automationsQueryKey;
+	return hostId ? ["host", hostId, ...automationsQueryKey] : automationsQueryKey;
 }
 
 /**

@@ -346,7 +346,8 @@ export function AutomationsView() {
 	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectName(projectId);
 
 	const remoteLoading = remote.some((host) => host.isLoading);
-	const emptyShown = !query.isLoading && !query.error && !remoteLoading && !remote.some((host) => host.error) && !hasAutomations;
+	const remoteFailed = remote.some((host) => host.error);
+	const emptyShown = !query.isLoading && !query.error && !remoteLoading && !hasAutomations;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
@@ -375,8 +376,8 @@ export function AutomationsView() {
 							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}><Plus aria-hidden="true" className="size-icon-sm" />{t("automations.new")}</Button>}
 							className="mt-8 flex-1 justify-center border-t border-border pt-10 pb-8"
 							description={t("automations.empty.description")}
-							// A failed cloud list keeps its error above; no drawing in a failed state.
-							scene={cloud.error ? undefined : "automations"}
+							// A failed list keeps its error above; no drawing in a failed state.
+							scene={cloud.error || remoteFailed ? undefined : "automations"}
 							title={t("automations.empty.title")}
 						/>
 					) : null}
