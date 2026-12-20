@@ -424,6 +424,12 @@ func (c *Coordinator) noteTriggerFailure(id domain.SessionID, key, reason string
 	return &copied
 }
 
+// ResetTriggerFailures ends a session's failed-start streak and its paused
+// decision. The daemon calls it when automatic review is turned off.
+func (c *Coordinator) ResetTriggerFailures(id domain.SessionID) {
+	c.deleteDecision(id)
+}
+
 func (c *Coordinator) clearTriggerFailures(id domain.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -603,6 +609,9 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 			if reason == "terminated" {
 				c.deleteDecision(session.ID)
 				continue
+			}
+			if reason == "disabled" {
+				c.clearTriggerFailures(session.ID)
 			}
 			if session.Kind == domain.KindWorker {
 				live[session.ID] = struct{}{}
