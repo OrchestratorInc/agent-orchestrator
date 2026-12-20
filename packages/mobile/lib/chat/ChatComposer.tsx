@@ -605,9 +605,13 @@ function Composer({
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
 	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
-	// Whether the chat's machine is down as of the latest render, read by submit:
-	// a send deferred until the field blurs (settle) can run after it went down.
-	const latestMachineDown = useRef(false);
+	// Down, the machine's state outranks the agent's: what the chat last heard
+	// from the agent ("stopped") is as old as everything else on the page.
+	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
+	// The same as of the latest render, read by submit: a send deferred until the
+	// field blurs (settle) can run after the machine went down.
+	const latestMachineDown = useRef(machineDown);
+	latestMachineDown.current = machineDown;
 	// Claude Code's Ultracode, switched on over the effort slider: each message asks for it.
 	const ultracodeOn = useRef<() => boolean>(() => false);
 	// Sets the conversation's Ultracode once a switch lands.
@@ -736,7 +740,7 @@ function Composer({
 	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
-	const pasteLayout = useImagePaste(stopped || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
+	const pasteLayout = useImagePaste(stopped || machineDown || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
@@ -984,21 +988,20 @@ function Composer({
 		modelWheel.slider.setOpen(false);
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, closePermissions, modelWheel.slider, showPRList]);
-	// Down, the machine's state outranks the agent's: what the chat last heard
-	// from the agent ("stopped") is as old as everything else on the page.
-	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
-	latestMachineDown.current = machineDown;
 	const machineReconnecting = machineState?.kind === "reconnecting";
-	// The placeholder is hidden behind a draft, so a change is also said aloud,
-	// but only to someone in the chat: it stays mounted under a page opened over
-	// it. A change made while covered is said on coming back; one already said is not.
+	// The placeholder is hidden behind a draft, so a change of state is also said
+	// aloud, but only to someone in the chat: it stays mounted under a page opened
+	// over it. A change made while covered is said on coming back; one already
+	// said is not. The age in the text ticks over every minute, which is no
+	// change of state. Queued, so it never cuts off speech already under way.
+	const machineKind = machineState?.kind;
 	const machineText = machineState?.text;
-	const announcedMachineText = useRef<string | undefined>(undefined);
+	const announcedMachineKind = useRef<ComposerMachineState["kind"] | undefined>(undefined);
 	useEffect(() => {
-		if (!chatFocused || machineText === announcedMachineText.current) return;
-		announcedMachineText.current = machineText;
-		if (machineText) AccessibilityInfo?.announceForAccessibility?.(machineText);
-	}, [chatFocused, machineText]);
+		if (!chatFocused || machineKind === announcedMachineKind.current) return;
+		announcedMachineKind.current = machineKind;
+		if (machineText) AccessibilityInfo?.announceForAccessibilityWithOptions?.(machineText, { queue: true });
+	}, [chatFocused, machineKind, machineText]);
 	// A request card takes the pill's place, placeholder and Retry with it, so
 	// over the card the machine's state is one line of its own.
 	const machineNote = requestShown && machineState ? (

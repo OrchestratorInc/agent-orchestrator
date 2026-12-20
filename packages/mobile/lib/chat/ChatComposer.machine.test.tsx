@@ -7,7 +7,7 @@ vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 const announce = vi.hoisted(() => vi.fn());
 vi.mock("react-native", () => ({
-	AccessibilityInfo: { announceForAccessibility: announce },
+	AccessibilityInfo: { announceForAccessibilityWithOptions: announce },
 	Platform: { OS: "ios" },
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
@@ -145,6 +145,24 @@ it("leaves an empty field's status readable beside a quote", async () => {
 	expect(dimmed()).toBe(false);
 	await act(async () => { field().props.onChangeText("and this"); });
 	expect(dimmed()).toBe(true);
+});
+
+// The age in the text ticks over every minute; only a new state is news. Queued,
+// so it never cuts off speech already under way on iOS.
+it("announces a new state, queued, but not its age ticking over", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={{ ...down, text: "Can't reach Studio · updated 4m ago" }} onRetryMachine={vi.fn()} />); });
+	expect(announce.mock.calls).toEqual([[down.text, { queue: true }]]);
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={{ kind: "offline", text: "You're offline" }} onRetryMachine={vi.fn()} />); });
+	expect(announce.mock.calls.map(([text]) => text)).toEqual([down.text, "You're offline"]);
+});
+
+// Pasting attaches too, so it follows the attach menu's gate.
+it("takes no pasted images while the machine is down", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} machineState={down} onRetryMachine={vi.fn()} />); });
+	expect(paste.handler).toBeNull();
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} machineState={reconnecting} onRetryMachine={vi.fn()} />); });
+	expect(paste.handler).toBeTypeOf("function");
 });
 
 // The chat stays mounted under a page opened over it; that page's reader
