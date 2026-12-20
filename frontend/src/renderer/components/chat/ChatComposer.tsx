@@ -226,6 +226,29 @@ export function pendingDraftFlushCountForTest(scopeKey?: string): number {
 	for (const flushes of pendingDraftFlushes.values()) total += flushes.size;
 	return total;
 }
+
+const MAX_FAILED_INACTIVE_DRAFT_WRITES = 16;
+const failedInactiveDraftWrites = new Map<string, { scope: ChatDraftScope; text: string; revision: number }>();
+
+function rememberFailedInactiveDraftWrite(scopeKey: string, scope: ChatDraftScope, text: string, revision: number): void {
+	failedInactiveDraftWrites.delete(scopeKey);
+	if (failedInactiveDraftWrites.size >= MAX_FAILED_INACTIVE_DRAFT_WRITES) {
+		const oldest = failedInactiveDraftWrites.keys().next().value;
+		if (oldest !== undefined) failedInactiveDraftWrites.delete(oldest);
+	}
+	failedInactiveDraftWrites.set(scopeKey, { scope, text, revision });
+}
+
+function takeFailedInactiveDraftWrite(scopeKey: string | undefined): { scope: ChatDraftScope; text: string; revision: number } | undefined {
+	if (!scopeKey) return undefined;
+	const failed = failedInactiveDraftWrites.get(scopeKey);
+	if (failed) failedInactiveDraftWrites.delete(scopeKey);
+	return failed;
+}
+
+function clearFailedInactiveDraftWrite(scopeKey: string | undefined): void {
+	if (scopeKey) failedInactiveDraftWrites.delete(scopeKey);
+}
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 export const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
@@ -747,7 +770,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// Seeded from the saved draft, so a remounted composer is not reported empty
 	// for the moment before its editor loads that text.
 	const [hasText, setHasText] = useState(() =>
-		Boolean(draftScope && !queuedDraftScope && readChatSessionDraft(draftScope).composer.text.trim()));
+		Boolean(
+			draftScope &&
+			!queuedDraftScope &&
+			(failedInactiveDraftWrites.get(chatDraftScopeKey(draftScope))?.text ?? readChatSessionDraft(draftScope).composer.text).trim(),
+		));
 	const hasTextRef = useRef(hasText);
 	const [resetContext, setResetContext] = useState(() => Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext));
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
@@ -988,17 +1015,25 @@ export const ChatComposer = memo(function ChatComposer({
  const [appliedAcceptanceSequence, setAppliedAcceptanceSequence] = useState(0);
 	const composerRevision = useRef(persistedDraft?.composer.revision ?? 0);
 	const unsavedText = useRef<{ text: string; revision: number } | undefined>(undefined);
-	const deferredHasText = useRef<boolean | undefined>(undefined);
 	const deferredPersistenceError = useRef<string | null | undefined>(undefined);
 	const activeDraftScopeKeyRef = useRef(draftScopeKey);
 	activeDraftScopeKeyRef.current = draftScopeKey;
 	const mountedRef = useRef(true);
+	const draftWriteSeq = useRef(0);
 	const pendingDraftPersist = useRef<{ scope: ChatDraftScope | undefined; scopeKey: string | undefined; text: string; mentions: readonly ComposerMention[] } | null>(null);
 	const pendingDraftPersistTimer = useRef<number | undefined>(undefined);
 	const persistComposerTextForScope = useCallback((scope: ChatDraftScope | undefined, text: string, updateRefs: boolean, updateState: boolean) => {
 		if (!scope) return;
+		const scopeKey = chatDraftScopeKey(scope);
+		draftWriteSeq.current += 1;
 		const result = writeChatComposerText(scope, text);
-		if (!updateRefs) return;
+		if (result.ok || updateRefs) clearFailedInactiveDraftWrite(scopeKey);
+		if (!updateRefs) {
+			if (!result.ok) {
+				rememberFailedInactiveDraftWrite(scopeKey, scope, text, Math.max(0, result.draft.composer.revision - 1));
+			}
+			return;
+		}
 		if (result.ok) composerRevision.current = result.draft.composer.revision;
 		unsavedText.current = result.ok ? undefined : { text, revision: composerRevision.current };
 		if (!result.ok || !result.draft.composer.delivery) {
@@ -1075,11 +1110,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const onEditorBlur = useCallback(() => flushPendingDraftPersist(true, false), [flushPendingDraftPersist]);
 	useLayoutEffect(() => {
 		mountedRef.current = true;
-		if (deferredHasText.current !== undefined) {
-			const nextHasText = deferredHasText.current;
-			deferredHasText.current = undefined;
-			setHasText(nextHasText);
-		}
+		setHasText(hasTextRef.current);
 		if (deferredPersistenceError.current !== undefined) {
 			const nextError = deferredPersistenceError.current;
 			deferredPersistenceError.current = undefined;
@@ -1090,7 +1121,22 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		return () => { mountedRef.current = false; };
 	}, []);
-	useLayoutEffect(() => () => flushPendingDraftPersist(false), [draftScopeKey, flushPendingDraftPersist]);
+	useLayoutEffect(() => () => {
+		const before = draftWriteSeq.current;
+		flushPendingDraftPersist(false);
+		if (
+			draftWriteSeq.current === before &&
+			draftScope &&
+			draftScopeKey &&
+			draftScopeKey !== activeDraftScopeKeyRef.current &&
+			unsavedText.current
+		) {
+			const unsaved = unsavedText.current;
+			const result = writeChatComposerText(draftScope, unsaved.text, undefined, unsaved.revision);
+			if (result.ok) clearFailedInactiveDraftWrite(draftScopeKey);
+			else rememberFailedInactiveDraftWrite(draftScopeKey, draftScope, unsaved.text, unsaved.revision);
+		}
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist]);
 	useEffect(() => {
 		const onVisibilityChange = () => { if (document.hidden) flushPendingDraftPersist(); };
 		const onFlush = () => flushPendingDraftPersist();
@@ -1163,11 +1209,33 @@ export const ChatComposer = memo(function ChatComposer({
 		restoredSessionId.current = draftScopeKey;
 		historyBrowse.current = null;
 		synchronouslyClearedDeliveryRevision.current = undefined;
-		const currentDraft = draftScope ? readChatSessionDraft(draftScope) : undefined;
+		let currentDraft = draftScope ? readChatSessionDraft(draftScope) : undefined;
 		composerRevision.current = currentDraft?.composer.revision ?? 0;
 		unsavedText.current = undefined;
-		deferredHasText.current = undefined;
 		deferredPersistenceError.current = undefined;
+		let recoveredPersistenceError: string | null = null;
+		const failedWrite = draftScope && draftScopeKey && !draftSeed
+			? takeFailedInactiveDraftWrite(draftScopeKey)
+			: undefined;
+		if (draftScope && failedWrite) {
+			const retried = writeChatComposerText(draftScope, failedWrite.text, undefined, failedWrite.revision);
+			if (retried.ok) {
+				currentDraft = retried.draft;
+				composerRevision.current = retried.draft.composer.revision;
+			} else {
+				unsavedText.current = { text: failedWrite.text, revision: failedWrite.revision };
+				restoredSeedKey.current = undefined;
+				textRef.current = failedWrite.text;
+				hasTextRef.current = failedWrite.text.trim().length > 0;
+				setHasText(hasTextRef.current);
+				editor.current?.setText(failedWrite.text);
+				dismissedKeyRef.current = null;
+				setDismissedKey(null);
+				highlightedRef.current = 0;
+				setHighlighted(0);
+				recoveredPersistenceError = "chat.draft.saveFailed";
+			}
+		}
 		setResetContext(Boolean(currentDraft?.composer.resetContext));
 		setDurableDelivery(currentDraft?.composer.delivery);
 		setUnsent(currentDraft?.unsent);
@@ -1176,7 +1244,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setAppliedAcceptanceSequence(0);
 		setSendError(null);
 		setSteerOutcomeNotice(null);
-		setTextDraftPersistenceError(null);
+		setTextDraftPersistenceError(recoveredPersistenceError);
 		setDeliveryRecoveryNotice(restoredDeliveryNotice(
 			currentDraft?.composer.delivery,
 			parkUnsentSends && parksDelivery(currentDraft?.composer.delivery, draftScope),
@@ -1184,7 +1252,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setDeliveryUncertain(currentDraft?.composer.delivery?.state === "dispatching");
 		setAttachmentDraftPersistenceError(null);
 		automaticDeliveryRecoveryAttempted.current = undefined;
-	}, [draftScope, draftScopeKey, parkUnsentSends]);
+	}, [draftScope, draftScopeKey, draftSeed, parkUnsentSends]);
 	// A handed-off follow-up that could not be saved stays in the box and in memory,
 	// like typing whose save failed: beside the save error, or under the in-memory
 	// composer's own storage notice. It runs after the reset above, which starts
@@ -1810,7 +1878,6 @@ export const ChatComposer = memo(function ChatComposer({
 		historyBrowse.current = null;
 		textRef.current = "";
 		hasTextRef.current = false;
-		deferredHasText.current = undefined;
 		setHasText(false);
 		setTrigger(undefined);
 		triggerRef.current = undefined;
@@ -1876,12 +1943,19 @@ export const ChatComposer = memo(function ChatComposer({
 				fileAttachments.clear();
 				return true;
 			}
-			const saved = unsavedText.current
-				? writeChatComposerText(draftScope, unsavedText.current.text, undefined, unsavedText.current.revision)
+			const isActiveScope = draftScopeKey === activeDraftScopeKeyRef.current;
+			const failedForScope = isActiveScope
+				? unsavedText.current
+				: (draftScopeKey ? failedInactiveDraftWrites.get(draftScopeKey) : undefined);
+			const saved = failedForScope
+				? writeChatComposerText(draftScope, failedForScope.text, undefined, failedForScope.revision)
 				: undefined;
-			if (saved?.ok && saved.draft.composer.text === unsavedText.current?.text) {
-				unsavedText.current = undefined;
-				deferredPersistenceError.current = undefined;
+			if (saved?.ok) {
+				clearFailedInactiveDraftWrite(draftScopeKey);
+				if (isActiveScope && saved.draft.composer.text === failedForScope?.text) {
+					unsavedText.current = undefined;
+					deferredPersistenceError.current = undefined;
+				}
 			}
 			const result: DraftClearResult = saved?.ok === false
 				? { ok: false, cleared: false, draft: saved.draft }
@@ -2035,7 +2109,10 @@ export const ChatComposer = memo(function ChatComposer({
 		// changes the accepted-send revision during mount.
 		if (draftScope && draftSeed) {
 			const result = writeChatComposerText(draftScope, committedSeedText);
-			if (result.ok) composerRevision.current = result.draft.composer.revision;
+			if (result.ok) {
+				composerRevision.current = result.draft.composer.revision;
+				clearFailedInactiveDraftWrite(draftScopeKey);
+			}
 			setTextDraftPersistenceError(
 				result.ok
 					? null
@@ -2045,6 +2122,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [
 		composerMutation.pending,
 		draftScope,
+		draftScopeKey,
 		draftSeed,
 		draftSeedId,
 		draftSeedText,
@@ -2239,10 +2317,11 @@ export const ChatComposer = memo(function ChatComposer({
 			unsavedHandoff.current = text;
 			return;
 		}
+		clearFailedInactiveDraftWrite(draftScopeKey);
 		composerRevision.current = result.draft.composer.revision;
 		textRef.current = text;
 		if (handoff.send && !kept && !own.delivery) setHeldSubmit({ text, steer: false, own: true });
-	}, [draftScope, draftSessionId, handoffSessionId, setHeldSubmit]);
+	}, [draftScope, draftScopeKey, draftSessionId, handoffSessionId, setHeldSubmit]);
 	// A follow-up left after this composer mounted (its session opened before the create
 	// answered) joins the draft below what is typed, without taking focus or the tab.
 	useEffect(() => {
@@ -2302,10 +2381,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (snapshot.text !== textRef.current && !historyBrowse.current) {
 				if (sameScope) {
 					textRef.current = snapshot.text;
-					if (hasTextRef.current !== snapshot.hasText) {
-						hasTextRef.current = snapshot.hasText;
-						deferredHasText.current = snapshot.hasText;
-					}
+					hasTextRef.current = snapshot.hasText;
 				}
 				scheduleDraftPersist(snapshot.text, snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS);
 				if (!draftScopeKey) onQueuedDraftChange?.(snapshot.text);
