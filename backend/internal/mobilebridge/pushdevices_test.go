@@ -1,6 +1,8 @@
 package mobilebridge
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -180,6 +182,50 @@ func TestUpsertFieldLimits(t *testing.T) {
 	}
 	if got := reg.List(); len(got) != 1 || got[0] != atLimit {
 		t.Error("rejected fields changed registry")
+	}
+}
+
+func TestUpsertRefreshesUnchangedLegacyFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push-devices.json")
+	dev := PushDevice{
+		InstallID:  strings.Repeat("i", maxPushInstallIDBytes+1),
+		Token:      "ExpoPushToken[old]",
+		Platform:   strings.Repeat("p", maxPushPlatformBytes+1),
+		DeviceName: strings.Repeat("d", maxPushNameBytes+1),
+		HostName:   strings.Repeat("h", maxPushNameBytes+1),
+	}
+	data, err := json.Marshal(pushDevicesFile{Devices: []PushDevice{dev}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.Token = "ExpoPushToken[new]"
+	if err := reg.Upsert(dev); err != nil {
+		t.Fatalf("rotate token with unchanged metadata: %v", err)
+	}
+	for name, changed := range map[string]PushDevice{
+		"install":          {InstallID: "x" + dev.InstallID[1:], Token: dev.Token},
+		"platform":         {InstallID: dev.InstallID, Platform: "x" + dev.Platform[1:]},
+		"device":           {InstallID: dev.InstallID, DeviceName: dev.HostName},
+		"host":             {InstallID: dev.InstallID, HostName: dev.DeviceName},
+		"token match only": {InstallID: "other", Token: dev.Token, DeviceName: dev.DeviceName},
+	} {
+		if err := reg.Upsert(changed); !errors.Is(err, ErrPushFieldTooLong) {
+			t.Errorf("%s: expected field limit error, got %v", name, err)
+		}
+	}
+	reloaded, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.List(); len(got) != 1 || got[0] != dev {
+		t.Error("expected only the rotated token to change on disk")
 	}
 }
 

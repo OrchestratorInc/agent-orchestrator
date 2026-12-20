@@ -159,10 +159,6 @@ func LoadRegistry(path string) (*DeviceRegistry, error) {
 // A row represents a paired phone, not a push registration: Token is optional.
 // When non-empty it must still be a well-formed Expo push token.
 func (r *DeviceRegistry) Upsert(dev PushDevice) error {
-	if len(dev.InstallID) > maxPushInstallIDBytes || len(dev.Platform) > maxPushPlatformBytes ||
-		len(dev.DeviceName) > maxPushNameBytes || len(dev.HostName) > maxPushNameBytes {
-		return ErrPushFieldTooLong
-	}
 	if dev.Token != "" && !ValidPushToken(dev.Token) {
 		return errors.New("invalid push token")
 	}
@@ -173,6 +169,12 @@ func (r *DeviceRegistry) Upsert(dev PushDevice) error {
 	defer r.mu.Unlock()
 
 	byInstall, hasInstall := r.devices[dev.InstallID]
+	if (!hasInstall && len(dev.InstallID) > maxPushInstallIDBytes) ||
+		(len(dev.Platform) > maxPushPlatformBytes && dev.Platform != byInstall.Platform) ||
+		(len(dev.DeviceName) > maxPushNameBytes && dev.DeviceName != byInstall.DeviceName) ||
+		(len(dev.HostName) > maxPushNameBytes && dev.HostName != byInstall.HostName) {
+		return ErrPushFieldTooLong
+	}
 	tokenKey, byToken, hasToken := r.findByTokenLocked(dev.Token, dev.InstallID)
 	if !hasInstall && !hasToken && len(r.devices) >= maxPushDevices {
 		return ErrPushRegistryFull
