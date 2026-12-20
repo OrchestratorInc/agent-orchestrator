@@ -64,6 +64,6 @@ export async function refreshAfterCreate(queryClient: QueryClient, sessionId: st
 		? queryClient.getQueryData<SessionView[]>(remoteSessionsKey(hostId))?.some((session) => session.id === sessionId) &&
 			(!viewList || viewListed)
 		: viewListed;
-	const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-	if (!listed) await refreshed;
+	if (listed) return;
+	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 }

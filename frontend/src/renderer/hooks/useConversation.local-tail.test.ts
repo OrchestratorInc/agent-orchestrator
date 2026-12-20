@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: () => undefined, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, fetchActivityOutput, refreshLocalConversationTail } from "./useConversation";
+import { conversationQueryKey, fetchActivityOutput, isLocalConversationRefreshing, isSeededConversationSnapshot, refreshLocalConversationOnce, refreshLocalConversationTail, seedDelegatedConversation } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"]): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` }) as ConversationTurn;
@@ -188,5 +188,66 @@ describe("refreshLocalConversationTail", () => {
 		getMock.mockResolvedValueOnce({ error: { code: "INTERNAL" } });
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 		expect(cached()).toBe(before);
+	});
+});
+
+describe("seedDelegatedConversation", () => {
+	it("seeds frame-1 user message as invalidated with updatedAt 0 and replaces cleanly on durable refresh", async () => {
+		getMock.mockReset();
+		const client = new QueryClient();
+		const key = conversationQueryKey("s-new");
+
+		seedDelegatedConversation(client, "s-new", {
+			harness: "claude-code",
+			text: "Fix Turn 1 mount",
+			clientMessageId: "cid-1",
+			createdAt: "2026-12-20T00:00:00Z",
+			settings: { model: "sonnet", approvalMode: "auto" },
+		});
+
+		const state = client.getQueryState<InfiniteData<ConversationSnapshot>>(key);
+		expect(state?.dataUpdatedAt).toBe(0);
+		expect(state?.isInvalidated).toBe(true);
+		const seeded = state?.data?.pages[0];
+		expect(isSeededConversationSnapshot(seeded)).toBe(true);
+		expect(seeded?.sessionId).toBe("s-new");
+		expect(seeded?.controller.state).toBe("connecting");
+		expect(seeded?.items).toEqual([
+			expect.objectContaining({
+				kind: "message",
+				role: "user",
+				origin: "human",
+				text: "Fix Turn 1 mount",
+				clientMessageId: "cid-1",
+			}),
+		]);
+
+		seedDelegatedConversation(client, "s-new", { harness: "codex", text: "Other" });
+		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0].harness).toBe("claude-code");
+
+		getMock.mockResolvedValueOnce(wire({
+			conversationId: "conv-durable",
+			sessionId: "s-new",
+			harness: "claude-code",
+			controller: "busy",
+			latestSequence: 2,
+			oldestSequence: 1,
+			activeBranchId: "b-real",
+			settings: { model: "sonnet", approvalMode: "auto" },
+			turns: [wireTurn("t-real", "running")],
+			messages: [
+				wireMessage("m-real", "t-real", 1, "Fix Turn 1 mount"),
+				{ kind: "message", id: "a-real", turnId: "t-real", sequence: 2, revision: 1, role: "assistant", origin: "agent", text: "Working on it", streaming: true, createdAt: "" },
+			],
+		}));
+		refreshLocalConversationOnce(client, "s-new");
+		await vi.waitFor(() => expect(isLocalConversationRefreshing(client, "s-new")).toBe(false));
+
+		const durable = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+		expect(isSeededConversationSnapshot(durable)).toBe(false);
+		expect(durable?.conversationId).toBe("conv-durable");
+		expect(durable?.activeBranchId).toBe("b-real");
+		expect(durable?.controller.state).toBe("busy");
+		expect(durable?.items.map((item) => item.id)).toEqual(["m-real", "a-real"]);
 	});
 });

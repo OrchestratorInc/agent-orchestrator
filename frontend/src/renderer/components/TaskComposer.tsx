@@ -24,6 +24,8 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
+import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
+import { spawnAttachmentPaths, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -113,6 +115,7 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	seedChat?: boolean;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -512,6 +515,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				if (!hostId && input.seedChat) {
+					const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+					const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+					seedDelegatedConversation(queryClient, data.workerId, {
+						harness: input.agent ?? "",
+						text: seededText,
+						clientMessageId: input.clientRequestId,
+						createdAt: new Date().toISOString(),
+						settings: {
+							model: input.model || undefined,
+							reasoningEffort: input.effort || undefined,
+							approvalMode: input.approvalMode || undefined,
+							fastMode: input.fastMode || undefined,
+							autoCompactWindow: input.autoCompactWindow || undefined,
+						},
+					});
+					refreshLocalConversationOnce(queryClient, data.workerId);
+				}
 				await publishCreatedSession(queryClient, data.workerId, hostId);
 				return data.workerId;
 			} catch (err) {
@@ -563,6 +584,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			if (!hostId && input.seedChat) {
+				const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+				const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+				seedDelegatedConversation(queryClient, data.session.id, {
+					harness: input.agent ?? "",
+					text: seededText,
+					clientMessageId: input.clientRequestId,
+					createdAt: new Date().toISOString(),
+					settings: {
+						model: input.model || undefined,
+						reasoningEffort: input.effort || undefined,
+						approvalMode: input.approvalMode || undefined,
+						fastMode: input.fastMode || undefined,
+						autoCompactWindow: input.autoCompactWindow || undefined,
+					},
+				});
+				refreshLocalConversationOnce(queryClient, data.session.id);
+			}
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
@@ -1435,12 +1474,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const taskEndpointId = replay ? replay.modelConnectionId
 				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
 			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
-			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
+			const { taskPreparation: _, attachments: _attachments, seedChat: _seedChat, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
-			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			const createRequest = {
+				...request,
+				seedChat: (request.mode ?? effectiveInterface) === "chat",
+				clientRequestId: clientRequestId ?? requestRef.current.id,
+			};
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);
@@ -1473,7 +1516,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 			cancelTaskPreparation(preparationAfterSubmit, hostId);
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+				setAgentDrafts((current) => {
+					const prev = current[selectedAgent];
+					if (prev && prev.model === preference.model && prev.mode === preference.mode && prev.effort === preference.effort) return current;
+					return { ...current, [selectedAgent]: preference };
+				});
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;
@@ -1549,8 +1596,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setIsSubmitting(false);
 		}
 	};
-	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
 	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
+	const effectiveInterface = (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui";
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
 		fallbackAction === "bypass-permissions"
 			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
@@ -1720,8 +1767,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			value: accountId,
 			choose: (id: string | undefined) => setAccountPicks((picks) => ({ ...picks, [accountProvider]: id })),
 		} : undefined,
-		// The interface a plain send starts in, including the Settings default.
-		effectiveInterface: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
+		effectiveInterface,
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		notePreparationUsed,

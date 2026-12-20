@@ -7962,4 +7962,29 @@ describe("SessionView", () => {
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(browserUnseen("sess-1")).toBe(false);
 	});
+
+	it("defers SessionInspector mount past frame 1 for a freshly provisioning session while keeping the rail container intact", async () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			render(<SessionView sessionId="sess-1" />);
+
+			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
+			expect(screen.queryByText("pop browser")).not.toBeInTheDocument();
+
+			act(() => {
+				for (const cb of frames.splice(0)) cb(16);
+			});
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+		} finally {
+			raf.mockRestore();
+			caf.mockRestore();
+		}
+	});
 });

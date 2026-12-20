@@ -80,6 +80,7 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
@@ -334,6 +335,8 @@ function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | u
  */
 function SessionInspectorRailHost({
 	uiSessionId,
+	deferMount = false,
+	hasDockedPanels = false,
 	children,
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
@@ -344,6 +347,8 @@ function SessionInspectorRailHost({
 	stopTerminalLiveResize,
 }: {
 	uiSessionId: string;
+	deferMount?: boolean;
+	hasDockedPanels?: boolean;
 	children: ReactNode;
 	onPanelVisibleChange: (visible: boolean) => void;
 	onRestoreSessionLayout: () => void;
@@ -360,6 +365,36 @@ function SessionInspectorRailHost({
 	// the same commit instead of triggering a second render inside useEffect.
 	if (isOpen && settledClosed) setSettledClosed(false);
 	const panelVisible = isOpen || !settledClosed;
+	const [deferredReadyKey, setDeferredReadyKey] = useState<string | null>(null);
+	const [wasClosedKey, setWasClosedKey] = useState<string | null>(() => (isOpen ? null : uiSessionId));
+	if (!isOpen && wasClosedKey !== uiSessionId) {
+		setWasClosedKey(uiSessionId);
+	}
+	if (isOpen && wasClosedKey === uiSessionId && deferredReadyKey !== uiSessionId) {
+		setDeferredReadyKey(uiSessionId);
+	}
+	const deferredReady = deferredReadyKey === uiSessionId;
+	const shouldMountChildren = hasDockedPanels || !deferMount || deferredReady;
+	useEffect(() => {
+		if (shouldMountChildren) return;
+		let cancelled = false;
+		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+		const frameId = window.requestAnimationFrame(() => {
+			if (cancelled) return;
+			if (panelVisible) {
+				setDeferredReadyKey(uiSessionId);
+				return;
+			}
+			timeoutId = setTimeout(() => {
+				if (!cancelled) setDeferredReadyKey(uiSessionId);
+			}, 0);
+		});
+		return () => {
+			cancelled = true;
+			window.cancelAnimationFrame(frameId);
+			if (timeoutId !== undefined) clearTimeout(timeoutId);
+		};
+	}, [panelVisible, shouldMountChildren, uiSessionId]);
 	const motionReadyRef = useRef<string | null>(null);
 	const handleCloseAnimationComplete = useCallback(() => {
 		setSettledClosed(true);
@@ -399,7 +434,9 @@ function SessionInspectorRailHost({
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
 		>
-			<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
+			{shouldMountChildren ? (
+				<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
+			) : null}
 		</SessionInspectorRail>
 	);
 }
@@ -754,8 +791,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && (
-		!cloudOrgId || !projectId || Boolean(listedSession && !listedSession.cloud) ||
+	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
+		!cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
 	);
@@ -4184,6 +4221,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				{hasInspector ? (
 					<SessionInspectorRailHost
 						uiSessionId={uiSessionId}
+						deferMount={Boolean(session && (session.provisionState === "provisioning" || openingStartFor(queryClient, session.id, hostId)))}
+						hasDockedPanels={prTabs.open.some((url) => Boolean(panelTabView(url)))}
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={

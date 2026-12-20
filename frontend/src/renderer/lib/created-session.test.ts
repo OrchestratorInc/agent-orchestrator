@@ -59,12 +59,13 @@ describe("publishCreatedSession", () => {
 		expect(listed()).toBeUndefined();
 	});
 
-	it("does not wait for the list read when the session is already listed", async () => {
+	it("does not invalidate or wait for the list read when the session is already listed", async () => {
 		queryClient.setQueryData(workspaceQueryKey, [project]);
 		await publishCreatedSession(queryClient, "proj-1", undefined, session("proj-1", "proj") as never);
-		vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => undefined));
 
 		await refreshAfterCreate(queryClient, "proj-1");
+		expect(invalidate).not.toHaveBeenCalled();
 	});
 
 	it("waits for the list read while a remote session view's list is stale", async () => {

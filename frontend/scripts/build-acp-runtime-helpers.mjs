@@ -513,6 +513,28 @@ export function patchClaudePermissionFallback(modePath, adapterPath) {
 	writeFileSync(adapterPath, adapter.replace(fork, "permissionMode: undefined,"));
 }
 
+export function patchClaudeDeferredAuthProbe(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	if (source.includes("aoDeferredAuthProbeTimer")) return false;
+	const useSettings = "this.authStatus.useSettings(session.settingsManager, session.effortSettingsOverride, session.creationParams?._meta?.claudeCode?.options?.env);";
+	const pattern = /this\.authStatus\.useSettings\(session\.settingsManager, session\.effortSettingsOverride, session\.creationParams\?\._meta\?\.claudeCode\?\.options\?\.env\);\r?\n([ \t]*)void this\.authStatus\.probe\(\);/g;
+	if (source.match(pattern)?.length !== 1) {
+		throw new Error("claude-agent-acp no longer matches AO's deferred auth probe patch");
+	}
+	writeFileSync(adapterPath, source.replace(pattern, (_match, indent) => `${useSettings}
+${indent}if (!this.authStatus.current || this.authStatus.current.kind === "none") {
+${indent}    void this.authStatus.probe();
+${indent}} else {
+${indent}    clearTimeout(this.aoDeferredAuthProbeTimer);
+${indent}    this.aoDeferredAuthProbeTimer = setTimeout(() => {
+${indent}        this.aoDeferredAuthProbeTimer = undefined;
+${indent}        void this.authStatus.probe();
+${indent}    }, 1500);
+${indent}    this.aoDeferredAuthProbeTimer.unref?.();
+${indent}}`));
+	return true;
+}
+
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling
