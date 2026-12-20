@@ -20,6 +20,7 @@ export type BotMessagePreview = {
 	text: string;
 	at: string;
 	fromUser: boolean;
+	assistantMessageTimes?: readonly number[];
 };
 
 function shownInBotChat(message: PreviewableMessage): boolean {
@@ -40,4 +41,25 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[])
 	}
 	if (!latest) return undefined;
 	return { text: oneLine(latest.text), at: latest.createdAt, fromUser: latest.role === "user" };
+}
+
+export function assistantMessageTimes(messages: readonly PreviewableMessage[]): number[] {
+	const times: number[] = [];
+	for (const message of messages) {
+		if (message.role !== "assistant" || oneLine(message.text) === "") continue;
+		const at = Date.parse(message.createdAt);
+		if (Number.isFinite(at)) times.push(at);
+	}
+	return times;
+}
+
+export function countUnreadAssistantMessages(
+	preview: BotMessagePreview | null | undefined,
+	readUntil: number,
+	fallbackUnread: boolean,
+): number {
+	if (preview?.assistantMessageTimes) {
+		return preview.assistantMessageTimes.filter((at) => at > readUntil).length;
+	}
+	return fallbackUnread ? 1 : 0;
 }

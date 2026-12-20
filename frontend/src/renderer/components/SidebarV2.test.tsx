@@ -29,6 +29,8 @@ import {
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
+import { sessionUiKey } from "../lib/hosts";
+import type { BotMessagePreview } from "../lib/bot-message-preview";
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
@@ -210,9 +212,15 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
-const { settingsState } = vi.hoisted(() => ({ settingsState: { orchestratorMode: "v1" as "v1" | "v2" } }));
+const { settingsState, botLastMessages } = vi.hoisted(() => ({
+	settingsState: { orchestratorMode: "v1" as "v1" | "v2" },
+	botLastMessages: {} as Record<string, BotMessagePreview | null | undefined>,
+}));
 vi.mock("../hooks/useSettings", () => ({
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: settingsState.orchestratorMode }, isLoading: false, error: undefined }),
+}));
+vi.mock("../hooks/useBotLastMessage", () => ({
+	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? botLastMessages[homeSessionId] : undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -395,7 +403,8 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
+	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorDensity: "compact", orchestratorSort: "recent", orchestratorActivityAt: {} });
+	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
 	dragOvers.clear();
@@ -812,6 +821,7 @@ describe("Sessions view menu (group by, density)", () => {
 
 	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", sessionUiKey("proj-1", "box-b")] });
 		settingsState.orchestratorMode = "v2";
 		try {
 			renderSidebar({
@@ -932,23 +942,24 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(row).toHaveAttribute("data-preview-open");
 	});
 
-	it("drops an orchestrator row's unread dot once its orchestrator is open", () => {
+	it("drops an orchestrator row's unread count once its orchestrator is open", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
 		const listed = { workspaces: [{ ...workspace, sessions: [orchestrator] }, adhoc] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		useSessionReadStore.setState({ baseline: 0, readAt: {} });
 		renderSidebar(listed);
-		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("1");
+		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("text-foreground");
 		cleanup();
 
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = orchestrator.id;
 		renderSidebar(listed);
-		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toBeNull();
 		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(Date.parse(orchestrator.updatedAt));
 	});
 
-	it("keeps an orchestrator row's unread dot on its Orchestrator V2 page until the chat itself shows", () => {
+	it("keeps an orchestrator row's unread count on its Orchestrator V2 page until the chat itself shows", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		useSessionReadStore.setState({ baseline: 0, readAt: {} });
@@ -957,11 +968,41 @@ describe("Sessions view menu (group by, density)", () => {
 		try {
 			renderSidebar({ workspaces: [{ ...workspace, identity: { name: "Nova", color: "blue", setUp: true, nameSet: true }, sessions: [orchestrator] }, adhoc] });
 			expect(document.querySelector('[data-orchestrator-row="proj-1"] [aria-current="page"]')).not.toBeNull();
-			expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-dot]')).not.toBeNull();
+			expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("1");
 		} finally {
 			settingsState.orchestratorMode = "v1";
 			mockLocation.pathname = "/";
 		}
+	});
+
+	it("renders latest message preview without static Idle, shows missed assistant count, and moves active orchestrators to the top immediately", () => {
+		const olderOrch: WorkspaceSession = { ...session, id: "proj-0-orchestrator", workspaceId: "proj-0", kind: "orchestrator", status: "idle", updatedAt: "2026-06-01T10:00:00Z", lastInteractionAt: "2026-06-01T10:00:00Z" };
+		const newerOrch: WorkspaceSession = { ...session, id: "proj-1-orchestrator", workspaceId: "proj-1", kind: "orchestrator", status: "idle", updatedAt: "2026-06-02T12:00:00Z", lastInteractionAt: "2026-06-02T12:00:00Z" };
+		const proj0: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [olderOrch] };
+		const proj1: WorkspaceSummary = { ...workspace, id: "proj-1", name: "Project One", sessions: [newerOrch] };
+		botLastMessages["proj-1-orchestrator"] = {
+			text: "PR #42 is ready for review",
+			at: "2026-06-02T12:00:00Z",
+			fromUser: false,
+			assistantMessageTimes: [Date.parse("2026-06-02T11:55:00Z"), Date.parse("2026-06-02T12:00:00Z")],
+		};
+		useSessionReadStore.setState({ baseline: Date.parse("2026-06-02T00:00:00Z"), readAt: {} });
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-0", "proj-1"], orchestratorDensity: "detailed", orchestratorSort: "recent" });
+		renderSidebar({ workspaces: [proj0, proj1, adhoc] });
+
+		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
+		expect(rows()).toEqual(["proj-1", "proj-0"]);
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("PR #42 is ready for review");
+		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("2");
+		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("text-foreground");
+		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-orchestrator-detail]')).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-0"] [data-unread-count]')).toBeNull();
+		expect(document.querySelector('[data-orchestrator-row="proj-0"]')).toHaveClass("text-muted-foreground");
+
+		act(() => {
+			useSidebarViewStore.getState().touchOrchestrator("proj-0", Date.parse("2026-06-03T00:00:00Z"));
+		});
+		expect(rows()).toEqual(["proj-0", "proj-1"]);
 	});
 
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {

@@ -182,9 +182,11 @@ import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
+import { useBotLastMessage } from "../hooks/useBotLastMessage";
+import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
+import { orchestratorActivityTime, recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, FLAT_SESSION_ORDER_KEY, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -2716,8 +2718,9 @@ function OrchestratorsSection({
 	const { t } = useTranslation();
 	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
-	const projectIds = useMemo(() => savedProjectIds ?? recentOrchestratorProjectIds(projects), [savedProjectIds, projects]);
+	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
+	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const density = useSidebarViewStore((state) => state.orchestratorDensity);
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
@@ -2729,6 +2732,10 @@ function OrchestratorsSection({
 	const allProjects = useMemo(
 		() => [...projects, ...remoteProjects.map((item) => item.workspace)],
 		[projects, remoteProjects],
+	);
+	const projectIds = useMemo(
+		() => savedProjectIds ?? recentOrchestratorProjectIds(allProjects, orchestratorActivityAt),
+		[savedProjectIds, allProjects, orchestratorActivityAt],
 	);
 	const byId = useMemo(
 		() => new Map(allProjects.map((project) => [sessionUiKey(project.id, project.hostId), project])),
@@ -2743,13 +2750,10 @@ function OrchestratorsSection({
 		// By the name its row shows: in V2 that is the orchestrator's own.
 		const shownName = (project: WorkspaceSummary) => (v2 ? project.identity?.name : undefined) ?? project.name;
 		if (sort === "name") return [...added].sort((a, b) => shownName(a).localeCompare(shownName(b)));
-		// Newest message first; one that was never started keeps its place at the end.
-		const lastMessage = (project: WorkspaceSummary) => {
-			const orchestrator = newestActiveOrchestrator(project.sessions);
-			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
-		};
-		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, orchestratorOrder, projectIds, sort, v2]);
+		const activityOf = (project: WorkspaceSummary) =>
+			orchestratorActivityTime(project, orchestratorActivityAt[sessionUiKey(project.id, project.hostId)]);
+		return [...added].sort((a, b) => activityOf(b) - activityOf(a));
+	}, [byId, orchestratorActivityAt, orchestratorOrder, projectIds, sort, v2]);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
@@ -2943,23 +2947,28 @@ function OrchestratorsSection({
 									project={starter}
 								/>
 							) : null}
-							{listed.map((project) => (
-								<SortableOrchestratorListRow
-									activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
-									avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
-									consumeDragClick={dragClickGuard.consumeClick}
-									detailed={density === "detailed"}
-									dropTransitionDisabled={dropTransitionDisabledId === sessionUiKey(project.id, project.hostId)}
-									hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
-									key={sessionUiKey(project.id, project.hostId)}
-									listIsDragging={listDragging}
-									onOpened={handleRowOpened}
-									onOpenSettings={onOpenSettings}
-									onRemove={handleRowRemove}
-									openOnMount={openOnMount === project.id}
-									project={project}
-								/>
-							))}
+							{listed.map((project) => {
+								const key = sessionUiKey(project.id, project.hostId);
+								return (
+									<SortableOrchestratorListRow
+										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
+										avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
+										consumeDragClick={dragClickGuard.consumeClick}
+										detailed={density === "detailed"}
+										dropTransitionDisabled={dropTransitionDisabledId === key}
+										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
+										key={key}
+										listIsDragging={listDragging}
+										onActivity={touchOrchestrator}
+										onOpened={handleRowOpened}
+										onOpenSettings={onOpenSettings}
+										onRemove={handleRowRemove}
+										openOnMount={openOnMount === project.id}
+										optimisticActivityAt={orchestratorActivityAt[key]}
+										project={project}
+									/>
+								);
+							})}
 						</div>
 					</SortableContext>
 				</DndContext>
@@ -3140,6 +3149,8 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	detailed,
 	activeSessionId,
 	openOnMount,
+	optimisticActivityAt,
+	onActivity,
 	onOpened,
 	onOpenSettings,
 	onRemove,
@@ -3154,6 +3165,8 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	detailed: boolean;
 	activeSessionId?: string;
 	openOnMount: boolean;
+	optimisticActivityAt?: number;
+	onActivity: (projectKey: string, at: number) => void;
 	onOpened: (projectId: string) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
 	onRemove: (projectId: string) => void;
@@ -3176,10 +3189,12 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 			detailed={detailed}
 			hostLabel={hostLabel}
 			listIsDragging={listIsDragging}
+			onActivity={onActivity}
 			onOpened={onOpened}
 			onOpenSettings={onOpenSettings}
 			onRemove={onRemove}
 			openOnMount={openOnMount}
+			optimisticActivityAt={optimisticActivityAt}
 			project={project}
 			reorder={reorder}
 		/>
@@ -3193,6 +3208,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	detailed,
 	activeSessionId,
 	openOnMount,
+	optimisticActivityAt,
+	onActivity,
 	onOpened,
 	onOpenSettings,
 	onRemove,
@@ -3205,10 +3222,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
 	avatarUrl?: string;
-	/** Two lines: what the orchestrator is doing under the project's name. */
+	/** Two lines: latest message preview under the orchestrator's name. */
 	detailed: boolean;
 	activeSessionId?: string;
 	openOnMount: boolean;
+	optimisticActivityAt?: number;
+	onActivity: (projectKey: string, at: number) => void;
 	onOpened: (projectId: string) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string) => void;
 	onRemove: (projectId: string) => void;
@@ -3218,6 +3237,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 }) {
 	const { t } = useTranslation();
 	const orchestrator = newestActiveOrchestrator(project.sessions);
+	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId).data;
 	const action = useProjectOrchestratorAction({
 		projectId: project.id,
 		project,
@@ -3232,13 +3252,28 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
 	const markRead = useSessionReadStore((state) => state.markRead);
+	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
+	const readUntil = useSessionReadStore((state) => (orchestrator ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
 	useEffect(() => {
 		if (!sessionOpen || !orchestrator) return;
 		const updated = Date.parse(orchestrator.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(orchestrator), updated);
 	}, [markRead, orchestrator, sessionOpen]);
+	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
+	const unreadCount = orchestrator ? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread) : 0;
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
+	const rowKey = sessionUiKey(project.id, project.hostId);
+	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
+	useEffect(() => {
+		if (!Number.isFinite(previewAt) || previewAt <= 0) return;
+		if (previewAt > (optimisticActivityAt ?? 0)) onActivity(rowKey, previewAt);
+	}, [onActivity, optimisticActivityAt, previewAt, rowKey]);
+	const activityAtMs = Math.max(
+		orchestratorActivityTime(project, optimisticActivityAt),
+		Number.isFinite(previewAt) ? previewAt : 0,
+	);
+	const displayTimeIso = activityAtMs > 0 ? new Date(activityAtMs).toISOString() : undefined;
 	// Added from "+": open (or start) it once, right away.
 	const openRef = useRef(open);
 	openRef.current = open;
@@ -3254,6 +3289,15 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			: indicator
 				? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 				: t("activity.idle");
+	const detailText = busy
+		? t("shell.activityWorking")
+		: !orchestrator
+			? t("shell.orchestratorNotStarted")
+			: lastMessage?.text
+				? lastMessage.text
+				: indicator
+					? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+					: null;
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
@@ -3267,8 +3311,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		},
 		[setPreviewRow, setSortableNode],
 	);
-
-	const rowKey = sessionUiKey(project.id, project.hostId);
 
 	return (
 		<ContextMenu
@@ -3287,13 +3329,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
 								"group/orch-row flex items-center rounded-lg",
 								detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
-								active ? "text-foreground" : "text-muted-foreground",
+								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
 							data-orchestrator-density={detailed ? "detailed" : "compact"}
 							data-orchestrator-row={project.id}
 							data-preview-open={preview.open ? "" : undefined}
+							data-unread={unreadCount > 0 ? "true" : undefined}
 							ref={rowNodeRef}
 							// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
 							style={reorder ? sortableRowStyle(reorder) : undefined}
@@ -3334,34 +3377,73 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								)}
 								<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
 									<span className="flex min-w-0 items-center gap-1.5">
-										<span className="truncate">{v2Bot?.name ?? project.name}</span>
+										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{v2Bot?.name ?? project.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 									</span>
-									{detailed ? (
+									{detailed && detailText ? (
 										<span className="truncate text-caption text-passive" data-orchestrator-detail="">
-											{activity}
+											{detailText}
 										</span>
 									) : null}
 								</span>
 							</Pressable>
-							{/* The top right, on the name's line: a spinner while it works, its
-							    mark when it needs something, otherwise the time of its last
-							    message. Hovered, the row menu takes this place. */}
 							<span
 								className={cn(
-									"pointer-events-none absolute right-2 top-1 z-[1] flex h-6 items-center gap-1",
+									"pointer-events-none absolute right-2 z-[1] flex",
+									detailed ? "inset-y-1.5 flex-col items-end justify-center gap-0.5" : "top-1 h-6 items-center gap-1",
 									!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
 								)}
 								data-orchestrator-meta=""
 							>
-								{busy ? (
+								{detailed ? (
+									<>
+										{displayTimeIso ? (
+											<time
+												className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
+												data-session-message-age=""
+												dateTime={displayTimeIso}
+												title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
+											>
+												{formatTimeTerse(displayTimeIso)}
+											</time>
+										) : null}
+										{busy ? (
+											<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
+										) : orchestrator && indicator ? (
+											<SessionStatusDot indicator={indicator} session={orchestrator} />
+										) : unreadCount > 0 ? (
+											<span
+												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+												data-unread-count=""
+											>
+												{unreadCount > 99 ? "99+" : unreadCount}
+											</span>
+										) : null}
+									</>
+								) : busy ? (
 									<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
 								) : orchestrator && indicator ? (
 									<SessionStatusDot indicator={indicator} session={orchestrator} />
-								) : orchestrator ? (
+								) : displayTimeIso || unreadCount > 0 ? (
 									<>
-										<SessionMessageAge inline session={orchestrator} />
-										<UnreadDot session={orchestrator} />
+										{displayTimeIso ? (
+											<time
+												className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
+												data-session-message-age=""
+												dateTime={displayTimeIso}
+												title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
+											>
+												{formatTimeTerse(displayTimeIso)}
+											</time>
+										) : null}
+										{unreadCount > 0 ? (
+											<span
+												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+												data-unread-count=""
+											>
+												{unreadCount > 99 ? "99+" : unreadCount}
+											</span>
+										) : null}
 									</>
 								) : null}
 							</span>

@@ -58,6 +58,7 @@ import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
 import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -69,7 +70,7 @@ import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } 
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
-import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -1129,6 +1130,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						}
 						// The main transcript keeps the reader's place: /btw is for asking aside.
 						return SENT_OUTSIDE_TRANSCRIPT;
+					}
+					if (isOrchestratorSession(session)) {
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId));
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {
