@@ -4317,6 +4317,9 @@ describe("quitAndInstallUpdate", () => {
       await module.startAutoUpdates(stateDir);
       expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
 
+      // Reconciling the periodic schedule via a settings change must not cancel the 15s deferred check.
+      await module.setUpdateSettings(stateDir, { enabled: true, channel: "latest", nightlyAck: false, feature: null });
+
       await vi.advanceTimersByTimeAsync(15_000);
       expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
 

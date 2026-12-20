@@ -22,17 +22,15 @@ func readTailText(at url: URL, maxBytes: UInt64 = 65_536) -> String? {
 }
 
 func isShipItRunning(appPath: String, bundleID: String) -> Bool {
-    let byteCount = proc_listallpids(nil, 0)
-    guard byteCount > 0 else { return false }
-    var pids = [pid_t](repeating: 0, count: Int(byteCount) / MemoryLayout<pid_t>.size + 64)
-    let actualBytes = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-    guard actualBytes > 0 else { return false }
-    let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 && count < 65536 else { return false }
+    var pids = [pid_t](repeating: 0, count: Int(count) + 128)
+    let actual = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+    guard actual > 0 else { return false }
     let appPrefix = appPath.hasSuffix("/") ? appPath : appPath + "/"
     let cacheMarker = "/\(bundleID).ShipIt/"
     var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-    for index in 0..<count {
-        let pid = pids[index]
+    for pid in pids.prefix(min(Int(actual), pids.count)) {
         guard pid > 0 else { continue }
         let len = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
         guard len > 0 else { continue }
@@ -280,6 +278,10 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
             triggerRelaunch(useWorkspace: true)
             return
         }
+        if case .recovery = next, next == displayedStage {
+            reopenButton.isHidden = processAlive(request.parentPID) || isShipItRunning(appPath: request.appPath, bundleID: bundleID)
+            return
+        }
         guard next != displayedStage else { return }
         displayedStage = next
         recovery.arrangedSubviews.forEach { $0.isHidden = false }
@@ -316,10 +318,11 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .recovery(let message):
             logOnce("recovery", event: "update_helper_recovery", detail: message)
             let parentAlive = processAlive(request.parentPID)
+            let shipItActive = !parentAlive && isShipItRunning(appPath: request.appPath, bundleID: bundleID)
             window.setContentSize(NSSize(width: 560, height: 340))
             title.stringValue = "Still waiting for Orchestrator"
             detail.stringValue = String(message.prefix(260))
-            reopenButton.isHidden = parentAlive
+            reopenButton.isHidden = parentAlive || shipItActive
             keepWaitingButton.isHidden = false
             downloadButton.isHidden = false
             closeButton.isHidden = false
@@ -339,6 +342,10 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc func reopenApp() {
+        if isShipItRunning(appPath: request.appPath, bundleID: bundleID) {
+            keepWaiting()
+            return
+        }
         NSWorkspace.shared.openApplication(
             at: URL(fileURLWithPath: request.appPath),
             configuration: NSWorkspace.OpenConfiguration(),

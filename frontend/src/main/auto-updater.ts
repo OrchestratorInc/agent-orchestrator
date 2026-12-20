@@ -2872,10 +2872,6 @@ function schedulePeriodicAutomaticUpdateCheck(
 }
 
 function stopPeriodicAutomaticUpdateCheck(): void {
-  if (deferredStartupCheckTimer !== undefined) {
-    clearTimeout(deferredStartupCheckTimer);
-    deferredStartupCheckTimer = undefined;
-  }
   if (automaticUpdateTimer === undefined) return;
   clearInterval(automaticUpdateTimer);
   automaticUpdateTimer = undefined;
