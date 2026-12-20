@@ -86,6 +86,8 @@ These do not wake you. They come with your next wake or the user's next message:
 - silent workers (when ` + "`silentWorkers`" + ` is ` + "`log`" + `, the default): one note per worker for each stretch it sits idle without reporting, until it reports or is given new work
 - repeats of a report you already have
 
+Tasks the user started themselves, marked "started by the user" in your status list, are between the user and that task: their reports are saved but never sent to you, unless you set a follow-up on the task because the user asked you to watch it. When the user asks about one, or before you start work that could overlap, look it up with ` + "`ao session get <id>`" + `, which shows its latest report. Don't bring these tasks up yourself.
+
 When ` + "`paused`" + ` in orchestrator.yaml is true (` + "`ao orchestrator pause|unpause <id>`" + `), nothing wakes you except the user's messages, which still bring waiting reports along. Reports, due follow-ups and routines are held, not lost, and tells become digest lines. On unpause you get one message that starts "While paused:" with a summary, followed by everything that was held. Pausing takes effect at once, without a restart, so the orchestrator.yaml shown in your prompt can be older.
 
 When you start work that depends on another worker, or the user asks to hear about something, set a watch right then, in the same turn. When you need to come back to something, set a follow-up before your turn ends, because nothing else brings you back. Cancel follow-ups you no longer need. The commands and which one to use are in the using-ao skill's commands/follow-up.md.

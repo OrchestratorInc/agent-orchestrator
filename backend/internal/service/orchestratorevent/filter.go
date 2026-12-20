@@ -266,6 +266,9 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	now := f.now().UTC()
 	routineResult := false
 	if self.TargetSessionID == "" {
+		if saved, err := f.saveUserStarted(ctx, self, now); err != nil || saved {
+			return err
+		}
 		config, err := f.projectConfig(ctx, self.ProjectID)
 		if err != nil {
 			return err
@@ -309,6 +312,18 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	}
 	f.waker.Wake()
 	return nil
+}
+
+// saveUserStarted keeps a report of a worker the user started themselves for lookup only, unless a follow-up waits for it.
+func (f *Filter) saveUserStarted(ctx context.Context, self domain.ReportRecord, now time.Time) (bool, error) {
+	session, ok, err := f.store.GetSession(ctx, self.SessionID)
+	if err != nil || !ok || !session.StartedByUser {
+		return false, err
+	}
+	if awaited, err := f.matchesWatch(ctx, self); err != nil || awaited {
+		return false, err
+	}
+	return f.store.RetireFilteredReport(ctx, self.ID, domain.ReportFilterHold, domain.ReportReasonUserStarted, now)
 }
 
 // absorbRepeat counts an exact repeat of an undelivered report on that report instead of keeping it.

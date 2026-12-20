@@ -54,6 +54,8 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 	projectID := domain.ProjectID(project.ID)
 	rec := m.seedRecord(ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker}, project.Config, now)
 	rec.IsTaskPreparation = true
+	// Only the New task dialog prepares a workspace.
+	rec.StartedByUser = true
 	rec.ProvisionState = domain.SessionProvisionProvisioning
 	rec, err := m.store.CreateSession(ctx, rec)
 	if err != nil {
