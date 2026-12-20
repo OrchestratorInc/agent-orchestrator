@@ -482,6 +482,11 @@ describe("archived workers", () => {
 		boardStore.restore.mockReset();
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([archivedA], query)); });
+		// A search's Archive is folded until tapped.
+		if (query) {
+			const archive = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
+			act(() => archive.props.onPress());
+		}
 		const [open] = openButtons(renderer);
 		expect(open.props.accessibilityRole).toBe("button");
 		act(() => { open.props.onPress(); });
