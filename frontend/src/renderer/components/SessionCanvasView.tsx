@@ -614,6 +614,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const viewport = viewportRef.current;
 		if (!viewport) return;
 		const onWheel = (event: WheelEvent) => {
+			if (event.target instanceof Element && event.target.closest("[data-canvas-chrome]")) return;
 			event.preventDefault();
 			followRef.current = false;
 			const rect = viewport.getBoundingClientRect();

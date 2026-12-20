@@ -496,12 +496,12 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 	// Kept with the file and account it is for: a button reused for another
 	// file, or after another account signs in, shows nothing published until
 	// it is checked again, never the last one's link.
-	const [state, setState] = useState<PublishedShare & { fileKey: string }>({ outdated: false, fileKey: "" });
+	const [state, setState] = useState<PublishedShare & { fileKey: string; failed?: boolean }>({ outdated: false, fileKey: "" });
 	const fileKey = file ? JSON.stringify([file, scope.account]) : "";
 	useEffect(() => {
 		if (!file) return setState({ outdated: false, fileKey });
 		let cancelled = false;
-		void (async (): Promise<PublishedShare> => {
+		void (async (): Promise<PublishedShare & { failed?: boolean }> => {
 			const inspection = await aoBridge.cloudShare.inspect(file);
 			if (!inspection.shareId) return { outdated: false };
 			const links = freshShareLinks(scope) ?? await readShareLinks(scope);
@@ -509,7 +509,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 			if (!share) return { outdated: false };
 			return { share, outdated: linkOutdated(share, inspection) };
 		})()
-			.catch((): PublishedShare => ({ outdated: false }))
+			.catch((): PublishedShare & { failed?: boolean } => ({ outdated: false, failed: true }))
 			.then((result) => {
 				if (!cancelled) setState({ ...result, fileKey });
 			});
@@ -517,7 +517,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 			cancelled = true;
 		};
 	}, [fileKey, revision]); // eslint-disable-line react-hooks/exhaustive-deps
-	return state.fileKey === fileKey ? { share: state.share, outdated: state.outdated, checked: true } : { outdated: false, checked: false };
+	return state.fileKey === fileKey ? { share: state.share, outdated: state.outdated, checked: !state.failed } : { outdated: false, checked: false };
 }
 
 /**

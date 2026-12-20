@@ -1060,7 +1060,26 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		};
 		const doc = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
 		if (!file.fingerprint || !sameShareFingerprint(doc.fingerprint, file.fingerprint)) return await changed();
-		const frameFiles = await resolveCanvasFrameFiles(doc);
+		let frameFiles: Awaited<ReturnType<typeof resolveCanvasFrameFiles>>;
+		try {
+			frameFiles = await resolveCanvasFrameFiles(doc);
+		} catch (error) {
+			if (error instanceof CloudShareError && error.code === "file_missing") {
+				const latest = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
+				if (!sameShareFingerprint(latest.fingerprint, doc.fingerprint)) {
+					return {
+						status: "changed",
+						inspection: {
+							name: CANVAS_SHARE_NAME,
+							unsupported: false,
+							fingerprint: latest.fingerprint,
+							...(shareId ? { shareId } : {}),
+						},
+					};
+				}
+			}
+			throw error;
+		}
 		const manifest = buildSharedCanvasManifest(doc);
 		const scanHtml = canvasFrameScanHtml(doc.frames);
 		const manifestBytes = Buffer.byteLength(JSON.stringify(manifest), "utf8");
@@ -1170,6 +1189,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				page: {
 					files: pageFiles.files,
 					batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)),
+					requireFiles: true,
 				},
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			const outcome = pageFilesOutcome(pageFiles, result.pageFiles);

@@ -149,11 +149,20 @@ export function SharedCanvasFrame({
 					headers: { Accept: "application/json" },
 					signal: controller.signal,
 				});
-				if (!response.ok) throw new Error("manifest_unavailable");
+				if (!response.ok) {
+					if (!cancelled) onFallbackRef.current();
+					return;
+				}
 				const text = await response.text();
-				if (text.length > MAX_MANIFEST_BYTES) throw new Error("manifest_too_large");
+				if (text.length > MAX_MANIFEST_BYTES) {
+					if (!cancelled) onFallbackRef.current();
+					return;
+				}
 				const parsed = parseSharedCanvasManifest(JSON.parse(text), root);
-				if (!parsed) throw new Error("manifest_invalid");
+				if (!parsed) {
+					if (!cancelled) onFallbackRef.current();
+					return;
+				}
 				if (!cancelled) {
 					setFrames(parsed);
 					onShownRef.current?.();

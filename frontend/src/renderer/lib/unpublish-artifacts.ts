@@ -78,7 +78,7 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
  * What a delete removes: one file, or every file of a session when path is
  * unset, on the remote host hostId names, or on this computer when unset.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: "canvas" };
 
 /** Waits for the publishes made on what a delete removes, and returns their files. */
 async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
@@ -86,6 +86,7 @@ async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[
 		entry.baseUrl === baseUrl
 		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
 			&& scope.sessionId === entry.target.sessionId
+			&& (scope.source === undefined || entry.target.source === scope.source)
 			&& (scope.path === undefined || (entry.target.source !== "canvas" && scope.path === entry.target.path))));
 	await Promise.allSettled(running.map(({ done }) => done));
 	return running.map(({ target }) => target);
@@ -195,21 +196,23 @@ export async function deleteTargets(
 	}));
 }
 
+export async function sessionCanvasDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
+	if (!baseUrl || session.cloud || session.hostId || !bridge.canvasLinks) return [];
+	const publishedCanvases: string[] = await bridge.canvasLinks(baseUrl).catch(() => []);
+	if (!publishedCanvases.includes(session.id)) return [];
+	return [{
+		source: "canvas",
+		sessionId: session.id,
+		path: "canvas.json",
+		projectId: session.workspaceId || STANDALONE_WORKSPACE_ID,
+	}];
+}
+
 /** deleteTargets for every artifact of a session, plus a local session's published canvas if any. */
 export async function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
 	const targets = await deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
-	if (baseUrl && !session.cloud && !session.hostId && bridge.canvasLinks) {
-		const publishedCanvases = await bridge.canvasLinks(baseUrl).catch(() => []);
-		if (publishedCanvases.includes(session.id)) {
-			targets.push({
-				source: "canvas",
-				sessionId: session.id,
-				path: "canvas.json",
-				projectId: session.workspaceId || STANDALONE_WORKSPACE_ID,
-			});
-		}
-	}
-	return targets;
+	const canvasTargets = await sessionCanvasDeleteTargets(baseUrl, session, bridge);
+	return canvasTargets.length > 0 ? [...targets, ...canvasTargets] : targets;
 }
 
 /**
