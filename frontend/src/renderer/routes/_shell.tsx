@@ -46,6 +46,7 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
@@ -1803,6 +1804,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
+				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />
 				<UnfinishedMoves />

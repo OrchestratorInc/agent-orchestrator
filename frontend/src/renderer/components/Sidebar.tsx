@@ -186,7 +186,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
-import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorDialog";
+import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isBotSession } from "../lib/bots";
@@ -4642,7 +4642,6 @@ function CreateProjectButton({
 				</Tooltip>
 			)}
 		</CreateProjectFlow>
-		{newOrchestrator.dialog}
 		</>
 	);
 }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
@@ -55,8 +56,9 @@ const (
 var commandInterruptSupported = runtime.GOOS != "windows"
 
 type commandSpec struct {
-	args   []string
-	parser func([]byte) ([]ports.AgentModelInfo, error)
+	args       []string
+	argsForEnv func(map[string]string) []string
+	parser     func([]byte) ([]ports.AgentModelInfo, error)
 	// signIn is set for CLIs whose model-list command opens an interactive
 	// browser sign-in when signed out. Discovery only runs once it confirms a
 	// login, so background refreshes never open that sign-in page.
@@ -80,7 +82,11 @@ func (s commandSpec) command(ctx context.Context, binary, workingDir string, env
 	merged := make(map[string]string, len(env)+len(s.env))
 	maps.Copy(merged, env)
 	agentbase.ApplyEnvOverrides(merged, s.env, runtime.GOOS == "windows")
-	cmd := modelCommand(ctx, binary, s.args, workingDir, merged)
+	args := s.args
+	if s.argsForEnv != nil {
+		args = s.argsForEnv(merged)
+	}
+	cmd := modelCommand(ctx, binary, args, workingDir, merged)
 	if s.killTree {
 		aoprocess.ConfigureTreeCancellation(cmd)
 	}
@@ -157,7 +163,7 @@ var commandSpecs = map[string]commandSpec{
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
 	"grok":        {args: []string{"models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
-	"agy":         {args: []string{"models"}, parser: parseAgyModels},
+	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"pi":          {args: []string{"--list-models"}, parser: parsePiModels},
 	"tau":         {args: []string{"providers"}, parser: parseTauModels},
@@ -1079,6 +1085,7 @@ var catalogSchemaVersions = map[string]string{
 	"mimo-code":   "path-labels-v1",
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
+	"agy":         "gemini-dir-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1154,6 +1161,12 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 			return endpoint
 		}
 	}
+	if agentID == "agy" {
+		if home := agyConfiguredGeminiHome(env); home != "" {
+			return "gemini_dir=" + filepath.Clean(home)
+		}
+		return ""
+	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
 	}
@@ -1182,6 +1195,20 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 		return "default=" + configured
 	}
 	return ""
+}
+
+func agyConfiguredGeminiHome(env map[string]string) string {
+	if dir, ok := env[agy.GeminiHomeEnv]; ok {
+		return strings.TrimSpace(dir)
+	}
+	return strings.TrimSpace(os.Getenv(agy.GeminiHomeEnv))
+}
+
+func agyModelArgs(env map[string]string) []string {
+	if home := agyConfiguredGeminiHome(env); home != "" {
+		return []string{agy.GeminiDirFlag(home), "models"}
+	}
+	return []string{"models"}
 }
 
 // dockerAgentDiscoveryFingerprint covers what selects Docker Agent's models:
