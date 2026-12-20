@@ -2,24 +2,31 @@ package httpd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
+
+// registeredPorts stands in for the session previews' registered ports.
+var registeredPorts sync.Map
 
 func startLoopbackLAN(t *testing.T) (*LANManager, int) {
 	t.Helper()
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.NotFoundHandler(), st, 0, slog.Default(), nil)
+	m.SetLoopbackPortPolicy(func(_ context.Context, port int) bool { _, ok := registeredPorts.Load(port); return ok })
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -29,6 +36,15 @@ func startLoopbackLAN(t *testing.T) (*LANManager, int) {
 }
 
 func startEcho(t *testing.T) int {
+	t.Helper()
+	port := listenEcho(t)
+	registeredPorts.Store(port, true)
+	t.Cleanup(func() { registeredPorts.Delete(port) })
+	return port
+}
+
+// listenEcho starts a mocked local endpoint that no preview registered.
+func listenEcho(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -140,6 +156,7 @@ func TestLoopbackTunnelClosesWhenThePasswordIsRotated(t *testing.T) {
 func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 	m := NewMobileLAN(http.NotFoundHandler(), "h_this", 0, slog.Default(), nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	m.SetLoopbackPortPolicy(func(_ context.Context, port int) bool { _, ok := registeredPorts.Load(port); return ok })
 	lanPort, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -154,5 +171,70 @@ func TestLoopbackTunnelRefusesAnotherHost(t *testing.T) {
 		if resp == nil || resp.StatusCode != want {
 			t.Errorf("%s: resp=%v, want %d", expected, resp, want)
 		}
+	}
+}
+
+func TestLoopbackTunnelRefusesAnUnregisteredPortBeforeDialing(t *testing.T) {
+	_, lanPort := startLoopbackLAN(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	accepted := make(chan struct{}, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			accepted <- struct{}{}
+			_ = c.Close()
+		}
+	}()
+	_, resp, err := dialLoopbackTunnel(lanPort, ln.Addr().(*net.TCPAddr).Port, "secret12")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden || resp.Header.Get(loopbackRefusedHeader) != "1" {
+		t.Fatalf("unregistered port: err=%v resp=%v, want 403 with %s", err, resp, loopbackRefusedHeader)
+	}
+	select {
+	case <-accepted:
+		t.Fatal("the daemon dialed an unregistered port")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestLoopbackTunnelRefusesEveryPortWithoutAPolicy(t *testing.T) {
+	m, lanPort := startLoopbackLAN(t)
+	m.SetLoopbackPortPolicy(nil)
+	_, resp, err := dialLoopbackTunnel(lanPort, startEcho(t), "secret12")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("no policy: err=%v resp=%v, want 403", err, resp)
+	}
+}
+
+type fakePreviewSource struct {
+	sessions []domain.PreviewSession
+	err      error
+}
+
+func (f fakePreviewSource) ListPreviewSessions(context.Context) ([]domain.PreviewSession, error) {
+	return f.sessions, f.err
+}
+
+func TestPreviewPortPolicyAllowsOnlyRegisteredLoopbackPreviews(t *testing.T) {
+	policy := PreviewPortPolicy(fakePreviewSource{sessions: []domain.PreviewSession{
+		{PreviewURL: "http://localhost:5173/"},
+		{PreviewURL: "http://127.0.0.1:3000/app"},
+		{PreviewURL: "https://[::1]:8443"},
+		{PreviewURL: "http://localhost"},
+		{PreviewURL: "http://example.com:4000/"},
+		{PreviewURL: "file:///tmp/index.html"},
+		{PreviewURL: ""},
+		{PreviewURL: "http://localhost:99999/"},
+	}})
+	for port, want := range map[int]bool{5173: true, 3000: true, 8443: true, 80: true, 4000: false, 22: false, 443: false, 9999: false} {
+		if got := policy(context.Background(), port); got != want {
+			t.Errorf("port %d allowed=%v, want %v", port, got, want)
+		}
+	}
+	failing := PreviewPortPolicy(fakePreviewSource{err: errors.New("db down")})
+	if failing(context.Background(), 5173) {
+		t.Error("a source error must refuse every port")
 	}
 }
