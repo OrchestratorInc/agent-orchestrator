@@ -633,7 +633,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
-	it("keeps a project's orchestrator and menu shown at rest only in the Detailed density", () => {
+	it("keeps a project's menu shown at rest only in the Detailed density", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;
 		const actions = () => item().querySelector<HTMLElement>("[data-project-actions]")!;
@@ -647,7 +647,8 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(actions()).not.toHaveClass("opacity-0");
 		expect(actions()).toHaveAttribute("data-project-actions-visible");
 		expect(within(actions()).getByRole("button", { name: "Project actions for Project One" })).toBeInTheDocument();
-		expect(within(actions()).getAllByRole("button")).toHaveLength(2);
+		expect(within(actions()).getAllByRole("button")).toHaveLength(1);
+		expect(item().querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(item().querySelector("[data-group-header]")).toHaveClass("pr-sidebar-project-header-actions");
 	});
 
