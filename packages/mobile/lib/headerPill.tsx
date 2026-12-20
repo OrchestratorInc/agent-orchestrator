@@ -13,6 +13,7 @@ import { usePressFeedback } from "./pressFeedback";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { font, iconSize, radius, space } from "./tokens";
+import { FLOATING_SHADOW } from "./floatingShadow";
 
 /**
  * Header controls that float over a page scrolling under a clear bar, each on
@@ -192,8 +193,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		borderCurve: "continuous",
 		overflow: "hidden",
 		backgroundColor: t.bgSurface,
-		borderWidth: rowDividerWidth,
-		borderColor: t.borderDefault,
+		// Android floats the pill on a shadow, as Material does; iOS keeps its rim.
+		...(Platform.OS === "android" ? { boxShadow: FLOATING_SHADOW } : { borderWidth: rowDividerWidth, borderColor: t.borderDefault }),
 		alignItems: "center",
 		justifyContent: "center",
 	},
