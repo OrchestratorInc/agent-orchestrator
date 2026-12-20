@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -227,9 +225,6 @@ func (s *server) callerSettings(ctx context.Context) (settings callerSettings, s
 
 // requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
 func (s *server) requireSpawn(ctx context.Context) error {
-	if os.Getenv(sessionenv.EnvBotID) != "" {
-		return s.requireFullAccess(ctx)
-	}
 	conversation, session, err := s.callerSettings(ctx)
 	if err == nil && session && conversation.Settings.PlanMode {
 		return errPlanMode
@@ -672,8 +667,7 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
+			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),
