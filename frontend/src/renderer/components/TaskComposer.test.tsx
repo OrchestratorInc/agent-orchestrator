@@ -403,8 +403,8 @@ describe("TaskComposer", () => {
 		expect(h.post.mock.calls[1][1].body).not.toHaveProperty("effort");
 		expect(h.post.mock.calls[1][1].body.clientRequestId).not.toBe(h.post.mock.calls[0][1].body.clientRequestId);
 		expect(useUiStore.getState().globalToast).toEqual(expect.objectContaining({
-			title: "Started on Codex's default effort",
-			body: `The saved ${refusedEffort.charAt(0).toUpperCase()}${refusedEffort.slice(1)} effort isn't available for this model in the installed Codex.`,
+			title: "Started on the default effort",
+			body: `The saved ${refusedEffort.charAt(0).toUpperCase()}${refusedEffort.slice(1)} effort isn't available for this model in the installed Codex, so the project's or the agent's default is used.`,
 		}));
 	});
 	it("keeps an explicit effort choice when the daemon rejects it", async () => {

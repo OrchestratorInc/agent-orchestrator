@@ -481,7 +481,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, uncertainRetry: live.retry || undefined, attachments });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;

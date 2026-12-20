@@ -228,6 +228,8 @@ export type TaskLaunchOptions = {
 	clientRequestId?: string;
 	/** Send exactly this request instead of the current picks, e.g. a retry of a send whose response was lost. */
 	replay?: LaunchReplay;
+	/** A retry of a send whose response was lost; it repeats the request exactly, with no fallback. */
+	uncertainRetry?: boolean;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
 };
@@ -1371,7 +1373,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, uncertainRetry, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
@@ -1472,8 +1474,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// A saved pick the installed agent no longer offers starts on the
 				// agent's default instead of failing; a pick made now still fails.
 				const code = err instanceof TaskCreateError ? err.code : undefined;
-				const savedModelRefused = !replay && !modelTouched && (code === "UNSUPPORTED_MODEL" || code === "MODEL_UNAVAILABLE") && createRequest.model !== undefined;
-				const savedEffortRefused = !replay && !effortTouched && code === "UNSUPPORTED_EFFORT" && createRequest.effort !== undefined;
+				const savedModelRefused = !uncertainRetry && !modelTouched && (code === "UNSUPPORTED_MODEL" || code === "MODEL_UNAVAILABLE") && createRequest.model !== undefined;
+				const savedEffortRefused = !uncertainRetry && !effortTouched && code === "UNSUPPORTED_EFFORT" && createRequest.effort !== undefined;
 				if (!savedModelRefused && !savedEffortRefused) throw err;
 				droppedModel = savedModelRefused ? createRequest.model : undefined;
 				droppedEffort = savedEffortRefused || (savedModelRefused && !effortTouched) ? createRequest.effort : undefined;
@@ -1486,11 +1488,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				const agent = selectedAgentLabel || selectedAgent || "";
 				useUiStore.getState().showGlobalToast(
 					droppedModel !== undefined
-						? t("newTask.savedModelFellBack.title", { defaultValue: "Started on {{agent}}'s default model", agent })
-						: t("newTask.savedEffortFellBack.title", { defaultValue: "Started on {{agent}}'s default effort", agent }),
+						? t("newTask.savedModelFellBack.title", { defaultValue: "Started on the default model" })
+						: t("newTask.savedEffortFellBack.title", { defaultValue: "Started on the default effort" }),
 					droppedModel !== undefined
-						? t("newTask.savedModelFellBack.body", { defaultValue: "The saved model {{model}} isn't available in the installed {{agent}}.", model: droppedModel, agent })
-						: t("newTask.savedEffortFellBack.body", { defaultValue: "The saved {{effort}} effort isn't available for this model in the installed {{agent}}.", effort: formatEffortLabel(droppedEffort ?? "", t), agent }),
+						? t("newTask.savedModelFellBack.body", { defaultValue: "The saved model {{model}} isn't available in the installed {{agent}}, so the project's or the agent's default is used.", model: droppedModel, agent })
+						: t("newTask.savedEffortFellBack.body", { defaultValue: "The saved {{effort}} effort isn't available for this model in the installed {{agent}}, so the project's or the agent's default is used.", effort: formatEffortLabel(droppedEffort ?? "", t), agent }),
 					{ tone: "info" },
 				);
 			}
