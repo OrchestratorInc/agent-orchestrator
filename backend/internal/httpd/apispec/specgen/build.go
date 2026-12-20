@@ -217,16 +217,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAwakeState":                                     "AwakeState",
 	"DomainAwakeSettings":                                  "AwakeSettings",
 	"DomainAwakeSession":                                   "AwakeSession",
-	"DomainAwakeRule":                                      "AwakeRule",
-	"DomainAwakeCondition":                                 "AwakeCondition",
 	"DomainAwakeCapability":                                "AwakeCapability",
 	"DomainAwakeObservation":                               "AwakeObservation",
-	"DomainAwakeApplication":                               "AwakeApplication",
 	"DomainStartAwakeRequest":                              "StartAwakeRequest",
-	"ControllersAwakeIDParam":                              "AwakeIDParam",
-	"ControllersExtendAwakeRequest":                        "ExtendAwakeRequest",
-	"ControllersAwakeRulesRequest":                         "AwakeRulesRequest",
-	"ControllersAwakeDownloadsRequest":                     "AwakeDownloadsRequest",
 	"ControllersResolveFileReferenceResponse":              "ResolveFileReferenceResponse",
 	"ControllersConversationFileReferenceRequest":          "ConversationFileReferenceRequest",
 	"PortsChatFileReferenceSource":                         "ChatFileReferenceSource",
@@ -6547,19 +6540,9 @@ func awakeOperations() []operation {
 	}
 	return []operation{
 		common(http.MethodGet, "/api/v1/awake", "getAwake", nil, nil),
-		common(http.MethodGet, "/api/v1/awake/observations", "observeAwake", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/end", "endAwake", nil, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/extend", "extendAwake", controllers.ExtendAwakeRequest{}, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPut, "/api/v1/awake/settings", "setAwakeSettings", domain.AwakeSettings{}, nil),
-		common(http.MethodPut, "/api/v1/awake/rules", "setAwakeRules", controllers.AwakeRulesRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/authorize", "authorizeAwakeLowPower", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/revoke", "revokeAwakeLowPower", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
-		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
 	}
 }
 
