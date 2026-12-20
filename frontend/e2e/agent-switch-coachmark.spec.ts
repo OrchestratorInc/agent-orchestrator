@@ -88,9 +88,13 @@ test("Show me ends the tip and plays the demo over the real selector", async ({ 
 	await expect(coachmark(page)).toHaveCount(0);
 	const demo = page.getByTestId("agent-switch-demo");
 	await expect(demo.locator("video")).toBeVisible();
-	await page.waitForTimeout(1500);
+	// Click 1 opens the real selector; click 2 lands on another agent's logo without picking it.
+	await expect(page.getByRole("radiogroup", { name: "Agents" })).toBeVisible();
+	await page.waitForTimeout(2500);
 	if (shots) await page.screenshot({ path: `${shots}/show-me-demo.png` });
+	await expect(page.getByRole("radiogroup", { name: "Agents" }).getByRole("radio", { checked: true })).toHaveAccessibleName("Codex");
 	await page.keyboard.press("Escape");
 	await expect(demo).toHaveCount(0);
+	await expect(page.getByRole("menu")).toHaveCount(0);
 	expect(await page.evaluate(() => window.localStorage.getItem("ao.agentSwitchCoachmark.v1"))).toBe("dismissed");
 });
