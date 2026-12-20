@@ -117,11 +117,10 @@ var (
 	ErrChatCapabilityUnavailable = errors.New("chat model capability unavailable")
 	// ErrChatHistoryLoadFailed means one provider transcript load did not
 	// produce a replay: the ACP session/load answered with a provider-side
-	// failure (JSON-RPC -32603 "Internal error"), or a single load attempt ran
-	// past AO's per-attempt bound while the overall settle budget still had
-	// time left. Neither is an unsettled AO checkpoint, so callers must stop
-	// re-sending the same load and report the failure instead of spending the
-	// rest of the budget on it.
+	// verdict (JSON-RPC -32603 "Internal error"). That is not an unsettled AO
+	// checkpoint, so callers must stop re-sending the same load and report the
+	// failure instead of spending the rest of the budget on it. A load that
+	// merely ran out of time is ErrChatHistoryLoadDeadline, not this.
 	ErrChatHistoryLoadFailed = errors.New("chat conversation history load failed")
 
 	// ErrChatPromptStalled means the chat host's watchdog failed a prompt
@@ -130,6 +129,9 @@ var (
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
+
+// ErrChatHistoryLoadDeadline means a bounded transcript load timed out without a provider verdict.
+var ErrChatHistoryLoadDeadline = errors.New("chat conversation history load ran out of time")
 
 // ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
 // provider itself because the launch it needs changed (an Orchestrator V2
