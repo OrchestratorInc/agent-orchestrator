@@ -163,7 +163,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 }
 
 const NEW_ORCHESTRATOR_START_POLL_MS = 500;
-const NEW_ORCHESTRATOR_START_BUDGET_MS = 90_000;
+const NEW_ORCHESTRATOR_START_BUDGET_MS = 10_000;
 
 /**
  * Starts a new orchestrator's chat on this computer and resolves once its
@@ -173,11 +173,12 @@ const NEW_ORCHESTRATOR_START_BUDGET_MS = 90_000;
  */
 export function useStartNewOrchestratorChat() {
 	const queryClient = useQueryClient();
-	const start = async (projectId: string, deadline: number) => {
+	const start = async (projectId: string, signal: AbortSignal) => {
 		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
 		let sessionId = "";
-		while (Date.now() < deadline) {
-			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
+		while (!signal.aborted) {
+			const { data, error } = await apiClient.POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal });
+			if (signal.aborted) return;
 			if (error) throw error;
 			if (data.state === "failed") throw new AoError("ORCHESTRATOR_START_FAILED", data.reason || "The orchestrator could not start.");
 			if (data.state === "ready") {
@@ -187,18 +188,25 @@ export function useStartNewOrchestratorChat() {
 			}
 			await wait();
 		}
-		while (sessionId && Date.now() < deadline) {
-			const { data } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } } });
+		while (sessionId && !signal.aborted) {
+			const { data } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal });
+			if (signal.aborted) return;
 			if (data?.session?.provisionState !== "provisioning") break;
 			await wait();
 		}
-		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
+		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
 	};
 	// The budget also bounds a request that never answers: past it, the chat opens and shows the start itself.
 	return (projectId: string) => {
+		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const budget = new Promise<void>((resolve) => { timer = setTimeout(resolve, NEW_ORCHESTRATOR_START_BUDGET_MS); });
-		return Promise.race([start(projectId, Date.now() + NEW_ORCHESTRATOR_START_BUDGET_MS), budget]).finally(() => clearTimeout(timer));
+		const budget = new Promise<void>((resolve) => {
+			timer = setTimeout(() => {
+				resolve();
+				controller.abort();
+			}, NEW_ORCHESTRATOR_START_BUDGET_MS);
+		});
+		return Promise.race([start(projectId, controller.signal), budget]).finally(() => clearTimeout(timer));
 	};
 }
 
