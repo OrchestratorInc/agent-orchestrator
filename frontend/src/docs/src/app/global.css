@@ -1026,6 +1026,149 @@ button.docs-dock-field:hover {
   background: var(--selected);
 }
 
+/* Desktop downloads: one framed list with a group per OS, its logo and
+   name beside the downloads, each a whole-row link with the file type. */
+.docs-downloads {
+  margin-block: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--card);
+}
+
+.docs-download-group {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 8px 16px;
+  padding: 16px;
+}
+
+.docs-download-group + .docs-download-group {
+  border-top: 1px solid var(--border);
+}
+
+.docs-download-os {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding-inline: 8px;
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.docs-download-logo {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.docs-download-logo svg {
+  width: 20px;
+  height: 20px;
+}
+
+.docs-download-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-download-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.docs-download-row:hover {
+  background: var(--hover);
+}
+
+.docs-download-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.docs-download-build {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.docs-download-name {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.docs-download-detail,
+.docs-download-ext,
+.docs-download-extras {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.docs-download-ext {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.docs-download-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.docs-download-row:hover .docs-download-icon {
+  color: var(--foreground);
+}
+
+.docs-download-extras {
+  margin: 6px 0 0;
+  padding-inline: 12px;
+}
+
+.docs-download-extras a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+.docs-download-extras a:hover {
+  text-decoration-color: currentColor;
+}
+
+@media (max-width: 39.99rem) {
+  .docs-download-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 12px;
+  }
+
+  .docs-download-os {
+    height: 40px;
+  }
+}
+
 .docs-button svg {
   width: 14px;
   height: 14px;
