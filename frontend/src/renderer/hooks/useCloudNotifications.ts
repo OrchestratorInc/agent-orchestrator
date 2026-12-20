@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { subscribeCloudNotificationHints } from "../lib/cloud-notification-hints";
+import { useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { subscribeCloudNotificationHints, type CloudNotificationHint } from "../lib/cloud-notification-hints";
 import {
 	activeCloudNotification,
 	ASIDE_REPLY,
@@ -50,6 +50,11 @@ const STREAM_RETRY_MAX_MS = 30_000;
 // An inbox read this fresh is still a safe cursor for a new stream: the probe
 // that found the inbox has usually just made it.
 const STREAM_CURSOR_MAX_AGE_MS = 5000;
+// No two reads a burst of refreshes starts (stream events, hints, stream ends)
+// begin closer together than this; see coalescedRefresh.
+const REFRESH_MIN_GAP_MS = 1000;
+// Hint ids remembered per stream, so a hint delivered on several terminal sockets reads once.
+const MAX_SEEN_HINTS = 200;
 /** At most this many ids go in one state change (the contract's cap). */
 const MAX_STATE_CHANGE_IDS = 200;
 
@@ -92,7 +97,7 @@ export function useCloudNotifications(
 	});
 
 	useInboxStream(live && mode === "inbox", client, base, userId, queryClient);
-	useLegacyStream(live && mode === "legacy" && orgId !== "", base, orgId, userId, status, queryClient);
+	useLegacyStream(live && mode === "legacy" && orgId !== "", client, base, orgId, userId, status, queryClient);
 
 	const active = mode === "legacy" ? legacyQuery : inboxQuery;
 	// Cleared rows are hidden per signed-in user: notifications belong to one
@@ -299,11 +304,66 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Keeps the inbox live from the caller's /me stream. Each connection resumes
- * from the sequence of a fresh inbox read, so it carries only events newer
- * than what the list shows: neither the first load nor a reconnect replays
- * old events, and every event it delivers is published for desktop alerts and
- * for prefetching the session a mention points at.
+ * Reads the queries under `keys` again on request, coalesced: at most one read
+ * in flight, each starting at least REFRESH_MIN_GAP_MS after the one before,
+ * and one more read after it for every request made while it ran or waited.
+ * A burst of requests (a stream's replay, a run of hints) is then one read and
+ * one trailing read, not one read per request. invalidateQueries runs with
+ * cancelRefetch false, so it joins a read already under way: the default starts
+ * a new request each time while the old one goes on (the list reads do not
+ * consume the abort signal, so nothing stops them).
+ */
+function coalescedRefresh(queryClient: QueryClient, keys: readonly QueryKey[], signal: AbortSignal): () => void {
+	let running = false;
+	let pending = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let lastStart = Number.NEGATIVE_INFINITY;
+	const start = () => {
+		timer = undefined;
+		if (signal.aborted) return;
+		running = true;
+		pending = false;
+		lastStart = Date.now();
+		void Promise.allSettled(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }))).finally(() => {
+			running = false;
+			if (pending) request();
+		});
+	};
+	const request = () => {
+		if (signal.aborted) return;
+		pending = true;
+		if (running || timer !== undefined) return;
+		const wait = lastStart + REFRESH_MIN_GAP_MS - Date.now();
+		if (wait > 0) timer = setTimeout(start, wait);
+		else start();
+	};
+	signal.addEventListener("abort", () => { if (timer !== undefined) clearTimeout(timer); }, { once: true });
+	return request;
+}
+
+/**
+ * Calls `refresh` for each hint whose event it has not heard yet: the control
+ * plane may deliver one hint on every open terminal socket. Returns the unsubscribe.
+ */
+function subscribeHintsOnce(refresh: () => void): () => void {
+	const seen = new Set<string>();
+	return subscribeCloudNotificationHints((hint: CloudNotificationHint) => {
+		if (seen.has(hint.eventId)) return;
+		seen.add(hint.eventId);
+		if (seen.size > MAX_SEEN_HINTS) seen.delete(seen.values().next().value as string);
+		refresh();
+	});
+}
+
+/**
+ * Keeps the inbox live from the caller's /me stream. Every connection names
+ * where to start: after the newest event this loop heard, or before it heard
+ * one, after the sequence of a fresh inbox read, so it carries only events
+ * newer than what the list shows. It never opens without one: the control
+ * plane would replay every past event. Every event it delivers is published
+ * for desktop alerts and for prefetching the session a mention points at. The
+ * list and the views an event touches are read again through coalescedRefresh,
+ * so a burst of events or hints is one read of each and one after it.
  */
 function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, userId: string, queryClient: QueryClient): void {
 	useEffect(() => {
@@ -313,36 +373,40 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 		// The control plane owns the authoritative list, unread count, and
 		// sequence, so a durable event or a pre-durable hint refreshes from the
 		// source rather than being patched into the cache.
-		const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
-		const stopHints = subscribeCloudNotificationHints(refresh);
+		const refresh = coalescedRefresh(queryClient, [key], controller.signal);
+		const rereadViews = coalescedRefresh(queryClient, [cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, orchestratorChildrenQueryKey], controller.signal);
+		const stopHints = subscribeHintsOnce(refresh);
 		const run = async () => {
 			let delay = STREAM_RETRY_MS;
+			let lastSeen: number | undefined;
 			while (!controller.signal.aborted) {
-				let after: number | undefined;
-				try {
-					const page = await queryClient.fetchQuery({
-						queryKey: key,
-						queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
-						staleTime: STREAM_CURSOR_MAX_AGE_MS,
-					});
-					after = page.latestSequence;
-				} catch {
-					// Read again after the pause below.
+				let after = lastSeen;
+				if (after === undefined) {
+					try {
+						const page = await queryClient.fetchQuery({
+							queryKey: key,
+							queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
+							staleTime: STREAM_CURSOR_MAX_AGE_MS,
+						});
+						after = page.latestSequence;
+					} catch {
+						// Read again after the pause below.
+					}
 				}
 				if (controller.signal.aborted) return;
 				let failed = after === undefined;
 				if (after !== undefined) {
+					const from = after;
 					await subscribeMyNotificationEventsBridged({
 						baseUrl: base,
-						after,
+						after: from,
 						signal: controller.signal,
 						onEvent: (event) => {
+							lastSeen = Math.max(lastSeen ?? from, event.sequence);
 							// A resolved row leaves the bell at once, before the list is read again.
 							if (event.kind === "notification_resolved") resolveInCache(queryClient, key, event.notification);
 							refresh();
-							void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-							void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
-							void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
+							rereadViews();
 							publishLiveCloudNotificationEvent(event);
 						},
 						onError: () => { failed = true; },
@@ -359,8 +423,15 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 	}, [base, client, enabled, queryClient, userId]);
 }
 
-/** The active organization's stream, on a control plane from before mentions. */
-function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: string, status: "all" | "unread" | "read", queryClient: QueryClient): void {
+/**
+ * The active organization's stream, on a control plane from before mentions.
+ * As the /me stream, every connection names where to start: after the newest
+ * event heard, or before one, after the sequence of a list read. Without one
+ * (the read failed, or the list carries no sequence) it opens nothing and tries
+ * again after a pause that doubles while it keeps failing. Reads go through
+ * coalescedRefresh.
+ */
+function useLegacyStream(enabled: boolean, client: CloudCpClient, base: string, orgId: string, userId: string, status: "all" | "unread" | "read", queryClient: QueryClient): void {
 	useEffect(() => {
 		if (!enabled) return;
 		const notificationsKey = cloudNotificationsQueryKey(base, orgId, userId, status);
@@ -372,25 +443,43 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 		// title/body. A hint arrives over the terminal WebSocket before the durable
 		// inbox row commits, so it acts as a low-latency refetch trigger; REST/SSE
 		// remain the recovery source after a reconnect.
-		const refresh = () => { void queryClient.invalidateQueries({ queryKey: notificationsKey }); };
-		const stopHints = subscribeCloudNotificationHints(refresh);
+		const refresh = coalescedRefresh(queryClient, [notificationsKey], controller.signal);
+		const rereadViews = coalescedRefresh(queryClient, [cloudSessionsQueryKey, orchestratorChildrenQueryKey], controller.signal);
+		const stopHints = subscribeHintsOnce(refresh);
 		let after: number | undefined;
 		const reconnect = async () => {
+			let delay = STREAM_RETRY_MS;
 			while (!controller.signal.aborted) {
-				await subscribeNotificationEventsBridged({ baseUrl: base, orgId, after, signal: controller.signal, onEvent: (event) => {
-					after = Math.max(after ?? 0, event.sequence);
-					refresh();
-					void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-					void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
-				}, onError: refresh });
+				if (after === undefined) {
+					try {
+						const page = await queryClient.fetchQuery({
+							queryKey: notificationsKey,
+							queryFn: () => client.listNotifications(orgId, { status }),
+							staleTime: STREAM_CURSOR_MAX_AGE_MS,
+						});
+						if (typeof page.latestSequence === "number") after = page.latestSequence;
+					} catch {
+						// Read again after the pause below.
+					}
+					if (controller.signal.aborted) return;
+				}
+				let failed = after === undefined;
+				if (after !== undefined) {
+					await subscribeNotificationEventsBridged({ baseUrl: base, orgId, after, signal: controller.signal, onEvent: (event) => {
+						after = Math.max(after ?? 0, event.sequence);
+						refresh();
+						rereadViews();
+					}, onError: () => { failed = true; } });
+				}
 				if (controller.signal.aborted) return;
 				refresh();
-				await pause(STREAM_RETRY_MS, controller.signal);
+				delay = failed ? Math.min(delay * 2, STREAM_RETRY_MAX_MS) : STREAM_RETRY_MS;
+				await pause(delay, controller.signal);
 			}
 		};
 		void reconnect();
 		return () => { stopHints(); controller.abort(); };
-	}, [base, enabled, orgId, queryClient, status, userId]);
+	}, [base, client, enabled, orgId, queryClient, status, userId]);
 }
 
 /**
