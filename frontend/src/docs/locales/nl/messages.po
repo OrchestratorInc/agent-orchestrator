@@ -24,6 +24,10 @@ msgctxt "sidebar section"
 msgid "Built-in capabilities"
 msgstr "Ingebouwde functies"
 
+msgctxt "header tab"
+msgid "Capabilities"
+msgstr "Mogelijkheden"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Kies een taal"
@@ -60,14 +64,23 @@ msgctxt "heading anchor"
 msgid "Copy link to this section"
 msgstr "Link naar deze sectie kopiëren"
 
-msgid "Copy Markdown"
-msgstr "Markdown kopiëren"
+msgctxt "page actions"
+msgid "Copy page"
+msgstr "Pagina kopiëren"
 
 msgid "Docs"
 msgstr "Documentatie"
 
+msgctxt "header"
+msgid "Download"
+msgstr "Downloaden"
+
+msgctxt "article footer"
+msgid "Edit this page"
+msgstr "Deze pagina bewerken"
+
 msgctxt "sidebar section"
-msgid "Getting Started"
+msgid "Getting started"
 msgstr "Aan de slag"
 
 msgctxt "sidebar section"
@@ -82,12 +95,36 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Zijbalk verbergen"
 
+msgctxt "article footer"
+msgid "Last updated {date}"
+msgstr "Laatst bijgewerkt op {date}"
+
 msgid "Main site"
 msgstr "Hoofdsite"
+
+msgctxt "header"
+msgid "More"
+msgstr "Meer"
+
+msgctxt "page actions"
+msgid "More page actions"
+msgstr "Meer pagina-acties"
+
+msgctxt "article footer"
+msgid "More pages"
+msgstr "Meer pagina's"
+
+msgctxt "article footer"
+msgid "Next"
+msgstr "Volgende"
 
 msgctxt "pagination"
 msgid "Next"
 msgstr "Volgende"
+
+msgctxt "bottom bar"
+msgid "Next page"
+msgstr "Volgende pagina"
 
 msgctxt "table of contents"
 msgid "No headings"
@@ -105,9 +142,6 @@ msgctxt "table of contents"
 msgid "On this page"
 msgstr "Op deze pagina"
 
-msgid "Open in"
-msgstr "Openen in"
-
 msgid "Open in {name}"
 msgstr "Openen in {name}"
 
@@ -119,12 +153,24 @@ msgctxt "sidebar"
 msgid "Open sidebar"
 msgstr "Zijbalk openen"
 
+msgctxt "sidebar"
+msgid "Overview"
+msgstr "Overzicht"
+
 msgid "Page not found"
 msgstr "Pagina niet gevonden"
+
+msgctxt "article footer"
+msgid "Previous"
+msgstr "Vorige"
 
 msgctxt "pagination"
 msgid "Previous"
 msgstr "Vorige"
+
+msgctxt "bottom bar"
+msgid "Previous page"
+msgstr "Vorige pagina"
 
 msgid "Read {markdownUrl} and answer my questions about it."
 msgstr "Lees {markdownUrl} en beantwoord mijn vragen erover."
@@ -141,9 +187,21 @@ msgctxt "search"
 msgid "Search"
 msgstr "Zoeken"
 
+msgctxt "search"
+msgid "Search docs"
+msgstr "Documentatie doorzoeken"
+
+msgctxt "header"
+msgid "Sections"
+msgstr "Secties"
+
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Zijbalk tonen"
+
+msgctxt "header"
+msgid "Switch theme"
+msgstr "Thema wisselen"
 
 msgctxt "table of contents"
 msgid "Table of contents"
@@ -170,6 +228,10 @@ msgstr "Trackers"
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
 msgstr "Orchestrator gebruiken"
+
+msgctxt "page actions"
+msgid "View as Markdown"
+msgstr "Bekijken als Markdown"
 
 msgid "View on GitHub"
 msgstr "Bekijken op GitHub"
