@@ -93,7 +93,7 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 				<div
 					role="group"
 					aria-label={label}
-					className="pointer-events-auto absolute bottom-6 left-5 w-72 overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay shadow-(--shadow-popover)"
+					className="pointer-events-auto absolute bottom-6 left-5 w-96 overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay shadow-(--shadow-popover)"
 				>
 					<video src={demoVideo} autoPlay muted playsInline aria-label={label} className="block w-full" />
 					<div className="flex items-center gap-2 px-3 py-2">

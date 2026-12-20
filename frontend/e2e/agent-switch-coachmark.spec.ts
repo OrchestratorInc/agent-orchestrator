@@ -79,3 +79,18 @@ test("the agent switch coachmark waits for 30 active minutes", async ({ page }) 
 	await page.waitForTimeout(20_000);
 	await expect(coachmark(page)).toHaveCount(0);
 });
+
+test("Show me ends the tip and plays the demo over the real selector", async ({ page }) => {
+	await openChat(page, { "ao.activeTime.v1": String(30 * 60_000) });
+	await expect(coachmark(page)).toBeVisible({ timeout: 30_000 });
+	if (shots) await page.screenshot({ path: `${shots}/show-me-tip.png` });
+	await coachmark(page).getByRole("button", { name: "Show me" }).click();
+	await expect(coachmark(page)).toHaveCount(0);
+	const demo = page.getByTestId("agent-switch-demo");
+	await expect(demo.locator("video")).toBeVisible();
+	await page.waitForTimeout(1500);
+	if (shots) await page.screenshot({ path: `${shots}/show-me-demo.png` });
+	await page.keyboard.press("Escape");
+	await expect(demo).toHaveCount(0);
+	expect(await page.evaluate(() => window.localStorage.getItem("ao.agentSwitchCoachmark.v1"))).toBe("dismissed");
+});
