@@ -961,6 +961,31 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 	}
 }
 
+func TestRetryIgnoresAQuotedOverflowPathFromAnotherSession(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	msg := ports.ChatUserMessage{Text: "why did worker-2 miss .ao/attachments/attachment-updates-0123456789abcdef.md?",
+		ClientMessageID: "q-1", Origin: domain.MessageOriginHuman}
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitSentTexts(h.conv, 1)
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("provider failed")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sent := awaitSentTexts(h.conv, 2); sent[1] != msg.Text {
+		t.Fatalf("retry = %q, want the prompt unchanged", sent[1])
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".ao")); !os.IsNotExist(err) {
+		t.Fatalf("retry of a quoted path wrote into the worktree: %v", err)
+	}
+}
+
 func TestCodexKeepsTextInlineWhenItShould(t *testing.T) {
 	long := longText("words")
 	for name, tc := range map[string]struct {

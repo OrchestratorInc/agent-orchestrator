@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -65,17 +66,21 @@ var overflowRef = regexp.MustCompile(`\.ao/attachments/(attachment-(?:pr-)?updat
 // RestoreOverflow rewrites the worktree copy of each overflow file text points
 // at from its canonical copy, for a retry sent after the worktree was cleaned.
 func (s *Store) RestoreOverflow(ctx context.Context, id domain.SessionID, workspacePath, text string) error {
-	matches := overflowRef.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
-		return err
-	}
-	for _, match := range matches {
+	ignored := false
+	for _, match := range overflowRef.FindAllStringSubmatch(text, -1) {
 		file, _, err := s.Open(ctx, id, match[1])
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return errors.Errorf("open canonical %s: %w", match[1], err)
+		}
+		if !ignored {
+			if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
+				_ = file.Close()
+				return err
+			}
+			ignored = true
 		}
 		err = writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), match[1], file, true)
 		_ = file.Close()
