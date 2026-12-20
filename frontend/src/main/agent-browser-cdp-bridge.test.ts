@@ -664,7 +664,7 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 		}
 	});
 
-	it("keeps the page's real viewport", async () => {
+	it("keeps the page's real viewport and suppresses Page.bringToFront focus steals", async () => {
 		const debug = new FakeDebugger();
 		const targets: AgentBrowserTarget[] = [
 			{ id: "t1", url: "https://example.com/", title: "Example", debugger: debug },
@@ -677,7 +677,9 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 		};
 		const bridge = new AgentBrowserCDPBridge(provider);
 		const endpoint = await bridge.start();
+		expect(bridge.hasClient()).toBe(false);
 		const socket = await connect(endpoint);
+		await vi.waitFor(() => expect(bridge.hasClient()).toBe(true));
 
 		try {
 			const attached = await rpc(socket, 1, "Target.attachToTarget", { targetId: "t1", flatten: true });
@@ -690,11 +692,14 @@ describe("worker-scoped agent-browser CDP bridge", () => {
 				sessionId,
 			);
 			const clear = await rpc(socket, 3, "Emulation.clearDeviceMetricsOverride", {}, sessionId);
+			const front = await rpc(socket, 4, "Page.bringToFront", {}, sessionId);
 			expect(set.error).toBeUndefined();
 			expect(clear.error).toBeUndefined();
+			expect(front.error).toBeUndefined();
 			expect(debug.sendCommand).not.toHaveBeenCalled();
 		} finally {
 			socket.close();
+			await vi.waitFor(() => expect(bridge.hasClient()).toBe(false));
 			await bridge.close();
 		}
 	});

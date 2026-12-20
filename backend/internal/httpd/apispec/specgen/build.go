@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
@@ -180,7 +181,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainChatExcerptTurnMessage":                         "ChatExcerptTurnMessage",
 	"ControllersConversationFindResponse":                  "ConversationFindResponse",
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
+	"DictationStatus":                                      "DictationStatus",
+	"DictationModel":                                       "DictationModel",
+	"ControllersDictationRequest":                          "DictationRequest",
 	"ControllersBackgroundTaskResponse":                    "BackgroundTaskResponse",
+	"ControllersTaskStatusResponse":                        "TaskStatusResponse",
 	"ControllersBackgroundTasksResponse":                   "BackgroundTasksResponse",
 	"ControllersBackgroundTaskOutputResponse":              "BackgroundTaskOutputResponse",
 	"ControllersListBackgroundTasksResponse":               "ListBackgroundTasksResponse",
@@ -247,10 +252,18 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersLocalSkillResponse":                        "LocalSkillResponse",
+	"ControllersLocalSkillsResponse":                       "LocalSkillsResponse",
+	"ControllersPackSkillRequest":                          "PackSkillRequest",
+	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
-	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
+	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
+	"ControllersUpdateOrchestratorNotificationsRequest":    "UpdateOrchestratorNotificationsRequest",
+	"ControllersOrchestratorNotificationSettings":          "OrchestratorNotificationSettings",
+	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
+	"ControllersUpdateArchiveOnMergeRequest":               "UpdateArchiveOnMergeRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
 	"ControllersConversationTurnResponse":                  "ConversationTurnResponse",
 	"ControllersConversationUsageLimitResponse":            "ConversationUsageLimitResponse",
@@ -427,22 +440,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionArtifactView":                      "SessionArtifact",
 	"ControllersSessionPreviewResponse":                   "SessionPreviewResponse",
 	"ControllersSetSessionPreviewRequest":                 "SetSessionPreviewRequest",
+	"ControllersMarkSessionReadRequest":                   "MarkSessionReadRequest",
 	"ControllersStartPreviewServerRequest":                "StartPreviewServerRequest",
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
 	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
-	"ControllersApprovalPendingResponse":                  "ApprovalPendingResponse",
-	"ControllersApprovalListResponse":                     "ApprovalListResponse",
-	"ControllersApprovalIDParam":                          "ApprovalIDParam",
-	"ControllersApprovalDecisionRequest":                  "ApprovalDecisionRequest",
-	"ControllersApprovalDecisionResponse":                 "ApprovalDecisionResponse",
-	"ControllersApprovalAuditQuery":                       "ApprovalAuditQuery",
-	"ControllersApprovalAuditEntryResponse":               "ApprovalAuditEntryResponse",
-	"ControllersApprovalAuditResponse":                    "ApprovalAuditResponse",
-	"ControllersApprovalPolicyQuery":                      "ApprovalPolicyQuery",
-	"ControllersApprovalSiteRuleResponse":                 "ApprovalSiteRuleResponse",
-	"ControllersApprovalPolicyResponse":                   "ApprovalPolicyResponse",
-	"ControllersApprovalPolicyRequest":                    "ApprovalPolicyRequest",
-	"ControllersApprovalSiteRuleQuery":                    "ApprovalSiteRuleQuery",
 	"ControllersBrowserRemoteCommandRequest":              "BrowserRemoteCommandRequest",
 	"ControllersBrowserRemoteCommandResponse":             "BrowserRemoteCommandResponse",
 	"ControllersBrowserStatusResponse":                    "BrowserStatusResponse",
@@ -452,6 +453,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDeviceLease":                              "DeviceLease",
 	"ControllersDeviceStatusResponse":                     "DeviceStatusResponse",
 	"ControllersDeviceAvailabilityRequest":                "DeviceAvailabilityRequest",
+	"ControllersWirelessPairingView":                      "WirelessPairing",
+	"ControllersWirelessPairingResponse":                  "WirelessPairingResponse",
 	"ControllersDeviceAvailabilityResponse":               "DeviceAvailabilityResponse",
 	"ControllersSessionDeviceResponse":                    "SessionDeviceResponse",
 	"ControllersOpenSessionDeviceRequest":                 "OpenSessionDeviceRequest",
@@ -544,6 +547,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersArtifactSnapshotPartHashesResponse":       "ArtifactSnapshotPartHashesResponse",
 	"ControllersArtifactSnapshotPresignedPart":            "ArtifactSnapshotPresignedPart",
 	"ControllersUploadArtifactSnapshotRequest":            "UploadArtifactSnapshotRequest",
+	"ControllersShareLinkRecord":                          "ShareLinkRecord",
+	"ControllersShareLinksResponse":                       "ShareLinksResponse",
+	"ControllersSetShareLinkRequest":                      "SetShareLinkRequest",
+	"ControllersShareLinkAccessRequest":                   "ShareLinkAccessRequest",
+	"ControllersAdoptShareLinkRequest":                    "AdoptShareLinkRequest",
+	"ControllersShareLinkState":                           "ShareLinkState",
+	"ControllersSyncShareLinksRequest":                    "SyncShareLinksRequest",
+	"ControllersRecordSnapshotShareRequest":               "RecordSnapshotShareRequest",
+	"ControllersShareLinkIDParam":                         "ShareLinkIDParam",
 	"ControllersRegisterArtifactsResponse":                "RegisterArtifactsResponse",
 	"ControllersPRFileQuery":                              "PRFileQuery",
 	"ControllersPRFileRevisionQuery":                      "PRFileRevisionQuery",
@@ -749,6 +761,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateReportRequest":              "CreateReportRequest",
 	"ControllersReportOutputRequest":              "ReportOutputRequest",
 	"ControllersCreateReportResponse":             "CreateReportResponse",
+	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
+	"ControllersFollowUpResponse":                 "FollowUpResponse",
+	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
+	"ControllersRoutineResponse":                  "RoutineResponse",
+	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
 	"ControllersReportResponse":                   "ReportResponse",
 	"ControllersListReportsResponse":              "ListReportsResponse",
@@ -876,6 +893,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
 	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
+	"ControllersAutoReviewDecision":    "AutoReviewDecision",
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
 	"ControllersTriggerReviewResponse": "TriggerReviewResponse",
@@ -962,6 +980,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectSetConfigInput":             "SetProjectConfigInput",
 	"ProjectUpdateSettingsInput":        "UpdateProjectSettingsInput",
 	"ProjectWorkspaceRepo":              "WorkspaceRepo",
+	"ProjectAddRepoInput":               "AddProjectRepoInput",
+	"ProjectUpdateRepoInput":            "UpdateProjectRepoInput",
+	"ControllersProjectReposResponse":   "ProjectReposResponse",
+	"DomainWorkspaceRepoSetup":          "WorkspaceRepoSetup",
+	"ProjectSetIdentityInput":           "SetOrchestratorIdentityInput",
+	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
+	"ProjectIdentityView":               "OrchestratorIdentityView",
+	"DomainOrchestratorIdentity":        "OrchestratorIdentity",
+	"DomainOrchestratorRoutine":         "OrchestratorRoutine",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
@@ -1120,6 +1147,8 @@ func operations() []operation {
 	ops = append(ops, reviewOperations()...)
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
+	ops = append(ops, followUpOperations()...)
+	ops = append(ops, routineOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, webhookOperations()...)
@@ -1131,16 +1160,15 @@ func operations() []operation {
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
 	ops = append(ops, browserOperations()...)
-	ops = append(ops, approvalOperations()...)
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
-	ops = append(ops, botOperations()...)
-	ops = append(ops, botFolderOperations()...)
+	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
+	ops = append(ops, dictationOperations()...)
 	ops = append(ops, remoteComputerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
@@ -1176,6 +1204,7 @@ func automationOperations() []operation {
 	id := []any{controllers.AutomationIDParam{}}
 	commonErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
 		{http.StatusNotFound, envelope.APIError{}},
 		{http.StatusInternalServerError, envelope.APIError{}},
 		{http.StatusNotImplemented, envelope.APIError{}},
@@ -1186,7 +1215,7 @@ func automationOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}", id: "getAutomation", tag: "automations", summary: "Get one recurring automation", pathParams: id, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodPatch, path: "/api/v1/automations/{automationId}", id: "updateAutomation", tag: "automations", summary: "Update a recurring automation", pathParams: id, reqBody: controllers.UpdateAutomationRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodDelete, path: "/api/v1/automations/{automationId}", id: "deleteAutomation", tag: "automations", summary: "Delete an automation and its run history", pathParams: id, resps: append([]respUnit{{http.StatusNoContent, nil}}, commonErrors...)},
-		{method: http.MethodPost, path: "/api/v1/automations/{automationId}/run", id: "runAutomation", tag: "automations", summary: "Queue one manual run of an automation now", pathParams: id, resps: append([]respUnit{{http.StatusAccepted, controllers.AutomationRunEnvelope{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/{automationId}/run", id: "runAutomation", tag: "automations", summary: "Queue one manual run of an automation now", pathParams: id, resps: append([]respUnit{{http.StatusAccepted, controllers.AutomationRunEnvelope{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/runs", id: "listAutomationRuns", tag: "automations", summary: "List durable automation run history", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationRunsResponse{}}}, commonErrors...)},
 	}
 }
@@ -1371,6 +1400,59 @@ func reportOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}}
+}
+
+func routineOperations() []operation {
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/projects/{id}/routines", id: "listProjectRoutines", tag: "projects",
+		summary:    "List a project's orchestrator routines with their next and last runs (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.ListRoutinesResponse{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/projects/{id}/routines/{routineId}/pause", id: "setProjectRoutinePaused", tag: "projects",
+		summary:    "Pause or resume one of a project's orchestrator routines (V2)",
+		pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutineIDParam{}},
+		reqBody:    controllers.SetRoutinePausedRequest{},
+		resps: []respUnit{
+			{http.StatusOK, controllers.SetRoutinePausedResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}}
+}
+
+func followUpOperations() []operation {
+	errs := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{{
+		method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/follow-ups", id: "listFollowUps", tag: "reports",
+		summary:    "List the follow-ups of an orchestrator's project (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.ListFollowUpsQuery{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.ListFollowUpsResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/follow-ups", id: "createFollowUp", tag: "reports",
+		summary:    "Set a timer or worker watch that wakes the orchestrator (V2)",
+		pathParams: []any{controllers.SessionIDParam{}},
+		reqBody:    controllers.CreateFollowUpRequest{},
+		resps:      append([]respUnit{{http.StatusCreated, controllers.FollowUpResponse{}}}, errs...),
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel", id: "cancelFollowUp", tag: "reports",
+		summary:    "Cancel an open follow-up (V2)",
+		pathParams: []any{controllers.SessionIDParam{}, controllers.FollowUpIDParam{}},
+		resps:      append([]respUnit{{http.StatusOK, controllers.FollowUpResponse{}}, {http.StatusConflict, envelope.APIError{}}}, errs...),
 	}}
 }
 
@@ -1800,6 +1882,23 @@ func deviceOperations() []operation {
 			resps:   []respUnit{{http.StatusAccepted, controllers.DeviceStatusResponse{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/devices/wireless-pairings", id: "startDeviceWirelessPairing", tag: "devices",
+			summary: "Make a QR code an Android phone scans to pair over Wireless debugging, and pair with the phone that scans it",
+			resps:   []respUnit{{http.StatusCreated, controllers.WirelessPairingResponse{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/devices/wireless-pairings/{pairingId}", id: "getDeviceWirelessPairing", tag: "devices",
+			summary:    "Report how pairing a phone over Wireless debugging is going",
+			pathParams: []any{controllers.WirelessPairingIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.WirelessPairingResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/devices/wireless-pairings/{pairingId}", id: "cancelDeviceWirelessPairing", tag: "devices",
+			summary:    "Stop waiting for a phone to scan a pairing code",
+			pathParams: []any{controllers.WirelessPairingIDParam{}},
+			resps:      []respUnit{{http.StatusNoContent, nil}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device", id: "getSessionDevice", tag: "devices",
 			summary:    "Get the devices a session holds (one per platform at most)",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.DevicePlatformQuery{}},
@@ -1909,7 +2008,7 @@ func browserOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/browser/remote-commands", id: "executeRemoteBrowserCommand", tag: "browser",
-			summary:    "Run an agent-browser command on this host's self-hosted agent browser, after the approval gate",
+			summary:    "Run an agent-browser command on this host's self-hosted agent browser",
 			pathParams: []any{controllers.BrowserCapabilityHeader{}},
 			reqBody:    controllers.BrowserRemoteCommandRequest{},
 			resps: []respUnit{
@@ -1936,88 +2035,6 @@ func browserOperations() []operation {
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusGatewayTimeout, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// approvalOperations declares the /approvals operations: the prompt that holds
-// consequential agent actions for the user, its policy, and the audit log.
-func approvalOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/approvals", id: "listApprovals", tag: "approvals",
-			summary: "List agent actions waiting for the user's approval",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalListResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/stream", id: "streamApprovals", tag: "approvals",
-			summary: "Stream approval requests as they arrive and end",
-			resps: []respUnit{
-				{http.StatusOK, ""},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-			contentTypes: map[int]string{http.StatusOK: "text/event-stream"},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/approvals/{id}/decision", id: "decideApproval", tag: "approvals",
-			summary:    "Allow once, always allow on this site, or deny a pending agent action",
-			pathParams: []any{controllers.ApprovalIDParam{}},
-			reqBody:    controllers.ApprovalDecisionRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalDecisionResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/audit", id: "listApprovalAudit", tag: "approvals",
-			summary:    "Read the log of gated agent actions and how each was decided",
-			pathParams: []any{controllers.ApprovalAuditQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalAuditResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/approvals/policy", id: "getApprovalPolicy", tag: "approvals",
-			summary:    "Read a session's approval mode and the sites always allowed",
-			pathParams: []any{controllers.ApprovalPolicyQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/approvals/policy", id: "setApprovalPolicy", tag: "approvals",
-			summary: "Change when a session asks before acting: off, risky actions, or every form submission",
-			reqBody: controllers.ApprovalPolicyRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/approvals/sites", id: "removeApprovalSiteRule", tag: "approvals",
-			summary:    "Forget an always-allow choice for a site and category",
-			pathParams: []any{controllers.ApprovalSiteRuleQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -2241,9 +2258,65 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
-			summary: "Show or hide bots in the app",
-			reqBody: controllers.UpdateBotsExperienceRequest{},
+			method: http.MethodPatch, path: "/api/v1/settings/orchestrator-mode", id: "updateOrchestratorMode", tag: "settings",
+			summary: "Switch the app between Orchestrator V1 (projects) and V2 (bots)",
+			reqBody: controllers.UpdateOrchestratorModeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/settings/cloud-skills/local", id: "listLocalSkills", tag: "settings",
+			summary: "List the user's own skills on this computer as AO Cloud would store them, and this computer's id",
+			resps: []respUnit{
+				{http.StatusOK, controllers.LocalSkillsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/settings/cloud-skills/local/{folder}/bundle", id: "getLocalSkillBundle", tag: "settings",
+			summary:    "Pack one of the user's own skills as a gzipped tar for AO Cloud, leaving out files that look like secrets",
+			pathParams: []any{controllers.LocalSkillFolderParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/settings/cloud-skills/pack", id: "packChosenSkill", tag: "settings",
+			summary: "Pack a skill folder or .zip the person picked as a gzipped tar for AO Cloud, with the same rules as their own skills",
+			reqBody: controllers.PackSkillRequest{},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
+			summary: "Mirror the app's Notifications revamp switch",
+			reqBody: controllers.UpdateNotificationsRevampRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/orchestrator-notifications", id: "updateOrchestratorNotifications", tag: "settings",
+			summary: "Choose which V2 orchestrator messages notify the user",
+			reqBody: controllers.UpdateOrchestratorNotificationsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -2285,6 +2358,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/archive-on-merge", id: "updateArchiveOnMerge", tag: "settings",
+			summary: "Choose whether worker sessions are archived once all their pull requests merge",
+			reqBody: controllers.UpdateArchiveOnMergeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/commit-attribution", id: "updateCommitAttribution", tag: "settings",
 			summary: "Choose whether new sessions credit Orchestrator on their commits and PRs (beta)",
 			reqBody: controllers.UpdateCommitAttributionRequest{},
@@ -2312,6 +2396,18 @@ func shellTerminalOperations() []operation {
 			summary:    "List native background work for attached session controllers",
 			pathParams: []any{controllers.ListUsageSessionsQuery{}},
 			resps:      []respUnit{{http.StatusOK, controllers.ListBackgroundTasksResponse{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task", id: "getTaskStatus", tag: "conversations",
+			summary:    "Read whether a Chat session's task, its workers and their reports are done",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.TaskStatusQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.TaskStatusResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusBadGateway, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",
@@ -2389,6 +2485,20 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/provider-switch", id: "switchSessionProvider", tag: "conversations",
 			summary:    "Switch an idle Chat session to another provider",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ProviderSwitchRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProviderSwitchResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/fresh-session", id: "startFreshSession", tag: "conversations",
+			summary:    "Start a fresh provider session and deliver its first message",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.ProviderSwitchRequest{},
 			resps: []respUnit{
@@ -2528,6 +2638,12 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", id: "putSessionSideChatDraft", tag: "conversations",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.SideChatIDParam{}}, reqBody: controllers.SideDraftRequest{},
+			resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/conversation/composer-draft", id: "putSessionComposerDraft", tag: "conversations",
+			summary:    "Report whether a chat composer holds unsent text",
+			pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.ComposerDraftRequest{},
 			resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}},
 		},
 		{
@@ -4568,6 +4684,67 @@ func projectOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/identity", id: "setOrchestratorIdentity", tag: "projects",
+			summary:    "Edit a project's bot: name, color, objective and set-up state",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.SetIdentityInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/repos", id: "listProjectRepos", tag: "projects",
+			summary:    "List a project's repos",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectReposResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/repos", id: "addProjectRepo", tag: "projects",
+			summary:    "Add a repo from anywhere on disk to a project",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    projectsvc.AddRepoInput{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/repos/{name}", id: "updateProjectRepo", tag: "projects",
+			summary:    "Replace one repo's own setup",
+			pathParams: []any{controllers.ProjectRepoParam{}},
+			reqBody:    projectsvc.UpdateRepoInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/projects/{id}/repos/{name}", id: "removeProjectRepo", tag: "projects",
+			summary:    "Remove a repo added to a project; scanned repos follow the folder",
+			pathParams: []any{controllers.ProjectRepoParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/projects/{id}", id: "removeProject", tag: "projects",
 			summary:    "Remove a project; stops sessions, cleans workspaces, unregisters",
 			pathParams: []any{controllers.ProjectIDParam{}},
@@ -4589,6 +4766,7 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
@@ -4620,6 +4798,19 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SessionResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/read", id: "markSessionRead", tag: "sessions",
+			summary:    "Mark a session read up to a reply, or its last reply unread",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MarkSessionReadRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
@@ -5037,6 +5228,53 @@ func sessionOperations() []operation {
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/share-record", id: "recordArtifactSnapshotShare", tag: "sessions",
+			summary:    "Record that a snapshot was published as a share link, as the desktop records its own publish",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ArtifactSnapshotParam{}},
+			reqBody:    controllers.RecordSnapshotShareRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/share-links", id: "listShareLinkRecords", tag: "sessions",
+			summary: "List which share link each artifact file was published to",
+			resps:   []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/share-links", id: "setShareLinkRecord", tag: "sessions",
+			summary: "Record the share link one artifact file was published to",
+			reqBody: controllers.SetShareLinkRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/access", id: "setShareLinkRecordAccess", tag: "sessions",
+			summary: "Record who a share link opens for now",
+			reqBody: controllers.ShareLinkAccessRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/adopt", id: "adoptShareLinkRecord", tag: "sessions",
+			summary: "Move a file's share link record to another key, unless that key has one",
+			reqBody: controllers.AdoptShareLinkRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/share-links/sync", id: "syncShareLinkRecords", tag: "sessions",
+			summary: "Bring share link records up to date with the person's list of links",
+			reqBody: controllers.SyncShareLinksRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/share-links/{shareId}", id: "forgetShareLinkRecords", tag: "sessions",
+			summary:    "Drop every record of a share link after it is unpublished",
+			pathParams: []any{controllers.ShareLinkIDParam{}},
+			resps:      []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-registrations", id: "registerSessionArtifacts", tag: "sessions",
@@ -6068,6 +6306,18 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/orchestrator/ensure-chat", id: "ensureChatOrchestrator", tag: "sessions",
+			summary:    "Make sure a project has one orchestrator and that it runs in Chat, starting or switching it as needed",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, sessionsvc.EnsureChatResult{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/orchestrators/delegate", id: "delegateTask", tag: "sessions",
 			summary: "Start a worker task and refine its title in the background",
 			reqBody: controllers.DelegateTaskRequest{},
@@ -6311,67 +6561,12 @@ func awakeOperations() []operation {
 	}
 }
 
-// botOperations declares the local bot surface: bots and their repos. Bots
-// have no project.
-func botOperations() []operation {
-	errs := func(statuses ...int) []respUnit {
-		out := make([]respUnit, 0, len(statuses))
-		for _, status := range statuses {
-			out = append(out, respUnit{status, envelope.APIError{}})
-		}
-		return out
-	}
+func dictationOperations() []operation {
+	getResponses := []respUnit{{http.StatusOK, controllers.DictationStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+	changeResponses := []respUnit{{http.StatusOK, controllers.DictationStatusResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}
 	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/bots", id: "listBots", tag: "bots",
-			summary: "List bots with their repos",
-			resps: append([]respUnit{{http.StatusOK, controllers.ListBotsResponse{}}},
-				errs(http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/bots", id: "createBot", tag: "bots",
-			summary: "Create a bot with its repos and start its home session",
-			reqBody: controllers.CreateBotRequest{},
-			resps: append([]respUnit{{http.StatusCreated, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/bots/{botId}", id: "getBot", tag: "bots",
-			summary:    "Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends",
-			pathParams: []any{controllers.BotIDParam{}},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
-			summary:    "Change a bot's name, color or settings",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.UpdateBotRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
-			summary:    "Delete a bot. Returns at once; the bot's sessions are stopped, its folder removed (keeping session folders with uncommitted changes) and the bot deleted in the background",
-			pathParams: []any{controllers.BotIDParam{}},
-			resps: append([]respUnit{{http.StatusNoContent, nil}},
-				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
-			summary:    "Replace a bot's repos. Rewrites the home session's REPOS.md",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.ReplaceBotReposRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/bots/{botId}/objective", id: "setBotObjective", tag: "bots",
-			summary:    "Replace a bot's objective. Rewrites the home session's OBJECTIVE.md. An agent may call it only when the user lets the bot change its objective",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.SetBotObjectiveRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
+		{method: http.MethodGet, path: "/api/v1/dictation", id: "getDictation", tag: "dictation", summary: "List local dictation models and installation progress", resps: getResponses},
+		{method: http.MethodPost, path: "/api/v1/dictation", id: "changeDictation", tag: "dictation", summary: "Install, select or delete a local speech model", reqBody: controllers.DictationRequest{}, resps: changeResponses},
+		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
 	}
 }

@@ -1,6 +1,6 @@
 ---
 title: Agent adapters
-description: The agent harnesses built into AO, with terminal and structured Chat capabilities.
+description: The agent harnesses built into Orchestrator, with terminal and structured Chat capabilities.
 ---
 
 Most agents require a local installation and sign-in. Check that Orchestrator can find your agent, then start a session:
@@ -35,8 +35,7 @@ The readiness probe reports whether a harness is supported, installed, and authe
 ### fx (experimental)
 
 Install fx from Settings → Agents on macOS or Linux (expected at
-`~/.local/bin/fx`; on Windows use WSL), then spawn it in Terminal UI mode.
-fx Chat is not supported.
+`~/.local/bin/fx`; on Windows use WSL), then spawn it in Terminal UI or Chat mode. Chat uses `fx acp`.
 
 ```bash
 ao spawn --name fx-task --agent fx --mode tui
@@ -69,10 +68,27 @@ These Chat drivers use the following transports:
 | `command-code` | Native ACP (`cmd acp`) |
 | `copilot` | Native ACP (`copilot --acp`) |
 | `agy` | Native ACP (`agy acp`); separately installed `agy_acp_server` fallback |
+| `auggie` | Native ACP (`auggie --acp`) |
+| `cline` | Native ACP (`cline --acp`) |
+| `goose` | Native ACP (`goose acp`) |
+| `kilocode` | Native ACP (`kilocode acp`) |
+| `kiro` | Native ACP (`kiro-cli acp`) |
+| `vibe` | Native ACP (`vibe-acp`) |
+| `gemini` | Native ACP (`gemini --acp`) |
+| `minimax-code` | Native ACP (`mcode acp`) |
+| `mimo-code` | Native ACP (`mimo acp`) |
+| `devin` | Native ACP (`devin acp`) |
+| `muse` | Native ACP (`muse acp`) |
+| `fx` | Native ACP (`fx acp`) |
+| `open-interpreter` | Native ACP (`interpreter acp`) |
+| `stakpak` | Native ACP (`stakpak acp`) |
+| `prime-agent` | Native ACP (`prime-agent --mode acp`), version 0.10.8 or newer |
+| `openhands` | Native ACP (`openhands acp`) |
+| `aider`, `amp`, `crush`, `continue`, `memcode`, `codewhale`, `mastra-code`, `tau` | Orchestrator's headless bridge (`ao chat-bridge`): one non-interactive provider run per turn (memcode: one process per Chat) |
 
-Choose the initial interface with `ao spawn --mode chat|tui`. Compatible Claude Code and Codex sessions can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree.
+Choose the initial interface with `ao spawn --mode chat|tui`. Sessions of `claude-code`, `codex`, `copilot`, `agy`, `qwen`, and `omp` can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree and the provider conversation. `hermes` sessions can also switch, but a switch to Chat starts a new Chat conversation, and a switch back to Terminal UI resumes that Chat conversation in the terminal, not the earlier Terminal one, or starts a fresh terminal when Orchestrator cannot find it. Subagents and an Orchestrator V2 orchestrator's home chat stay in Chat.
 
-Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. MiMo Code needs version 0.1.14 or newer and is Terminal UI-only, as is Gemini. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak is Terminal UI-only: its ACP server does not reload a conversation's history on `session/load`. Check readiness and the provider options offered by your installed Orchestrator version before launching.
+Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak's ACP server does not reload a conversation's history on `session/load`, so a Stakpak Chat whose process has exited cannot be resumed. Bridged harnesses have no interactive approvals, so like Unreal Agent they require bypass permissions, which selects each CLI's own auto-approve flag. Bridged Chats also do not receive Orchestrator's tools (such as HTML render and computer use) or the project's connectors; only MCP servers configured in the CLI itself are available. Check readiness and the provider options offered by your installed Orchestrator version before launching.
 
 Chat registration does not imply interface handoff support. Use the switch action and its disabled reason in the session UI. Experimental reviewer modes and prompts do not sandbox tools or network access.
 

@@ -54,7 +54,13 @@ export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cache
 
 /** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
-	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId, true), refetchInterval: 60_000, enabled });
+	return useQuery({
+		queryKey: agentAccountsQueryKeyFor(hostId),
+		queryFn: () => fetchAgentAccounts(false, hostId, true),
+		refetchInterval: (query) => query.state.data?.some((account) => account.refreshing) ? 2_000 : 60_000,
+		refetchOnWindowFocus: true,
+		enabled,
+	});
 }
 
 export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };

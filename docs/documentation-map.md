@@ -40,7 +40,7 @@ against the contract layer below.
 For capability claims, compare the worker, Chat-driver, and reviewer registries
 separately. For user flows, check the renderer and daemon wiring as well as
 DTOs. The public manual uses the latest stable desktop release as its user
-baseline: **v0.13.3, published 1 October 2026 UTC** at the time of this review.
+baseline: **v0.16.1, published 17 December 2026 UTC** at the time of this review.
 Contributor docs such as `docs/STATUS.md` describe the checked-out revision of
 `main`, which can be ahead of that release. Gated Cloud behavior needs a
 separate deployed-environment check; source and a healthy public endpoint do
@@ -58,6 +58,8 @@ records those limits and any post-release differences.
 | `backend/internal/skillassets/using-ao/`                               | The `ao` CLI catalog installed into agent workspaces                    | Hand-written Markdown with YAML frontmatter, embedded in the binary                                                    | `TestEmbeddedSkillFrontmatterIsValidYAML` and sibling tests in `backend/internal/skillassets`                                                                            |
 | `MobileAPIVersion` in `backend/internal/httpd/controllers/identity.go` | Contract version negotiated by the mobile client                        | Go constant                                                                                                            | Bump rule documented in the constant's comment and `docs/adr/0003-unauthenticated-identity-probe.md`                                                                     |
 | `ao <command> --help`                                                  | Authoritative flag list for every CLI command                           | Cobra command definitions in `backend/internal/cli/`                                                                   | Table tests in `backend/internal/cli/*_test.go`                                                                                                                          |
+| Public command reference (`/cli/commands`, `/cli/commands.md`)         | Every public `ao` command, subcommand and flag in the published manual  | The Cobra tree via `go run ./cmd/docsref cli`, rendered by `frontend/src/docs/scripts/cli-reference.mjs` at docs build time | Regenerated on every docs build; `go test ./cmd/docsref` and `scripts/cli-reference.test.ts` check the export and rendering                                              |
+| Published agent skill (`/skills/using-ao/`)                            | The `using-ao` guide for agents outside Orchestrator                    | Copied from `backend/internal/skillassets/using-ao/` by `frontend/src/docs/scripts/skill-files.mjs` at docs build time | Same source as the embedded skill, so it cannot drift from `ao skills install`                                                                                           |
 
 The CLI's hand-mirrored DTOs (`backend/internal/cli/`) are a deliberate manual
 boundary: they are not generated from `openapi.yaml`, and wire compatibility is
