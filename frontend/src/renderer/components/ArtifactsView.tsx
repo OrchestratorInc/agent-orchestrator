@@ -732,7 +732,13 @@ export function ArtifactsView() {
 									label="new"
 									align="end"
 									triggerRef={createButtonRef}
-									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
+									localDisabledReason={
+										createArtifact.agentReady
+											? createArtifact.settingsLoading
+												? t("dictation.loading")
+												: undefined
+											: t("artifacts.noAgent.description")
+									}
 								/>}
 							</>
 						)}
@@ -1127,7 +1133,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string; triggerRef?: RefObject<HTMLElement | null> }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { agentReady, create, pending } = useCreateArtifactSession();
+	const { agentReady, create, pending, settingsLoading } = useCreateArtifactSession();
 	const hasCloudProject = workspaces.some((workspace) => workspace.kind === CLOUD_PROJECT_KIND && Boolean(workspace.cloudOrgId));
 
 	// Without a local agent a cloud project, which runs its own, can still start one.
@@ -1150,7 +1156,9 @@ function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef
 					pending={pending}
 					align="center"
 					triggerRef={triggerRef}
-					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+					localDisabledReason={
+						agentReady ? (settingsLoading ? t("dictation.loading") : undefined) : t("artifacts.noAgent.description")
+					}
 				/>
 			)}
 			className={className}
