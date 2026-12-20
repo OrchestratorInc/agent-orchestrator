@@ -7140,6 +7140,7 @@
 	"bots.working.web": "İnternette arıyor",
 	"bots.working.waiting": "Oturumu bekliyor",
 	"bots.working.working": "Üzerinde çalışıyor",
+	"bots.working.you": "Seni bekliyor",
 	"chat.newMessages": "Yeni mesajlar",
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",
 	"bots.repos.trayAdd": "Depo",

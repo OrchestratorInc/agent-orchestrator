@@ -14,7 +14,7 @@ function Face() {
 	return <i data-face={useContext(WorkingMascot) ?? ""} />;
 }
 
-function live(props: { task?: string; step?: ConversationActivity }) {
+function live(props: { task?: string; step?: ConversationActivity; blocked?: boolean }) {
 	return (
 		<BubbleReplies.Provider value>
 			<LiveWorkingMarkOverride.Provider value={<Face />}>
@@ -63,6 +63,16 @@ describe("a bot's working row", () => {
 		expect(row(view.container)).toBe(first);
 		expect(first).toHaveAttribute("data-working", "waiting");
 		expect(first).toHaveTextContent("Waiting for the session");
+		expect(face(view.container)).toBe("paused");
+	});
+
+	it("says it is waiting on you, with the face resting, while a question or approval waits", () => {
+		const view = render(live({ task: "Thinking" }));
+		const first = row(view.container);
+		view.rerender(live({ blocked: true }));
+		expect(row(view.container)).toBe(first);
+		expect(first).toHaveAttribute("data-working", "you");
+		expect(first).toHaveTextContent("Waiting on you");
 		expect(face(view.container)).toBe("paused");
 	});
 });

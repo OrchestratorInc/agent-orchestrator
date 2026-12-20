@@ -7,7 +7,9 @@ import { WorkingSweep } from "./WorkingSweep";
 
 export type WorkingPhrase =
 	| "thinking" | "reading" | "searching" | "editing" | "checking" | "installing"
-	| "saving" | "openingPr" | "web" | "waiting" | "working";
+	| "saving" | "openingPr" | "web" | "waiting" | "working"
+	/** The turn waits on the reader: a question or an approval. */
+	| "you";
 
 const BY_ICON: Partial<Record<StepIcon, WorkingPhrase>> = {
 	read: "reading", list: "reading",
@@ -48,7 +50,7 @@ export function BotWorkingBubble({ face, phrase, label, resting }: {
 	phrase?: WorkingPhrase;
 	/** Said as given in place of the phrase: setup, or a compaction. */
 	label?: string;
-	/** The bot only waits: the face rests. */
+	/** The bot only waits (on something, or on the reader): the face rests. */
 	resting?: boolean;
 }) {
 	const { t } = useTranslation();
