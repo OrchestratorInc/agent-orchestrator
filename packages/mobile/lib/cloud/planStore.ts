@@ -98,6 +98,23 @@ export function invalidateCloudPlan(): void {
 	if (changed) emit();
 }
 
+/**
+ * Running on credits was just turned on or off for `orgId`: shown at once,
+ * and marked stale so the plan is read again to confirm. A read already out
+ * keeps going, and its answer lands stale, so the plan is read once more.
+ */
+export function setCloudPlanCreditOverflow(orgId: string, enabled: boolean): void {
+	const entry = entries.get(orgId);
+	if (!entry) return;
+	const credits = entry.summary?.credits;
+	entries.set(orgId, {
+		...entry,
+		...(entry.summary && credits ? { summary: { ...entry.summary, credits: { ...credits, overflowEnabled: enabled } } } : {}),
+		stale: true,
+	});
+	emit();
+}
+
 export function clearCloudPlan(): void {
 	entries.clear();
 	clears++;

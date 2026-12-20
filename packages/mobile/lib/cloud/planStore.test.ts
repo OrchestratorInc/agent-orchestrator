@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
-import { clearCloudPlan, invalidateCloudPlan, loadCloudPlan, useCloudPlan, type CloudPlanState } from "./planStore";
+import { clearCloudPlan, invalidateCloudPlan, loadCloudPlan, setCloudPlanCreditOverflow, useCloudPlan, type CloudPlanState } from "./planStore";
 import type { CloudBillingSummary } from "./types";
 
 const starter: CloudBillingSummary = { enabled: true, billingMode: "self_serve", plan: "starter", entitled: true };
@@ -146,5 +146,26 @@ describe("cloud plan store, reads in flight", () => {
 		expect(latest()).toMatchObject({ status: "loading" });
 		await act(async () => { replies[1].resolve(free); await flush(); });
 		expect(latest()).toMatchObject({ status: "ready", summary: free });
+	});
+});
+
+describe("setCloudPlanCreditOverflow", () => {
+	const withCredits: CloudBillingSummary = { ...starter, credits: { enabled: true, balance: 4, balanceMinutes: 240, pendingMinutes: 0, overflowEnabled: false, low: false } };
+
+	it("shows the switch's new state at once and reads the plan again to confirm it", async () => {
+		const { client, getBilling } = clientWith(async () => withCredits);
+		const { latest } = renderPlan(client, "o");
+		await act(flush);
+		expect(latest()?.summary?.credits?.overflowEnabled).toBe(false);
+		getBilling.mockImplementation(async () => ({ ...withCredits, credits: { ...withCredits.credits!, overflowEnabled: true } }));
+		act(() => setCloudPlanCreditOverflow("o", true));
+		expect(latest()?.summary?.credits?.overflowEnabled).toBe(true);
+		await act(flush);
+		expect(getBilling).toHaveBeenCalledTimes(2);
+		expect(latest()?.summary?.credits?.overflowEnabled).toBe(true);
+	});
+
+	it("does nothing for an organization it hasn't read", () => {
+		expect(() => setCloudPlanCreditOverflow("unknown", true)).not.toThrow();
 	});
 });
