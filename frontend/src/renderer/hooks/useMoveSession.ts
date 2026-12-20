@@ -90,13 +90,15 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 				}
 				clearMove(key);
 				const title = t("moveSession.toastDone", { host: target.label });
-				const summary = result.resumed ? undefined : t("moveSession.summaryBody");
+				const summary = [...(result.resumed ? [] : [t("moveSession.summaryBody")]), ...result.warnings].join(" ") || undefined;
+				// What the move left behind stays on screen until it is read.
+				const stay = result.warnings.length > 0 ? { durationMs: 0, dismissible: true } : {};
 				// Watching the session: follow it there. Elsewhere: a toast that can open it.
 				if (moveShown(key)) {
 					open(target, result.sessionId);
-					showGlobalToast(title, summary, "success");
+					showGlobalToast(title, summary, { tone: "success", ...stay });
 				} else {
-					showGlobalToast(title, summary ?? session.title, { tone: "success", action: { label: t("moveSession.open"), run: () => open(target, result.sessionId) } });
+					showGlobalToast(title, summary ?? session.title, { tone: "success", action: { label: t("moveSession.open"), run: () => open(target, result.sessionId) }, ...stay });
 				}
 			},
 			onFail: (error) => {

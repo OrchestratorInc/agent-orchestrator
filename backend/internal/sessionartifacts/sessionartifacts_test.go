@@ -148,6 +148,9 @@ func TestList_BoundsFileCount(t *testing.T) {
 	if len(files) != MaxFiles {
 		t.Fatalf("len = %d, want %d", len(files), MaxFiles)
 	}
+	if all, err := ListAll(context.Background(), dir); err != nil || len(all) != MaxFiles+25 {
+		t.Fatalf("ListAll = %d files, %v; want %d", len(all), err, MaxFiles+25)
+	}
 }
 
 func TestList_SkipsUnreadableSubdirInsteadOfFailing(t *testing.T) {

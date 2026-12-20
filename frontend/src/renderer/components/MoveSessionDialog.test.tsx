@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveSessionDialog } from "./MoveSessionDialog";
 import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import { useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { TooltipProvider } from "./ui/tooltip";
@@ -525,6 +526,22 @@ it("keeps the dialog open and says why when the conversation could not upload", 
 	expect(navigate).not.toHaveBeenCalled();
 	await user.click(screen.getByRole("button", { name: "Open session" }));
 	expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9");
+});
+
+it("says before and after the move that the artifact files stay here", async () => {
+	daemon.posts = moveReplies;
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 12, bytes: 5 * 1024 * 1024 } } };
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	const openArtifacts = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({} as never);
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("12 artifact files (5.0 MB) stay on this computer. They aren't available in the cloud.")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("12 artifact files (5.0 MB) stayed on this computer, with the archived session.")).toBeTruthy();
+	// The dialog stays until the user has read it.
+	expect(navigate).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: /^Open in / }));
+	expect(openArtifacts).toHaveBeenCalledWith({ sessionId: "app-1", targetId: "file-manager" });
 });
 
 it("warns before the move when the sidecar folder is over Cloud's upload limit", async () => {

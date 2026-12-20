@@ -24,6 +24,22 @@ func TestTransferResumeNoteNamesTheOrchestrator(t *testing.T) {
 	}
 }
 
+// Artifacts do not move between computers, so the agent and the user are told.
+func TestReceiveTransferSaysTheArtifactsStayed(t *testing.T) {
+	st := newFakeStore()
+	rec := domain.SessionRecord{ID: "mer-9", ProjectID: "mer", Kind: domain.KindWorker}
+	st.sessions[rec.ID] = rec
+	fc := &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}
+	transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Branch: "feat/x", Artifacts: &domain.ArtifactTotals{Files: 3, Bytes: 30}}
+	_, _, warnings, err := NewWithDeps(Deps{Manager: fc, Store: st}).ReceiveTransfer(context.Background(), "mer", transfer)
+	if err != nil || !slices.Contains(warnings, "Its artifact files (3) stayed on MacBook A. Open them there from the archived session.") {
+		t.Fatalf("receive = %v, warnings %q", err, warnings)
+	}
+	if note := transferResumeNote(transfer, ""); !strings.Contains(note, "Its artifact files (3) stayed on MacBook A and cannot be opened here.") {
+		t.Fatalf("resume note:\n%s", note)
+	}
+}
+
 func TestTransferResumeNoteForAnOrchestrator(t *testing.T) {
 	transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Branch: "orchestrator/web-orchestrator", Kind: domain.KindOrchestrator}
 	note := transferResumeNote(transfer, "")

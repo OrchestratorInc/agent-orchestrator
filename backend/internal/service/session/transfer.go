@@ -69,6 +69,7 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if !ok {
 		return domain.SessionTransfer{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	t.Artifacts = s.artifactTotals(ctx, rec)
 	if s.remoteHandoffNote != nil {
 		if t.HandoffNote, err = s.remoteHandoffNote(ctx, rec, t.Source.Label); err != nil {
 			s.logger.Warn("transfer: handoff note failed; using the task only", "sessionID", id, "error", err)
@@ -188,6 +189,9 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 	}
+	if t.Artifacts != nil && t.Artifacts.Files > 0 {
+		warnings = append(warnings, fmt.Sprintf("Its artifact files (%d) stayed on %s. Open them there from the archived session.", t.Artifacts.Files, t.Source.Label))
+	}
 	sess, err = s.Get(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
@@ -209,6 +213,9 @@ func transferResumeNote(t domain.SessionTransfer, orchestrator domain.SessionID)
 		b.WriteString(" and your uncommitted changes")
 	}
 	b.WriteString(" came with it; check `git status` before relying on earlier output.")
+	if t.Artifacts != nil && t.Artifacts.Files > 0 {
+		fmt.Fprintf(&b, " Its artifact files (%d) stayed on %s and cannot be opened here.", t.Artifacts.Files, t.Source.Label)
+	}
 	if len(t.PullRequests) > 0 {
 		fmt.Fprintf(&b, " This session now owns %s.", strings.Join(t.PullRequests, ", "))
 	}

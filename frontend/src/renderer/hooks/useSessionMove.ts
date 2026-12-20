@@ -251,6 +251,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
 	const transcript = preview.data?.transcript;
+	// Artifact files live outside the worktree, so they stay on this computer too.
+	const artifacts = preview.data?.artifacts;
 	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
@@ -273,6 +275,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					sessionId: session.id,
 					moveId,
 					target: { ...target, projectId },
+					...(artifacts ? { artifacts } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
 				},
@@ -327,7 +330,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 	return {
 		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
-		target, changes, withheld, transcript, carriesTranscript, start,
+		target, changes, withheld, transcript, artifacts, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};
