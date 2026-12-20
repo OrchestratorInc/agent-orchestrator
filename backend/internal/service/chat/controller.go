@@ -365,6 +365,10 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// fileSnapshotsPausedUntil is when turn snapshots resume after one ran out of
+	// its budget (see fileSnapshotCooldown). Zero when none has.
+	fileSnapshotsPausedUntil time.Time
+
 	// queuedSwitchAsked is set when the last drain asked for the switch the head of
 	// the queue waits for. A child turn that ends later asks again.
 	queuedSwitchAsked bool
@@ -2280,6 +2284,18 @@ func (c *Controller) dispatch(
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
+	// One slow-dispatch warning per dispatch, at its exit: the caller waits for all
+	// of it, including a preparation error or binding the provider's turn after the
+	// send, and for what the service did before it. A stage not reached stays zero
+	// and is left out of the warning.
+	dispatchStarted := time.Now()
+	received := sendReceivedAt(ctx, dispatchStarted)
+	var prepared, snapshotted, sent time.Time
+	var sendErr error
+	var deferredSnapshotWait time.Duration
+	defer func() {
+		c.logSlowDispatch(turnID, received, dispatchStarted, prepared, snapshotted, sent, time.Now(), deferredSnapshotWait, sendErr)
+	}()
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -2315,6 +2331,7 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	prepared = time.Now()
 	if hasDeferredStart {
 		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
 	} else {
@@ -2336,11 +2353,13 @@ func (c *Controller) dispatch(
 			baselineDone = nil
 		}
 	}
+	snapshotted = time.Now()
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
+	sent, sendErr = time.Now(), err
 	if err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
@@ -2416,8 +2435,10 @@ func (c *Controller) dispatch(
 	// provider-id binding above must exist before the first streamed update can be
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
+		waitStarted := time.Now()
 		waitBaseline()
 		c.waitSnapshot(context.WithoutCancel(ctx))
+		deferredSnapshotWait = time.Since(waitStarted)
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
