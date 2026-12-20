@@ -11,6 +11,17 @@ const blink: Frame[] = [
 ];
 const previewBlink: Frame[] = [[1800, rest], ...blink, [1800, rest]];
 const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
+const hop: Frame[] = [
+	[110, { hop: 0 }],
+	[210, { hop: 1 }],
+	[60, { hop: 2 }],
+];
+const spin: Frame[] = [
+	[300, { spin: 0 }],
+	[1200, { spin: 1 }],
+	[1400, { spin: 2 }],
+	[500, { spin: 3 }],
+];
 /** A face at work thinks for as long as the turn runs; `BotMascot` moves it on the wall clock. */
 const thinking: Pose = { think: true };
 const sequence: Frame[] = [
@@ -23,6 +34,8 @@ const sequence: Frame[] = [
 	[500, { dy: -1 }],
 	[500, { dx: 1 }],
 	[960, rest],
+	...hop,
+	[620, rest],
 	[1060, { eyes: "smile" }],
 	[660, rest],
 	...blink,
@@ -30,6 +43,8 @@ const sequence: Frame[] = [
 	[1060, { eyes: "squint" }],
 	[540, rest],
 	...turnFrames.map<Frame>((turn) => [140, { turn }]),
+	[560, rest],
+	...spin,
 	[560, rest],
 	...play,
 	[440, rest],
@@ -98,11 +113,14 @@ function subscribe(track: (pointer: Pointer) => void) {
 		});
 	};
 }
+/** The row a sidebar or choice face sits in: hovering the row counts as hovering the face. */
+const ROW = "button, a, [role=button], [role=treeitem]";
+
 function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	if (!point) return rest;
 	const rect = el.getBoundingClientRect();
 	if (!rect.width || rect.bottom < 0 || rect.top > window.innerHeight || (!sidebar && rect.height < 32)) return rest;
-	const bounds = (sidebar && el.closest("button, a, [role=button], [role=treeitem]")?.getBoundingClientRect()) || rect;
+	const bounds = (sidebar && el.closest(ROW)?.getBoundingClientRect()) || rect;
 	const x = point.clientX - rect.left - rect.width / 2;
 	const y = point.clientY - rect.top - rect.height * 0.425;
 	const distance = Math.hypot(x, y);
@@ -116,7 +134,8 @@ function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	return { turn: yaw < 0 ? 13 : yaw > 0 ? 12 : 0, pitch, dx: Math.round(x / scale), dy: pitch ? 0 : Math.round(y / scale) };
 }
 
-export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean, blinking: boolean) {
+/** `choice` is a face in a row or cell that picks it: it looks at the pointer, jumps when the row is hovered and plays its instrument once when picked. */
+export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean, blinking: boolean, choice = false) {
 	const ref = useRef<SVGSVGElement>(null);
 	const working = useContext(WorkingMascot);
 	const [pose, setPose] = useState<Pose>(rest);
@@ -124,15 +143,18 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 	// frame rather than resting for one frame and then jumping.
 	useLayoutEffect(() => {
 		const el = ref.current;
-		if (!el || !window.matchMedia || (!working && !sidebar && !preview)) return;
+		if (!el || !window.matchMedia || (!working && !sidebar && !preview && !choice)) return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 		let visible = true;
 		let timer: number | undefined;
 		let unsubscribe: (() => void) | undefined;
+		let unlisten: (() => void) | undefined;
 		function stop() {
 			window.clearTimeout(timer);
 			unsubscribe?.();
 			unsubscribe = undefined;
+			unlisten?.();
+			unlisten = undefined;
 		}
 		const start = () => {
 			stop();
@@ -165,7 +187,29 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 				return;
 			}
 			setPose(rest);
-			if (!sidebar && el.getBoundingClientRect().height < 32) return;
+			const row = choice ? el.closest(ROW) : null;
+			if (row) {
+				const once = (frames: Frame[]) => {
+					window.clearTimeout(timer);
+					let index = 0;
+					const next = () => {
+						const frame = index < frames.length ? frames[index][1] : rest;
+						current = frame;
+						setPose(gaze === rest ? frame : { ...frame, ...gaze });
+						if (index < frames.length) timer = window.setTimeout(next, frames[index++][0]);
+					};
+					next();
+				};
+				const jump = () => once(hop);
+				const pick = () => once(play);
+				row.addEventListener("pointerenter", jump);
+				row.addEventListener("click", pick);
+				unlisten = () => {
+					row.removeEventListener("pointerenter", jump);
+					row.removeEventListener("click", pick);
+				};
+			}
+			if (!sidebar && !choice && el.getBoundingClientRect().height < 32) return;
 			const animate = !sidebar && !!el.closest("[data-bot-panel]");
 			if (busy) {
 				current = thinking;
@@ -173,10 +217,10 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			} else if (animate || blinking) idle();
 
 			unsubscribe = subscribe((point) => {
-				const frame = follow(el, sidebar, point);
+				const frame = follow(el, sidebar || choice, point);
 				if (frame.turn === gaze.turn && frame.pitch === gaze.pitch && frame.dx === gaze.dx && frame.dy === gaze.dy) return;
 				gaze = frame;
-				if (busy || blinking) {
+				if (busy || blinking || choice) {
 					setPose({ ...current, ...gaze });
 					return;
 				}
@@ -209,6 +253,6 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			reduced.removeEventListener("change", start);
 			document.removeEventListener("visibilitychange", start);
 		};
-	}, [sidebar, preview, working, busy, blinking]);
+	}, [sidebar, preview, working, busy, blinking, choice]);
 	return { ref, pose };
 }

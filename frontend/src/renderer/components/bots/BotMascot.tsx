@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { type CSSProperties, useLayoutEffect, useMemo, useRef } from "react";
 import {
 	aimSprings,
 	createSprings,
@@ -19,6 +19,7 @@ import {
 } from "../../lib/bot-figure";
 import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
 import { useMascotPose } from "./useMascotPose";
+import { useMascotRig } from "./useMascotRig";
 import { cn } from "../../lib/utils";
 
 export type BotMascotSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -42,6 +43,10 @@ export interface BotMascotProps {
 	sidebar?: boolean;
 	working?: boolean;
 	blinking?: boolean;
+	/** In a row or cell that picks it: it looks at the pointer, jumps when that is hovered and plays its instrument when picked. */
+	choice?: boolean;
+	/** The large preview: #12052's rig, one move, standing by, then another. */
+	lively?: boolean;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -274,13 +279,18 @@ function createMotion(figure: Figure, pose: Pose): Motion {
  * settles. Shared by every bot surface (chat header, panel, onboarding, sidebar,
  * board), so a bot looks the same everywhere.
  */
-export function BotMascot({
+export function BotMascot(props: BotMascotProps) {
+	return props.lively ? <RigMascot {...props} /> : <FigureMascot {...props} />;
+}
+
+function FigureMascot({
 	color,
 	character,
 	baton = true,
 	sidebar = false,
 	working = false,
 	blinking = false,
+	choice = false,
 	size = "md",
 	className,
 	label,
@@ -294,7 +304,7 @@ export function BotMascot({
 		[base],
 	);
 	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
+	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking, choice);
 	const motion = useRef<Motion | null>(null);
 	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose);
 	// Drawn once where the face starts. From then on frames are painted straight
@@ -381,5 +391,42 @@ export function BotMascot({
 				</g>
 			</g>
 		</svg>
+	);
+}
+
+/** The preview's face from #12052: an empty svg its rig fills and moves. */
+function RigMascot({
+	color,
+	character,
+	baton = true,
+	working = false,
+	lively = false,
+	size = "md",
+	className,
+	label,
+}: BotMascotProps) {
+	const look = parseBotLook(color);
+	const who = character ?? look.character;
+	const base = botColorVar(color);
+	const shades = {
+		"--B": base,
+		"--C": `color-mix(in oklch, ${base} 78%, black)`,
+		"--D": `color-mix(in oklch, ${base} 62%, black)`,
+		"--T": `color-mix(in oklch, ${base} 84%, white)`,
+	} as CSSProperties;
+	const ref = useMascotRig(who, baton, undefined, size !== "xs" && size !== "sm", working, lively);
+	return (
+		<svg
+			ref={ref}
+			viewBox="4 4 92 92"
+			className={cn("inline-block shrink-0 overflow-visible", SIZE_CLASS[size], className)}
+			style={shades}
+			role={label ? "img" : undefined}
+			aria-label={label}
+			aria-hidden={label ? undefined : true}
+			data-bot-color={look.color}
+			data-bot-character={who}
+			focusable="false"
+		/>
 	);
 }
