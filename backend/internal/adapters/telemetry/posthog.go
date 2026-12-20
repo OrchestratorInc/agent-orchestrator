@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -594,6 +595,9 @@ func init() {
 	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
 	for _, name := range telemetrymeta.AgentSwitchEvents {
 		allow(name, telemetrymeta.AgentSwitchKeys)
+	}
+	for name, keys := range failuretelemetry.Keys {
+		allow(name, keys)
 	}
 }
 

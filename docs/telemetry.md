@@ -1034,6 +1034,49 @@ AO Cloud and send none of these.
 - A pick for the agent already running (a model or effort change) is not a
   switch and sends none of these.
 
+## Agent, chat and model failures
+
+The daemon sends one event when something stops a user from using an agent,
+so a spike can be counted by unique installs and alerted on. Every value comes
+from a fixed list: no error message, prompt, path, account or model ID is sent.
+The same failure (same event and values) is sent at most once per 5 minutes per
+install, and the normal per-event caps below still apply. Expected states are
+not failures: a signed-out agent, a usage limit (`ao.sessions.usage_limited`
+covers it), a cancelled request or a cancelled sign-in sends nothing.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code` |
+| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code` |
+| `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
+| `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
+| `ao.models.failed` | An agent's model list could not be loaded | `harness`, `error_code`, `stale_fallback`, `explicit_refresh` |
+
+- `harness` is a supported agent ID, `other` for an agent AO does not ship, or
+  `unknown` when the failure happened before an agent was known.
+- `operation` is `chat_turn`, `chat_projection`, `chat_provider_error` or
+  `chat_wake`; `reason` is `send`, `stop`, `wake`, `drain` or `none`.
+- `stage` is `process_open`, `connect`, `initialize`, `initialize_replaced`,
+  `initialize_retry`, `session_new`, `session_load`, `session_resume`,
+  `initial_settings` or `session_prompt`. `rpc_code` is the JSON-RPC error code
+  the agent answered with, when it answered with one.
+- `error_code` on the Chat, ACP and model events is `prompt_stalled`,
+  `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
+  `auth_expired`, a lowercase AO API error code, or the error's type
+  (`exec_exit`, `network`, `filesystem`, `sqlite`, `context_deadline`,
+  `api_error`, `unknown`). On `ao.agents.check_failed` it is
+  `install_check_timeout`, `install_check_failed`, `auth_check_timeout`,
+  `auth_check_failed`, `auth_check_inconclusive` or `native_login_rejected`.
+- `method` is the sign-in method ID AO offers (for example `browser`,
+  `device_code`, `api_key`), or `other`. `outcome` is `failed` or `timed_out`.
+  `account` is true for a sign-in into a separate agent account folder.
+- `check` is `install` or `auth`.
+- `stale_fallback` is true when AO kept showing the last model list it loaded;
+  `explicit_refresh` is true when the user asked for the refresh.
+
+The matching Sentry events carry the same `agent`, `operation` and `error_type`
+tags, so a spike in PostHog can be opened in Sentry for the stack.
+
 ## GitHub feedback latency
 
 AO learns about CI failures, review comments, requested changes and merge

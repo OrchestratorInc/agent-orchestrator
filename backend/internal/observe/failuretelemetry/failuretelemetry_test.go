@@ -1,0 +1,93 @@
+package failuretelemetry
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type captureSink struct {
+	mu     sync.Mutex
+	events []ports.TelemetryEvent
+}
+
+func (s *captureSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, ev)
+}
+
+func (s *captureSink) Close(context.Context) error { return nil }
+
+func installCapture(t *testing.T) (*captureSink, *time.Time) {
+	t.Helper()
+	sink := &captureSink{}
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	restore := install(sink, func() time.Time { return now })
+	t.Cleanup(restore)
+	return sink, &now
+}
+
+func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
+	sink, _ := installCapture(t)
+	secret := errors.New("open /Users/alice/secret-project: token sk-abc")
+	ChatFault(context.Background(), domain.AgentHarness("my-private-agent"), "made_up_op", "made_up_reason", secret)
+	ACP(domain.HarnessCodex, "session_load", -32603, errors.Errorf("load: %w", ports.ErrChatHistoryLoadFailed))
+	Login("codex", "sk-abc def", "failed", false)
+	Check(domain.HarnessClaudeCode, "auth", domain.AgentReadinessReasonAuthCheckTimeout)
+	Models(domain.HarnessCodex, "", context.DeadlineExceeded, true, false)
+
+	want := []map[string]any{
+		{"harness": "other", "operation": "other", "reason": "other", "error_code": "unknown"},
+		{"harness": "codex", "stage": "session_load", "error_code": "history_load_failed", "rpc_code": -32603},
+		{"harness": "codex", "method": "other", "outcome": "failed", "account": false},
+		{"harness": "claude-code", "check": "auth", "error_code": domain.AgentReadinessReasonAuthCheckTimeout},
+		{"harness": "codex", "error_code": "timeout", "stale_fallback": true, "explicit_refresh": false},
+	}
+	if len(sink.events) != len(want) {
+		t.Fatalf("got %d events, want %d", len(sink.events), len(want))
+	}
+	for i, ev := range sink.events {
+		for _, key := range Keys[ev.Name] {
+			if got, ok := ev.Payload[key]; ok && got != want[i][key] {
+				t.Errorf("%s %s = %v, want %v", ev.Name, key, got, want[i][key])
+			}
+		}
+		if len(ev.Payload) != len(want[i]) {
+			t.Errorf("%s payload %v, want %v", ev.Name, ev.Payload, want[i])
+		}
+	}
+}
+
+func TestExpectedOutcomesAreNotFailures(t *testing.T) {
+	sink, _ := installCapture(t)
+	Login("codex", "browser", "cancelled", false)
+	Login("codex", "browser", "succeeded", false)
+	Check(domain.HarnessCodex, "auth", domain.AgentReadinessReasonUnauthorized)
+	ACP(domain.HarnessCodex, "initialize", 0, context.Canceled)
+	Models(domain.HarnessCodex, "", context.Canceled, false, false)
+	if len(sink.events) != 0 {
+		t.Fatalf("expected no events, got %v", sink.events)
+	}
+}
+
+func TestSameFailureIsSentOncePerWindow(t *testing.T) {
+	sink, now := installCapture(t)
+	for range 3 {
+		Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	}
+	Check(domain.HarnessGemini, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	if len(sink.events) != 2 {
+		t.Fatalf("got %d events within the window, want 2", len(sink.events))
+	}
+	*now = now.Add(dedupeWindow)
+	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	if len(sink.events) != 3 {
+		t.Fatalf("got %d events after the window, want 3", len(sink.events))
+	}
+}
