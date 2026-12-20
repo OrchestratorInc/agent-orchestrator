@@ -202,6 +202,23 @@ func TestReloaderReloadsWhenASymlinkedFileIsEdited(t *testing.T) {
 	previews.expect(t, fileURL(t, "site/index.html"))
 }
 
+func TestReloaderStaysInsideTheWorkspace(t *testing.T) {
+	reloader, previews, root := openSite(t)
+	outside := t.TempDir()
+	save(t, outside, "page.html", "first")
+	if err := os.Symlink(outside, filepath.Join(root, "site", "linked")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	load(t, reloader, root, "site/index.html", true)
+	load(t, reloader, root, "site/linked/page.html", true)
+	load(t, reloader, root, "site/linked/missing.css", false)
+	save(t, outside, "missing.css", "new")
+	save(t, outside, "page.html", "second")
+	previews.expectNone(t)
+	save(t, root, "site/index.html", "second")
+	previews.expect(t, fileURL(t, "site/index.html"))
+}
+
 func TestReloaderRetriesAFailedWrite(t *testing.T) {
 	_, previews, root := openSite(t)
 	previews.mu.Lock()

@@ -20,7 +20,6 @@ const (
 	rebuildWait   = 10 * time.Minute
 	writeAttempts = 10
 	maxPageFiles  = 4096
-	changesOfNote = fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
 )
 
 type previewSessions interface {
@@ -64,11 +63,16 @@ func (r *Reloader) Loaded(rec domain.SessionRecord, previewURL, asset string, do
 	}
 	id, root := rec.ID, rec.Metadata.WorkspacePath
 	file := filepath.Join(root, filepath.FromSlash(clean))
+	workspace, err := os.OpenRoot(root)
+	if err != nil {
+		return
+	}
+	defer func() { _ = workspace.Close() }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	page := r.pages[id]
 	if document {
-		if _, err := os.Stat(file); err != nil {
+		if info, err := workspace.Stat(filepath.FromSlash(clean)); err != nil || !info.Mode().IsRegular() {
 			return
 		}
 		watcher, err := fsnotify.NewWatcher()
@@ -93,7 +97,7 @@ func (r *Reloader) Loaded(rec domain.SessionRecord, previewURL, asset string, do
 	for _, name := range watched {
 		page.files[name] = struct{}{}
 		dir := filepath.Dir(name)
-		for dir != root && !isDirectory(dir) {
+		for dir != root && !isDirectory(workspace, root, dir) {
 			dir = filepath.Dir(dir)
 		}
 		if err := page.watcher.Add(dir); err != nil && !errors.Is(err, fsnotify.ErrClosed) {
@@ -213,7 +217,7 @@ func (r *Reloader) waitForChange(page *previewPage) bool {
 			if !open {
 				return false
 			}
-			if event.Op&changesOfNote != 0 && r.pageLoaded(page, event.Name) {
+			if r.changesPage(page, event) {
 				return true
 			}
 		case err, open := <-page.watcher.Errors:
@@ -225,11 +229,16 @@ func (r *Reloader) waitForChange(page *previewPage) bool {
 	}
 }
 
-func (r *Reloader) pageLoaded(page *previewPage, changed string) bool {
+func (r *Reloader) changesPage(page *previewPage, event fsnotify.Event) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	moved := event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)
 	for file := range page.files {
-		if file == changed || strings.HasPrefix(file, changed+string(filepath.Separator)) {
+		if file == event.Name && (moved || event.Has(fsnotify.Write)) {
+			return true
+		}
+		// kqueue reports a write to a folder for any change inside it, even through a symlink.
+		if moved && strings.HasPrefix(file, event.Name+string(filepath.Separator)) {
 			return true
 		}
 	}
@@ -251,7 +260,12 @@ func linkTarget(root, file string) (string, bool) {
 	return target, target != file
 }
 
-func isDirectory(path string) bool {
-	info, err := os.Stat(path)
+// isDirectory is false for a folder whose symlinks lead outside workspace.
+func isDirectory(workspace *os.Root, root, dir string) bool {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return false
+	}
+	info, err := workspace.Stat(rel)
 	return err == nil && info.IsDir()
 }
