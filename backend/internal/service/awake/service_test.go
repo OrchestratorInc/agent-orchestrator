@@ -1095,3 +1095,67 @@ func TestOldHelperOnlyBlocksLidRequests(t *testing.T) {
 		t.Fatalf("closed-lid request must still report the upgrade, got %v", err)
 	}
 }
+
+type failAfterNthStore struct {
+	memoryStore
+	failAfter int
+}
+
+func (f *failAfterNthStore) SaveAwake(ctx context.Context, d string) error {
+	if f.failAfter > 0 && f.writes >= f.failAfter {
+		return errors.New("disk full")
+	}
+	return f.memoryStore.SaveAwake(ctx, d)
+}
+
+func TestStartReconcileFailureWakesIdleRunLoop(t *testing.T) {
+	store := &failAfterNthStore{}
+	ac := false
+	percent := 80
+	host := &fakeHost{observation: domain.AwakeObservation{OnBattery: &ac, BatteryPercent: &percent, Thermal: "nominal"}}
+	bindings := &fakeBindings{alive: true}
+	s, err := New(context.Background(), store, host, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tickInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	time.Sleep(40 * time.Millisecond)
+
+	s.mu.Lock()
+	host.reason = "low_battery"
+	store.failAfter = store.writes + 1
+	s.mu.Unlock()
+	if err := s.Start(ctx, domain.StartAwakeRequest{Scope: "ao", Mode: "indefinite"}); err == nil {
+		t.Fatal("expected Start to fail when reconcile save fails")
+	}
+	s.mu.Lock()
+	pending := s.reconcileSavePending
+	store.failAfter = 0
+	s.mu.Unlock()
+	if !pending {
+		t.Fatal("expected reconcileSavePending after failed reconcile and rollback save")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		cleared := !s.reconcileSavePending
+		s.mu.Unlock()
+		if cleared {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Run loop did not wake after Start reconcile failure to clear reconcileSavePending")
+}
