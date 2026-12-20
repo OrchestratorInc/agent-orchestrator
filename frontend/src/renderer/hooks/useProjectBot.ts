@@ -189,9 +189,9 @@ export function useStartNewOrchestratorChat() {
 			await wait();
 		}
 		while (sessionId && !signal.aborted) {
-			const { data } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal });
+			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal });
 			if (signal.aborted) return;
-			if (data?.session?.provisionState !== "provisioning") break;
+			if (!error && data?.session && data.session.provisionState !== "provisioning") break;
 			await wait();
 		}
 		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(undefined) });
