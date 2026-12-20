@@ -10,6 +10,6 @@ ao agent ls --refresh
 ao spawn --project my-app --name cursor-task --agent cursor --mode tui
 ```
 
-Cursor supports Terminal UI and Chat through `cursor-agent acp`. Use `--mode chat` to request Chat explicitly. In Chat, every permission mode launches `cursor-agent acp`: **Auto** and **Bypass permissions** approve each ACP permission request once, **Accept edits** approves only edit, delete, and move tool calls, and all four modes can be switched mid-chat without restarting. In Terminal UI, **Auto** and **Bypass permissions** use `--force` and `--yolo`. Chat availability alone does not imply that a running terminal session can hand off its history; follow the switch capability shown by the UI.
+Cursor supports Terminal UI and Chat through `cursor-agent acp`. Use `--mode chat` to request Chat explicitly. In Chat (Unreleased), every permission mode launches `cursor-agent acp`: **Auto** and **Bypass permissions** approve each ACP permission request once, **Accept edits** approves only edit, delete, and move tool calls, and all four modes can be switched mid-chat without restarting. In Terminal UI, **Auto** and **Bypass permissions** use `--force` and `--yolo`. Chat availability alone does not imply that a running terminal session can hand off its history; follow the switch capability shown by the UI.
 
 Orchestrator records activity through the adapter's supported hooks and terminal signals. There is no Cursor npm plugin or `agent-orchestrator.yaml` block to install.

@@ -1121,6 +1121,7 @@ function ExecutionModePicker({
 				showCaret={false}
 				disabled={disabled}
 				aria-label="Model mode for the next turn"
+				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
 				className={TRIGGER_CLASS}
 			>

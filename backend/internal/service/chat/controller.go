@@ -2190,6 +2190,9 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 	}
 	c.mu.Lock()
 	c.settings = settings
+	if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok && settings.ApprovalMode != "" {
+		setter.SetApprovalMode(settings.ApprovalMode)
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -2344,6 +2347,9 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	if c.settings.ApprovalMode != "" {
+		msg.Settings.Approval = c.settings.ApprovalMode
+	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
