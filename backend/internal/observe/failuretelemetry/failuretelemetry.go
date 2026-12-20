@@ -58,24 +58,30 @@ var (
 const maxMethodLength = 40
 
 type recorder struct {
-	sink ports.EventSink
-	now  func() time.Time
-	mu   sync.Mutex
-	seen map[string]time.Time
+	sink       ports.EventSink
+	suppressed func() bool
+	now        func() time.Time
+	mu         sync.Mutex
+	seen       map[string]time.Time
 }
 
 var current atomic.Pointer[recorder]
 
-// Install routes events to sink until the returned restore runs.
-func Install(sink ports.EventSink) (restore func()) {
-	return install(sink, time.Now)
+// Install routes events to sink until the returned restore runs. While
+// suppressed reports true (remote export is off), events still reach sink but
+// do not start the dedupe window, so the first failure after an opt-in is sent.
+func Install(sink ports.EventSink, suppressed func() bool) (restore func()) {
+	return install(sink, suppressed, time.Now)
 }
 
-func install(sink ports.EventSink, now func() time.Time) func() {
+func install(sink ports.EventSink, suppressed func() bool, now func() time.Time) func() {
 	if sink == nil {
 		return func() {}
 	}
-	r := &recorder{sink: sink, now: now, seen: map[string]time.Time{}}
+	if suppressed == nil {
+		suppressed = func() bool { return false }
+	}
+	r := &recorder{sink: sink, suppressed: suppressed, now: now, seen: map[string]time.Time{}}
 	previous := current.Swap(r)
 	return func() { current.CompareAndSwap(r, previous) }
 }
@@ -183,7 +189,7 @@ func ErrorCode(err error) string {
 
 func emit(ctx context.Context, name string, payload map[string]any) {
 	r := current.Load()
-	if r == nil || r.duplicate(name, payload) {
+	if r == nil || (!r.suppressed() && r.duplicate(name, payload)) {
 		return
 	}
 	r.sink.Emit(context.WithoutCancel(ctx), ports.TelemetryEvent{

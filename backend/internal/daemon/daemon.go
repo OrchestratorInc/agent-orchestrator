@@ -373,7 +373,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	configureUsageRecording(cfg, store, telemetryIdentity)
 	recordSlowWriteLocks(store, telemetrySink)
 	defer func() { _ = telemetrySink.Close(context.Background()) }()
-	defer failuretelemetry.Install(telemetrySink)()
+	var exportSuppressed func() bool
+	if telemetryIdentity != nil {
+		exportSuppressed = telemetryIdentity.ExportSuppressed
+	}
+	defer failuretelemetry.Install(telemetrySink, exportSuppressed)()
 	installID := ""
 	if telemetryIdentity != nil {
 		installID = telemetryIdentity.Snapshot().InstallID

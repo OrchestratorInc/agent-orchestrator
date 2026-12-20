@@ -26,11 +26,18 @@ func (s *captureSink) Close(context.Context) error { return nil }
 
 func installCapture(t *testing.T) (*captureSink, *time.Time) {
 	t.Helper()
+	sink, now, _ := installCaptureSuppressible(t)
+	return sink, now
+}
+
+func installCaptureSuppressible(t *testing.T) (*captureSink, *time.Time, *bool) {
+	t.Helper()
 	sink := &captureSink{}
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	restore := install(sink, func() time.Time { return now })
+	suppressed := false
+	restore := install(sink, func() bool { return suppressed }, func() time.Time { return now })
 	t.Cleanup(restore)
-	return sink, &now
+	return sink, &now, &suppressed
 }
 
 func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
@@ -89,5 +96,17 @@ func TestSameFailureIsSentOncePerWindow(t *testing.T) {
 	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
 	if len(sink.events) != 3 {
 		t.Fatalf("got %d events after the window, want 3", len(sink.events))
+	}
+}
+
+func TestOptedOutFailuresDoNotStartTheDedupeWindow(t *testing.T) {
+	sink, _, suppressed := installCaptureSuppressible(t)
+	*suppressed = true
+	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	*suppressed = false
+	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	if len(sink.events) != 2 {
+		t.Fatalf("got %d events, want the opted-out one plus one after opting in", len(sink.events))
 	}
 }
