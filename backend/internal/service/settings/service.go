@@ -34,6 +34,7 @@ type Store interface {
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
+	SetAgentOrder(ctx context.Context, order []string, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
@@ -86,7 +87,11 @@ type Snapshot struct {
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// AgentOrder is the user's harness order by id (Settings, Agents). The
+	// first harness in it is the default fallback where nothing else names
+	// one. Empty is the automatic order.
+	AgentOrder []string
+	UpdatedAt  time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -562,6 +567,35 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 		return Snapshot{}, apierr.Invalid("SESSION_RETENTION_INVALID", fmt.Sprintf("days must be between 0 and %d", maxSessionRetentionDays), nil)
 	}
 	if err := s.store.SetSessionRetentionDays(ctx, days, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// SetAgentOrder sets the user's harness order; an empty order restores the
+// automatic order. Ids are trimmed and de-duplicated, keeping the given order.
+func (s *Service) SetAgentOrder(ctx context.Context, order []string) (Snapshot, error) {
+	if len(order) > len(domain.AllHarnesses) {
+		return Snapshot{}, apierr.Invalid("AGENT_ORDER_INVALID", fmt.Sprintf("agent order must list at most %d agents", len(domain.AllHarnesses)), nil)
+	}
+	known := make(map[string]struct{}, len(domain.AllHarnesses))
+	for _, harness := range domain.AllHarnesses {
+		known[string(harness)] = struct{}{}
+	}
+	normalized := make([]string, 0, len(order))
+	seen := make(map[string]struct{}, len(order))
+	for _, id := range order {
+		id = strings.TrimSpace(id)
+		if _, ok := known[id]; !ok {
+			return Snapshot{}, apierr.Invalid("AGENT_ORDER_INVALID", fmt.Sprintf("unknown agent %q", id), nil)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		normalized = append(normalized, id)
+	}
+	if err := s.store.SetAgentOrder(ctx, normalized, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

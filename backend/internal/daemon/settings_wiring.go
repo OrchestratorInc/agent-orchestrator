@@ -45,6 +45,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
 		StandaloneDefault:         row.StandaloneDefault,
+		AgentOrder:                row.AgentOrder,
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
 }
@@ -99,6 +100,10 @@ func (s settingsStore) SetOrchestratorNotifications(ctx context.Context, update 
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {
 	return s.store.SetSessionRetentionDays(ctx, days, now)
+}
+
+func (s settingsStore) SetAgentOrder(ctx context.Context, order []string, now time.Time) error {
+	return s.store.SetAgentOrder(ctx, order, now)
 }
 
 func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error {
