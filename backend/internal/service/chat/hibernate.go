@@ -362,24 +362,26 @@ func (s *Service) refreshStaleEndpoint(ctx context.Context, id domain.SessionID,
 	s.startBackgroundWake(id)
 }
 
-// RefreshStaleEndpoints triggers endpoint refresh on live controllers whose provider holds a stale daemon URL.
+// RefreshStaleEndpoints triggers endpoint refresh on live main and side providers holding a stale daemon URL.
 func (s *Service) RefreshStaleEndpoints(ctx context.Context) {
-	if !s.canRefreshEndpoint() {
-		return
-	}
-	s.mu.RLock()
-	var candidates []*Controller
-	for _, controller := range s.controllers {
-		if controller.needsEndpointRefresh() {
-			candidates = append(candidates, controller)
+	if s.canRefreshEndpoint() {
+		s.mu.RLock()
+		var candidates []*Controller
+		for _, controller := range s.controllers {
+			if controller.needsEndpointRefresh() {
+				candidates = append(candidates, controller)
+			}
+		}
+		s.mu.RUnlock()
+		for _, controller := range candidates {
+			if ctx.Err() != nil {
+				return
+			}
+			controller.tryTriggerEndpointRefresh()
 		}
 	}
-	s.mu.RUnlock()
-	for _, controller := range candidates {
-		if ctx.Err() != nil {
-			return
-		}
-		controller.tryTriggerEndpointRefresh()
+	if s.sides != nil && ctx.Err() == nil {
+		s.sides.refreshStaleEndpoints(ctx)
 	}
 }
 

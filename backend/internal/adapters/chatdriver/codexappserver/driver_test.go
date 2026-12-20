@@ -2362,6 +2362,91 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 			t.Fatalf("CanHibernate after turn completed = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
 		}
 	})
+
+	t.Run("recovered_child_turn_releases_busy_state", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			activeThreads []string
+			rootFirst     bool
+			finishChild   string
+		}{
+			{
+				name:          "root_settled_child_completes",
+				activeThreads: []string{"child-1"},
+				finishChild:   `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1","status":"completed","items":[]}}}`,
+			},
+			{
+				name:          "root_and_child_active_child_completes_last",
+				activeThreads: []string{"child-1", "thread-1"},
+				rootFirst:     true,
+				finishChild:   `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1","status":"completed","items":[]}}}`,
+			},
+			{
+				name:          "root_settled_child_closes",
+				activeThreads: []string{"child-1"},
+				finishChild:   `{"method":"thread/closed","params":{"threadId":"child-1"}}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				srv.replyError("initialize", -32600, "Already initialized")
+				srv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.persistent = true
+				d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					return &persistenthost.Transport{
+						Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41,
+						AOMCPURL: oldURL, ActiveTurn: true, ActiveTurnThreads: tc.activeThreads,
+					}, nil
+				}
+				conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+				})
+				if err != nil {
+					t.Fatalf("Resume: %v", err)
+				}
+				defer func() { _ = conv.Close() }()
+				concrete := conv.(*conversation)
+				if !concrete.NeedsEndpointRefresh() {
+					t.Fatal("stale Codex host with recovered child did not report NeedsEndpointRefresh=true")
+				}
+				if ready, err := concrete.CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+					t.Fatalf("CanHibernate while child active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+				}
+				if tc.rootFirst {
+					srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-root","status":"completed","items":[]}}}`)
+					if completed := nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted); completed.ProviderTurnID != "turn-root" {
+						t.Fatalf("root completed = %+v", completed)
+					}
+					if ready, err := concrete.CanHibernate(context.Background()); err != nil || ready || srv.sentMethod("thread/backgroundTerminals/list") {
+						t.Fatalf("CanHibernate after root completed while child active = %v, %v (inventory sent=%v)", ready, err, srv.sentMethod("thread/backgroundTerminals/list"))
+					}
+				}
+				srv.push(tc.finishChild)
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					ready, err := concrete.CanHibernate(context.Background())
+					if err != nil {
+						t.Fatalf("CanHibernate after child finished: %v", err)
+					}
+					if ready {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("CanHibernate stayed false after remaining child finished")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !srv.sentMethod("thread/backgroundTerminals/list") {
+					t.Fatal("CanHibernate returned true without checking background terminal inventory")
+				}
+			})
+		}
+	})
 }
 
 func TestNonSharedCodexHTTPMCPReceivesBrowserCapability(t *testing.T) {

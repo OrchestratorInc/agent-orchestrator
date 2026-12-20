@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -67,8 +68,16 @@ func TestProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
 			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
 			continue
+		case "emit-child-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
 		case "emit-turn-completed":
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
 			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
 			continue
 		}
@@ -450,13 +459,22 @@ func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":3,"method":"emit-child-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_ = first.Stdin.Close()
 
 	second := reattach()
-	if second.AOMCPURL != wantURL || !second.ActiveTurn {
-		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v, want %q and true", second.AOMCPURL, second.ActiveTurn, wantURL)
+	if second.AOMCPURL != wantURL || !second.ActiveTurn || !slices.Equal(second.ActiveTurnThreads, []string{"child-1", "t-1"}) {
+		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1 t-1]",
+			second.AOMCPURL, second.ActiveTurn, second.ActiveTurnThreads, wantURL)
 	}
-	if _, err := fmt.Fprintln(second.Stdin, `{"id":3,"method":"emit-turn-completed"}`); err != nil {
+	if _, err := fmt.Fprintln(second.Stdin, `{"id":4,"method":"emit-turn-completed"}`); err != nil {
 		t.Fatal(err)
 	}
 	secondReader := bufio.NewReader(second.Stdout)
@@ -467,9 +485,26 @@ func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
 	}
 	_ = second.Stdin.Close()
 
+	childOnly := reattach()
+	if childOnly.AOMCPURL != wantURL || !childOnly.ActiveTurn || !slices.Equal(childOnly.ActiveTurnThreads, []string{"child-1"}) {
+		t.Fatalf("reattach with child active: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1]",
+			childOnly.AOMCPURL, childOnly.ActiveTurn, childOnly.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(childOnly.Stdin, `{"id":5,"method":"emit-child-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	childReader := bufio.NewReader(childOnly.Stdout)
+	for range 2 {
+		if _, err := childReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = childOnly.Stdin.Close()
+
 	third := reattach()
-	if third.AOMCPURL != wantURL || third.ActiveTurn {
-		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v, want %q and false", third.AOMCPURL, third.ActiveTurn, wantURL)
+	if third.AOMCPURL != wantURL || third.ActiveTurn || len(third.ActiveTurnThreads) != 0 {
+		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, false, []",
+			third.AOMCPURL, third.ActiveTurn, third.ActiveTurnThreads, wantURL)
 	}
 	_ = third.Stdin.Close()
 	if err := Shutdown(context.Background(), dataDir, cfg.SessionID); err != nil {

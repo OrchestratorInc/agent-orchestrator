@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -83,10 +84,11 @@ type process struct {
 	// reconnected means the provider process and initialized protocol connection
 	// survived a prior daemon. The replacement must not initialize/resume it a
 	// second time.
-	reconnected   bool
-	nextRequestID int64
-	aoMCPURL      string
-	activeTurn    bool
+	reconnected       bool
+	nextRequestID     int64
+	aoMCPURL          string
+	activeTurn        bool
+	activeTurnThreads []string
 	// stop releases the process. It must be safe to call more than once.
 	stop func() error
 	// terminate destroys a persistent host for explicit session shutdown.
@@ -529,7 +531,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
 	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && desiredAOMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
-	if staleAOMCP && !conv.proc.activeTurn {
+	hasActiveTurn := conv.proc.activeTurn || len(conv.proc.activeTurnThreads) > 0
+	if staleAOMCP && !hasActiveTurn {
 		conv.threadID = cfg.ProviderConversationID
 		canHibernate, checkErr := conv.CanHibernate(ctx)
 		if checkErr != nil {
@@ -566,7 +569,18 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
 		conv.staleAOMCP = staleAOMCP
-		conv.reconnectedBusy = conv.proc.activeTurn
+		var recoveredActive map[string]struct{}
+		for _, threadID := range conv.proc.activeTurnThreads {
+			if threadID == "" {
+				continue
+			}
+			if recoveredActive == nil {
+				recoveredActive = make(map[string]struct{}, len(conv.proc.activeTurnThreads))
+			}
+			recoveredActive[threadID] = struct{}{}
+		}
+		conv.reconnectedActiveThreads = recoveredActive
+		conv.reconnectedBusy = len(recoveredActive) == 0 && conv.proc.activeTurn
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
 		conv.tierUnknown, conv.planUnknown = true, true
@@ -876,13 +890,14 @@ func (d *Driver) connectSession(
 		return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
-		stdin:         transport.Stdin,
-		stdout:        transport.Stdout,
-		reconnected:   transport.Reconnected,
-		nextRequestID: transport.NextRequestID,
-		aoMCPURL:      transport.AOMCPURL,
-		activeTurn:    transport.ActiveTurn,
-		stop:          transport.Stdin.Close,
+		stdin:             transport.Stdin,
+		stdout:            transport.Stdout,
+		reconnected:       transport.Reconnected,
+		nextRequestID:     transport.NextRequestID,
+		aoMCPURL:          transport.AOMCPURL,
+		activeTurn:        transport.ActiveTurn,
+		activeTurnThreads: slices.Clone(transport.ActiveTurnThreads),
+		stop:              transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()
 			// As for ACP hosts: the host's own shutdown can take about 6 s.

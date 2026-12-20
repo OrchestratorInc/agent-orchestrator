@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -190,15 +191,16 @@ type ACPState struct {
 
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
-	SharedCodex   bool
-	SharedClaude  bool
-	Stdin         io.WriteCloser
-	Stdout        io.Reader
-	Reconnected   bool
-	NextRequestID int64
-	AOMCPURL      string
-	ActiveTurn    bool
-	ACPState      *ACPState
+	SharedCodex       bool
+	SharedClaude      bool
+	Stdin             io.WriteCloser
+	Stdout            io.Reader
+	Reconnected       bool
+	NextRequestID     int64
+	AOMCPURL          string
+	ActiveTurn        bool
+	ActiveTurnThreads []string
+	ACPState          *ACPState
 }
 
 type hello struct {
@@ -211,14 +213,15 @@ type hello struct {
 }
 
 type helloResponse struct {
-	SharedClaude  bool      `json:"sharedClaude,omitempty"`
-	SharedCodex   bool      `json:"sharedCodex,omitempty"`
-	OK            bool      `json:"ok"`
-	Error         string    `json:"error,omitempty"`
-	NextRequestID int64     `json:"nextRequestId,omitempty"`
-	AOMCPURL      string    `json:"aoMcpUrl,omitempty"`
-	ActiveTurn    bool      `json:"activeTurn,omitempty"`
-	ACPState      *ACPState `json:"acpState,omitempty"`
+	SharedClaude      bool      `json:"sharedClaude,omitempty"`
+	SharedCodex       bool      `json:"sharedCodex,omitempty"`
+	OK                bool      `json:"ok"`
+	Error             string    `json:"error,omitempty"`
+	NextRequestID     int64     `json:"nextRequestId,omitempty"`
+	AOMCPURL          string    `json:"aoMcpUrl,omitempty"`
+	ActiveTurn        bool      `json:"activeTurn,omitempty"`
+	ActiveTurnThreads []string  `json:"activeTurnThreads,omitempty"`
+	ACPState          *ACPState `json:"acpState,omitempty"`
 }
 
 func hostDir(dataDir, sessionID string) (string, error) {
@@ -586,7 +589,8 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 	return &Transport{
 		SharedClaude: response.SharedClaude, SharedCodex: response.SharedCodex,
 		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
-		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL, ActiveTurn: response.ActiveTurn,
+		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL,
+		ActiveTurn: response.ActiveTurn, ActiveTurnThreads: response.ActiveTurnThreads,
 		ACPState: response.ACPState,
 	}, nil
 }
@@ -1009,10 +1013,19 @@ func (h *host) handle(conn net.Conn) {
 		stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
 		defer stop()
 	}
+	var activeTurnThreads []string
+	if len(h.activeTurns) > 0 {
+		activeTurnThreads = make([]string, 0, len(h.activeTurns))
+		for threadID := range h.activeTurns {
+			activeTurnThreads = append(activeTurnThreads, threadID)
+		}
+		slices.Sort(activeTurnThreads)
+	}
 	response := helloResponse{
 		OK: true, NextRequestID: h.maxRequestID,
-		AOMCPURL: h.aoMCPURL, ActiveTurn: len(h.activeTurns) > 0,
-		SharedCodex: shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+		AOMCPURL: h.aoMCPURL, ActiveTurn: len(activeTurnThreads) > 0,
+		ActiveTurnThreads: activeTurnThreads,
+		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
 	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
