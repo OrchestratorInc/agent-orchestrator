@@ -14,7 +14,7 @@ Role and interface are separate choices. Either role can start in structured Cha
 
 ## Configure roles
 
-Open the project's settings in the desktop app (its row menu → **Project settings → Agents**) and choose a coding agent, model, effort, and approval mode for each role. The CLI can set the agents while registering a project:
+Open the project's settings in the desktop app (its row menu → **Project settings → Agents**) and choose a coding agent, model, and effort for each role, and an approval mode for the worker and orchestrator. A local project's reviewer has no approval-mode control: each reviewer adapter sets its own. The CLI can set the agents while registering a project:
 
 ```bash
 ao project add --path /absolute/path/to/repo \

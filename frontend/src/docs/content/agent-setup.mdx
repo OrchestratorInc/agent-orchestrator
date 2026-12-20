@@ -15,9 +15,10 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
 
    ```bash
    curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+   export PATH="$HOME/.local/bin:$PATH"
    ```
 
-   If `ao` is not found afterwards, call `~/.local/bin/ao` or add `~/.local/bin` to `PATH` (the installer prints the line). On Windows, or when the person wants the desktop app, install the app instead; it bundles `ao`. See [Find `ao`](#find-ao).
+   The installer only prints how to add `~/.local/bin` (or `$AO_INSTALL_BIN_DIR`) to `PATH`, so the `export` line makes `ao` callable in this shell; it is harmless when the folder is already there. On Windows, or when the person wants the desktop app, install the app instead; it bundles `ao`. See [Find `ao`](#find-ao).
 
 2. **Set up the repository.** `ao setup` starts or reuses the daemon, picks a ready coding agent (the one you are running in, when it can tell), checks GitHub access, and registers the repository:
 
@@ -25,7 +26,7 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
    ao setup --path /absolute/path/to/repo --json
    ```
 
-   Without `--path` it uses the Git repository around the current directory. Read the exit code:
+   Without `--path` it uses the Git repository around the current directory. Keep `project.id` from the JSON for step 3. Read the exit code:
 
    | Exit | Meaning | Do |
    | --- | --- | --- |
@@ -39,10 +40,10 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
 3. **Hand over the work and confirm it started.** The project's orchestrator receives the brief, plans it, and starts workers. Add `--worker` to give it to a single worker instead:
 
    ```bash
-   ao task start "Add tests for ops.py and open a pull request" --wait --json
+   ao task start "Add tests for ops.py and open a pull request" --project <project-id> --wait --json
    ```
 
-   The JSON has `status`, `taskId`, `sessionIds`, `reason` and `fix`. Keep the `taskId`.
+   `--project` takes the `project.id` that `ao setup` printed; without it, `ao task start` uses `AO_PROJECT_ID` or the registered project that contains the current directory. The JSON has `status`, `taskId`, `sessionIds`, `reason` and `fix`. Keep the `taskId`.
 
 4. **Wait for the result.**
 
@@ -50,13 +51,13 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
    ao task wait <task-id> --until done --json
    ```
 
-   It returns when the task and the workers it started have finished, and prints the orchestrator's final reply as `reply`. It waits up to 30 minutes by default; set `--timeout` for longer work. `ao task status <task-id> --json` reads the state once: `starting`, `queued`, `running`, `done`, `failed` or `needs_input`.
+   It returns when the task and the workers it started have finished, and prints the orchestrator's final reply as `reply`. It waits up to 30 minutes by default; set `--timeout` for longer work. `--until done` needs a Chat orchestrator: for a task sent to a Terminal UI orchestrator it exits `2`, so poll `ao task status <task-id> --json` instead and check the session in `sessionIds` with `ao session get <session-id>`. `ao task status <task-id> --json` reads the state once: `starting`, `queued`, `running`, `done`, `failed` or `needs_input`.
 
 `ao setup --start "<brief>" --json` does steps 2 and 3 in one call.
 
 ## Exit codes and errors
 
-Every `ao` command uses the same exit codes, so check them before reading output:
+`ao` commands share these exit codes, so check them before reading output:
 
 | Exit | Meaning |
 | --- | --- |
@@ -66,9 +67,11 @@ Every `ao` command uses the same exit codes, so check them before reading output
 | `3` | A person must act, for example approve something in a session. Don't start the task again. |
 | `4` | Submitted, but the wait ended before it was confirmed. **Don't start it again**; follow it with `ao task wait <task-id>`. |
 | `5` | Refused by the caller's token limit (`GRANT_REFUSED`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
-| `10` | `ao setup` only: a person must act first; see `next_actions`. |
+| `10` | `ao setup` only: a person must act first. Read `next_actions` and show the person each command. |
+| `65` | A newer Orchestrator already migrated the database (from the daemon or `ao import`). Update `ao`; retrying cannot succeed. |
+| `75` | Another Orchestrator process holds the data directory lock (from the daemon). Retry once that process exits. |
 
-With `--json`, every command prints one JSON value on stdout. A failure prints one line on stderr: `{"error": {"message", "code", "requestId", "exitCode", "hint", "suggestions"}}`. When a failure includes a `hint:` (for example `ao session ls` after an unknown session id), run it before retrying. A mistyped command or flag prints `Did you mean this?` with the closest names.
+With `--json`, a command prints one JSON value on stdout. `ao mcp`, `ao update`, `ao triage`, `ao completion` and `ao help` refuse `--json` with exit `2`, as do `ao task`, `ao service` and `ao artifact` without a subcommand. A failure prints one line on stderr: `{"error": {"message", "code", "requestId", "exitCode", "hint", "suggestions"}}`. When a failure includes a `hint:` (for example `ao session ls` after an unknown session id), run it before retrying. A mistyped command or flag prints `Did you mean this?` with the closest names.
 
 ## Give your agent Orchestrator's tools
 
@@ -113,7 +116,7 @@ Use these when `ao setup` is not in your `ao` yet, or you need to do one part by
 | Windows app | `resources\daemon\ao.exe` inside the app's install folder |
 | Linux `.deb` / `.rpm` | `resources/daemon/ao` inside the app's install folder |
 
-The macOS app also installs with `brew install --cask agent-orchestrator`, and the Windows app with `winget install --id OrchestratorInc.AgentOrchestrator -e`; see [Installation](/installation). To link the app's `ao` onto `PATH`, a person opens **Settings → General** and chooses **Install** beside **ao command**. Don't use the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`.
+The macOS app also installs with `brew install --cask agent-orchestrator`, and the Windows app with `winget install --id OrchestratorInc.AgentOrchestrator -e`; see [Installation](/installation). To link the app's `ao` onto `PATH` on macOS, or on Linux with a `.deb` or `.rpm` install, a person opens **Settings → General** and chooses **Install** beside **ao command**. Windows and AppImage installs do not show this row; call `ao` by its path there. Don't use the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`.
 
 ### Start the daemon
 
