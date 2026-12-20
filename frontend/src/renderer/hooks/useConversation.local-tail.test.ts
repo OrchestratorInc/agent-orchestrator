@@ -473,4 +473,167 @@ describe("applyLiveChatDelta", () => {
 		});
 		clearLiveChatDeltas(client);
 	});
+
+	it("keeps a revision 2 late delta overlay when an in-flight tail read returns revision 1 with streaming=false", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[
+				message("m1", "t1", 1),
+				tool("a1", "t1", 2),
+				message("r1", "t1", 3),
+				message("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+			],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 5, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive, older], pageParams: [undefined, 1] });
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		let resolveTail!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((done) => { resolveTail = done; }));
+		const staleRev1Wire = wire({
+			afterSequence: 3,
+			oldestSequence: 4,
+			latestSequence: 5,
+			activeBranchId: "b1",
+			turns: [wireTurn("t2", "running")],
+			messages: [
+				wireMessage("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+			],
+		});
+		try {
+			const tailPromise = refreshLocalConversationTail(client, "s1");
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 2, delta: " world", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+
+			resolveTail(staleRev1Wire);
+			await expect(tailPromise).resolves.toBe(true);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello world",
+				streaming: true,
+			});
+
+			getMock.mockResolvedValueOnce(staleRev1Wire);
+			await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello world",
+				streaming: true,
+			});
+
+			getMock.mockResolvedValueOnce(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [
+					wireMessage("m2", "t2", 4),
+					{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 2, role: "assistant", origin: "provider", text: "Hello world", streaming: true, createdAt: "2026-12-18T12:00:00Z" },
+				],
+			}));
+			await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello world",
+				streaming: true,
+			});
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
+	});
+
+	it("keeps newer late deltas on a completed turn, drops rolled-back overlays, and refuses tail commits that lose a live revision", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "completed")],
+			[
+				message("m1", "t1", 1),
+				tool("a1", "t1", 2),
+				message("r1", "t1", 3),
+				message("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+			],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 5, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive, older], pageParams: [undefined, 1] });
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe(() => {});
+		let resolveTail!: (value: unknown) => void;
+		getMock.mockReturnValueOnce(new Promise((done) => { resolveTail = done; }));
+		const completedRev1Wire = wire({
+			afterSequence: 3,
+			oldestSequence: 4,
+			latestSequence: 5,
+			activeBranchId: "b1",
+			turns: [wireTurn("t2", "completed")],
+			messages: [
+				wireMessage("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+			],
+		});
+		try {
+			const tailPromise = refreshLocalConversationTail(client, "s1");
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 2, delta: "!", streaming: false, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+
+			resolveTail(completedRev1Wire);
+			await expect(tailPromise).resolves.toBe(true);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello!",
+				streaming: false,
+			});
+
+			clearLiveChatDeltas(client, "s1");
+			getMock.mockResolvedValueOnce(completedRev1Wire);
+			await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 2,
+				text: "Hello!",
+				streaming: false,
+			});
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 3, delta: "?", streaming: false, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			getMock.mockResolvedValueOnce(wire({
+				oldestSequence: 1,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t1", "completed"), { ...wireTurn("t2", "completed"), rolledBack: true }],
+				messages: [
+					wireMessage("m1", "t1", 1),
+					wireMessage("r1", "t1", 3),
+					wireMessage("m2", "t2", 4),
+					{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 1, role: "assistant", origin: "provider", text: "Hello", streaming: false, createdAt: "2026-12-18T12:00:00Z" },
+				],
+				activities: [{ kind: "activity", id: "a1", turnId: "t1", sequence: 2, revision: 1, activityKind: "command", status: "completed", summary: "a1", createdAt: "" }],
+			}));
+			const rolledBack = await client.fetchInfiniteQuery({ ...conversationQueryOptions("s1"), staleTime: 0 });
+			expect(rolledBack.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2",
+				revision: 1,
+				text: "Hello",
+				streaming: false,
+			});
+		} finally {
+			unsub();
+			clearLiveChatDeltas(client);
+		}
+	});
 });

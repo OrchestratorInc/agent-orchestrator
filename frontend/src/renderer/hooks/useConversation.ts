@@ -1197,15 +1197,22 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	const merged = mergeConversationTailRead(priorOrigin, wire, floor, settled);
 	if (!merged) return false;
 	const mergedWithLive = applyLiveDeltaOverlayToPage(queryClient, sessionId, merged);
+	if (liveDeltaRegressed(currentOrigin, currentLive, mergedWithLive)) return false;
 	// A settings pick whose write is still pending is newer than the daemon's answer.
 	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
 		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
 	const live = picking ? { ...mergedWithLive, settings: currentLive.settings } : mergedWithLive;
+	const nextOrigin = mergedWithLive !== merged
+		? (picking ? { ...merged, settings: currentLive.settings } : merged)
+		: undefined;
+	if (nextOrigin) {
+		liveDeltaOrigin.set(live, nextOrigin);
+	}
 	bumpConversationNonDeltaEpoch(queryClient, sessionId);
 	const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	if (written?.pages[0]) {
-		if (mergedWithLive !== merged) {
-			liveDeltaOrigin.set(written.pages[0], picking ? { ...merged, settings: currentLive.settings } : merged);
+		if (nextOrigin) {
+			liveDeltaOrigin.set(written.pages[0], nextOrigin);
 		} else {
 			liveDeltaOrigin.delete(written.pages[0]);
 		}
@@ -1410,6 +1417,34 @@ function applyLiveDeltaToSnapshot(
 	};
 }
 
+function liveDeltaRegressed(
+	currentOrigin: ConversationSnapshot,
+	currentLive: ConversationSnapshot,
+	nextLive: ConversationSnapshot,
+): boolean {
+	if (currentLive === currentOrigin) return false;
+	const originRevisions = new Map<string, number>();
+	for (const item of currentOrigin.items) {
+		if (item.kind === "message") originRevisions.set(item.id, item.revision);
+	}
+	const nextRevisions = new Map<string, number>();
+	for (const item of nextLive.items) {
+		if (item.kind === "message") nextRevisions.set(item.id, item.revision);
+	}
+	const rolledBackTurns = new Set(
+		nextLive.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id),
+	);
+	for (const item of currentLive.items) {
+		if (item.kind !== "message") continue;
+		const originRev = originRevisions.get(item.id);
+		if (originRev !== undefined && originRev >= item.revision) continue;
+		if (item.turnId && rolledBackTurns.has(item.turnId)) continue;
+		const nextRev = nextRevisions.get(item.id);
+		if (nextRev === undefined || nextRev < item.revision) return true;
+	}
+	return false;
+}
+
 function applyLiveDeltaOverlayToPage(
 	queryClient: QueryClient,
 	sessionId: string,
@@ -1429,19 +1464,18 @@ function applyLiveDeltaOverlayToPage(
 			byMessage.delete(messageId);
 			continue;
 		}
-		if (entry.turnId) {
-			const turn = next.turns.find((t) => t.id === entry.turnId);
-			if (turn && (turn.rolledBack || (turn.state !== "running" && turn.state !== "queued"))) {
-				byMessage.delete(messageId);
-				continue;
-			}
+		const turn = entry.turnId ? next.turns.find((t) => t.id === entry.turnId) : undefined;
+		if (turn?.rolledBack) {
+			byMessage.delete(messageId);
+			continue;
 		}
+		const turnSettled = Boolean(turn && turn.state !== "running" && turn.state !== "queued");
 		const existingIndex = next.items.findIndex(
 			(item): item is ConversationMessage => item.kind === "message" && item.id === entry.messageId,
 		);
 		if (existingIndex >= 0) {
 			const existing = next.items[existingIndex] as ConversationMessage;
-			if (!existing.streaming || existing.revision >= entry.revision) {
+			if (existing.revision >= entry.revision) {
 				byMessage.delete(messageId);
 				continue;
 			}
@@ -1464,6 +1498,10 @@ function applyLiveDeltaOverlayToPage(
 					latestSequence: Math.max(next.latestSequence, entry.sequence),
 				};
 			}
+			continue;
+		}
+		if (turnSettled && entry.sequence <= next.latestSequence) {
+			byMessage.delete(messageId);
 			continue;
 		}
 		if (entry.firstRevision === 0 && entry.sequence > next.latestSequence) {
