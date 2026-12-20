@@ -126,6 +126,7 @@ var (
 	_ ports.DeviceAgentActivity  = (*Provider)(nil)
 	_ ports.DeviceStreamRestorer = (*Provider)(nil)
 	_ ports.DeviceListReporter   = (*Provider)(nil)
+	_ ports.DeviceMaker          = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -1040,13 +1041,9 @@ func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
 // avdVersion reads the Android API level an AVD targets ("target=android-35"
 // in its .ini) as "API 35"; empty when it cannot.
 func avdVersion(name string) string {
-	home := os.Getenv("ANDROID_AVD_HOME")
+	home := avdHome()
 	if home == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		home = filepath.Join(user, ".android", "avd")
+		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(home, name+".ini"))
 	if err != nil {
@@ -1058,6 +1055,18 @@ func avdVersion(name string) string {
 		}
 	}
 	return ""
+}
+
+// avdHome is the folder that holds the AVDs; empty when it cannot be told.
+func avdHome() string {
+	if home := os.Getenv("ANDROID_AVD_HOME"); home != "" {
+		return home
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(user, ".android", "avd")
 }
 
 // iosRuntimeVersion turns "com.apple.CoreSimulator.SimRuntime.iOS-26-5" into
