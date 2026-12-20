@@ -2362,7 +2362,7 @@ const ProjectItem = memo(function ProjectItem({
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
 											) : v2Bot
-												? <BotMascot sidebar color={v2Bot.color} baton={false} size="xs" className="size-icon-sm" />
+												? <BotMascot sidebar color={v2Bot.color} size="xs" className="size-icon-sm" />
 												: <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 											{!(!expanded && projectActivity === "input") && folderReply ? (
 												<ReplyBadge
@@ -2392,7 +2392,7 @@ const ProjectItem = memo(function ProjectItem({
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
 										{v2Bot
-											? <BotMascot sidebar color={v2Bot.color} baton={false} size="sm" />
+											? <BotMascot sidebar color={v2Bot.color} size="sm" />
 											: <ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
@@ -2442,7 +2442,7 @@ const ProjectItem = memo(function ProjectItem({
 									expanded={expanded}
 									// The group names the project once, so its rows show only their branch.
 									icon={v2Bot
-										? <BotMascot sidebar color={v2Bot.color} baton={false} size="xs" className="shrink-0" />
+										? <BotMascot sidebar color={v2Bot.color} size="xs" className="shrink-0" />
 										: <ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />}
 									label={displayName}
 									marks={
@@ -3343,7 +3343,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						type="button"
 					>
 						{v2Bot ? (
-							<BotMascot sidebar color={v2Bot.color} baton={false} size={detailed ? "md" : "sm"} className="relative z-[1]" />
+							<BotMascot sidebar color={v2Bot.color} size={detailed ? "md" : "sm"} className="relative z-[1]" />
 						) : (
 							<ProjectIcon
 								avatarUrl={avatarUrl}

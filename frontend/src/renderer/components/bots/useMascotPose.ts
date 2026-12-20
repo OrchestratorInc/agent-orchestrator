@@ -111,7 +111,7 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 				return;
 			}
 			if (working === "paused") return;
-			if (working) {
+			const idle = () => {
 				let index = 0;
 				const next = () => {
 					const [duration, frame] = sequence[index];
@@ -120,15 +120,27 @@ export function useMascotPose(sidebar: boolean, preview: boolean) {
 					timer = window.setTimeout(next, duration);
 				};
 				next();
+			};
+			if (working) {
+				idle();
 				return;
 			}
 			setPose(rest);
 			if (!sidebar && el.getBoundingClientRect().height < 32) return;
+			const animate = !sidebar && !!el.closest("[data-bot-panel]");
+			if (animate) idle();
 			let previous = rest;
 			unsubscribe = subscribe((point) => {
 				const frame = follow(el, sidebar, point);
 				if (frame.turn === previous.turn && frame.pitch === previous.pitch && frame.dx === previous.dx && frame.dy === previous.dy) return;
 				previous = frame;
+				if (animate) {
+					window.clearTimeout(timer);
+					if (frame === rest) {
+						idle();
+						return;
+					}
+				}
 				setPose(frame);
 			});
 		};
