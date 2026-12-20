@@ -966,6 +966,9 @@ function SpawnPage() {
 		if (agentTouched || modelTouched) {
 			setAgentTouched(true);
 			setModelError(undefined);
+			// The catalog stays on screen, but the new scope's is read again, so
+			// coming back before the one in flight lands doesn't leave Start waiting.
+			loadedFor.current.models = undefined;
 			// A level picked for this scope's default model doesn't follow it:
 			// the next scope can run another one.
 			if (!modelTouched) setEffort(undefined);

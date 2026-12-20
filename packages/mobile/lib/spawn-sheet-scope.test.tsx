@@ -274,6 +274,21 @@ describe("spawn sheet scope", () => {
 
 	// A level belongs to the model it was picked for. With no model picked, the
 	// next scope can run another default model, which starts at its own level.
+	it("leaves Start enabled when the sheet returns to a project before the next one's models load", async () => {
+		await openSheet();
+		await settled(() => controls().onSelectHarness("codex"));
+		expect(controls().disabled).toBe(false);
+		const { getAgentModels } = await import("./api");
+		vi.mocked(getAgentModels).mockImplementationOnce(() => new Promise(() => {}));
+
+		await settled(() => controls().onSelectProject("scratch"));
+		expect(controls().disabled).toBe(true);
+		await settled(() => controls().onSelectProject("ao"));
+
+		expect(controls().disabled).toBe(false);
+		expect(await startTask()).toMatchObject({ projectId: "ao", harness: "codex" });
+	});
+
 	it("drops an effort picked for the old scope's default model", async () => {
 		fixtures.projectAgents = { scratch: "codex" };
 		fixtures.projectModels = { scratch: "codex-mini" };
