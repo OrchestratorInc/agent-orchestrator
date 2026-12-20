@@ -3,10 +3,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
-import type { MuxConnectionState, TerminalMux } from "../lib/terminal-mux";
+import type { MuxConnectionState, TerminalMux, TerminalOpenedInfo } from "../lib/terminal-mux";
+import { STALL_REBUILD_COOLDOWN_MS, useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { useTerminalSession, type AttachableTerminal } from "./useTerminalSession";
+import {
+	REPLAY_MAX_BYTES,
+	REPLAY_WRITE_BATCH_BYTES,
+	REPLAY_WRITE_DEADLINE_MS,
+	useTerminalSession,
+	type AttachableTerminal,
+	type TerminalWriteSource,
+} from "./useTerminalSession";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
+import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
+
+vi.mock("../lib/session-management-telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/session-management-telemetry")>()),
+	recordDirectWorkerInteraction: vi.fn(),
+}));
 
 const session: WorkspaceSession = {
 	id: "sess-1",
@@ -30,7 +44,8 @@ type FakeMux = {
 	events: string[];
 	disposed: boolean;
 	emitData(id: string, text: string): void;
-	emitOpened(id: string): void;
+	emitOpened(id: string, info?: TerminalOpenedInfo): void;
+	emitReplayEnd(id: string): void;
 	emitExit(id: string): void;
 	emitError(id: string, message: string): void;
 	emitConnection(state: MuxConnectionState): void;
@@ -46,7 +61,8 @@ function subscribe<T>(map: Map<string, Set<T>>, id: string, listener: T): () => 
 function createFakeMux(): FakeMux {
 	const data = new Map<string, Set<(bytes: Uint8Array) => void>>();
 	const exit = new Map<string, Set<() => void>>();
-	const opened = new Map<string, Set<() => void>>();
+	const opened = new Map<string, Set<(info?: TerminalOpenedInfo) => void>>();
+	const replayEnd = new Map<string, Set<() => void>>();
 	const error = new Map<string, Set<(message: string) => void>>();
 	const connection = new Set<(state: MuxConnectionState) => void>();
 
@@ -68,6 +84,7 @@ function createFakeMux(): FakeMux {
 			onData: (id, listener) => subscribe(data, id, listener),
 			onExit: (id, listener) => subscribe(exit, id, listener),
 			onOpened: (id, listener) => subscribe(opened, id, listener),
+			onReplayEnd: (id, listener) => subscribe(replayEnd, id, listener),
 			onError: (id, listener) => subscribe(error, id, listener),
 			onConnectionChange: (listener) => {
 				connection.add(listener);
@@ -79,7 +96,8 @@ function createFakeMux(): FakeMux {
 			},
 		},
 		emitData: (id, text) => data.get(id)?.forEach((listener) => listener(new TextEncoder().encode(text))),
-		emitOpened: (id) => opened.get(id)?.forEach((listener) => listener()),
+		emitOpened: (id, info) => opened.get(id)?.forEach((listener) => listener(info)),
+		emitReplayEnd: (id) => replayEnd.get(id)?.forEach((listener) => listener()),
 		emitExit: (id) => exit.get(id)?.forEach((listener) => listener()),
 		emitError: (id, message) => error.get(id)?.forEach((listener) => listener(message)),
 		emitConnection: (state) => connection.forEach((listener) => listener(state)),
@@ -90,7 +108,10 @@ function createFakeMux(): FakeMux {
 type FakeTerminal = AttachableTerminal & {
 	activeBufferType: "normal" | "alternate";
 	autoCompleteWrites: boolean;
+	throwOnWrite: boolean;
 	lines: string[];
+	/** The write source of each entry in lines written through write(). */
+	sources: TerminalWriteSource[];
 	pendingWriteCallbacks: Array<() => void>;
 	latestOutputRequests: number;
 	typeKeys(data: string): void;
@@ -98,9 +119,11 @@ type FakeTerminal = AttachableTerminal & {
 	compose(data: string): void;
 	shortcut(data: string): void;
 	wheel(data: string): void;
+	hover(data: string): void;
 	protocol(data: string): void;
 	emitResize(cols: number, rows: number): void;
 	completeWrites(): void;
+	completeOneWrite(): void;
 };
 
 function createFakeTerminal(): FakeTerminal {
@@ -111,12 +134,19 @@ function createFakeTerminal(): FakeTerminal {
 		rows: 24,
 		activeBufferType: "normal",
 		autoCompleteWrites: true,
+		throwOnWrite: false,
 		lines: [],
+		sources: [],
 		pendingWriteCallbacks: [],
 		latestOutputRequests: 0,
 		// Mirrors xterm: the callback fires once the chunk has been parsed.
-		write: (bytes, done) => {
+		write: (bytes, done, source = "live") => {
+			// A renderer addon throwing out of write is the shape the guarded
+			// writer has to absorb: the chunk is lost either way, but the write
+			// accounting must not be.
+			if (terminal.throwOnWrite) throw new Error("write failed");
 			terminal.lines.push(new TextDecoder().decode(bytes));
+			terminal.sources.push(source);
 			if (done) {
 				if (terminal.autoCompleteWrites) done();
 				else terminal.pendingWriteCallbacks.push(done);
@@ -150,10 +180,15 @@ function createFakeTerminal(): FakeTerminal {
 		compose: (data) => inputListeners.forEach((listener) => listener(data, "composition")),
 		shortcut: (data) => inputListeners.forEach((listener) => listener(data, "shortcut")),
 		wheel: (data) => inputListeners.forEach((listener) => listener(data, "wheel")),
+		hover: (data) => inputListeners.forEach((listener) => listener(data, "hover")),
 		protocol: (data) => inputListeners.forEach((listener) => listener(data, "protocol")),
 		emitResize: (cols, rows) => resizeListeners.forEach((listener) => listener({ cols, rows })),
 		completeWrites: () => {
 			for (const callback of terminal.pendingWriteCallbacks.splice(0)) callback();
+		},
+		completeOneWrite: () => {
+			const callback = terminal.pendingWriteCallbacks.shift();
+			callback?.();
 		},
 	};
 	return terminal;
@@ -168,6 +203,7 @@ type SetupOptions = {
 	isVisible?: boolean;
 	inputDisabled?: boolean;
 	hasMeasuredGrid?: boolean;
+	shellTerminalHandleId?: string;
 };
 
 function setup({
@@ -179,6 +215,7 @@ function setup({
 	isVisible = true,
 	inputDisabled = false,
 	hasMeasuredGrid = true,
+	shellTerminalHandleId,
 }: SetupOptions = {}) {
 	const muxes: FakeMux[] = [];
 	const createMux = () => {
@@ -206,6 +243,7 @@ function setup({
 				createMux,
 				inputDisabled: blocked,
 				isVisible: visible,
+				shellTerminalHandleId,
 			}),
 		{ initialProps, wrapper },
 	);
@@ -219,7 +257,12 @@ function setup({
 }
 
 beforeEach(() => {
-	vi.useFakeTimers();
+	// Date is faked with the timers: the store's rebuild cooldown measures
+	// Date.now(), and the cooldown-retry test advances past it.
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "Date"] });
+	// The store persists across tests: a rebuild in one test must not leave its
+	// cooldown behind to swallow the next test's escalation.
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 afterEach(() => {
@@ -279,6 +322,30 @@ describe("useTerminalSession", () => {
 			["handle-1", "\x1b[1;5D"],
 			["handle-1", "\x1b[<64;1;1M"],
 		]);
+	});
+
+	it("sends hover reports without counting them as the user acting on the session", () => {
+		const { view, terminal, muxes } = setup();
+		act(() => muxes[0].emitOpened("handle-1"));
+		// Replay is still being buffered behind the gate.
+		act(() => muxes[0].emitData("handle-1", "prompt$ "));
+		expect(view.result.current.replaySettled).toBe(false);
+		vi.mocked(recordDirectWorkerInteraction).mockClear();
+		const revealsBefore = terminal.latestOutputRequests;
+
+		act(() => terminal.hover("\x1b[<35;4;2M"));
+		expect(muxes[0].inputs).toEqual([["handle-1", "\x1b[<35;4;2M"]]);
+		expect(recordDirectWorkerInteraction).not.toHaveBeenCalled();
+		// Hover neither ends the gate nor flushes the buffered replay.
+		expect(view.result.current.replaySettled).toBe(false);
+		expect(terminal.lines).toEqual([]);
+		expect(terminal.latestOutputRequests).toBe(revealsBefore);
+
+		// Typing is the user acting: it counts and ends the gate.
+		act(() => terminal.typeKeys("a"));
+		expect(recordDirectWorkerInteraction).toHaveBeenCalledTimes(1);
+		expect(view.result.current.replaySettled).toBe(true);
+		expect(terminal.lines).toEqual(["prompt$ "]);
 	});
 
 	it("keeps the attachment live but refuses input while a controller handoff owns it", () => {
@@ -517,6 +584,154 @@ describe("useTerminalSession", () => {
 			expect(terminal.latestOutputRequests).toBe(1);
 		});
 
+		// A write callback that never arrives used to strand the pane forever:
+		// pendingReplayWrites stayed positive, so every later PTY frame queued
+		// behind it instead of reaching xterm and the cover was never lifted.
+		// The session stayed healthy on the backend while its pane showed
+		// nothing — the black-pane report. The no-progress deadline now rebuilds
+		// the pane instead of trying to recover in place.
+		it("rebuilds the pane when the replay write makes no progress", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "replay"));
+			act(() => void vi.advanceTimersByTime(60 + 750));
+			// The batch is in flight with its callback pending: the cover holds.
+			expect(view.result.current.replaySettled).toBe(false);
+			// The no-progress deadline fires once and rebuilds the pane; the cover
+			// stays on — the rebuilt terminal owns the reveal.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(view.result.current.replaySettled).toBe(false);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+		});
+
+		it("re-arms the write deadline on batch progress instead of total replay time", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			act(() => muxes[0].emitOpened("handle-1"));
+			// Just under the byte cap, large enough for several bounded batches.
+			act(() => muxes[0].emitData("handle-1", "x".repeat(REPLAY_MAX_BYTES - REPLAY_WRITE_BATCH_BYTES)));
+			act(() => void vi.advanceTimersByTime(60));
+			// Each parsed batch re-arms the deadline: 1.5s per batch stays under
+			// the 2s stall bound while the replay crosses 2s several times over.
+			// Progress must never trip the rebuild.
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(1_500));
+			expect(view.result.current.replaySettled).toBe(false);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore);
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(1_500));
+			expect(view.result.current.replaySettled).toBe(false);
+			// The final batch's callback finishes the replay normally.
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(300));
+			expect(view.result.current.replaySettled).toBe(true);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore);
+		});
+
+		it("rebuilds the pane when a live write makes no progress", () => {
+			const { terminal, muxes } = setup({ coverInitialReplay: false });
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "first chunk"));
+			act(() => muxes[0].emitData("handle-1", "second chunk"));
+			// One write in flight: the second chunk waits on the in-flight flag.
+			expect(terminal.lines).toEqual(["first chunk"]);
+			// The deadline fires once and rebuilds the pane; this attachment never
+			// writes again, so the queued chunk stays queued.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+			expect(terminal.lines).toEqual(["first chunk"]);
+		});
+
+		it("cooldown-blocks a repeat rebuild, then retries it after the cooldown", () => {
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			// First attachment stalls: the trip rebuilds the pane immediately.
+			const first = setup();
+			first.terminal.autoCompleteWrites = false;
+			act(() => first.muxes[0].emitOpened("handle-1"));
+			act(() => first.muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+			// The pane remounts and stalls again within the cooldown — specific
+			// bytes wedge xterm's parser, the case this deadline targets. The
+			// store refuses this rebuild so a repeating stall cannot loop
+			// remounts.
+			const second = setup();
+			second.terminal.autoCompleteWrites = false;
+			act(() => second.muxes[0].emitOpened("handle-1"));
+			act(() => second.muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+			// The refusal scheduled a retry for after the cooldown; without it no
+			// deadline re-arms and the pane would stay black forever.
+			act(() => void vi.advanceTimersByTime(STALL_REBUILD_COOLDOWN_MS + 1_000));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 2);
+		});
+
+		it("does not rebuild a pane this attachment detached from mid-replay", () => {
+			const { terminal, muxes, detach } = setup();
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			// Switching away supersedes the attachment: every later replay
+			// callback returns early, so nothing clears the deadline — teardown
+			// must. Firing it would rebuild a healthy pane for no reason.
+			act(() => detach());
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore);
+		});
+
+		it("does not rebuild while the window is hidden, and trips once it is visible", () => {
+			const { terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
+			const hiddenSpy = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			// A hidden window throttles xterm's parse timers: a large burst can
+			// cross the bound while parsing is merely slow. The trip re-arms
+			// instead of rebuilding.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore);
+			// Visible again: the next trip owns the rebuild.
+			hiddenSpy.mockReturnValue(false);
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+		});
+
+		it("rebuilds a stalled shell by its handle, with no session behind it", () => {
+			// A shell pane attaches with no session, so its handle is all a
+			// rebuild can be keyed on.
+			const { terminal, muxes } = setup({ attachedSession: undefined, shellTerminalHandleId: "shell-1" });
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("shell-1"));
+			act(() => muxes[0].emitData("shell-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["shell-1"] ?? 0).toBe(1);
+		});
+
+		it("rebuilds the terminal when every write is rejected", () => {
+			const { terminal, muxes } = setup();
+			terminal.throwOnWrite = true;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			// A rejected write counts as a stall: counting it as progress would
+			// let a terminal that refuses everything strand the pane forever.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(1);
+		});
+
 		it("streams reviewer-style attachments without the replay gate", () => {
 			const { view, terminal, muxes } = setup({ coverInitialReplay: false });
 			expect(view.result.current.replaySettled).toBe(true);
@@ -697,6 +912,113 @@ describe("useTerminalSession", () => {
 			// 1500ms even though the worker never produced a quiet window.
 			expect(view.result.current.replaySettled).toBe(true);
 			expect(terminal.latestOutputRequests).toBe(1);
+		});
+
+		describe("with a replay boundary", () => {
+			const promised: TerminalOpenedInfo = { replayBoundary: true };
+
+			it("reveals at the boundary instead of waiting for a quiet window", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "line one\r\n"));
+				act(() => muxes[0].emitData("handle-1", "line two\r\n"));
+				// Past the old quiet window: still coalescing, nothing exposed.
+				act(() => void vi.advanceTimersByTime(100));
+				expect(terminal.lines).toEqual([]);
+				expect(view.result.current.replaySettled).toBe(false);
+
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(terminal.lines).toEqual(["line one\r\nline two\r\n"]);
+				expect(terminal.sources).toEqual(["replay"]);
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
+
+			it("reveals a busy pane once its history is parsed while live output keeps streaming", () => {
+				const { view, terminal, muxes } = setup();
+				terminal.autoCompleteWrites = false;
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "history"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				// Live output arrives while xterm is still parsing the history.
+				act(() => muxes[0].emitData("handle-1", "live-1"));
+				expect(terminal.lines).toEqual(["history"]);
+				expect(view.result.current.replaySettled).toBe(false);
+
+				act(() => terminal.completeWrites());
+				// Revealed right after the history, before the live backlog drains.
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+				expect(terminal.lines).toEqual(["history", "live-1"]);
+				expect(terminal.sources).toEqual(["replay", "live"]);
+
+				act(() => terminal.completeWrites());
+				act(() => muxes[0].emitData("handle-1", "live-2"));
+				act(() => void vi.advanceTimersByTime(2_000));
+				expect(terminal.lines).toEqual(["history", "live-1", "live-2"]);
+				// No second jump to the bottom once revealed.
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
+
+			it("settles an empty replay at the boundary without any timer", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				act(() => muxes[0].emitData("handle-1", "prompt$ "));
+				expect(terminal.lines).toEqual(["prompt$ "]);
+				expect(terminal.sources).toEqual(["live"]);
+			});
+
+			it("keeps history covered past the byte cap until the boundary arrives", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				const chunk = "x".repeat(64 * 1024);
+				for (let i = 0; i < 17; i += 1) {
+					act(() => muxes[0].emitData("handle-1", chunk));
+				}
+				act(() => void vi.advanceTimersByTime(5)); // bounded batches land
+				// The 17th chunk is history queued behind the cap flush.
+				act(() => void vi.advanceTimersByTime(300));
+				expect(view.result.current.replaySettled).toBe(false);
+				expect(terminal.sources.at(-1)).toBe("replay");
+
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.lines.join("").length).toBe(17 * chunk.length);
+				for (const line of terminal.lines) {
+					expect(line.length).toBeLessThanOrEqual(256 * 1024);
+				}
+			});
+
+			it("ignores a boundary it was not promised and keeps the quiet windows", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1"));
+				act(() => muxes[0].emitData("handle-1", "replay"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(terminal.lines).toEqual([]);
+				act(() => void vi.advanceTimersByTime(60 + 180));
+				expect(view.result.current.replaySettled).toBe(true);
+			});
+
+			it("ignores the boundary of a daemon re-attach that sent no new opened", () => {
+				const { view, terminal, muxes } = setup();
+				act(() => muxes[0].emitOpened("handle-1", promised));
+				act(() => muxes[0].emitData("handle-1", "history"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+
+				// A daemon-side re-attach: its replay and boundary arrive as live output.
+				act(() => muxes[0].emitData("handle-1", "re-attach replay"));
+				act(() => muxes[0].emitReplayEnd("handle-1"));
+				act(() => muxes[0].emitData("handle-1", "live"));
+				act(() => void vi.advanceTimersByTime(2_000));
+				expect(terminal.lines).toEqual(["history", "re-attach replay", "live"]);
+				expect(terminal.sources).toEqual(["replay", "live", "live"]);
+				expect(view.result.current.replaySettled).toBe(true);
+				expect(terminal.latestOutputRequests).toBe(1);
+			});
 		});
 
 		it("lands buffered output and lifts the cover when the pane exits mid-replay", () => {
@@ -969,6 +1291,14 @@ describe("useTerminalSession", () => {
 		expect(terminal.lines.some((line) => line.includes("[process exited]"))).toBe(true);
 		expect(muxes[0].disposed).toBe(true);
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
+	});
+
+	it("refetches the shell terminal list when a shell exits, so its tab closes", () => {
+		const { view, muxes, invalidateSpy } = setup({ shellTerminalHandleId: "shell-1" });
+		act(() => muxes[0].emitExit("shell-1"));
+		expect(view.result.current.state).toBe("exited");
+		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["shell-terminals"] });
+		expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
 	});
 
 	it("uses a contextual exit notice for intentionally short-lived terminals", () => {

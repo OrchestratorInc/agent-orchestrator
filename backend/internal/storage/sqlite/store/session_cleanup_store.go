@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -34,6 +33,7 @@ func (s *Store) UpsertSessionCleanupFacts(ctx context.Context, rec domain.Sessio
 		LastAttemptAt:        timeToNullTime(rec.LastAttemptAt),
 		NextAttemptAt:        timeToNullTime(rec.NextAttemptAt),
 		FailureCode:          rec.FailureCode,
+		ReportOnly:           rec.ReportOnly,
 	})
 }
 
@@ -45,7 +45,7 @@ func (s *Store) GetSessionCleanupFacts(ctx context.Context, id domain.SessionID)
 		return domain.SessionCleanupRecord{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionCleanupRecord{}, false, fmt.Errorf("get session cleanup facts %s: %w", id, err)
+		return domain.SessionCleanupRecord{}, false, errors.Errorf("get session cleanup facts %s: %w", id, err)
 	}
 	return sessionCleanupFromGen(row), true, nil
 }
@@ -59,11 +59,11 @@ func (s *Store) ListSessionCleanupFactsForSessions(ctx context.Context, ids []do
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListSessionCleanupFactsBySessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list session cleanup facts: %w", err)
+		return nil, errors.Errorf("list session cleanup facts: %w", err)
 	}
 	for _, row := range rows {
 		out[row.SessionID] = sessionCleanupFromGen(row)
@@ -107,19 +107,19 @@ ORDER BY s.project_id, s.num;`
 func (s *Store) ListTerminalCleanupCandidates(ctx context.Context, now time.Time) ([]domain.SessionID, error) {
 	rows, err := s.readDB.QueryContext(ctx, listTerminalCleanupCandidatesSQL, timeToNullTime(now))
 	if err != nil {
-		return nil, fmt.Errorf("list terminal cleanup candidates: %w", err)
+		return nil, errors.Errorf("list terminal cleanup candidates: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []domain.SessionID
 	for rows.Next() {
 		var id domain.SessionID
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan terminal cleanup candidate: %w", err)
+			return nil, errors.Errorf("scan terminal cleanup candidate: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list terminal cleanup candidates: %w", err)
+		return nil, errors.Errorf("list terminal cleanup candidates: %w", err)
 	}
 	return ids, nil
 }
@@ -134,5 +134,6 @@ func sessionCleanupFromGen(row gen.SessionCleanupFact) domain.SessionCleanupReco
 		LastAttemptAt:        nullTimeToTime(row.LastAttemptAt),
 		NextAttemptAt:        nullTimeToTime(row.NextAttemptAt),
 		FailureCode:          row.FailureCode,
+		ReportOnly:           row.ReportOnly,
 	}
 }

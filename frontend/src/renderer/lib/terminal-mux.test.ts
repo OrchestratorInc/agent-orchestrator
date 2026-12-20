@@ -89,9 +89,87 @@ class FakeSocket {
 	}
 }
 
+function decodeInputMessages(messages: string[]): Uint8Array {
+	const binary = messages.map((message) => atob(JSON.parse(message).data)).join("");
+	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
 describe("createTerminalMux client", () => {
 	afterEach(() => {
 		FakeSocket.instances = [];
+	});
+
+	it("sends an 800 KiB bracketed paste below the daemon message limit and preserves following input", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		const encoder = new TextEncoder();
+		const paste = `\x1b[200~${"x".repeat(800 * 1024)}\x1b[201~`;
+		socket.emitOpen();
+		try {
+			mux.sendInput("s", paste);
+			mux.sendInput("s", "\r");
+			for (const message of socket.sent) {
+				expect(encoder.encode(message).byteLength).toBeLessThan(1024 * 1024);
+				expect(JSON.parse(message)).toMatchObject({ ch: "terminal", type: "data", id: "s" });
+			}
+			expect(decodeInputMessages(socket.sent)).toEqual(Uint8Array.from(encoder.encode(`${paste}\r`)));
+		} finally {
+			mux.dispose();
+		}
+	});
+
+	it.each(["é", "漢", "😀"])("preserves %s when its UTF-8 bytes cross a message boundary", (character) => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		const input = `${"x".repeat(32 * 1024 - 1)}${character}\r`;
+		socket.emitOpen();
+		try {
+			mux.sendInput("s", input);
+			expect(decodeInputMessages(socket.sent)).toEqual(Uint8Array.from(new TextEncoder().encode(input)));
+		} finally {
+			mux.dispose();
+		}
+	});
+
+	it("preserves queued paste and following input between open and resize", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		const paste = `\x1b[200~${"queued\r".repeat(10_000)}\x1b[201~`;
+		try {
+			mux.open("s", 80, 24);
+			mux.sendInput("s", paste);
+			mux.sendInput("s", "\r");
+			mux.resize("s", 120, 40);
+			expect(socket.sent).toEqual([]);
+			socket.emitOpen();
+			expect(JSON.parse(socket.sent[0])).toEqual({ ch: "terminal", type: "open", id: "s", cols: 80, rows: 24, attach: 1 });
+			expect(decodeInputMessages(socket.sent.slice(1, -1))).toEqual(
+				Uint8Array.from(new TextEncoder().encode(`${paste}\r`)),
+			);
+			expect(JSON.parse(socket.sent.at(-1)!)).toEqual({
+				ch: "terminal",
+				type: "resize",
+				id: "s",
+				cols: 120,
+				rows: 40,
+			});
+		} finally {
+			mux.dispose();
+		}
+	});
+
+	it("preserves small and empty input frames and ignores input after disposal", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		mux.sendInput("s", "ls\r");
+		mux.sendInput("s", "");
+		mux.dispose();
+		mux.sendInput("s", "x".repeat(800 * 1024));
+		expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+			{ ch: "terminal", type: "data", id: "s", data: "bHMN" },
+			{ ch: "terminal", type: "data", id: "s", data: "" },
+		]);
 	});
 
 	it("queues frames until open, then flushes them in order", () => {
@@ -145,6 +223,46 @@ describe("createTerminalMux client", () => {
 		});
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened" }));
 		expect(opened).toBe(true);
+	});
+
+	it("passes the replay-boundary promise with the open ack and delivers replay-end in order", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const events: string[] = [];
+		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
+		mux.onData("s", (bytes) => events.push(new TextDecoder().decode(bytes)));
+		mux.onReplayEnd?.("s", () => events.push("replay-end"));
+		mux.open("s", 80, 24);
+		expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({ type: "open", id: "s", attach: 1 });
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("history")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("live")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened" }));
+		expect(events).toEqual(["opened:true", "history", "replay-end", "live", "opened:false"]);
+	});
+
+	it("ignores the boundary of an attach that was closed before the pane reopened", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const events: string[] = [];
+		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
+		mux.onReplayEnd?.("s", () => events.push("replay-end"));
+		mux.open("s", 80, 24);
+		// The daemon ignores a second open of an open id, so it keeps its number.
+		mux.open("s", 80, 24);
+		mux.close("s");
+		mux.open("s", 80, 24);
+		expect(socket.sent.map((frame) => JSON.parse(frame).attach)).toEqual([1, 1, undefined, 2]);
+		// Frames the first attach sent before the daemon saw the close.
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end" }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 2 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 2 }));
+		expect(events).toEqual(["opened:true", "replay-end"]);
 	});
 
 	it("routes a pane error frame to that pane's error listener only", () => {

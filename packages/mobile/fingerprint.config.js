@@ -23,8 +23,19 @@
 // Replacing the dance with an EAS file environment variable removes the need for
 // this entry; until then, leave it out.
 //
-// The rule behind all four: never let a fingerprint input differ between machines
+// app.config.js loads the telemetry check only on production EAS builds, and SDK 58
+// hashes every file the config loads, so EAS and the publishing machine disagreed.
+//
+// The rule behind all of these: never let a fingerprint input differ between machines
 // or between the build state and the publish state.
+//
+// package.json `scripts` are a fingerprint input too (packageJson:scripts), so a
+// dev-tooling edit moves the runtime: #7047 changed only `typecheck` (tsc -> tsgo),
+// and from then on nothing published from main could reach the 2.1.0 store builds.
+// Scripts never end up in the binary. postinstall's patches are hashed on their own
+// (the `patches` source), and native dependencies are hashed through their
+// autolinked module directories. So skip the whole section. Setting sourceSkips replaces the
+// default (PackageJsonAndroidAndIosScriptsIfNotContainRun), which this covers.
 /** @type {import('@expo/fingerprint').Config} */
 module.exports = {
 	ignorePaths: [
@@ -32,5 +43,7 @@ module.exports = {
 		"node_modules/@react-native-masked-view/masked-view/android/src/main/AndroidManifest.xml",
 		"eas.json",
 		".gitignore",
+		"scripts/check-production-telemetry.cjs",
 	],
+	sourceSkips: ["PackageJsonScriptsAll"],
 };

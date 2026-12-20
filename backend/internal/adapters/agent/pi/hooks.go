@@ -2,8 +2,6 @@ package pi
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -43,24 +42,24 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	path := piExtensionPath(cfg.WorkspacePath)
 	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // caller-owned workspace path
 		if !strings.Contains(string(data), piExtensionSentinel) {
-			return fmt.Errorf("pi.GetAgentHooks: refusing to overwrite non-AO file at %s", path)
+			return errors.Errorf("pi.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("pi.GetAgentHooks: read managed extension: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: read managed extension: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: create extension dir: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: create extension dir: %w", err)
 	}
 	settledSupported, err := p.piAgentSettledSupported(ctx)
 	if err != nil {
 		return err
 	}
 	if err := hookutil.AtomicWriteFile(path, []byte(piActivityExtensionSource(settledSupported)), 0o600); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: write extension: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: write extension: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), piExtensionFileName); err != nil {
-		return fmt.Errorf("pi.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("pi.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -72,6 +71,24 @@ func appendPiExtensionFlag(cmd *[]string, workspacePath string) {
 	*cmd = append(*cmd, "--extension", piExtensionPath(workspacePath))
 }
 
+func appendPiSessionDirFlag(cmd *[]string, dataDir string) {
+	if strings.TrimSpace(dataDir) == "" {
+		return
+	}
+	*cmd = append(*cmd, "--session-dir", filepath.Join(dataDir, "pi", "sessions"))
+}
+
+func piTranscriptInManagedDir(transcriptPath, dataDir string) bool {
+	transcriptPath = strings.TrimSpace(transcriptPath)
+	dataDir = strings.TrimSpace(dataDir)
+	if transcriptPath == "" || dataDir == "" {
+		return false
+	}
+	root := filepath.Join(dataDir, "pi", "sessions")
+	rel, err := filepath.Rel(root, filepath.Clean(transcriptPath))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func (p *Plugin) piAgentSettledSupported(ctx context.Context) (bool, error) {
 	binary, err := p.piBinary(ctx)
 	if err != nil {
@@ -81,11 +98,11 @@ func (p *Plugin) piAgentSettledSupported(ctx context.Context) (bool, error) {
 	defer cancel()
 	out, err := aoprocess.CommandContext(probeCtx, binary, "--version").CombinedOutput() //nolint:gosec // binary is adapter-resolved, args are static.
 	if err != nil {
-		return false, fmt.Errorf("pi.GetAgentHooks: probe pi --version: %w", err)
+		return false, errors.Errorf("pi.GetAgentHooks: probe pi --version: %w", err)
 	}
 	version, ok := parsePiVersion(string(out))
 	if !ok {
-		return false, fmt.Errorf("pi.GetAgentHooks: parse pi --version output %q", strings.TrimSpace(string(out)))
+		return false, errors.Errorf("pi.GetAgentHooks: parse pi --version output %q", strings.TrimSpace(string(out)))
 	}
 	minimum, _ := parsePiVersion(minPiSettledVersion)
 	return !version.less(minimum), nil
@@ -151,30 +168,39 @@ function sessionID(ctx: any): string {
 }
 
 ` + hookutil.FinalAssistantTextJS + `
+
+function usagePayload(ctx: any, payload: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    session_id: sessionID(ctx),
+    transcript_path: ctx.sessionManager.getSessionFile?.() ?? "",
+    ...payload,
+  };
+}
+
 export default function (pi: ExtensionAPI) {
   // The final message of the current run. Stop may fire from a later event
   // than the one that carries the messages, so it is kept until then.
   let lastAssistantText = "";
   pi.on("session_start", async (_event, ctx) => {
-    callHookSync("session-start", { session_id: sessionID(ctx) });
+    callHookSync("session-start", usagePayload(ctx));
   });
   pi.on("before_agent_start", async (event, ctx) => {
     lastAssistantText = "";
-    callHookSync("user-prompt-submit", { session_id: sessionID(ctx), prompt: event.prompt });
+    callHookSync("user-prompt-submit", usagePayload(ctx, { prompt: event.prompt }));
   });
   // agent_end is the completion event in Pi 0.80.x. Newer releases may retry,
   // compact, or queue follow-up work after it; a subsequent start immediately
   // reactivates AO, while agent_settled below confirms the final idle state.
   pi.on("agent_end", async (event, ctx) => {
 	    lastAssistantText = finalAssistantText(event) || lastAssistantText;
-	    if (!AGENT_SETTLED_SUPPORTED) callHookSync("stop", { session_id: sessionID(ctx), last_assistant_message: lastAssistantText });
+	    if (!AGENT_SETTLED_SUPPORTED) callHookSync("stop", usagePayload(ctx, { last_assistant_message: lastAssistantText }));
   });
   pi.on("agent_settled", async (_event, ctx) => {
-	    if (AGENT_SETTLED_SUPPORTED) callHookSync("stop", { session_id: sessionID(ctx), last_assistant_message: lastAssistantText });
+	    if (AGENT_SETTLED_SUPPORTED) callHookSync("stop", usagePayload(ctx, { last_assistant_message: lastAssistantText }));
   });
   pi.on("session_shutdown", async (event, ctx) => {
 	    if (event.reason === "quit") {
-	      callHookSync("session-end", { session_id: sessionID(ctx), reason: event.reason });
+	      callHookSync("session-end", usagePayload(ctx, { reason: event.reason }));
 	    }
   });
 }

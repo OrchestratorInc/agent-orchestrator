@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -592,7 +594,7 @@ func TestProbeAnswersFromCacheWithoutReprobing(t *testing.T) {
 	}
 }
 
-func TestLaunchAuthReprobesCachedSuccess(t *testing.T) {
+func TestLaunchAuthReusesCachedSuccessUntilInvalidated(t *testing.T) {
 	clearClaudeCredentialEnv(t)
 	InvalidateAuthCache()
 	t.Cleanup(InvalidateAuthCache)
@@ -607,8 +609,10 @@ func TestLaunchAuthReprobesCachedSuccess(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":{"message":"credential revoked"}}`))
 	})
+	cliRuns := 0
 	previous := claudeAuthCommand
 	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		cliRuns++
 		return claudeCommandOutput{Stdout: []byte(`{"loggedIn":true,"apiProvider":"gateway"}`)}, nil
 	}
 	t.Cleanup(func() { claudeAuthCommand = previous })
@@ -616,12 +620,19 @@ func TestLaunchAuthReprobesCachedSuccess(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "/fixture/claude"}
 	env := map[string]string{"ANTHROPIC_BASE_URL": server.URL, "ANTHROPIC_API_KEY": "same-key"}
 	status, err := plugin.authStatusFor(context.Background(), "/project", env, false)
-	if err != nil || status != ports.AgentAuthStatusAuthorized || requests != 1 {
-		t.Fatalf("cached probe setup: status=%q err=%v requests=%d", status, err, requests)
+	if err != nil || status != ports.AgentAuthStatusAuthorized || requests != 1 || cliRuns != 1 {
+		t.Fatalf("cached probe setup: status=%q err=%v requests=%d cliRuns=%d", status, err, requests, cliRuns)
 	}
+	// A launch within the cache TTL neither probes the provider nor runs the CLI again.
 	status, err = plugin.ValidateLaunchAuth(context.Background(), "/project", env)
-	if err != nil || status != ports.AgentAuthStatusUnauthorized || requests != 2 {
-		t.Fatalf("fresh launch probe: status=%q err=%v requests=%d, want revoked credential rejection after a second request", status, err, requests)
+	if err != nil || status != ports.AgentAuthStatusAuthorized || requests != 1 || cliRuns != 1 {
+		t.Fatalf("cached launch: status=%q err=%v requests=%d cliRuns=%d, want the cached verdict with no new probe", status, err, requests, cliRuns)
+	}
+	// A live rejection drops both caches; the next launch sees the revocation.
+	InvalidateAuthCache()
+	status, err = plugin.ValidateLaunchAuth(context.Background(), "/project", env)
+	if err != nil || status != ports.AgentAuthStatusUnauthorized || requests != 2 || cliRuns != 2 {
+		t.Fatalf("launch after invalidation: status=%q err=%v requests=%d cliRuns=%d, want a fresh probe that sees the revoked credential", status, err, requests, cliRuns)
 	}
 }
 
@@ -732,6 +743,50 @@ func TestProviderModelsRunsCLIOncePerDiscoveryAndCachesProviderResult(t *testing
 	}
 	if cliReports != 2 {
 		t.Fatalf("claude auth status calls = %d, want one per discovery", cliReports)
+	}
+}
+
+// A stale Claude CLI earlier on the daemon's PATH treats `auth status` as a
+// prompt and runs until its own timeout. That time must not come out of the
+// provider request's budget (#7672).
+func TestProviderModelsSlowCLIReportDoesNotStarveTheProviderRequest(t *testing.T) {
+	clearClaudeCredentialEnv(t)
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+
+	server := withStubValidator(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"claude-opus-5"}]}`))
+	})
+	env := map[string]string{
+		"ANTHROPIC_API_KEY":  "project-key",
+		"ANTHROPIC_BASE_URL": server.URL,
+	}
+	previousTimeout := claudeModelProbeTimeout
+	claudeModelProbeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { claudeModelProbeTimeout = previousTimeout })
+	previous := claudeModelAuthReport
+	claudeModelAuthReport = func(ctx context.Context, _ string, _ string, _ map[string]string) (claudeAuthReport, bool) {
+		if _, hasDeadline := ctx.Deadline(); hasDeadline {
+			t.Error("CLI report inherited a shared discovery deadline that could expire before credential lookup")
+		}
+		time.Sleep(2 * claudeModelProbeTimeout)
+		if err := ctx.Err(); err != nil {
+			t.Errorf("credential lookup would receive an expired context after the CLI report: %v", err)
+		}
+		return claudeAuthReport{}, false
+	}
+	t.Cleanup(func() { claudeModelAuthReport = previous })
+
+	models, err := ProviderModels(context.Background(), "/usr/local/bin/claude", "/workspace", env)
+	if err != nil {
+		t.Fatalf("ProviderModels() error = %v, want models after a slow CLI report", err)
+	}
+	if len(models) != 1 || models[0].ID != "claude-opus-5" {
+		t.Fatalf("models = %+v, want the provider model", models)
+	}
+	fingerprint := ProviderCatalogFingerprint(context.Background(), "/usr/local/bin/claude", "/workspace", env)
+	if strings.HasSuffix(fingerprint, "\x00") {
+		t.Fatalf("fingerprint %q has no credential, want the resolved key's identity", fingerprint)
 	}
 }
 

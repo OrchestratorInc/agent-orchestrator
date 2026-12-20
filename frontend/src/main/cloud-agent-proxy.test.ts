@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -124,6 +125,22 @@ describe("cloud agent proxy", () => {
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		await expect(proxy.agentBrowserUrl("http://cp.example", "org-1", "ses-1")).rejects.toThrow(/https/);
 		await expect(proxy.agentBrowserUrl(baseUrl, "../x", "ses-1")).rejects.toThrow(/invalid/);
+	});
+
+	it("sends the bearer only to the configured control plane", async () => {
+		const other = await startCp();
+		const otherServer = cp;
+		const { baseUrl, seen } = await startCp();
+		try {
+			proxy = createCloudAgentProxy(() => dataDir, async () => baseUrl);
+			expect(await proxy.agentBrowserUrl(other.baseUrl, "org-1", "ses-1")).toBe("");
+			expect(other.seen).toEqual([]);
+			expect(await proxy.agentBrowserUrl(`${baseUrl}/`, "org-1", "ses-1")).not.toBe("");
+			expect(seen).toEqual([expect.objectContaining({ auth: "Bearer cloud-token" })]);
+		} finally {
+			otherServer?.closeAllConnections();
+			await new Promise<void>((resolve) => (otherServer ? otherServer.close(() => resolve()) : resolve()));
+		}
 	});
 
 	it("waits out the control plane's Retry-After for a session whose agent browser is not connected", async () => {

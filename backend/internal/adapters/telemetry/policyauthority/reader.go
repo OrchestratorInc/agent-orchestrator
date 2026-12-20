@@ -6,13 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // FileName is the policy file the desktop app writes into the data dir.
@@ -21,10 +22,11 @@ const FileName = "telemetry_policy.json"
 // Snapshot is one read of the policy file. Present is false when the app has
 // not written one yet.
 type Snapshot struct {
-	Present                  bool
-	EventsEnabled            bool
-	ConsentGeneration        string
-	ConsentProductionEnabled bool
+	Present           bool
+	EventsEnabled     bool
+	ConsentGeneration string
+	// UpdatedAt is when the app last wrote the policy.
+	UpdatedAt time.Time
 }
 
 // Reader reads one fixed telemetry-policy authority path.
@@ -43,14 +45,14 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return Snapshot{}, nil
 		}
-		return Snapshot{}, fmt.Errorf("inspect telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("inspect telemetry policy authority: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 		return Snapshot{}, errors.New("telemetry policy authority is unsafe")
 	}
 	file, err := os.Open(r.path)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("open telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("open telemetry policy authority: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 	decoder := json.NewDecoder(io.LimitReader(file, 4097))
@@ -64,7 +66,7 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 	}
 	raw, err := json.Marshal(keys)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("normalize telemetry policy authority: %w", err)
+		return Snapshot{}, errors.Errorf("normalize telemetry policy authority: %w", err)
 	}
 	decoder = json.NewDecoder(io.LimitReader(bytes.NewReader(raw), 4097))
 	decoder.DisallowUnknownFields()
@@ -72,9 +74,10 @@ func (r *Reader) Read(ctx context.Context) (Snapshot, error) {
 	if err := decoder.Decode(&record); err != nil || !record.versionShapeValid() || uuid.Validate(record.ConsentGeneration) != nil || !validTimestamp(record.UpdatedAt) {
 		return Snapshot{}, errors.New("telemetry policy authority fields are invalid")
 	}
+	updatedAt, _ := time.Parse(time.RFC3339Nano, record.UpdatedAt)
 	return Snapshot{
 		Present: true, EventsEnabled: record.EventsEnabled, ConsentGeneration: record.ConsentGeneration,
-		ConsentProductionEnabled: record.ConsentProductionEnabled != nil && *record.ConsentProductionEnabled,
+		UpdatedAt: updatedAt,
 	}, nil
 }
 
@@ -102,9 +105,8 @@ func validTimestamp(value string) bool {
 	return err == nil && parsed.Location() == time.UTC
 }
 
-// EventsAllowed reports whether the daemon may record events. The environment
-// must allow them explicitly, and a policy file, when present, must too. A file
-// that cannot be trusted or read closes the gate.
+// EventsAllowed reports whether the daemon may send error events. A missing
+// policy permits sending; a recorded opt-out or environment veto stops it.
 func (r *Reader) EventsAllowed(ctx context.Context, envEvents, envExplicit bool) bool {
 	if !envEvents || !envExplicit {
 		return false
@@ -114,22 +116,4 @@ func (r *Reader) EventsAllowed(ctx context.Context, envEvents, envExplicit bool)
 		return false
 	}
 	return !snapshot.Present || snapshot.EventsEnabled
-}
-
-// Watch re-reads the policy every interval and reports each change, so an
-// opt-out in the app closes the daemon's capture without a restart.
-func (r *Reader) Watch(ctx context.Context, interval time.Duration, envEvents, envExplicit, current bool, onChange func(bool)) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if next := r.EventsAllowed(ctx, envEvents, envExplicit); next != current {
-				current = next
-				onChange(next)
-			}
-		}
-	}
 }

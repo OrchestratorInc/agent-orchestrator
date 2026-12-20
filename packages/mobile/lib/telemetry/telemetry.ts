@@ -1,5 +1,7 @@
+import { EXPERIMENT_IDS } from "../experiments/registry";
 import { type ActiveStorage, reserveDailyActive } from "./dailyActive";
 import { MOBILE_ALLOWLIST, MOBILE_EVENTS, type MobileEventName } from "./events";
+import { safeDaemonVersion } from "./context";
 import { sanitizeMobileProperties } from "./sanitize";
 
 // The capture facade. Everything the app calls goes through here, so the
@@ -12,7 +14,7 @@ export interface MobileTelemetryClient {
 	capture(event: string, properties?: Record<string, unknown>): void;
 	// register returns a Promise in the SDK; we never await it (best-effort).
 	register(properties: Record<string, unknown>): void | Promise<void>;
-	identify(distinctId: string): void;
+	identify?(distinctId: string): void;
 	reset(): void;
 	unregister(property: string): void | Promise<void>;
 	optOut(): void | Promise<void>;
@@ -20,25 +22,36 @@ export interface MobileTelemetryClient {
 }
 
 /**
- * What a paired desktop reports at GET /api/v1/telemetry/identity. distinctId is
- * the AO Cloud user ID when the desktop is signed in, else its install ID. The
- * phone identifies only the Cloud ID; the install ID remains anonymous. There
- * is no email here by design: the desktop sets it as a person property.
+ * What a paired desktop reports at GET /api/v1/telemetry/identity. The phone
+ * keeps its own PostHog identity. The desktop's Cloud ID and installation ID
+ * are properties only. No email crosses this boundary.
  */
 export type DesktopTelemetryIdentity = {
 	distinctId?: string;
+	installId?: string;
 	cloudUserId?: string;
+	isSignedIn?: boolean;
 	githubLogin?: string;
 	optedOut: boolean;
+	lifetimeSessions?: number;
+	/** The daemon's release. Sent even when opted out; it names a build, not a person. */
+	daemonVersion?: string;
 };
 
 export type MobileTelemetry = {
-	/** Emit an allowlisted event. Unknown event names and unknown props are dropped. */
-	capture(event: MobileEventName, properties?: Record<string, unknown>): void;
+	/**
+	 * Emit an allowlisted event. Unknown event names and unknown props are
+	 * dropped. Returns whether it was handed to the SDK (false when opted out,
+	 * killed, rate-capped or still waiting on the saved preference).
+	 */
+	capture(event: MobileEventName, properties?: Record<string, unknown>): boolean;
 	/** Emit the daily-active heartbeat at most once per UTC day. */
 	active(storage?: ActiveStorage, now?: Date): Promise<void>;
-	/** Join the paired desktop's person, or stop everything if it has opted out. */
-	adoptDesktopIdentity(identity: DesktopTelemetryIdentity): void;
+	/** Apply the paired desktop's properties and opt-out. */
+	adoptDesktopIdentity(identity: DesktopTelemetryIdentity | null): void;
+	/** Remove an SDK identity inherited from older desktop adoption code. */
+	resetPhoneIdentity(): void;
+	releasePhoneIdentity(): void;
 	setOptedOut(optedOut: boolean): void;
 	/**
 	 * Applies the saved opt-out read from storage and releases capture. Ignored
@@ -50,12 +63,22 @@ export type MobileTelemetry = {
 
 export type MobileTelemetryOptions = {
 	disabledEvents?: readonly string[];
+	/** The phone's existing persisted installation ID, when primed. */
+	phoneInstallId?: () => string | null;
+	/** The version this install first ran (firstAppVersion.ts), when known. */
+	firstAppVersion?: () => string | null;
+	awaitIdentityMigration?: boolean;
 	/**
 	 * Returns false to drop an event that has hit the per-name rate cap. Sync so
 	 * capture() stays non-blocking; runtime.ts backs it with an in-memory,
 	 * persisted limiter. Omitted in tests that are not exercising the cap.
 	 */
 	allow?: (event: string) => boolean;
+	/**
+	 * The ids of the experiments running now (Settings › Experimental). Each
+	 * registered one rides on every event as `experiment_<id>: true`.
+	 */
+	experiments?: () => readonly string[];
 	/** Called when the opt-out flips, so the runtime can persist it. */
 	onOptOutChange?: (optedOut: boolean) => void;
 	/**
@@ -78,10 +101,29 @@ export function createMobileTelemetry(
 	const allow = options.allow ?? (() => true);
 	let optedOut = false;
 	let blocked = options.awaitPreference ?? false;
+	let identityPending = options.awaitIdentityMigration ?? false;
 	let liveStateApplied = false;
-	let identified = false;
-	let adoptedId: string | null = null;
 	let adoptedKey: string | null = null;
+	let pairedInstallId: string | null = null;
+	let cloudUserId: string | null = null;
+	let githubActor: string | null = null;
+	let lifetimeSessions: number | null = null;
+	let pairedDaemonVersion: string | null = null;
+	let signInKnown = false;
+	void client.unregister("ao_cloud_user_id");
+	void client.unregister("github_actor");
+	const clearPairedAttribution = (): void => {
+		adoptedKey = null;
+		pairedInstallId = null;
+		cloudUserId = null;
+		githubActor = null;
+		lifetimeSessions = null;
+		pairedDaemonVersion = null;
+		signInKnown = false;
+		void client.unregister("paired_install_id");
+		void client.unregister("github_actor");
+		void client.unregister("ao_cloud_user_id");
+	};
 
 	// With awaitPreference the facade's initial `optedOut` is a guess, not what the
 	// SDK and the saved marker hold (a previous run may have left both opted out).
@@ -101,31 +143,48 @@ export function createMobileTelemetry(
 			// opt-out flag, so optOut() must come after it.
 			client.reset();
 			void client.optOut();
-			identified = false;
-			adoptedId = null;
 			adoptedKey = null;
+			pairedInstallId = null;
+			cloudUserId = null;
+			githubActor = null;
+			lifetimeSessions = null;
+			pairedDaemonVersion = null;
+			signInKnown = false;
 			return;
 		}
 		void client.optIn();
 		void client.register(context);
 	};
 
-	const capture = (event: MobileEventName, properties?: Record<string, unknown>): void => {
+	const capture = (event: MobileEventName, properties?: Record<string, unknown>): boolean => {
 		// Fail closed on the event name: an event not in the allowlist is never
 		// sent, so a typo cannot ship a bare untracked event.
-		if (blocked || optedOut) return;
-		if (!(event in MOBILE_ALLOWLIST)) return;
+		if (blocked || identityPending || optedOut) return false;
+		if (!(event in MOBILE_ALLOWLIST)) return false;
 		// Build-time kill switch, mirroring the desktop denylist.
-		if (denied.has(event)) return;
+		if (denied.has(event)) return false;
 		// Per-name rate cap: the runaway backstop. Checked last so a legitimate
 		// event is only dropped when the name is genuinely over its window.
-		if (!allow(event)) return;
+		if (!allow(event)) return false;
+		const phoneInstallId = options.phoneInstallId?.();
+		const firstAppVersion = options.firstAppVersion?.();
+		const experiments = Object.fromEntries((options.experiments?.() ?? [])
+			.filter((id) => EXPERIMENT_IDS.includes(id))
+			.map((id) => [`experiment_${id}`, true]));
 		client.capture(event, {
 			...sanitizeMobileProperties(event, properties),
-			// Anonymous rate until a paired desktop's identity is adopted.
-			// Matches every desktop and daemon event.
-			...(identified ? {} : { $process_person_profile: false }),
+			...(phoneInstallId ? { install_id: phoneInstallId } : {}),
+			...(firstAppVersion ? { first_app_version: firstAppVersion } : {}),
+			...experiments,
+			...(pairedInstallId ? { paired_install_id: pairedInstallId } : {}),
+			...(lifetimeSessions !== null ? { lifetime_sessions: lifetimeSessions } : {}),
+			...(pairedDaemonVersion !== null ? { paired_daemon_version: pairedDaemonVersion } : {}),
+			...(signInKnown ? { is_signed_in: cloudUserId !== null } : {}),
+			ao_cloud_user_id: cloudUserId,
+			github_actor: githubActor,
+			$process_person_profile: false,
 		});
+		return true;
 	};
 
 	const restoreOptOut = (saved: boolean): void => {
@@ -136,49 +195,42 @@ export function createMobileTelemetry(
 		setOptedOut(saved);
 	};
 
-	const adoptDesktopIdentity = (identity: DesktopTelemetryIdentity): void => {
+	const adoptDesktopIdentity = (identity: DesktopTelemetryIdentity | null): void => {
+		if (!identity) {
+			clearPairedAttribution();
+			return;
+		}
 		liveStateApplied = true;
 		setOptedOut(identity.optedOut);
-		if (optedOut || !identity.distinctId) return;
-		const key = JSON.stringify([identity.distinctId, identity.cloudUserId, identity.githubLogin]);
+		if (optedOut || !identity.distinctId) {
+			clearPairedAttribution();
+			return;
+		}
+		pairedInstallId = typeof identity.installId === "string" && /^ins_[0-9a-f-]{36}$/.test(identity.installId) ? identity.installId : null;
+		lifetimeSessions = typeof identity.lifetimeSessions === "number" && Number.isSafeInteger(identity.lifetimeSessions) && identity.lifetimeSessions >= 0 ? identity.lifetimeSessions : null;
+		signInKnown = typeof identity.isSignedIn === "boolean" || Boolean(identity.cloudUserId);
+		pairedDaemonVersion = safeDaemonVersion(identity.daemonVersion) ?? null;
+		const key = JSON.stringify([identity.distinctId, identity.cloudUserId, identity.githubLogin, pairedInstallId]);
 		if (key === adoptedKey) return;
-		const signedIn = Boolean(identity.cloudUserId);
-		if (identified && (!signedIn || adoptedId !== identity.distinctId)) {
-			// An account's identified SDK state cannot become another account's or
-			// a signed-out phone's anonymous identity.
-			client.reset();
-			void client.optIn();
-			void client.register(context);
-			adoptedId = null;
-		}
 		adoptedKey = key;
-		identified = signedIn;
-		// Registered properties merge in the SDK and the identify payload is built
-		// from the ones registered at that moment, so the new identity's properties
-		// go in first: a property it lacks (signed out, or a desktop with no GitHub
-		// login) is removed, and the outgoing $identify never carries the previous
-		// account's attributes.
-		const props: Record<string, string> = {};
-		if (identity.githubLogin) props.github_actor = identity.githubLogin;
-		if (identity.cloudUserId) props.ao_cloud_user_id = identity.cloudUserId;
-		for (const name of ["github_actor", "ao_cloud_user_id"]) {
-			if (!(name in props)) void client.unregister(name);
-		}
-		if (Object.keys(props).length > 0) void client.register(props);
-		if (signedIn && adoptedId !== identity.distinctId) {
-			adoptedId = identity.distinctId;
-			// Only a signed-in Cloud ID is identified. An ins_ ID must remain
-			// anonymous so the desktop can later merge it into the Cloud person.
-			client.identify(identity.distinctId);
-		}
+		cloudUserId = identity.cloudUserId ?? null;
+		githubActor = identity.githubLogin ?? null;
 	};
 
 	return {
 		capture,
 		adoptDesktopIdentity,
+		resetPhoneIdentity: () => {
+			client.reset();
+			void (optedOut ? client.optOut() : client.optIn());
+			void client.register(context);
+			identityPending = false;
+		},
+		releasePhoneIdentity: () => { identityPending = false; },
 		setOptedOut,
 		restoreOptOut,
 		active: async (storage, now) => {
+			if (blocked || identityPending || optedOut) return;
 			if (await reserveDailyActive(storage, now)) {
 				capture(MOBILE_EVENTS.active);
 			}

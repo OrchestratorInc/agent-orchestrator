@@ -30,7 +30,7 @@ func latestMigration(t *testing.T) int64 {
 // and latest-1 names no migration (the snapshot name would not match).
 func migrationsBack(t *testing.T, n int) int64 {
 	t.Helper()
-	versions, err := embeddedMigrationVersions()
+	versions, err := listEmbeddedMigrationVersions()
 	if err != nil {
 		t.Fatalf("embedded migration versions: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestOpenDoesNotSnapshotWhenNothingIsPending(t *testing.T) {
 func TestOpenDoesNotSnapshotForARepairAlone(t *testing.T) {
 	dir := t.TempDir()
 	seed := openMigratedDatabaseCopyAt(t, dir, latestMigration(t), pragmas)
-	mustExec(t, seed, `ALTER TABLE conversations DROP COLUMN opencode_mode`)
+	mustExec(t, seed, `ALTER TABLE sessions DROP COLUMN stale_binary_version`)
 	if err := seed.Close(); err != nil {
 		t.Fatalf("close seed: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestOpenDoesNotSnapshotForARepairAlone(t *testing.T) {
 	}
 
 	live := openFrozen(t, filepath.Join(dir, "ao.db"))
-	if scalar(t, live, `SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE name = 'opencode_mode'`) != 1 {
+	if scalar(t, live, `SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'stale_binary_version'`) != 1 {
 		t.Fatal("test setup: the schema repair did not run")
 	}
 	requireNoBackups(t, dir)

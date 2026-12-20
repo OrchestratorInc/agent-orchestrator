@@ -3,8 +3,8 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -12,6 +12,27 @@ import (
 // AccountSwitchedEvent marks, on a turn an account move stopped, the account
 // the conversation continues on.
 const AccountSwitchedEvent = "account.switched"
+
+type activeTransitionReader interface {
+	GetActiveSessionInterfaceTransition(context.Context, domain.SessionID) (domain.SessionInterfaceTransition, bool, error)
+}
+
+func activeTransition(ctx context.Context, store Store, id domain.SessionID) (domain.SessionInterfaceTransition, bool, error) {
+	reader, ok := store.(activeTransitionReader)
+	if !ok {
+		return domain.SessionInterfaceTransition{}, false, nil
+	}
+	return reader.GetActiveSessionInterfaceTransition(ctx, id)
+}
+
+func (s *Service) accountMoveAwaitingTarget(ctx context.Context, id domain.SessionID) bool {
+	move, active, err := activeTransition(ctx, s.store, id)
+	if err != nil {
+		s.log.Warn("chat: read account move", "session", id, "error", err)
+		return false
+	}
+	return active && move.AccountMoveAwaitsTarget()
+}
 
 // MarkAccountSwitch records that the turn the session's account move stopped
 // ended for the move, rather than failing. It is the exact turn the handoff's
@@ -57,7 +78,7 @@ func (s *Service) MarkAccountSwitch(ctx context.Context, id domain.SessionID, ac
 	}
 	detail, err := json.Marshal(map[string]string{"event": AccountSwitchedEvent, "accountId": accountID})
 	if err != nil {
-		return fmt.Errorf("encode account switch: %w", err)
+		return errors.Errorf("encode account switch: %w", err)
 	}
 	return s.store.UpsertActivity(ctx, conversation.ID, turn.ProviderTurnID, domain.ConversationActivity{
 		ID:             s.newID(),

@@ -1,3 +1,7 @@
+import type { ComposerImageAsset } from "./chat/composerImages";
+import { attachmentSizeLabel } from "./cloud/attachments";
+import { sniffImageMimeType } from "./imageMime";
+
 export type SpawnAttachment = {
 	name: string;
 	mimeType: string;
@@ -13,12 +17,14 @@ export type PickedSpawnAttachment = Omit<SpawnAttachment, "data" | "bytes"> & {
 };
 
 export const MAX_SPAWN_ATTACHMENTS = 8;
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
 export function appendSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly SpawnAttachment[],
+	/** The largest one file may be: a machine's 50 MB, or less where Orchestrator Cloud takes less. */
+	maxFileBytes = MAX_FILE_BYTES,
 ): { attachments: SpawnAttachment[]; error?: string } {
 	const attachments = [...existing];
 	let totalBytes = attachments.reduce((sum, item) => sum + item.bytes, 0);
@@ -33,8 +39,8 @@ export function appendSpawnAttachments(
 			error ??= `${item.name} is not a supported attachment type.`;
 			continue;
 		}
-		if (item.bytes > MAX_FILE_BYTES) {
-			error ??= `${item.name} must be under 50 MB.`;
+		if (item.bytes > maxFileBytes) {
+			error ??= `${item.name} must be under ${attachmentSizeLabel(maxFileBytes)}.`;
 			continue;
 		}
 		if (totalBytes + item.bytes > MAX_TOTAL_BYTES) {
@@ -51,6 +57,7 @@ export function appendSpawnAttachments(
 export async function readSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly PickedSpawnAttachment[],
+	maxFileBytes = MAX_FILE_BYTES,
 ): Promise<{ attachments: SpawnAttachment[]; error?: string }> {
 	let attachments = [...existing];
 	let error: string | undefined;
@@ -65,7 +72,7 @@ export async function readSpawnAttachments(
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
-		const next = appendSpawnAttachments(attachments, [candidate]);
+		const next = appendSpawnAttachments(attachments, [candidate], maxFileBytes);
 		if (next.error) {
 			error ??= next.error;
 			continue;
@@ -116,42 +123,47 @@ export function photoPickerAttachment(
 	};
 }
 
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-function base64Head(data: string, length: number): number[] {
-	const bytes: number[] = [];
-	let buffer = 0;
-	let bits = 0;
-	for (const char of data) {
-		if (bytes.length >= length || char === "=") break;
-		const value = BASE64.indexOf(char);
-		if (value < 0) continue;
-		buffer = (buffer << 6) | value;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			bytes.push((buffer >> bits) & 0xff);
+/**
+ * Images pasted into the task's field (see `useImagePaste`), as picks. The
+ * native side sends the bytes inline. It leaves out an image over its 10 MB
+ * limit, sending only the size, and one it could not read, sending a size of 0;
+ * both are dropped here and named in `error` instead of reaching the size
+ * checks. `start` numbers the names after what is already attached.
+ */
+export function pastedSpawnAttachments(assets: readonly ComposerImageAsset[], start = 0): { picks: PickedSpawnAttachment[]; error?: string } {
+	const picks: PickedSpawnAttachment[] = [];
+	const errors: string[] = [];
+	assets.forEach((asset, index) => {
+		const data = asset.base64 ?? "";
+		const mimeType = (data && sniffImageMimeType(data)) || asset.mimeType || "image/png";
+		const name = `pasted-image-${start + index + 1}.${mimeType.split("/")[1] || "png"}`;
+		if (!data) {
+			errors.push(asset.fileSize ? `${name} must be under 10 MB.` : `Could not read ${name}.`);
+			return;
 		}
-	}
-	return bytes;
+		picks.push({
+			name,
+			mimeType,
+			bytes: asset.fileSize ?? Math.floor(data.length * 0.75),
+			previewUri: `data:${mimeType};base64,${data}`,
+			readData: async () => data,
+		});
+	});
+	return { picks, error: errors.length ? errors.join(" ") : undefined };
 }
 
-/** The image type a base64 payload's magic bytes declare, if recognisable. */
-export function sniffImageMimeType(data: string): string | undefined {
-	const b = base64Head(data, 16);
-	const ascii = (from: number, to: number) => String.fromCharCode(...b.slice(from, to));
-	if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-	if (b[0] === 0x89 && ascii(1, 4) === "PNG") return "image/png";
-	if (ascii(0, 4) === "GIF8") return "image/gif";
-	if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
-	if (ascii(0, 2) === "BM") return "image/bmp";
-	if (ascii(4, 8) === "ftyp") {
-		const brand = ascii(8, 12);
-		if (brand === "avif" || brand === "avis") return "image/avif";
-		if (["heic", "heix", "hevc", "hevx", "heim", "heis"].includes(brand)) return "image/heic";
-		if (brand === "mif1" || brand === "msf1") return "image/heif";
+/**
+ * Joins what an attach left out into one message, skipping any part the
+ * message already says: a paste native cut at 8 images and a task that filled
+ * up at 8 both say "You can attach up to 8 files."
+ */
+export function joinAttachmentErrors(...parts: readonly (string | undefined)[]): string | undefined {
+	let message = "";
+	for (const part of parts) {
+		if (!part || message.includes(part)) continue;
+		message = message ? `${message} ${part}` : part;
 	}
-	return undefined;
+	return message || undefined;
 }
 
 /** Images the sheet can draw: a thumbnail in the row, full screen on tap. */

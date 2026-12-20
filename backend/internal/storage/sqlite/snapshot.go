@@ -203,7 +203,7 @@ func pinReader(ctx context.Context, db *sql.DB) (release func(), err error) {
 // A database with no ledger, or no applied migration, has nothing to preserve
 // and is never pending.
 func pendingMigrations(ctx context.Context, db *sql.DB) (from, to int64, pending bool, err error) {
-	embedded, err := embeddedMigrationVersions()
+	embedded, err := listEmbeddedMigrationVersions()
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -251,7 +251,7 @@ func pendingMigrations(ctx context.Context, db *sql.DB) (from, to int64, pending
 
 // embeddedMigrationVersions lists the version of every embedded migration. It
 // reads the file names, not goose's globals, so it needs no lock.
-func embeddedMigrationVersions() ([]int64, error) {
+func listEmbeddedMigrationVersions() ([]int64, error) {
 	entries, err := fs.ReadDir(migrationsFS, "migrations")
 	if err != nil {
 		return nil, fmt.Errorf("list embedded migrations: %w", err)

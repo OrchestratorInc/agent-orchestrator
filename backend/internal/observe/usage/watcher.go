@@ -2,13 +2,13 @@ package usage
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/fsnotify/fsnotify"
 )
@@ -49,27 +49,13 @@ func NewTranscriptWatcher(ctx context.Context, roots []string) (*TranscriptWatch
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	normalized, err := normalizeTranscriptRoots(roots)
+	normalized, err := resolveWatchRoots(ctx, roots)
 	if err != nil {
 		return nil, err
 	}
-	for index, root := range normalized {
-		resolved, err := resolveTranscriptRoot(ctx, root)
-		if err != nil {
-			return nil, fmt.Errorf("resolve transcript root: %w", redactFilesystemError(err))
-		}
-		normalized[index] = resolved
-		info, err := os.Stat(resolved)
-		if err == nil && !info.IsDir() {
-			return nil, errors.New("transcript root is not a directory")
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("inspect transcript root: %w", redactFilesystemError(err))
-		}
-	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		return nil, fmt.Errorf("create transcript watcher: %w", err)
+		return nil, errors.Errorf("create transcript watcher: %w", err)
 	}
 	result := &TranscriptWatcher{
 		watcher: watcher,
@@ -80,6 +66,43 @@ func NewTranscriptWatcher(ctx context.Context, roots []string) (*TranscriptWatch
 		done:    make(chan struct{}),
 	}
 	return result, nil
+}
+
+func resolveWatchRoots(ctx context.Context, roots []string) ([]string, error) {
+	normalized, err := normalizeTranscriptRoots(roots)
+	if err != nil {
+		return nil, err
+	}
+	for index, root := range normalized {
+		resolved, err := resolveTranscriptRoot(ctx, root)
+		if err != nil {
+			return nil, errors.Errorf("resolve transcript root: %w", redactFilesystemError(err))
+		}
+		normalized[index] = resolved
+		info, err := os.Stat(resolved)
+		if err == nil && !info.IsDir() {
+			return nil, errors.New("transcript root is not a directory")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.Errorf("inspect transcript root: %w", redactFilesystemError(err))
+		}
+	}
+	return normalized, nil
+}
+
+// SetRoots refreshes the allowed provider directories before Rebuild updates exact-file watches.
+func (w *TranscriptWatcher) SetRoots(ctx context.Context, roots []string) error {
+	resolved, err := resolveWatchRoots(ctx, roots)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return errors.New("transcript watcher is closed")
+	}
+	w.roots = resolved
+	return nil
 }
 
 // Events returns filesystem-triggered transcript changes.
@@ -183,11 +206,16 @@ func (w *TranscriptWatcher) handleEvent(ctx context.Context, event fsnotify.Even
 	path := canonicalTranscriptPath(event.Name)
 	emit := ""
 	discovery := false
-	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 &&
-		filepath.Ext(path) == ".jsonl" &&
-		w.withinDesiredRoot(ctx, path) {
+	w.mu.Lock()
+	withinRoot := w.withinDesiredRoot(ctx, path)
+	w.mu.Unlock()
+	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0 && withinRoot {
 		emit = path
-		discovery = event.Op&(fsnotify.Create|fsnotify.Rename) != 0
+		if database := sqliteDatabaseForPath(path); database != "" {
+			emit = database
+		} else {
+			discovery = event.Op&(fsnotify.Create|fsnotify.Rename) != 0
+		}
 	}
 
 	w.mu.Lock()
@@ -201,7 +229,7 @@ func (w *TranscriptWatcher) handleEvent(ctx context.Context, event fsnotify.Even
 	_ = w.watcher.Remove(path)
 	delete(w.watched, path)
 	if err := w.rebuildLocked(ctx); err != nil {
-		return emit, discovery, fmt.Errorf("rebuild transcript watcher after %s: %w", event.Op, err)
+		return emit, discovery, errors.Errorf("rebuild transcript watcher after %s: %w", event.Op, err)
 	}
 	return emit, discovery, nil
 }
@@ -220,7 +248,7 @@ func (w *TranscriptWatcher) rebuildLocked(ctx context.Context) error {
 		}
 		if err := w.watcher.Remove(path); err != nil &&
 			!errors.Is(err, fsnotify.ErrNonExistentWatch) {
-			return fmt.Errorf("remove stale transcript watch: %w", redactFilesystemError(err))
+			return errors.Errorf("remove stale transcript watch: %w", redactFilesystemError(err))
 		}
 		delete(w.watched, path)
 	}
@@ -237,7 +265,7 @@ func (w *TranscriptWatcher) rebuildLocked(ctx context.Context) error {
 			return err
 		}
 		if err := w.watcher.Add(path); err != nil {
-			return fmt.Errorf("watch transcript source: %w", redactFilesystemError(err))
+			return errors.Errorf("watch transcript source: %w", redactFilesystemError(err))
 		}
 		w.watched[path] = struct{}{}
 	}
@@ -250,19 +278,37 @@ func (w *TranscriptWatcher) desiredWatchSetLocked(ctx context.Context) (map[stri
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		info, err := os.Stat(path)
-		switch {
-		case err == nil && info.Mode().IsRegular():
-			result[path] = struct{}{}
-		case err == nil:
-			continue
-		case errors.Is(err, os.ErrNotExist):
-			continue
-		default:
-			return nil, fmt.Errorf("inspect transcript source: %w", redactFilesystemError(err))
+		candidates := []string{path}
+		if filepath.Ext(path) == ".db" {
+			candidates = append(candidates, path+sqliteWALSuffix)
+		}
+		for _, candidate := range candidates {
+			info, err := os.Stat(candidate)
+			switch {
+			case err == nil && info.Mode().IsRegular():
+				result[candidate] = struct{}{}
+			case err == nil:
+				continue
+			case errors.Is(err, os.ErrNotExist):
+				continue
+			default:
+				return nil, errors.Errorf("inspect transcript source: %w", redactFilesystemError(err))
+			}
 		}
 	}
 	return result, nil
+}
+
+const sqliteWALSuffix = "-wal"
+
+func sqliteDatabaseForPath(path string) string {
+	if strings.HasSuffix(path, ".db"+sqliteWALSuffix) {
+		return strings.TrimSuffix(path, sqliteWALSuffix)
+	}
+	if filepath.Ext(path) == ".db" {
+		return path
+	}
+	return ""
 }
 
 func (w *TranscriptWatcher) withinDesiredRoot(ctx context.Context, path string) bool {
@@ -308,7 +354,7 @@ func normalizeTranscriptRoots(roots []string) ([]string, error) {
 		}
 		absolute, err := filepath.Abs(root)
 		if err != nil {
-			return nil, fmt.Errorf("normalize transcript root: %w", redactFilesystemError(err))
+			return nil, errors.Errorf("normalize transcript root: %w", redactFilesystemError(err))
 		}
 		absolute = filepath.Clean(absolute)
 		if _, ok := seen[absolute]; ok {

@@ -11,8 +11,10 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOrganization } from "../lib/cloud-cp/types";
 import {
+	BYO_COMPUTE_FEATURE,
 	CODER_PROVIDER,
 	canManageBilling,
+	cloudBillingQueryKey,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -21,7 +23,7 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 
-export const cloudBillingQueryKey = ["cloud-billing"] as const;
+export { cloudBillingQueryKey };
 
 export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "source"> {
 	source: ResolvedCloudOffering["source"] | undefined;
@@ -35,6 +37,14 @@ export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "sou
 	canManageBilling: boolean;
 	/** Harnesses a session can start in Chat with (`/me` chatHarnesses). */
 	chatHarnesses: string[];
+	/** Harnesses a running session can switch its agent to (`/me` agentSwitchHarnesses). */
+	agentSwitchHarnesses: string[];
+	/** Each agent can hold several accounts and a session can move between them (`/me` agentAccounts). */
+	agentAccounts: boolean;
+	/** The org may run sessions on its own compute accounts (offering feature byo_compute). */
+	byoCompute: boolean;
+	/** The compute provider types the org may connect; empty without byoCompute. */
+	computeProviders: string[];
 	org: CloudCpOrganization | undefined;
 	/** Mirrors useCloudCp().ready so callers can gate on one hook. */
 	ready: boolean;
@@ -51,15 +61,21 @@ const EMPTY: ResolvedCloudOffering = {
 	kind: "none",
 	billingMode: undefined,
 	features: [],
+	maxAttachmentBytes: undefined,
 	customCoder: false,
+	artifacts: false,
 	coderWorkerWorkingFolder: false,
 	source: "fallback",
 };
 
-export function useCloudOffering(): UseCloudOfferingResult {
-	const { client, ready, baseUrl, userId } = useCloudCp();
-	const { org } = useCloudOrg();
-	const orgId = org?.id ?? "";
+// enabled=false keeps a caller that may not need the offering (a remote host's
+// board) from reading this machine's settings, as useCloudCp(enabled) does.
+// forOrgId resolves that organization's offering instead of the active one's
+// (a session's own organization).
+export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOfferingResult {
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { org } = useCloudOrg(enabled);
+	const orgId = forOrgId || org?.id || "";
 	const me = useQuery<CloudCpMeResponse>({
 		queryKey: [...cloudMeQueryKey, baseUrl, userId],
 		enabled: ready,
@@ -90,6 +106,10 @@ export function useCloudOffering(): UseCloudOfferingResult {
 		selfServeBilling: resolved.billingMode === "self_serve",
 		canManageBilling: canManageBilling(org),
 		chatHarnesses: me.data?.chatHarnesses ?? [],
+		agentSwitchHarnesses: me.data?.agentSwitchHarnesses ?? [],
+		agentAccounts: me.data?.agentAccounts === true,
+		byoCompute: resolved.features.includes(BYO_COMPUTE_FEATURE),
+		computeProviders: resolved.features.includes(BYO_COMPUTE_FEATURE) ? resolved.computeProviders ?? [] : [],
 		org,
 		ready,
 		loaded,

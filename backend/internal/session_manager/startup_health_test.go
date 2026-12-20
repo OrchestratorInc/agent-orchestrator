@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +63,90 @@ func TestStartupHealthNeverLaunchesStoppedSessions(t *testing.T) {
 	}
 	if !st.sessions["mer-saved"].IsTerminated || len(st.worktrees["mer-saved"]) != 1 {
 		t.Fatal("startup changed a shutdown-saved session or its restore marker")
+	}
+}
+
+type viewedHealthCheckLauncher struct {
+	healthCheckLauncher
+	viewed domain.SessionID
+}
+
+func (l *viewedHealthCheckLauncher) OpenChats() []domain.SessionID {
+	return []domain.SessionID{l.viewed}
+}
+
+func TestStartupHealthChecksOpenChatFirst(t *testing.T) {
+	for _, viewed := range []domain.SessionID{"mer-a", "mer-b", "mer-c"} {
+		m, st, _, _ := newLifecycleManager()
+		launcher := &viewedHealthCheckLauncher{healthCheckLauncher: healthCheckLauncher{err: ports.ErrChatHostNotRunning}, viewed: viewed}
+		m.chat = launcher
+		m.reconcileWorkers = 1
+		for _, id := range []domain.SessionID{"mer-a", "mer-b", "mer-c"} {
+			rec := startupChatRecord()
+			rec.ID = id
+			st.sessions[id] = rec
+		}
+		if err := m.ReconcileBackground(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(launcher.checks) != 3 {
+			t.Fatalf("checks = %d, want 3", len(launcher.checks))
+		}
+		if got := launcher.checks[0].SessionID; got != viewed {
+			t.Fatalf("first check = %s, want the viewed chat %s", got, viewed)
+		}
+	}
+}
+
+type lateViewLauncher struct {
+	healthCheckLauncher
+	mu      sync.Mutex
+	viewed  domain.SessionID
+	started chan struct{}
+	release chan struct{}
+}
+
+func (l *lateViewLauncher) OpenChats() []domain.SessionID {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return []domain.SessionID{l.viewed}
+}
+
+func (l *lateViewLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	if len(l.checks) == 0 {
+		close(l.started)
+		<-l.release
+	}
+	return l.healthCheckLauncher.StartChat(ctx, cfg)
+}
+
+func TestStartupHealthChecksAChatOpenedMidPassNext(t *testing.T) {
+	m, st, _, _ := newLifecycleManager()
+	launcher := &lateViewLauncher{healthCheckLauncher: healthCheckLauncher{err: ports.ErrChatHostNotRunning},
+		started: make(chan struct{}), release: make(chan struct{})}
+	m.chat = launcher
+	m.reconcileWorkers = 1
+	for _, id := range []domain.SessionID{"mer-a", "mer-b", "mer-c", "mer-d"} {
+		rec := startupChatRecord()
+		rec.ID = id
+		st.sessions[id] = rec
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.ReconcileBackground(context.Background()) }()
+	<-launcher.started
+	launcher.mu.Lock()
+	launcher.viewed = "mer-d"
+	launcher.mu.Unlock()
+	close(launcher.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.SessionID
+	for _, check := range launcher.checks {
+		got = append(got, check.SessionID)
+	}
+	if want := []domain.SessionID{"mer-a", "mer-d", "mer-b", "mer-c"}; !slices.Equal(got, want) {
+		t.Fatalf("checks = %v, want %v", got, want)
 	}
 }
 
@@ -274,5 +361,48 @@ func TestStartupChatCheckRetryGivesUpAfterSchedule(t *testing.T) {
 	}
 	if got := m.SessionStatusReadiness(st.sessions[rec.ID]); got != "unavailable" {
 		t.Fatalf("readiness = %s, want unavailable so Resume is offered", got)
+	}
+}
+
+// Builds before background branch naming left this state; it is still rolled back.
+func TestStartupHealthCleansOnlyUncommittedSetup(t *testing.T) {
+	for _, scenario := range []string{"clean", "dirty", "committed", "runtime", "provider", "setup-done"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, ws, _ := newGitTaskPreparationManager(t)
+			rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, Mode: domain.SessionModeTUI, Harness: domain.HarnessClaudeCode, ClientRequestID: "create-worker", ProvisionSteps: []domain.SessionProvisionStep{{ID: domain.SessionProvisionStepSetup, Status: domain.SessionProvisionStepRunning}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := ws.Create(t.Context(), ports.WorkspaceConfig{ProjectID: "mer", SessionID: rec.ID, Branch: "ao/login/root", BaseBranch: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.Metadata.WorkspacePath, rec.Metadata.Branch, rec.Metadata.WorkspaceRepoPath = root.Path, root.Branch, root.RepoPath
+			switch scenario {
+			case "dirty":
+				if err := os.WriteFile(filepath.Join(root.Path, "keep"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "committed":
+				rec.ClientRequestCommitted = true
+			case "runtime":
+				rec.Metadata.RuntimeHandleID = "live-runtime"
+			case "provider":
+				rec.Metadata.ProviderConversationID = "live-provider"
+			case "setup-done":
+				rec.ProvisionSteps[0].Status = domain.SessionProvisionStepDone
+			}
+			st.sessions[rec.ID] = rec
+			_ = m.checkSessionHealth(t.Context(), rec)
+			_, found := st.sessions[rec.ID]
+			_, pathErr := os.Stat(root.Path)
+			if scenario == "clean" {
+				if found || !errors.Is(pathErr, os.ErrNotExist) {
+					t.Fatalf("unfinished clean request remains: found=%v path=%v", found, pathErr)
+				}
+			} else if !found || pathErr != nil {
+				t.Fatalf("protected request or workspace lost: found=%v path=%v", found, pathErr)
+			}
+		})
 	}
 }

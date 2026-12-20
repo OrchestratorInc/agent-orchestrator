@@ -13,7 +13,9 @@ import (
 )
 
 // idleCoordinatorStub stands in for Session Manager. Stopping a session puts
-// it to sleep, so the installer no longer sees it as live.
+// it to sleep, so the installer no longer sees it as live. With terminals set
+// it stops them the way Session Manager stops a terminal: the agent exits,
+// unhibernated.
 type idleCoordinatorStub struct {
 	mu        sync.Mutex
 	sessions  *[]domain.SessionRecord
@@ -22,6 +24,9 @@ type idleCoordinatorStub struct {
 	resumed   [][]domain.SessionID
 	stopErr   error
 	resumeErr error
+	terminals bool
+	// unstopped is left running and not reported as stopped.
+	unstopped domain.SessionID
 }
 
 func (c *idleCoordinatorStub) BusyHarnessSessions(context.Context, domain.AgentHarness) ([]domain.SessionWait, error) {
@@ -40,7 +45,14 @@ func (c *idleCoordinatorStub) StopHarnessSessions(context.Context, domain.AgentH
 	now := time.Now()
 	var stopped []domain.SessionID
 	for i := range *c.sessions {
-		(*c.sessions)[i].HibernatedAt = &now
+		if (*c.sessions)[i].ID == c.unstopped {
+			continue
+		}
+		if c.terminals {
+			(*c.sessions)[i].Activity.State = domain.ActivityExited
+		} else {
+			(*c.sessions)[i].HibernatedAt = &now
+		}
 		stopped = append(stopped, (*c.sessions)[i].ID)
 	}
 	return stopped, nil
@@ -69,7 +81,7 @@ func (l mutableSessionLister) ListAllSessions(context.Context) ([]domain.Session
 func windowsIdleService(t *testing.T, failUpdate bool) (*Service, *idleCoordinatorStub, *[]ports.InstallCommand) {
 	t.Helper()
 	s := newTestService("windows", "npm")
-	s.windowsUpdateWhenIdle = true
+	s.updateWhenIdle = true
 	sessions := []domain.SessionRecord{{ID: "auggie-1", Harness: domain.AgentHarness(TargetAuggie), Activity: domain.Activity{State: domain.ActivityIdle}}}
 	coordinator := &idleCoordinatorStub{sessions: &sessions}
 	s.sessions = mutableSessionLister{mu: &coordinator.mu, sessions: &sessions}
@@ -206,6 +218,50 @@ func TestIdleUpdateNeverRunsNPMWhileASessionStillRuns(t *testing.T) {
 	s.workers.Wait()
 }
 
+// A stopped terminal is never hibernated: its agent exits. The update must
+// still run instead of resuming the old release and trying again every poll.
+func TestIdleUpdateRunsAfterStoppingTerminalSessions(t *testing.T) {
+	s, coordinator, ran := windowsIdleService(t, false)
+	coordinator.terminals = true
+	if _, err := s.StartAgentOperation(context.Background(), TargetAuggie, "npm", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	job := waitForJob(t, s, TargetAuggie, func(job Job) bool { return job.Status == StatusSucceeded || job.Status == StatusFailed })
+	if job.Status != StatusSucceeded {
+		t.Fatalf("job = %+v", job)
+	}
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	if coordinator.stops != 1 || len(coordinator.resumed) != 1 || coordinator.resumed[0][0] != "auggie-1" || len(*ran) == 0 {
+		t.Fatalf("stops=%d resumed=%v ran=%v", coordinator.stops, coordinator.resumed, *ran)
+	}
+}
+
+// A live session the coordinator did not stop still keeps the installer out.
+func TestIdleUpdateNeverRunsBesideASessionThatWasNotStopped(t *testing.T) {
+	s, coordinator, ran := windowsIdleService(t, false)
+	coordinator.terminals = true
+	coordinator.mu.Lock()
+	*coordinator.sessions = append(*coordinator.sessions, domain.SessionRecord{ID: "auggie-2", Harness: domain.AgentHarness(TargetAuggie), Activity: domain.Activity{State: domain.ActivityIdle}})
+	coordinator.unstopped = "auggie-2"
+	coordinator.mu.Unlock()
+	if _, err := s.StartAgentOperation(context.Background(), TargetAuggie, "npm", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitForJob(t, s, TargetAuggie, func(Job) bool {
+		coordinator.mu.Lock()
+		defer coordinator.mu.Unlock()
+		return len(coordinator.resumed) > 0
+	})
+	if len(*ran) != 0 {
+		t.Fatalf("npm ran while a session still ran: %v", *ran)
+	}
+	if _, err := s.CancelAgentOperation(context.Background(), TargetAuggie); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+}
+
 func TestLaunchWaitsForAHarnessChangeInsteadOfFailing(t *testing.T) {
 	s := newTestService("windows")
 	gate := s.harnessGate(domain.AgentHarness(TargetAuggie))
@@ -224,6 +280,116 @@ func TestLaunchWaitsForAHarnessChangeInsteadOfFailing(t *testing.T) {
 	release()
 	if time.Since(started) < 250*time.Millisecond {
 		t.Fatal("launch did not wait for the batch")
+	}
+}
+
+func TestVersionRecoverySkipsChangingHarnessWithoutWaiting(t *testing.T) {
+	s := newTestService("linux")
+	harness := domain.AgentHarness(TargetAuggie)
+	gate := s.harnessGate(harness)
+	gate.Lock()
+	s.setHarnessChanging(TargetAuggie, true)
+	var unlock sync.Once
+	releaseInstall := func() {
+		s.setHarnessChanging(TargetAuggie, false)
+		gate.Unlock()
+	}
+	t.Cleanup(func() { unlock.Do(releaseInstall) })
+	done := make(chan bool, 1)
+	go func() {
+		release, ok := s.TryBeginHarnessUseNow(harness)
+		if ok {
+			release()
+		}
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("recovery acquired an installer-held harness")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery waited on the installer")
+	}
+	unlock.Do(releaseInstall)
+	release, ok := s.TryBeginHarnessUseNow(harness)
+	if !ok {
+		t.Fatal("recovery refused a completed installation")
+	}
+	if gate.TryLock() {
+		gate.Unlock()
+		t.Fatal("recovery did not hold a read lease")
+	}
+	release()
+	if !gate.TryLock() {
+		t.Fatal("recovery did not release the harness")
+	}
+	gate.Unlock()
+}
+
+func TestVersionRecoverySkipsUngatedInstallAndVerification(t *testing.T) {
+	s := newTestService("linux", "npm")
+	s.installCapabilities = installCapabilitiesStub{prefix: "/test/.npm", writable: true}
+	started, verifying := make(chan struct{}), make(chan struct{})
+	releaseInstall, releaseVerify := make(chan struct{}), make(chan struct{})
+	var installOnce, verifyOnce sync.Once
+	t.Cleanup(func() {
+		installOnce.Do(func() { close(releaseInstall) })
+		verifyOnce.Do(func() { close(releaseVerify) })
+		s.workers.Wait()
+	})
+	s.commands = commandRunnerFunc(func(ctx context.Context, _ []string, _, _ io.Writer) error {
+		close(started)
+		select {
+		case <-releaseInstall:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	s.verifier = harnessVerifierFunc(func(ctx context.Context, _ Target) (VerifyResult, error) {
+		close(verifying)
+		select {
+		case <-releaseVerify:
+			return VerifyResult{ResolvedPath: "/test/.npm/bin/codex", Output: "codex 1.2.3\n"}, nil
+		case <-ctx.Done():
+			return VerifyResult{}, ctx.Err()
+		}
+	})
+	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationInstall, ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("install did not reach the held command")
+	}
+	harness := domain.HarnessCodex
+	gate := s.harnessGate(harness)
+	if !gate.TryLock() {
+		t.Fatal("fixture did not exercise an ungated install")
+	}
+	gate.Unlock()
+	if release, ok := s.TryBeginHarnessUseNow(harness); ok {
+		release()
+		t.Fatal("recovery admitted an actively installed harness")
+	}
+	installOnce.Do(func() { close(releaseInstall) })
+	select {
+	case <-verifying:
+	case <-time.After(3 * time.Second):
+		t.Fatal("install did not reach held verification")
+	}
+	if release, ok := s.TryBeginHarnessUseNow(harness); ok {
+		release()
+		t.Fatal("recovery admitted an unverified installation")
+	}
+	verifyOnce.Do(func() { close(releaseVerify) })
+	waitForStatus(t, s, TargetCodex, StatusSucceeded)
+	if release, ok := s.TryBeginHarnessUseNow(harness); !ok {
+		t.Fatal("recovery remained blocked after install completion")
+	} else {
+		release()
 	}
 }
 
@@ -259,4 +425,52 @@ func TestIdleUpdateReportsSessionsItCouldNotResume(t *testing.T) {
 		}
 	}
 	t.Fatalf("no resume failure was reported: %+v", events.events)
+}
+
+func TestUpdatesThatCannotRunBesideSessionsWaitForIdleOnEveryPlatform(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		s := newTestService(goos, "npm")
+		s.updateWhenIdle = true
+		s.SetIdleUpdateCoordinator(&idleCoordinatorStub{})
+		for _, level := range []UpdateWhileRunning{UpdateWhileRunningWarn, UpdateWhileRunningBlocked} {
+			if got := s.effectiveUpdateLevel(level); got != UpdateWhileRunningIdle {
+				t.Errorf("%s %s = %s, want idle", goos, level, got)
+			}
+		}
+		if got := s.effectiveUpdateLevel(UpdateWhileRunningSafe); got != UpdateWhileRunningSafe {
+			t.Errorf("%s safe = %s", goos, got)
+		}
+		s.updateWhenIdle = false
+		if got := s.effectiveUpdateLevel(UpdateWhileRunningWarn); got != UpdateWhileRunningBlocked {
+			t.Errorf("%s warn without update-when-idle = %s, want blocked", goos, got)
+		}
+	}
+}
+
+// Regression: StartAgentOperation recorded the level under s.mu, and
+// effectiveUpdateLevel locks s.mu to check the coordinator, so an update with
+// update-when-idle on and no live session hung the daemon.
+func TestUpdateWhenIdleWithoutSessionsDoesNotDeadlock(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		s, coordinator, ran := windowsIdleService(t, false)
+		s.goos = goos
+		*coordinator.sessions = nil
+		started := make(chan error, 1)
+		go func() {
+			_, err := s.StartAgentOperation(context.Background(), TargetAuggie, "npm", AgentOperationUpdate, "")
+			started <- err
+		}()
+		select {
+		case err := <-started:
+			if err != nil {
+				t.Fatalf("%s: update = %v", goos, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: StartAgentOperation deadlocked", goos)
+		}
+		waitForJob(t, s, TargetAuggie, func(job Job) bool { return job.Status == StatusSucceeded })
+		if len(*ran) != 1 {
+			t.Fatalf("%s: installs = %v", goos, *ran)
+		}
+	}
 }

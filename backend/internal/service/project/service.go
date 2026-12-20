@@ -2,19 +2,21 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -43,6 +45,9 @@ type Manager interface {
 	// local repository as a project.
 	Clone(ctx context.Context, in CloneInput) (Project, error)
 	PrepareClone(ctx context.Context, in CloneInput) (ClonePreparationResult, error)
+	// PrepareCloneWithProgress is PrepareClone that reports each git step
+	// through onProgress as the clone reaches it.
+	PrepareCloneWithProgress(ctx context.Context, in CloneInput, onProgress func(CloneProgress)) (ClonePreparationResult, error)
 	CheckCloneDestination(ctx context.Context, in CloneInput) (CloneDestination, error)
 	CleanupPreparedClone(ctx context.Context, in ClonePreparationCleanupInput) error
 
@@ -55,6 +60,9 @@ type Manager interface {
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
+	// SetInstructions atomically updates standing worker and/or orchestrator
+	// instructions without modifying any other stored project config field.
+	SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error)
 
 	// SetConfig replaces a project's per-project config, returning the updated
 	// read-model.
@@ -63,6 +71,15 @@ type Manager interface {
 	// Remove unregisters a project, stopping its sessions and reclaiming
 	// managed workspaces.
 	Remove(ctx context.Context, id domain.ProjectID) (RemoveResult, error)
+	// ListRepos, AddRepo, UpdateRepo and RemoveRepo manage the repos of a
+	// project in either Orchestrator mode.
+	ListRepos(ctx context.Context, id domain.ProjectID) ([]WorkspaceRepo, error)
+	AddRepo(ctx context.Context, id domain.ProjectID, in AddRepoInput) (Project, error)
+	UpdateRepo(ctx context.Context, id domain.ProjectID, name string, in UpdateRepoInput) (Project, error)
+	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
+	// SetBot edits a project's V2 identity: name, color, objective and
+	// whether the user has seen the "Name your bot" card.
+	SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -71,14 +88,27 @@ type SessionTeardowner interface {
 	TeardownProject(ctx context.Context, project domain.ProjectID) error
 }
 
+// autoSpawnPauser is the session service's view of paused automatic starts.
+// Optional, so focused fakes need not implement it.
+type autoSpawnPauser interface {
+	AutoSpawnPauses(ctx context.Context, project domain.ProjectRecord) []domain.AutoSpawnPause
+}
+
 // Service implements project registration and lookup use-cases for controllers.
 type Service struct {
 	store          Store
 	sessions       SessionTeardowner
 	clock          func() time.Time
 	telemetry      ports.EventSink
+	milestones     ports.InstallMilestones
 	defaultHarness domain.AgentHarness
+	preferredAgent func(context.Context) domain.AgentHarness
 	logger         *slog.Logger
+	githubRepos    ports.GitHubRepositoryResolver
+	dataDir        string
+	projectFiles   FilesWriter
+	supportsChat   func(domain.AgentHarness) bool
+	mode           func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -95,13 +125,38 @@ type Deps struct {
 	// DefaultHarness is the daemon's configured default agent (AO_AGENT).
 	// When empty, the service falls back to config.DefaultAgent.
 	DefaultHarness domain.AgentHarness
+	// PreferredAgent ranks this machine's agents the way the desktop does
+	// (installed and signed in first, then AO's priority) and returns the top
+	// one, or "" when AO has found no launchable agent installed. A new project
+	// gets it for any role it names no agent for; when it returns "", those
+	// roles stay empty so session start can fill them once an agent is
+	// installed. Left nil, DefaultHarness is used.
+	PreferredAgent func(context.Context) domain.AgentHarness
 	Store          Store
 	Sessions       SessionTeardowner
 	Clock          func() time.Time
 	Telemetry      ports.EventSink
+	// Milestones durably records the install's first added project, so
+	// ao.projects.created carries first_for_install. Left nil, it is omitted.
+	Milestones ports.InstallMilestones
 	// Logger receives structured logs. Left nil, the service falls back to
 	// slog.Default, keeping service-focused tests logger-free.
 	Logger *slog.Logger
+	// GitHubRepos resolves a github.com origin to its current owner/name so
+	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
+	GitHubRepos ports.GitHubRepositoryResolver
+	// DataDir is where Orchestrator creates the roots it owns
+	// (<DataDir>/projects/<id>). Left empty, owned roots cannot be made.
+	DataDir string
+	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
+	// orchestrator folders. Left nil, only the owned root's copy is written.
+	ProjectFiles FilesWriter
+	// SupportsChat reports whether an agent has a Chat driver, so a project
+	// whose orchestrator agent has none is not shown as an Orchestrator V2
+	// orchestrator. Left nil, every agent counts as supported.
+	SupportsChat func(domain.AgentHarness) bool
+	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
+	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -120,8 +175,15 @@ func NewWithDeps(d Deps) *Service {
 		sessions:       d.Sessions,
 		clock:          d.Clock,
 		telemetry:      d.Telemetry,
+		milestones:     d.Milestones,
 		defaultHarness: defaultHarness,
+		preferredAgent: d.PreferredAgent,
 		logger:         d.Logger,
+		githubRepos:    d.GitHubRepos,
+		dataDir:        d.DataDir,
+		supportsChat:   d.SupportsChat,
+		projectFiles:   d.ProjectFiles,
+		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -139,6 +201,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
+	views := m.identities(projects)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -155,9 +218,26 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			SessionPrefix:     resolveSessionPrefix(row),
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
+			Repo:              domain.CloneURL(row.RepoOriginURL),
+			RepoKey:           summaryRepoKey(row),
+			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
+			RootManaged:       row.RootManaged,
 		})
+		if view, ok := views[row.ID]; ok {
+			out[len(out)-1].Identity = &view
+		}
+		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
+			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
+		}
 	}
 	return out, nil
+}
+
+func summaryRepoKey(row domain.ProjectRecord) string {
+	if row.Kind.WithDefault() != domain.ProjectKindSingleRepo || row.RepoOriginURL == "" {
+		return ""
+	}
+	return domain.TransferRepoKey(row.RepoOriginURL)
 }
 
 // Get returns one active project by id.
@@ -180,7 +260,61 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		}
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
+	if projects, err := m.store.ListProjects(ctx); err == nil {
+		if view, ok := m.identities(projects)[row.ID]; ok {
+			p.Identity = &view
+		}
+	}
+	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
+}
+
+// WarmCanonicalRepos resolves every github.com project origin so the first
+// project read after startup already has CanonicalRepo. Run it in the
+// background: it makes one GitHub request per uncached origin.
+func (m *Service) WarmCanonicalRepos(ctx context.Context) {
+	if m.githubRepos == nil {
+		return
+	}
+	rows, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		if id, err := domain.ParseRepositoryIdentity(row.RepoOriginURL); err == nil && id.Host == "github.com" {
+			_, _ = m.githubRepos.ResolveGitHubRepository(ctx, id.Namespace, id.Name)
+		}
+	}
+}
+
+// canonicalRepoWait bounds how long Get waits for GitHub on a cold cache. A
+// slower lookup keeps running and fills the cache for the next read.
+const canonicalRepoWait = 2 * time.Second
+
+// canonicalGitHubRepo returns GitHub's current identity for a github.com
+// origin, or the zero value when the origin is on any other host or the
+// lookup fails.
+// Only github.com origins are looked up: sending a self-hosted remote's host
+// or owner to a third party would leak internal names.
+func (m *Service) canonicalGitHubRepo(ctx context.Context, origin string) ports.GitHubRepository {
+	if m.githubRepos == nil || origin == "" {
+		return ports.GitHubRepository{}
+	}
+	id, err := domain.ParseRepositoryIdentity(origin)
+	if err != nil || id.Host != "github.com" {
+		return ports.GitHubRepository{}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, canonicalRepoWait)
+	defer cancel()
+	repo, err := m.githubRepos.ResolveGitHubRepository(waitCtx, id.Namespace, id.Name)
+	if err != nil {
+		return ports.GitHubRepository{}
+	}
+	return repo
 }
 
 // Add registers a local git repository as a project.
@@ -190,6 +324,9 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 // check and the store write — two concurrent calls for the same path would both
 // pass FindProjectByPath and then race on those mutations.
 func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
+	if strings.TrimSpace(in.Path) == "" && (in.Name != nil || in.Repos != nil) {
+		return m.addOwned(ctx, in)
+	}
 	path, err := normalizePath(in.Path)
 	if err != nil {
 		return Project{}, err
@@ -211,8 +348,19 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	}
 
 	projectCountBefore := len(activeProjects)
+	// first_for_install must also see archived rows: Remove archives, so an
+	// install upgraded after removing its projects is not on its first project.
+	// A failed count only omits the durable flag; it never fails the add.
+	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
+	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
 
-	name := string(id)
+	// Show the folder as the user named it ("Q3 plan (v2)", "日本語"), not the
+	// slug its id is made from; runs of whitespace (a tab, trailing spaces)
+	// become one space. A name with nothing left falls back to the id.
+	name := folderDisplayName(path)
+	if name == "" {
+		name = string(id)
+	}
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 		if utf8.RuneCountInString(name) > maxDisplayNameLen {
@@ -284,6 +432,34 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		projectConfig = *in.Config
 	}
+	if err := m.routineIDsFree(ctx, string(id), projectConfig.Routines); err != nil {
+		return Project{}, err
+	}
+	// A name given to the project's orchestrator is unique, as SetIdentity
+	// keeps it. Without one the orchestrator goes by the project's name, which
+	// V1 has never kept unique, so that is left alone.
+	if projectConfig.Identity != nil {
+		if name := strings.TrimSpace(projectConfig.Identity.Name); name != "" {
+			if err := orchestratorNameTaken(activeProjects, string(id), name); err != nil {
+				return Project{}, err
+			}
+		}
+	}
+	// Two project IDs that share their first 12 characters (orch-setup-test,
+	// orch-setup-test2) would otherwise display the same derived prefix. Only a
+	// new project is given an explicit prefix, so existing projects keep the
+	// prefix their orchestrator branch and worktree were named after.
+	// Re-registering a known id (an archived project coming back) keeps the
+	// prefix it already had, which its branches and worktrees still carry.
+	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
+		if prior, known, err := m.store.GetProject(ctx, string(id)); err == nil && known {
+			if p := strings.TrimSpace(prior.Config.SessionPrefix); p != "" {
+				projectConfig.SessionPrefix = p
+			}
+		} else if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
+			projectConfig.SessionPrefix = prefix
+		}
+	}
 
 	registeredAt := time.Now()
 	row := domain.ProjectRecord{
@@ -304,13 +480,18 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		if err := row.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 		}
+		// Fill empty roles only after path and config validation succeed so
+		// rejected adds never wait on readiness checks.
+		if row.Config.MissingRoleAgent() {
+			row.Config.FillRoleAgents(m.PreferredAgent(ctx))
+		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
-			return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register workspace project")
+			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
 		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
 		}
-		m.emitProjectAdded(ctx, row, projectCountBefore == 0)
+		m.emitProjectAdded(ctx, row, projectCountBefore == 0, prior)
 		p := m.projectFromRow(ctx, row)
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 		return p, nil
@@ -340,10 +521,10 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	}()
 	probes.Wait()
 	if !isRepo {
-		return Project{}, apierr.Invalid("NOT_A_GIT_REPO", "AO needs a Git repository with an initial commit before it can create agent workspaces.", nil)
+		return Project{}, apierr.Invalid("NOT_A_GIT_REPO", "Orchestrator needs a Git repository with an initial commit before it can create agent workspaces.", nil)
 	}
 	if !hasCommit {
-		return Project{}, apierr.Invalid("PROJECT_UNBORN", "AO needs a Git repository with an initial commit before it can create agent workspaces.", map[string]any{
+		return Project{}, apierr.Invalid("PROJECT_UNBORN", "Orchestrator needs a Git repository with an initial commit before it can create agent workspaces.", map[string]any{
 			"path":         path,
 			"suggestedFix": "Run `git commit --allow-empty -m \"initial commit\"` in this folder, then try again.",
 		})
@@ -352,13 +533,18 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	if err := row.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Fill empty roles only after repository and config validation succeed so
+	// rejected adds never wait on readiness checks.
+	if row.Config.MissingRoleAgent() {
+		row.Config.FillRoleAgents(m.PreferredAgent(ctx))
+	}
 	if err := m.store.UpsertProject(ctx, row); err != nil {
-		return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register project")
+		return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register project")
 	}
 	if in.ClonePreparationID != "" {
 		removeClonePreparationMarker(path)
 	}
-	m.emitProjectAdded(ctx, row, projectCountBefore == 0)
+	m.emitProjectAdded(ctx, row, projectCountBefore == 0, prior)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -375,15 +561,42 @@ func (m *Service) InitializeRepository(ctx context.Context, in InitializeReposit
 	if err != nil {
 		return InitializeRepositoryResult{}, err
 	}
-	if err := ensureDirectoryPath(path); err != nil {
-		return InitializeRepositoryResult{}, err
-	}
+
+	// Before anything is made: a create the check refuses must leave no folders,
+	// and MkdirAll would otherwise make the path's missing parents first.
 	if err := validateRepositorySetupPathSafety(path); err != nil {
 		return InitializeRepositoryResult{}, err
 	}
 
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
+
+	recordCreateID := false
+	if in.Create {
+		if in.CreateID != "" && !projectCreateIDPattern.MatchString(in.CreateID) {
+			return InitializeRepositoryResult{}, apierr.Invalid("INVALID_CREATE_ID", "createId must be 1-64 letters, digits, or hyphens, starting with a letter or digit.", nil)
+		}
+		if in.CreateID != "" && createdByRequest(ctx, path, in.CreateID) {
+			// A retry of a create whose response was lost: the folder is this
+			// request's own. Done if it got its first commit; otherwise go on.
+			if repoHasCommit(ctx, path) {
+				return InitializeRepositoryResult{Path: path}, nil
+			}
+		} else {
+			if err := createProjectFolder(path); err != nil {
+				return InitializeRepositoryResult{}, err
+			}
+			defer func() {
+				if retErr != nil {
+					_ = os.RemoveAll(path)
+				}
+			}()
+			recordCreateID = in.CreateID != ""
+		}
+	}
+	if err := ensureDirectoryPath(path); err != nil {
+		return InitializeRepositoryResult{}, err
+	}
 
 	target, err := classifyRepositorySetupTarget(ctx, path)
 	if err != nil {
@@ -405,6 +618,11 @@ func (m *Service) InitializeRepository(ctx context.Context, in InitializeReposit
 			return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not initialize a Git repository in this folder.", map[string]any{"error": err.Error()})
 		}
 	}
+	if recordCreateID {
+		if _, err := gitOutput(ctx, path, "config", "--local", projectCreateIDConfigKey, in.CreateID); err != nil {
+			return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not record the new project in its repository.", map[string]any{"error": err.Error()})
+		}
+	}
 	if err := gitdefault.New("git", nil).RecordInitialBranch(ctx, path); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not record the default branch for this repository.", map[string]any{"error": err.Error()})
 	}
@@ -422,7 +640,7 @@ func classifyRepositorySetupTarget(ctx context.Context, path string) (repository
 	if isBareGitRepository(ctx, path) {
 		return repositorySetupPlainFolder, apierr.Invalid("PROJECT_BARE_REPOSITORY", "Selected folder must be a non-bare Git repository or a plain folder.", map[string]any{
 			"path":         path,
-			"suggestedFix": "Use a normal checkout, or select a plain folder for AO to initialize.",
+			"suggestedFix": "Use a normal checkout, or select a plain folder for Orchestrator to initialize.",
 		})
 	}
 
@@ -434,7 +652,7 @@ func classifyRepositorySetupTarget(ctx context.Context, path string) (repository
 	}
 
 	if hasGitMetadata(path) {
-		return repositorySetupPlainFolder, apierr.Invalid("UNSUPPORTED_GIT_REPO", "Selected folder contains Git metadata that AO could not inspect.", map[string]any{
+		return repositorySetupPlainFolder, apierr.Invalid("UNSUPPORTED_GIT_REPO", "Selected folder contains Git metadata that Orchestrator could not inspect.", map[string]any{
 			"path":         path,
 			"suggestedFix": "Repair the Git repository or select a plain folder.",
 		})
@@ -466,7 +684,7 @@ func validateRepositorySetupPathSafety(path string) error {
 
 	aoState := comparablePath(filepath.Join(home, ".ao"))
 	if samePath(clean, aoState) || isDescendantPath(clean, aoState) {
-		return unsafeRepositorySetupPathError(path, "AO state directory")
+		return unsafeRepositorySetupPathError(path, "Orchestrator state directory")
 	}
 	return nil
 }
@@ -569,7 +787,20 @@ func nestedGitRepositoryPaths(root string) ([]string, error) {
 	return nested, nil
 }
 
-func (m *Service) emitProjectAdded(ctx context.Context, row domain.ProjectRecord, firstProject bool) {
+// priorProjects is whether any project row, archived included, existed before
+// an add; known is false when that could not be read.
+type priorProjects struct{ none, known bool }
+
+// emitProjectAdded reports an add. firstProject (no active projects before)
+// drives the deprecated first_project_added event; prior drives the durable
+// first_for_install flag.
+func (m *Service) emitProjectAdded(ctx context.Context, row domain.ProjectRecord, firstProject bool, prior priorProjects) {
+	// Claimed even when telemetry is off: the marker describes the install. An
+	// unreadable prior count leaves the marker unclaimed and the flag omitted.
+	var firstForInstall, firstKnown bool
+	if prior.known {
+		firstForInstall, firstKnown = ports.FirstForInstall(m.milestones, "project_added", prior.none)
+	}
 	if m.telemetry == nil {
 		return
 	}
@@ -591,6 +822,11 @@ func (m *Service) emitProjectAdded(ctx context.Context, row domain.ProjectRecord
 	if owner := githubOwner(row.RepoOriginURL); owner != "" {
 		payload["github_org"] = owner
 	}
+	// Only ao.projects.created allowlists first_for_install; the deprecated
+	// first_project_added event below drops it at export.
+	if firstKnown {
+		payload["first_for_install"] = firstForInstall
+	}
 	m.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.projects.created",
 		Source:     "project_service",
@@ -600,11 +836,14 @@ func (m *Service) emitProjectAdded(ctx context.Context, row domain.ProjectRecord
 		RequestID:  reqid.FromContext(ctx),
 		Payload:    payload,
 	})
+	// Deprecated: first_project_added fires whenever the projects table is
+	// empty. Use ao.projects.created with first_for_install=true. Kept for
+	// dashboard continuity.
 	if !firstProject {
 		return
 	}
 	m.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.onboarding.first_project_added",
+		Name:       "ao.projects.first_added",
 		Source:     "project_service",
 		OccurredAt: at,
 		Level:      ports.TelemetryLevelInfo,
@@ -727,15 +966,32 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
+		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	row.DisplayName = inDisplayName
-	row.Config = in.Config
+	// Storage retains the current Chat-owned orchestrator selection, which may
+	// have advanced since this request was prepared. Return the stored config.
+	row, ok, err = m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !ok || !row.ArchivedAt.IsZero() {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -763,11 +1019,56 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
-	row.Config = in.Config
-	if err := m.store.UpsertProject(ctx, row); err != nil {
-		return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+	// Routine runs are kept by routine id, so an id may belong to one project only; addMu keeps two saves from both passing.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
+		return Project{}, err
 	}
-	return m.projectFromRow(ctx, row), nil
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
+		return Project{}, err
+	}
+	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
+	if errors.Is(err, domain.ErrProjectConfigChanged) {
+		return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed since it was read; read it again and retry", nil)
+	}
+	if err != nil {
+		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+	}
+	if !updated {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	fresh, ok, err := m.store.GetProject(ctx, row.ID)
+	if err != nil || !ok {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	m.refreshProjectFiles(ctx, fresh)
+	return m.projectFromRow(ctx, fresh), nil
+}
+
+func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {
+	if len(routines) == 0 {
+		return nil
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	taken := map[string]string{}
+	for _, other := range projects {
+		if other.ID == id || !other.ArchivedAt.IsZero() {
+			continue
+		}
+		for _, r := range other.Config.Routines {
+			taken[r.ID] = other.ID
+		}
+	}
+	for _, r := range routines {
+		if owner, ok := taken[r.ID]; ok {
+			return apierr.Invalid("INVALID_PROJECT_CONFIG", fmt.Sprintf("routine id %s is already used by %s; give this routine a new id", r.ID, owner), nil)
+		}
+	}
+	return nil
 }
 
 func validateScratchProjectConfig(cfg domain.ProjectConfig) error {
@@ -878,8 +1179,10 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
+		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
+	p.ConfigRevision = row.ConfigRevision
 	return p
 }
 
@@ -891,6 +1194,22 @@ func projectConfigPtr(projectConfig domain.ProjectConfig) *domain.ProjectConfig 
 	return &cfg
 }
 
+// folderDisplayName is the last element of path with each run of whitespace
+// (including control characters) made one space, as a project's default name.
+func folderDisplayName(path string) string {
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	base = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, base)
+	return strings.Join(strings.Fields(base), " ")
+}
+
 func projectDisplayName(row domain.ProjectRecord) string {
 	if strings.TrimSpace(row.DisplayName) != "" {
 		return row.DisplayName
@@ -899,7 +1218,11 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// Keep a path that names an existing entry as given, since a folder's name
+	// may start or end with whitespace; trim only one that does not.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}
@@ -936,6 +1259,43 @@ func folderExists(path string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// projectCreateIDConfigKey records, in a new project's repository, the create
+// request that made it, so a retry of that request can resume it.
+const projectCreateIDConfigKey = "ao.createId"
+
+var projectCreateIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
+
+// createdByRequest reports whether path is a repository a create request with
+// id made: it exists and its local Git config carries the same id.
+func createdByRequest(ctx context.Context, path, id string) bool {
+	if info, err := os.Stat(path); err != nil || !info.IsDir() || !hasGitMetadata(path) {
+		return false
+	}
+	out, err := gitOutput(ctx, path, "config", "--local", "--get", projectCreateIDConfigKey)
+	return err == nil && strings.TrimSpace(out) == id
+}
+
+// createProjectFolder makes the folder for a new, empty project. It refuses a
+// path that already exists, so a new project never takes over an existing
+// folder; adding an existing folder is POST /projects.
+func createProjectFolder(path string) error {
+	failed := func(err error) error {
+		return apierr.Invalid("PROJECT_FOLDER_CREATE_FAILED", "Orchestrator could not create the project folder.", map[string]any{"path": path, "error": err.Error()})
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return failed(err)
+	}
+	// Mkdir, not MkdirAll: it fails when the folder exists, even if it appeared
+	// a moment ago, so the cleanup after a failed setup only removes ours.
+	if err := os.Mkdir(path, 0o750); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return apierr.Conflict("PATH_EXISTS", "A folder with this name already exists.", map[string]any{"path": path})
+		}
+		return failed(err)
+	}
+	return nil
 }
 
 func ensureDirectoryPath(path string) error {
@@ -977,9 +1337,22 @@ func normalizeGitReportedPath(base, reported string) string {
 func comparablePath(path string) string {
 	clean := filepath.Clean(path)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		clean = resolved
+		return filepath.Clean(resolved)
 	}
-	return filepath.Clean(clean)
+	// Not there yet (a folder a create is about to make): resolve the nearest
+	// folder that is, so a path under a symlinked home still compares as under it.
+	rest := []string{}
+	for dir := clean; ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return clean
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		dir = parent
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+	}
 }
 
 func samePath(a, b string) bool {
@@ -995,7 +1368,8 @@ func isGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeGitReportedPath(path, strings.TrimSpace(string(out)))
+	// Trim only git's one "\n": a folder name may end in whitespace.
+	top := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
 	return samePath(top, comparablePath(path))
 }
 
@@ -1052,6 +1426,54 @@ func resolveSessionPrefix(row domain.ProjectRecord) string {
 	return sessionPrefix(row.ID)
 }
 
+// archivedProjectLister is the optional store read behind archivedProjects.
+type archivedProjectLister interface {
+	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
+// archivedProjects returns the archived project rows, whose session prefixes a
+// new project must not reuse: their branches and worktrees still carry them.
+// A failed read only weakens that check, so it never fails an add.
+func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
+	lister, ok := m.store.(archivedProjectLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListArchivedProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: list archived projects for the session prefix check", "error", err)
+		return nil
+	}
+	return rows
+}
+
+// uniqueSessionPrefix returns the derived prefix for a new project id, or,
+// when an existing project (active or archived) already uses that prefix, the full id (unique
+// among project ids), suffixed with -2, -3, ... in the rare case an explicit
+// prefix already took it.
+func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
+	taken := make(map[string]bool, len(existing))
+	for _, row := range existing {
+		if row.ID == id {
+			continue
+		}
+		taken[resolveSessionPrefix(row)] = true
+	}
+	prefix := sessionPrefix(id)
+	if !taken[prefix] {
+		return prefix
+	}
+	if !taken[id] {
+		return id
+	}
+	for i := 2; ; i++ {
+		candidate := id + "-" + strconv.Itoa(i)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}
+
 func sessionPrefix(id string) string {
 	if id == "" {
 		return "ao"
@@ -1060,6 +1482,18 @@ func sessionPrefix(id string) string {
 		return id
 	}
 	return id[:12]
+}
+
+// PreferredAgent is the agent a project gets for a role it names none for.
+// When a ranker is wired, only an installed launchable agent is returned (""
+// when none is found, so empty roles remain eligible for spawn-time filling
+// once an agent is installed). When no ranker is wired, the daemon's default
+// agent is returned.
+func (m *Service) PreferredAgent(ctx context.Context) domain.AgentHarness {
+	if m.preferredAgent != nil {
+		return m.preferredAgent(ctx)
+	}
+	return m.defaultHarness
 }
 
 // SetPermissions remembers the approval policy for future sessions of either role.
@@ -1075,11 +1509,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.
@@ -1093,10 +1523,66 @@ func (m *Service) ForgetPermissions(ctx context.Context, id domain.ProjectID) (P
 func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, permissions domain.PermissionMode) (Project, error) {
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
+}
+
+// SetInstructions atomically updates a project's standing worker and/or
+// orchestrator instructions inside a single store write transaction.
+func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.AgentRules == nil && in.OrchestratorRules == nil {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	}
+	normalize := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		if strings.TrimSpace(*v) == "" {
+			empty := ""
+			return &empty
+		}
+		s := *v
+		return &s
+	}
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	if err != nil {
+		return Project{}, configWriteError(err, "PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	m.refreshProjectFiles(ctx, row)
+	return m.projectFromRow(ctx, row), nil
+}
+
+// TrackerIntake returns a project's issue intake settings.
+func (m *Service) TrackerIntake(ctx context.Context, id domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	got, err := m.Get(ctx, id)
+	if err != nil || got.Project.Config == nil {
+		return domain.TrackerIntakeConfig{}, err
+	}
+	return got.Project.Config.TrackerIntake, nil
+}
+
+// SetTrackerIntake replaces a project's issue intake settings and keeps its other settings.
+func (m *Service) SetTrackerIntake(ctx context.Context, id domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	got, err := m.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	var cfg domain.ProjectConfig
+	if got.Project.Config != nil {
+		cfg = *got.Project.Config
+	}
+	cfg.TrackerIntake = intake
+	_, err = m.UpdateSettings(ctx, id, UpdateSettingsInput{DisplayName: got.Project.Name, Config: cfg})
+	return err
 }

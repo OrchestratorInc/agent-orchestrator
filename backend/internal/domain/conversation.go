@@ -1,8 +1,12 @@
 package domain
 
 import (
-	"errors"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The durable conversation model for Chat-mode sessions.
@@ -154,6 +158,10 @@ const (
 	// the person to answer. It is not an approval: accepting a tool and supplying
 	// form data have different response contracts and different UI.
 	ActivityKindUserInput ActivityKind = "user_input"
+	// ActivityKindAOAction is a daemon-confirmed product mutation. The neutral
+	// action name lives in detail, not in a new kind per operation, so Chat can
+	// label the outcome without reading command text or tool prose.
+	ActivityKindAOAction ActivityKind = "ao_action"
 )
 
 // ActivityStatus is the lifecycle of one activity. A provider may omit an item's
@@ -196,6 +204,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.
@@ -241,6 +252,8 @@ type ConversationBranchStrategy string
 const (
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
+	// ConversationBranchStrategyContextReset starts without inherited provider context.
+	ConversationBranchStrategyContextReset ConversationBranchStrategy = "context_reset"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
 	// session from bounded AO-owned context.
 	ConversationBranchStrategyApproximateContext ConversationBranchStrategy = "approximate_context"
@@ -420,6 +433,17 @@ type ConversationAccount struct {
 	ReauthReason string `json:"reauthReason,omitempty"`
 }
 
+// RequireLogin records that the provider refused the login at at.
+func (a *ConversationAccount) RequireLogin(reason, failureID string, at time.Time) {
+	a.AuthenticationState = "required"
+	a.ReauthRequiredAt = &at
+	a.ReauthReason = reason
+	a.LastAuthFailureAt = &at
+	a.LastAuthFailureReason = reason
+	a.AuthFailureID = failureID
+	a.AuthVerifiedAt = nil
+}
+
 // ThreadStatus is the provider's own lifecycle state for a thread. It is NOT AO's
 // session status, which stays derived from durable facts at read time; this is one
 // more such fact.
@@ -452,6 +476,38 @@ type ConversationThreadState struct {
 	// the strength of it would be guessing.
 	ClosedAt  *time.Time `json:"closedAt,omitempty"`
 	UpdatedAt time.Time  `json:"updatedAt"`
+	// Harness and ProviderConversationID name the provider thread this report is
+	// about. The conversation outlives its provider: an agent switch keeps the
+	// narrative but starts a new thread, and a report about the old one must not
+	// be read as a report about the new one.
+	Harness                AgentHarness `json:"harness,omitempty"`
+	ProviderConversationID string       `json:"providerConversationId,omitempty"`
+}
+
+// AppliesTo reports whether this state describes the given provider thread.
+//
+// State recorded before reports were stamped can only have come from Codex, the
+// one driver that reports thread state, so it is trusted for Codex alone. An
+// empty thread on either side is unknown rather than different.
+func (s ConversationThreadState) AppliesTo(harness AgentHarness, providerConversationID string) bool {
+	if s.Harness == "" {
+		if harness != HarnessCodex {
+			return false
+		}
+	} else if s.Harness != harness {
+		return false
+	}
+	return s.ProviderConversationID == "" || providerConversationID == "" ||
+		s.ProviderConversationID == providerConversationID
+}
+
+// ThreadStateFor is the conversation's thread state if it describes the given
+// provider thread, and nil otherwise.
+func (r ConversationRecord) ThreadStateFor(harness AgentHarness, providerConversationID string) *ConversationThreadState {
+	if r.ThreadState == nil || !r.ThreadState.AppliesTo(harness, providerConversationID) {
+		return nil
+	}
+	return r.ThreadState
 }
 
 // ConversationMCPServer is one tool server's startup state.
@@ -463,6 +519,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -487,12 +545,27 @@ type ConversationPlan struct {
 	// Explanation is the agent's note about the plan as a whole, when it gives one.
 	Explanation string                 `json:"explanation,omitempty"`
 	Steps       []ConversationPlanStep `json:"steps"`
+	// SpansTurns marks a list the agent keeps across turns, such as Claude's task
+	// list, rather than one plan per turn. A turn ending says nothing about its
+	// steps, and the copy each later turn receives is the same list, not a new plan.
+	SpansTurns bool `json:"spansTurns,omitempty"`
+	// Superseded marks a copy of a list that spans turns which a later copy has
+	// replaced. The daemon sets it as it writes the newer copy, so a client shows
+	// the list once without dating copies itself.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 // ConversationPlanStep is one step of a plan.
 type ConversationPlanStep struct {
 	Text   string         `json:"text"`
 	Status PlanStepStatus `json:"status"`
+	// Worked marks a step of a list that spans turns which this turn or run saw
+	// unfinished at some revision: it added the step, carried it in unfinished, or
+	// reopened it. A step it only carried along already done is the earlier turn's
+	// work, and a client leaves it to that turn's copy. Final copies cannot tell a
+	// reopened step from an untouched one, so the daemon records it as it sees the
+	// revisions.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationSettings are the per-turn provider choices AO remembers.
@@ -518,8 +591,9 @@ type ConversationSettings struct {
 	// OpenCodeMode is the provider-owned mode explicitly selected through ACP.
 	// It is separate from approval policy and restored before accepting turns.
 	OpenCodeMode string `json:"openCodeMode,omitempty"`
-	// AutoCompactWindow is where Claude Code compacts on its own: "200k" or
-	// "1m". Empty leaves it to Claude Code. It is read when the agent starts.
+	// AutoCompactWindow is where Claude Code compacts on its own: "200k",
+	// "500k" or "1m". "off" turns OpenCode's compaction off. Empty leaves it to the agent.
+	// It is read when the agent starts.
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 }
 
@@ -540,17 +614,31 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// ProviderInputText identifies a combined native prompt during history replay.
+	// The public transcript continues to use the individual message rows.
+	ProviderInputText string `json:"-"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	// It remains present after rollback so the source cannot offer a dead action.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// ReleasedAfterSequence is the provider switch row this turn was released after:
+	// it waited in a held queue (a usage limit), so its prompt was recorded before
+	// that row, but it ran on the new agent. Zero for every other turn.
+	ReleasedAfterSequence int64 `json:"releasedAfterSequence,omitempty"`
+	// ReleasedRank is the turn's place in that released queue, 1 for the first to run.
+	ReleasedRank int64 `json:"releasedRank,omitempty"`
+	// ProviderSwitchJSON is the switch a queued turn waits for: its message was
+	// sent to another agent. Empty once the switch has run.
+	ProviderSwitchJSON string `json:"-"`
 	// HasRetryAttempt is a snapshot-only fact derived from every durable retry
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt is a snapshot-only fact independent of timeline pagination.
 	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
 	State          TurnState `json:"state"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
+	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`
 	UsageLimit   *ConversationUsageLimit `json:"usageLimit,omitempty"`
 	RequestedAt  time.Time               `json:"requestedAt"`
 	StartedAt    *time.Time              `json:"startedAt,omitempty"`
@@ -570,7 +658,44 @@ type ConversationTurn struct {
 	// the whole plan on every change, so only the latest is an answer and the
 	// earlier ones are the same plan with fewer steps ticked off.
 	Plan *ConversationPlan `json:"plan,omitempty"`
+	// Artifacts are the session artifact files the turn created or edited, as
+	// AO saw them in the artifact directory when the turn ended. Unlike Diff it
+	// does not depend on the provider, so it covers files written through a
+	// shell command. Nil for a turn AO did not watch from its start, or one that
+	// changed none. A pointer, as Diff is, so a turn stays comparable.
+	Artifacts *ConversationTurnArtifacts `json:"artifacts,omitempty"`
 }
+
+// ConversationTurnArtifacts is the set of session artifact files a turn changed.
+type ConversationTurnArtifacts struct {
+	Files []ConversationTurnArtifact `json:"files"`
+}
+
+// ConversationTurnArtifact is one session artifact file a turn changed.
+type ConversationTurnArtifact struct {
+	// Path is relative to the session's artifact directory, slash-separated.
+	Path string `json:"path"`
+	// Status is TurnArtifactAdded or TurnArtifactModified.
+	Status string `json:"status"`
+}
+
+// The ways a turn can change an artifact file. A file the turn deleted is not
+// listed: there is nothing left to show for it.
+const (
+	TurnArtifactAdded    = "added"
+	TurnArtifactModified = "modified"
+)
+
+// ConversationFailureCode identifies a provider failure with a known recovery path.
+type ConversationFailureCode string
+
+const (
+	// ConversationFailureProviderKeyMissing means the provider route lacks a configured API key.
+	ConversationFailureProviderKeyMissing ConversationFailureCode = "provider_key_missing"
+	// ConversationFailureAuthRequired means the provider refused the agent's
+	// login, so signing in again is the way to recover the turn.
+	ConversationFailureAuthRequired ConversationFailureCode = "auth_required"
+)
 
 // ConversationTurnDiff is the turn's changed-file summary.
 //
@@ -603,6 +728,10 @@ type ConversationDiffFile struct {
 	Status string `json:"status"`
 	// OldPath is set only for a rename.
 	OldPath string `json:"oldPath,omitempty"`
+	// OutsideWorkspace marks an absolute path in neither the session worktree
+	// nor its artifact directory, such as an agent's own memory file. It is a
+	// real change the turn made, but not one the Files panel can open.
+	OutsideWorkspace bool `json:"outsideWorkspace,omitempty"`
 	// RolledBackAt is set when a rollback discarded this turn provider-side. The
 	// row survives because AO does not destroy durable facts, but the agent no
 	// longer remembers the exchange, so its messages and activities are left out
@@ -624,9 +753,18 @@ type QueuedTurn struct {
 	// after a crash cannot produce a second provider turn.
 	ClientMessageID string
 	Origin          MessageOrigin
+	// AuthoredByUser is user-written content AO delivered as automation, which
+	// the user may promote like their own typed message.
+	AuthoredByUser    bool
+	SenderSessionID   string
+	SenderProjectID   string
+	SenderDisplayName string
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
+	// ProviderSwitchJSON is the switch this message waits for: it was sent to
+	// another agent while this one was working, and runs once the chat has moved.
+	ProviderSwitchJSON string
 }
 
 // RetryPrompt is the durable human-authored content of a failed turn that may
@@ -635,13 +773,83 @@ type QueuedTurn struct {
 type RetryPrompt struct {
 	Continuation        bool
 	Text                string
+	ProviderInputText   string
 	Origin              MessageOrigin
+	AuthoredByUser      bool
 	DeliveryContentJSON string
 	ActiveLineage       bool
 }
 
+// RelayHeader matches the "[via <name>]" header on text an access token or an
+// outside tool sent.
+var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
+
+// WithoutRelayHeader returns text without its RelayHeader.
+func WithoutRelayHeader(text string) string {
+	return text[len(RelayHeader.FindString(text)):]
+}
+
+// TurnStart is who started a turn, from the message that led it, and the last
+// thing the agent said in it.
+type TurnStart struct {
+	TurnID          string
+	Origin          MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  bool
+	// FirstUserMessage marks the conversation's first user message: a spawned
+	// session's opening task.
+	FirstUserMessage bool
+	Reply            string
+}
+
+// UserSent reports whether the user's own message started the turn.
+func (t TurnStart) UserSent() bool {
+	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// UserSentMessage reports whether a message is the user's own send rather than an agent's.
+func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
+	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
+}
+
+// TypedFirst orders a claimed queue batch with the user's own messages first,
+// each group in enqueue order: the agent reads what the user wrote before what
+// arrived around it, and the first typed message leads the turn, so the
+// timeline draws the user's message with the rest under it.
+func TypedFirst(batch []QueuedTurn) {
+	slices.SortStableFunc(batch, func(a, b QueuedTurn) int {
+		typed := func(q QueuedTurn) bool { return UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser) }
+		switch {
+		case typed(a) == typed(b):
+			return 0
+		case typed(a):
+			return -1
+		}
+		return 1
+	})
+}
+
+// Client message id prefixes of the PR feedback lifecycle relays to an agent:
+// CI failures, merge conflicts and changes-requested reviews, review comments,
+// and AO reviewer "review done" notices.
+const (
+	SCMFeedbackClientIDPrefix    = "scm-feedback:"
+	ReviewFeedbackClientIDPrefix = "review-feedback:"
+	ReviewDoneClientIDPrefix     = "review-done:"
+)
+
+// PRFeedbackClientID reports whether a client message id is PR feedback AO
+// relayed, as opposed to a message a person or another agent sent.
+func PRFeedbackClientID(id string) bool {
+	return strings.HasPrefix(id, PRNudgeClientIDPrefix) ||
+		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
+		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
+}
+
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	ExpectedOwnerID string `json:"-"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.
 	InteractionAt  time.Time `json:"-"`
 	ID             string    `json:"id"`
@@ -658,10 +866,12 @@ type ConversationMessage struct {
 	// The agent receives Text like any message; the timeline shows a marker
 	// instead of a message bubble.
 	Continuation bool `json:"continuation,omitempty"`
-	// AuthoredByUser is an intake-only fact used to project user activity when
-	// AO delivered the message as automation. It is not part of the persisted
-	// delivery origin or the conversation API representation.
-	AuthoredByUser bool `json:"-"`
+	// AuthoredByUser marks user-written content AO delivered as automation, such
+	// as Browser-panel annotations. Origin stays automation; the user may still
+	// steer or cancel the queued turn, but not edit its generated text. The API
+	// exposes it through the conversation message response.
+	AuthoredByUser     bool `json:"-"`
+	SpawnOpeningPrompt bool `json:"-"`
 	// Streaming is true while more deltas are expected.
 	Streaming bool `json:"streaming"`
 	// ProviderItemID deduplicates provider observations of the same message.
@@ -671,6 +881,8 @@ type ConversationMessage struct {
 	ClientMessageID     string `json:"clientMessageId,omitempty"`
 	ClientPayloadHash   string `json:"-"`
 	DeliveryContentJSON string `json:"-"`
+	// ProviderSwitchJSON is set only on a message being queued for another agent.
+	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
 	SenderSessionID   string    `json:"senderSessionId,omitempty"`
@@ -860,3 +1072,12 @@ const (
 	ConversationSteerRejectedByProvider          ConversationSteerRejectionKind = "provider_refused"
 	ConversationSteerRejectedInterfaceTransition ConversationSteerRejectionKind = "interface_transition"
 )
+
+// ConversationBatchedDelivery links a queued turn AO batched into another turn's
+// provider input. SteerActivityID names the steer that carried it; empty means a
+// queue drain, where the turn joined DeliveredWithTurnID's input from the start.
+type ConversationBatchedDelivery struct {
+	TurnID              string `json:"turnId"`
+	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
+	SteerActivityID     string `json:"steerActivityId,omitempty"`
+}
