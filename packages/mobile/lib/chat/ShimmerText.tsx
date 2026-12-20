@@ -75,10 +75,10 @@ function ShimmerSlice({ index, slice, band, width, progress, opacity, children }
 	// From fully off the left edge to fully off the right one.
 	const windowStyle = useAnimatedStyle(() => ({
 		transform: [{ translateX: -band + progress.value * (width + band) + index * slice }],
-	}), [band, index, slice, width]);
+	}));
 	const copyStyle = useAnimatedStyle(() => ({
 		transform: [{ translateX: -(-band + progress.value * (width + band) + index * slice) }],
-	}), [band, index, slice, width]);
+	}));
 	return (
 		<Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.slice, { width: slice, opacity }, windowStyle]}>
 			<Animated.View style={copyStyle}>{children}</Animated.View>
