@@ -298,10 +298,37 @@ const STREAM_STALL_MS = 1000;
 // landing at once; a backlog beyond this is shown whole.
 const STREAM_FINISH_SETTLE_MS = 90;
 const STREAM_FINISH_MAX_BACKLOG = 2000;
+const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+function hasOpeningVisibleChars(text: string, threshold: number): boolean {
+	let visible = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text[i]!.trim().length > 0) {
+			visible++;
+			if (visible >= threshold) return true;
+		}
+	}
+	return false;
+}
+
+function openingImmediatePrefix(graphemes: string[], threshold: number): { text: string; count: number } {
+	let visible = 0;
+	let count = 0;
+	let text = "";
+	for (const grapheme of graphemes) {
+		text += grapheme;
+		count++;
+		if (grapheme.trim().length > 0) {
+			visible += grapheme.length;
+			if (visible >= threshold) break;
+		}
+	}
+	return { text, count };
 }
 
 function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) {
@@ -424,7 +451,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		frameRef.current = window.requestAnimationFrame(tick);
 	}, [cancelDrain, endFinishing]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const showWhole = () => {
 			cancelDrain();
 			visibleRef.current = message.text;
@@ -503,6 +530,18 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
+			return;
+		}
+		if (!hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS)) {
+			const opening = openingImmediatePrefix(targetGraphemesRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemesRef.current.length) {
+				showWhole();
+				return;
+			}
+			visibleRef.current = opening.text;
+			visibleGraphemeCountRef.current = opening.count;
+			setVisibleText(opening.text);
+			scheduleDrain();
 			return;
 		}
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
