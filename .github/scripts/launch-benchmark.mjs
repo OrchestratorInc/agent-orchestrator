@@ -65,9 +65,15 @@ function appEnv(app) {
 		AO_TELEMETRY_POSTHOG_KEY: "",
 		AO_SENTRY_DSN: "",
 	});
-	// os.homedir() reads USERPROFILE on Windows; the app keeps its state there.
-	if (isWindows) env.USERPROFILE = app.home;
-	else {
+	// Windows resolves known folders (Downloads and others) from the real
+	// profile, and the app fails to start under a substitute USERPROFILE, so
+	// there the builds share the Chromium profile and keep their own data dir.
+	if (isWindows) {
+		if (process.env.HOME) env.HOME = process.env.HOME;
+		else delete env.HOME;
+		env.AO_DATA_DIR = path.join(app.home, ".ao", "data");
+		env.AO_RUN_FILE = path.join(app.home, ".ao", "running.json");
+	} else {
 		env.TMUX_TMPDIR = path.join(app.home, "tmux");
 		mkdirSync(env.TMUX_TMPDIR, { recursive: true });
 	}

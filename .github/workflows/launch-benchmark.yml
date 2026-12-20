@@ -22,12 +22,17 @@ on:
         description: "Launches per build (the first is a warm-up and is dropped)"
         type: string
         default: "12"
+      reuse_run:
+        description: "Run id whose packaged builds to benchmark again (skips building)"
+        type: string
+        default: ""
   # Temporary: lets this branch run the benchmark before the workflow is on main.
   push:
     branches: [orchestrator/posthog-telemetry/launch-bench]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: launch-benchmark-${{ github.ref }}
@@ -41,6 +46,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !(inputs.reuse_run || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +103,7 @@ jobs:
 
   bench:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +125,8 @@ jobs:
         with:
           pattern: app-${{ matrix.os }}-*
           path: builds
+          run-id: ${{ inputs.reuse_run || (github.event_name == 'push' && '50611539373') || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Unpack builds
         id: unpack
         run: |
@@ -172,5 +181,7 @@ jobs:
           path: |
             results.json
             launch-bench-work/*/logs/*.log
+            launch-bench-work/*/home/.ao/data/desktop.log
+            launch-bench-work/*/home/.ao/data/daemon.log
           retention-days: 7
           if-no-files-found: warn
