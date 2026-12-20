@@ -2414,6 +2414,11 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   include a `reused` property. Reused sweeps are not events, and
   `trigger_failed` is no longer a subset of `triggered`. The series breaks on
   the merge of this change. Issue #4665 previously counted every attempt.
+- `ao.reviews.trigger_failed` carries `error_type` (`exec_exit`, `network`,
+  `filesystem`, `sqlite`, `context_deadline`, `api_error` or `unknown`) beside
+  `error_kind`, so an `internal` failure says what kind of error it was. An
+  automatic review start that fails with `internal` is also sent to Sentry
+  (`operation:review_trigger`); a manual one already is, as its request's 5xx.
 - Session recording is disabled in the desktop and mobile apps. Orchestrator.inc does not
   automatically record screens, clicks, or touches.
 - The desktop app loads PostHog feature flags so experiments can target an

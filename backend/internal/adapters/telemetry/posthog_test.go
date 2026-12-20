@@ -532,7 +532,7 @@ func TestPostHogSinkStampsAppVersionWhenSupplied(t *testing.T) {
 func TestReviewPayloadAllowlistCoversTheReviewFunnel(t *testing.T) {
 	want := map[string][]string{
 		"ao.reviews.triggered":      {"harness", "created_runs", "trigger", "rerun"},
-		"ao.reviews.trigger_failed": {"error_kind", "trigger"},
+		"ao.reviews.trigger_failed": {"error_kind", "error_type", "trigger"},
 		"ao.reviews.submitted":      {"harness", "verdict", "duration_ms", "posted_to_provider", "trigger", "body_bytes", "auto_inject"},
 		"ao.reviews.cancelled":      {"cancelled_runs"},
 	}

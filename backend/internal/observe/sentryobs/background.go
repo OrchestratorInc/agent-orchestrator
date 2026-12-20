@@ -30,6 +30,7 @@ var backgroundComponents = map[string]struct{}{
 	"trackerintake":   {},
 	"chat_host":       {},
 	"mcp":             {},
+	"review":          {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -50,6 +51,7 @@ var backgroundOperationLabels = map[string]string{
 	"tracker_spawn":        "Tracker auto-spawn failed",
 	"helper_exit":          "Helper process exited with an error",
 	"helper_panic":         "Helper process panicked",
+	"review_trigger":       "Automatic review start failed",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,

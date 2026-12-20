@@ -376,6 +376,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.reviews.trigger_failed": {
 		"error_kind": {},
+		"error_type": {},
 		"trigger":    {},
 	},
 	"ao.reviews.submitted": {
