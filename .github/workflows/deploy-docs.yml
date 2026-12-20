@@ -49,6 +49,9 @@ jobs:
         run: npm ci
       - name: Build static export
         working-directory: frontend/src/docs
+        env:
+          # Read-only; the header's GitHub star count uses it to avoid the anonymous rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
       - uses: actions/configure-pages@v5
         with:

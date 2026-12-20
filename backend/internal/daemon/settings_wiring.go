@@ -37,7 +37,6 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		CommitAttribution:         row.CommitAttribution,
 		SkillSharing:              row.SkillSharing,
 		Canvas:                    row.Canvas,
-		BotsExperience:            row.BotsExperience,
 		NotificationsRevamp:       row.NotificationsRevamp,
 		OrchestratorMode:          row.OrchestratorMode,
 		OrchestratorNotifications: row.OrchestratorNotifications,
@@ -86,10 +85,6 @@ func (s settingsStore) SetCanvas(ctx context.Context, enabled bool, now time.Tim
 
 func (s settingsStore) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetNotificationsRevamp(ctx, enabled, now)
-}
-
-func (s settingsStore) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetBotsExperience(ctx, enabled, now)
 }
 
 func (s settingsStore) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
