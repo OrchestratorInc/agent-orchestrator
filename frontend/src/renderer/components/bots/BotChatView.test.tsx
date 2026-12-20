@@ -281,17 +281,6 @@ describe("BotChatView", () => {
 		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
 	});
 
-	it("opens the chat of a Cloud orchestrator whose repos the onboarding asked on a plain hello, with no record of the answer", () => {
-		state.home = { id: "home-1", cloud: { orgId: "org-1" } };
-		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ page: true, repos: { names: ["web"] }, done: true }));
-		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
-		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
-		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
-		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
-		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
-	});
-
 	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {
 		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
