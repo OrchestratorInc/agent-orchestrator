@@ -78,6 +78,26 @@ func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscover
 		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
 }
 
+// DiscoverConfigOptionsWithModelEfforts is DiscoverConfigOptions plus the
+// effort option each advertised model carries, probed by switching the
+// disposable session through the catalog.
+func DiscoverConfigOptionsWithModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
+	if err != nil {
+		return nil, nil, err
+	}
+	env := make(map[string]string, len(request.Env)+len(overrides))
+	for key, value := range request.Env {
+		env[key] = value
+	}
+	for key, value := range overrides {
+		env[key] = value
+	}
+	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
+	return acpdriver.DiscoverConfigOptionsWithModelEfforts(ctx, launch, request.WorkingDir,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+}
+
 func deleteSessionArgs(sessionID string) []string {
 	return []string{"session", "delete", sessionID, "--standalone"}
 }

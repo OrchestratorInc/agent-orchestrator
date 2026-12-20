@@ -1314,6 +1314,52 @@ func TestACPOptionCatalogReadsOnlyTheFirstEffortOption(t *testing.T) {
 	}
 }
 
+// A probed catalog carries each model's own levels, so a model that is not
+// the ACP session's selected one still offers its effort choices in task setup.
+func TestACPOptionCatalogWithEffortsAttachesLevelsPerModel(t *testing.T) {
+	effortOption := func(current string, levels ...string) ports.ChatConfigOption {
+		option := ports.ChatConfigOption{
+			ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+			Current: ports.ChatConfigOptionValue{Select: current},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "default", Name: "Default"}},
+		}
+		for _, level := range levels {
+			option.Choices = append(option.Choices, ports.ChatConfigOptionChoice{Value: level})
+		}
+		return option
+	}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
+		return []ports.ChatConfigOption{
+			{
+				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "opencode-go/muse-ember-1.1"},
+				Choices: []ports.ChatConfigOptionChoice{
+					{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1", Group: "opencode-go"},
+					{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Group: "opencode-go"},
+					{Value: "opencode/nemotron-3.5-super-vl-free", Name: "Nemotron 3.5 Super VL Free", Group: "opencode"},
+				},
+			},
+			effortOption("default", "minimal", "max"),
+		}, map[string]ports.ChatConfigOption{
+			"opencode-go/muse-ember-1.1":          effortOption("default", "minimal", "low", "medium", "high", "xhigh", "max"),
+			"opencode-go/deepseek-v4.1-flash":     effortOption("high", "low", "high"),
+			"opencode/nemotron-3.5-super-vl-free": effortOption("default"),
+		}, nil
+	}
+	got, err := discoverACPOptionCatalogWithEfforts(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "opencode-go/muse-ember-1.1", Label: "Muse Ember 1.1", Provider: "opencode-go", IsDefault: true, Efforts: []string{"minimal", "low", "medium", "high", "xhigh", "max"}},
+		{ID: "opencode-go/deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash", Provider: "opencode-go", Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+		{ID: "opencode/nemotron-3.5-super-vl-free", Label: "Nemotron 3.5 Super VL Free", Provider: "opencode"},
+	}
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %#v, want %#v", got.Models, want)
+	}
+}
+
 func TestParseIDLinesAcceptsOnlyWholeModelIDs(t *testing.T) {
 	got := parseIDLines([]byte("\x1b[32mModels\x1b[0m\nanthropic/claude-sonnet\nopenai/gpt-5.4\nTip: use --model <id>\nopenai/gpt-5.4 duplicate\n"))
 	if len(got) != 2 || got[0].ID != "anthropic/claude-sonnet" || got[1].ID != "openai/gpt-5.4" {

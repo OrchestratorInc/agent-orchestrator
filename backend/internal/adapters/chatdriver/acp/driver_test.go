@@ -6175,7 +6175,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6204,12 +6204,12 @@ func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	var fallback []string
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
 		fallback: func(_ context.Context, sessionID string) error {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6237,12 +6237,12 @@ func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	var fallback []string
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
 		fallback: func(_ context.Context, sessionID string) error {
 			fallback = append(fallback, sessionID)
 			return errors.New("cleanup failed")
 		},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
 	}
@@ -6280,7 +6280,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8831,7 +8831,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			options, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}
