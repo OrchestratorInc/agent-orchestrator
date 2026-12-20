@@ -138,8 +138,10 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		);
 	}
 	// Keep awake holds an active Cloud session's sandbox from its idle pause
-	// for a while, where its control plane offers it.
-	if (session.cloud && sessionIsActive(session) && keepAwakeOffering.features.includes(KEEP_AWAKE_FEATURE)) {
+	// for a while, where its control plane offers it. Only callers who may send
+	// to the session may set it, so a session shared with this user (whose role
+	// the menu does not know) does not offer it, as it offers no other writes.
+	if (session.cloud && !session.cloud.shared && sessionIsActive(session) && keepAwakeOffering.features.includes(KEEP_AWAKE_FEATURE)) {
 		const awake = keptAwake(session);
 		entries.push({
 			kind: "item",
