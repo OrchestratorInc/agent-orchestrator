@@ -1320,6 +1320,71 @@ gpt-oss-120b-medium  GPT-OSS 120B (Medium)
 	}
 }
 
+func TestDiscoverAgyModelsPassesGeminiDirFlag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture requires a POSIX shell")
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "fake-agy")
+	script := `#!/bin/sh
+if [ "$1" = "--gemini_dir=/accounts/pro" ] && [ "$2" = "models" ]; then
+  printf 'gemini-4-neon-high  Gemini 4 Neon (High)\n'
+  printf 'gemini-4-carbon-high  Gemini 4 Carbon (High)\n'
+  printf 'gemini-pro-orchestrator-neon  Orchestrator (Neon)\n'
+  exit 0
+fi
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)\n'
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GEMINI_HOME", "/accounts/pro")
+	fromProcessEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir,
+	})
+	if err != nil {
+		t.Fatalf("Discover with process GEMINI_HOME: %v", err)
+	}
+	if len(fromProcessEnv.Models) != 3 {
+		t.Fatalf("process GEMINI_HOME models = %#v, want 3 models", fromProcessEnv.Models)
+	}
+
+	t.Setenv("GEMINI_HOME", "")
+	fromRequestEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir, Env: map[string]string{"GEMINI_HOME": "/accounts/pro"},
+	})
+	if err != nil {
+		t.Fatalf("Discover with request GEMINI_HOME: %v", err)
+	}
+	if len(fromRequestEnv.Models) != 3 {
+		t.Fatalf("request GEMINI_HOME models = %#v, want 3 models", fromRequestEnv.Models)
+	}
+
+	t.Setenv("GEMINI_HOME", "/accounts/pro")
+	clearedEnv, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "agy", Binary: binary, WorkingDir: dir, Env: map[string]string{"GEMINI_HOME": ""},
+	})
+	if err != nil {
+		t.Fatalf("Discover with cleared GEMINI_HOME: %v", err)
+	}
+	if len(clearedEnv.Models) != 1 || clearedEnv.Models[0].ID != "gemini-4-hydrogen-high" {
+		t.Fatalf("cleared GEMINI_HOME models = %#v, want default single model", clearedEnv.Models)
+	}
+
+	fpDefault := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": ""})
+	fpPro := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": "/accounts/pro"})
+	fpOther := CatalogFingerprint(context.Background(), "agy", binary, dir, map[string]string{"GEMINI_HOME": "/accounts/other"})
+	if fpDefault == fpPro || fpPro == fpOther || fpDefault == fpOther {
+		t.Fatalf("fingerprints did not distinguish GEMINI_HOME: default=%q pro=%q other=%q", fpDefault, fpPro, fpOther)
+	}
+}
+
 // Command Code's `--list-models` prints `<id>  <description>`, where the
 // trailing text is marketing copy rather than a display name. This replaced an
 // earlier fixture that assumed `anthropic/claude-opus-4-1  Claude Opus 4.1`;

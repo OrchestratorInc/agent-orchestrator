@@ -21279,58 +21279,6 @@ paths:
         conversation for another machine
       tags:
       - sessions
-  /api/v1/sessions/{sessionId}/wake/done:
-    post:
-      operationId: wakeDone
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/WakeDoneRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WakeDoneResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'End the orchestrator''s current wake with one outcome: silent, digest,
-        tell or act (V2)'
-      tags:
-      - reports
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -23262,6 +23210,43 @@ paths:
       summary: Choose which models one harness's pickers offer
       tags:
       - settings
+  /api/v1/settings/notifications-revamp:
+    patch:
+      operationId: updateNotificationsRevamp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationsRevampRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mirror the app's Notifications revamp switch
+      tags:
+      - settings
   /api/v1/settings/orchestrator-mode:
     patch:
       operationId: updateOrchestratorMode
@@ -23297,6 +23282,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
+      tags:
+      - settings
+  /api/v1/settings/orchestrator-notifications:
+    patch:
+      operationId: updateOrchestratorNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrchestratorNotificationsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose which V2 orchestrator messages notify the user
       tags:
       - settings
   /api/v1/settings/session-interface:
@@ -34983,6 +35005,7 @@ components:
           - review_completed
           - review_changes_requested
           - orchestrator_message
+          - turn_finished
           type: string
       required:
       - id
@@ -35100,6 +35123,20 @@ components:
       - color
       - setUp
       - nameSet
+      type: object
+    OrchestratorNotificationSettings:
+      properties:
+        needsYou:
+          description: Notify when an orchestrator asks something or waits for the
+            user. On by default.
+          type: boolean
+        routines:
+          description: Notify when an orchestrator passes on a routine's result. Off
+            by default.
+          type: boolean
+      required:
+      - needsYou
+      - routines
       type: object
     OrchestratorResponse:
       properties:
@@ -39489,6 +39526,12 @@ components:
           type: object
         localEnabled:
           type: boolean
+        notificationsRevamp:
+          description: 'Developer mode: the app''s Notifications revamp preview is
+            on. The app keeps it in step with its own switch. While it is off the
+            daemon records no notification when a session finishes replying to the
+            user.'
+          type: boolean
         orchestratorMode:
           description: 'Which interface the app shows over the same projects: v1 (projects)
             or v2 (bots). The daemon behaves the same in both. A host whose settings
@@ -39497,6 +39540,10 @@ components:
           - v1
           - v2
           type: string
+        orchestratorNotifications:
+          $ref: '#/components/schemas/OrchestratorNotificationSettings'
+          description: Which of a V2 orchestrator's messages notify the user. Every
+            message reaches the chat either way.
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -39526,7 +39573,9 @@ components:
       - skillSharing
       - canvas
       - botsExperience
+      - notificationsRevamp
       - orchestratorMode
+      - orchestratorNotifications
       - archiveOnMerge
       - sessionRetentionDays
       - cloudEnabled
@@ -41298,6 +41347,15 @@ components:
       - content
       - expectedFileFingerprint
       type: object
+    UpdateNotificationsRevampRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
     UpdateOrchestratorModeRequest:
       properties:
         mode:
@@ -41307,6 +41365,17 @@ components:
           type: string
       required:
       - mode
+      type: object
+    UpdateOrchestratorNotificationsRequest:
+      properties:
+        needsYou:
+          type:
+          - "null"
+          - boolean
+        routines:
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateProjectRepoInput:
       properties:
@@ -41790,66 +41859,6 @@ components:
           type: string
       required:
       - status
-      type: object
-    WakeDoneRequest:
-      properties:
-        message:
-          description: Required for digest and tell; for act, one line saying what
-            you did.
-          maxLength: 4000
-          type: string
-        outcome:
-          description: 'silent: nothing for the user; digest: a line for the next
-            While you were away message; tell: message the user now; act: you already
-            did the work.'
-          enum:
-          - silent
-          - digest
-          - tell
-          - act
-          type: string
-        reason:
-          description: A few words on why this outcome.
-          maxLength: 1000
-          type: string
-        wakeKey:
-          description: The wake to end; defaults to the oldest wake without an outcome.
-          type: string
-      required:
-      - outcome
-      - reason
-      type: object
-    WakeDoneResponse:
-      properties:
-        digestItemId:
-          type: string
-        downgradedBy:
-          enum:
-          - none
-          - quiet_window
-          - paused
-          type: string
-        held:
-          description: The tell waits until the user stops writing.
-          type: boolean
-        notificationId:
-          type: string
-        outcome:
-          enum:
-          - silent
-          - digest
-          - tell
-          - act
-          type: string
-        undelivered:
-          description: 'The message reaches no one: it went to the user''s digest,
-            which is off.'
-          type: boolean
-        wakeKey:
-          type: string
-      required:
-      - wakeKey
-      - outcome
       type: object
     WebhookResponse:
       properties:

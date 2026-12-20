@@ -24,13 +24,18 @@ const (
 	NotificationReviewChangesRequested NotificationType = "review_changes_requested"
 	// NotificationOrchestratorMessage is a V2 orchestrator's message to the user: a tell or a digest.
 	NotificationOrchestratorMessage NotificationType = "orchestrator_message"
+	// NotificationTurnFinished means a session finished answering a message the
+	// user sent it. Turns started by AO (PR or review feedback), by another
+	// session, or by an automation do not raise it.
+	NotificationTurnFinished NotificationType = "turn_finished"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage:
+		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationOrchestratorMessage,
+		NotificationTurnFinished:
 		return true
 	default:
 		return false
