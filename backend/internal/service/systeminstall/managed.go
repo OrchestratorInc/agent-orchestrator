@@ -619,14 +619,8 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 			// Unknown process state is never proof that an old release is unused.
 			return
 		}
-		if err := s.releases.PruneSessionHarnessReleases(ctx); err == nil {
-			s.mu.Lock()
-			s.managedReleasesPrunedAt = s.currentTime()
-			s.mu.Unlock()
-		}
-	} else {
-		s.pruneManagedReleasesPeriodically(ctx)
 	}
+	s.pruneManagedReleasesPeriodically(ctx)
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			continue

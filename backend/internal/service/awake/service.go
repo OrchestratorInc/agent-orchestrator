@@ -1186,8 +1186,20 @@ func (s *Service) needsObservations() bool {
 	return false
 }
 
+func (s *Service) hasOpenTimedOrBoundSessions() bool {
+	for _, source := range s.doc.Sessions {
+		if source.EndedAt != nil {
+			continue
+		}
+		if _, finite := s.deadlines[source.ID]; finite || source.Scope == "session" || source.Mode == "app" || source.Mode == "download" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) needsTick() bool {
-	if s.needsObservations() || s.reconcileSavePending || s.host.Active() || len(s.activeRules) > 0 {
+	if s.needsObservations() || s.reconcileSavePending || s.host.Active() || len(s.activeRules) > 0 || s.hasOpenTimedOrBoundSessions() {
 		return true
 	}
 	for _, rule := range s.doc.Rules {

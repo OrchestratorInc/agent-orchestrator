@@ -260,8 +260,8 @@ func TestStartStaggeredPollLoop_DelaysFirstTickByOffset(t *testing.T) {
 	if len(timestamps) < 2 {
 		t.Fatalf("expected at least 2 polls, got %d", len(timestamps))
 	}
-	if gap := timestamps[1].Sub(timestamps[0]); gap < 60*time.Millisecond {
-		t.Fatalf("first tick fired after %v, want >= 60ms (tick + offset)", gap)
+	if gap := timestamps[1].Sub(timestamps[0]); gap < 80*time.Millisecond {
+		t.Fatalf("first tick fired after %v, want >= 80ms (tick + offset)", gap)
 	}
 }
 
