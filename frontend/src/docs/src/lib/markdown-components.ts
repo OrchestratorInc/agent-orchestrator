@@ -60,7 +60,7 @@ function cardMarkdown(tag: string): string {
 function agentColumnsMarkdown(tag: string): string | null {
   const agents = [...decodeEntities(tag).matchAll(/\{\s*id:\s*"([^"]+)",\s*name:\s*"([^"]+)",\s*href:\s*"([^"]+)"\s*\}/g)];
   if (agents.length === 0) return null;
-  const support = (value: boolean | undefined) => (value === undefined ? "Unknown" : value ? "Supported" : "Not supported");
+  const support = (value: boolean | undefined) => (value ? "Supported" : "Not supported");
   return [
     "| Agent | Terminal UI | Chat | Reviewer |",
     "| --- | --- | --- | --- |",
