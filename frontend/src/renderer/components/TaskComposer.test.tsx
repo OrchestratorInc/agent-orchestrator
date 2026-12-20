@@ -5372,14 +5372,18 @@ describe("Chat launch with an agent too old for Chat", () => {
 		let jobStatus = "running";
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
-			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [{ target: "copilot", status: jobStatus, error: jobStatus === "failed" ? "npm exited with code 1" : undefined }] } };
+			if (path === "/api/v1/agents/install-jobs") {
+				return { data: { jobs: [jobStatus === "failed"
+					? { target: "copilot", status: "failed", error: "npm exited with code 1", startedAt: "2026-12-20T10:00:00Z" }
+					: { target: "copilot", status: "failed", error: "an earlier run failed", startedAt: "2026-12-20T09:00:00Z" }] } };
+			}
 			if (path === "/api/v1/agents/{agent}/update-advisory") {
 				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
 			}
 			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
 			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
 		});
-		const install = vi.fn(async (_options: unknown) => ({ data: { target: "copilot", status: "running" } }));
+		const install = vi.fn(async (_options: unknown) => ({ data: { target: "copilot", status: "running", startedAt: "2026-12-20T10:00:00Z" } }));
 		h.post.mockImplementation(async (path: string, options) => {
 			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93", installedVersion: "1.0.80" } } };
 			if (path === "/api/v1/agents/{agent}/install") return install(options);
@@ -5393,6 +5397,8 @@ describe("Chat launch with an agent too old for Chat", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Update" }));
 		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
 		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByText("an earlier run failed")).not.toBeInTheDocument();
 		jobStatus = "failed";
 		await screen.findByText("npm exited with code 1", undefined, { timeout: 3000 });
 	});

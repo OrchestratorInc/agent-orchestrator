@@ -1706,12 +1706,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// ran on), or choose a plan when the org can no longer start a trial.
 	const updateAgentForChat = useUpdateAgentForChat(hostId);
 	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
-	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number }>();
-	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate) });
+	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
+	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
 	useEffect(() => {
 		if (!watchedUpdate) return;
 		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
-		if (!job || isActiveInstallJob(job)) return;
+		// An earlier run of the same target is not this update's outcome.
+		if (!job || isActiveInstallJob(job) || (Date.parse(job.startedAt ?? "") || 0) < watchedUpdate.startedAt) return;
 		setWatchedUpdate(undefined);
 		if (composerGeneration.current !== watchedUpdate.generation) return;
 		if (job.status === "succeeded") setStatus(t("newTask.agentUpdated", { agent: agentLabel(watchedUpdate.agent) }));
@@ -1731,7 +1732,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setError(undefined);
 			setErrorAction(undefined);
 			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
-			if (isActiveInstallJob(result.job)) setWatchedUpdate({ agent, generation });
+			if (isActiveInstallJob(result.job)) setWatchedUpdate({ agent, generation, startedAt: Date.parse(result.job.startedAt ?? "") || 0 });
 			return;
 		}
 		if (result.noUpdate || result.inUse) {

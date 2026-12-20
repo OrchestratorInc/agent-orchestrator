@@ -212,6 +212,8 @@ export function useStartHarnessUpdate(hostId?: string) {
 			const inUse = harnessInUseFromError(error);
 			if (inUse) return { inUse, advisory: fresh, sent };
 			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh, sent };
+			// A jobs list fetched before this start must not land over it.
+			await queryClient.cancelQueries({ queryKey: installJobsQueryKeyForHost(hostId), exact: true });
 			queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
 			return { job: data, advisory: fresh, sent };
 		} catch (error) {
