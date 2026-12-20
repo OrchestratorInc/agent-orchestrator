@@ -219,12 +219,7 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 // must not earn a fresh set of retries for the same heads.
 func triggerStreakKey(session domain.SessionRecord, harness domain.ReviewerHarness, config domain.ProjectConfig, prs []domain.PullRequest) string {
 	session.Activity.State, session.Activity.LastActivityAt = "", time.Time{}
-	key := nonRunPolicyFingerprint(session, harness, config, prs)
-	if len(config.Reviewers) == 0 {
-		inheritedHarness, inherited := config.DefaultWorkerReviewer()
-		key += "|inherited:" + string(inheritedHarness) + ":" + inherited.Model + ":" + inherited.Effort
-	}
-	return key
+	return nonRunPolicyFingerprint(session, harness, config, prs)
 }
 
 // EvaluateSession evaluates one worker against the current project, activity,
@@ -683,6 +678,15 @@ func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.Review
 		b.WriteString(r.AgentConfig.Mode)
 		b.WriteByte(':')
 		b.WriteString(r.AgentConfig.Effort)
+	}
+	if len(config.Reviewers) == 0 {
+		inheritedHarness, inherited := config.DefaultWorkerReviewer()
+		b.WriteString("|inherited:")
+		b.WriteString(string(inheritedHarness))
+		b.WriteByte(':')
+		b.WriteString(inherited.Model)
+		b.WriteByte(':')
+		b.WriteString(inherited.Effort)
 	}
 	b.WriteByte('|')
 	if session.AutoReviewEnabled {
