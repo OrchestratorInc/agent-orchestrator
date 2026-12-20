@@ -28,6 +28,9 @@ type sendOptions struct {
 	timeout         time.Duration
 	// result is set for --json: it is filled in and nothing else is printed.
 	result *sendResult
+	// delivery, when set, receives the daemon's steer-or-send receipt, so
+	// --wait can follow a message that became its own turn.
+	delivery *steerOrSendAPIResponse
 }
 
 // sendResult is what `ao send --json` prints.
@@ -81,8 +84,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"`ao pane send <tab> <text>`; `ao pane` lists the terminal tab keys.\n\n" +
 			"With --wait, block until the session next finishes a turn or asks for an\n" +
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
-			"already in before the message does not count. With --json as well, the\n" +
-			"result includes the agent's reply.",
+			"already in before the message does not count. A --steer message the agent\n" +
+			"takes as its next turn, queued behind the running one, is waited for until\n" +
+			"that turn ends. With --json as well, the result includes the agent's reply.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
@@ -136,6 +140,8 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
 			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)
 	}
+	var delivery steerOrSendAPIResponse
+	opts.delivery = &delivery
 	if err := c.sendMessage(cmd.Context(), opts); err != nil {
 		return err
 	}
@@ -143,6 +149,11 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
 		after: map[string]time.Time{session: before.Session.Activity.LastActivityAt},
+	}
+	// A message that did not steer the running turn is a turn of its own, often
+	// queued behind that one: the idle state between the two must not count.
+	if delivery.Outcome == "sent" && delivery.TurnID != "" {
+		waitOpts.turn = delivery.TurnID
 	}
 	if opts.result != nil {
 		waitOpts.result = &wait
@@ -239,7 +250,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		}
 		return err
 	}
-	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result, opts.delivery)
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string) {
@@ -287,6 +298,7 @@ func (c *commandContext) steerMessage(
 	sessionPath, message, sender, senderName, clientMessageID string,
 	recoverOnly bool,
 	into *sendResult,
+	delivered *steerOrSendAPIResponse,
 ) error {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
@@ -316,6 +328,9 @@ func (c *commandContext) steerMessage(
 				err, clientMessageID, clientMessageID)
 		}
 		return err
+	}
+	if delivered != nil {
+		*delivered = result
 	}
 	if into != nil {
 		into.ClientMessageID = clientMessageID

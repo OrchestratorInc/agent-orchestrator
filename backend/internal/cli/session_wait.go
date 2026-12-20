@@ -30,6 +30,10 @@ type sessionWaitOptions struct {
 	after             map[string]time.Time
 	// result, when set, receives the outcome and nothing is printed.
 	result *sessionWaitResult
+	// turn, when set, is a Chat turn a single waited session must end before
+	// an idle or failed state counts: a message queued behind a running turn
+	// otherwise reads as answered when that earlier turn ends.
+	turn string
 }
 
 const (
@@ -206,6 +210,22 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			}
 			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
+			}
+			if opts.turn != "" && (state == "idle" || state == "turn_failed") {
+				var conv taskConversation
+				if err := get(id, "/conversation", &conv); err != nil {
+					if passing(id, err) {
+						pause = min(pause, opts.interval)
+						continue
+					}
+					return err
+				}
+				// A turn the latest page does not hold cannot be followed; the
+				// activity check above then decides, as it did before.
+				if conv.findTurn(opts.turn) >= 0 && !conv.turnEnded(opts.turn) {
+					state = ""
+					pause = min(pause, opts.interval)
+				}
 			}
 			if state == "" {
 				continue
