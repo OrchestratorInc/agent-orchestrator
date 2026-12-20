@@ -946,7 +946,7 @@
 	"browser.continueElsewhere.reason.signin": "Google はこのブラウザからのログインを許可していません。",
 	"browser.screenshotCopied": "スクリーンショットをクリップボードにコピーしました",
 	"browser.screenshotFailed": "スクリーンショットを撮れませんでした",
-	"browser.selectArea": "範囲を選択してチャットに追加",
+	"browser.selectArea": "切り取ってチャットに追加",
 	"browser.cancelSelectArea": "範囲選択をキャンセル",
 	"browser.selectAreaAdded": "チャットに追加しました",
 	"browser.selectAreaChatBusy": "チャットは今は画像を受け取れません",

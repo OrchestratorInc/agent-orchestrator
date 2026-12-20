@@ -874,7 +874,7 @@
 	"browser.continueElsewhere.reason.signin": "Google bu tarayıcıdan oturum açmanıza izin vermiyor.",
 	"browser.screenshotCopied": "Ekran görüntüsü panoya kopyalandı",
 	"browser.screenshotFailed": "Ekran görüntüsü alınamadı",
-	"browser.selectArea": "Sohbete eklemek için bir alan seç",
+	"browser.selectArea": "Alanı sohbete ekle",
 	"browser.cancelSelectArea": "Alan seçimini iptal et",
 	"browser.selectAreaAdded": "Sohbete eklendi",
 	"browser.selectAreaChatBusy": "Sohbet şu anda görsel alamıyor",

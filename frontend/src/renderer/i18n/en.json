@@ -913,7 +913,7 @@
 	"browser.continueElsewhere.reason.signin": "Google won't sign you in from this browser.",
 	"browser.screenshotCopied": "Screenshot copied to clipboard",
 	"browser.screenshotFailed": "Could not take screenshot",
-	"browser.selectArea": "Select an area to add to chat",
+	"browser.selectArea": "Snip to chat",
 	"browser.cancelSelectArea": "Cancel area selection",
 	"browser.selectAreaAdded": "Added to chat",
 	"browser.selectAreaChatBusy": "Chat can't take an image right now",

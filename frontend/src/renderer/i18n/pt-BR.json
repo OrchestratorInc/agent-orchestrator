@@ -969,7 +969,7 @@
 	"browser.continueElsewhere.reason.signin": "O Google não permite entrar a partir deste navegador.",
 	"browser.screenshotCopied": "Captura copiada para a área de transferência",
 	"browser.screenshotFailed": "Não foi possível capturar a tela",
-	"browser.selectArea": "Selecionar uma área para adicionar ao chat",
+	"browser.selectArea": "Recortar para o chat",
 	"browser.cancelSelectArea": "Cancelar seleção de área",
 	"browser.selectAreaAdded": "Adicionado ao chat",
 	"browser.selectAreaChatBusy": "O chat não pode receber uma imagem agora",

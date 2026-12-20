@@ -946,7 +946,7 @@
 	"browser.continueElsewhere.reason.signin": "Google lässt dich in diesem Browser nicht anmelden.",
 	"browser.screenshotCopied": "Screenshot in die Zwischenablage kopiert",
 	"browser.screenshotFailed": "Screenshot konnte nicht aufgenommen werden",
-	"browser.selectArea": "Bereich auswählen und zum Chat hinzufügen",
+	"browser.selectArea": "Ausschnitt in den Chat",
 	"browser.cancelSelectArea": "Bereichsauswahl abbrechen",
 	"browser.selectAreaAdded": "Zum Chat hinzugefügt",
 	"browser.selectAreaChatBusy": "Der Chat kann gerade kein Bild aufnehmen",

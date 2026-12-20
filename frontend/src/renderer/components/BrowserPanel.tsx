@@ -523,6 +523,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// Keyed by view so a session switch never inherits another view's snip.
 	const [regionSelectViewId, setRegionSelectViewId] = useState("");
 	const regionSelecting = Boolean(viewId) && regionSelectViewId === viewId;
+	// Set when the controls menu starts a snip: the page takes the keyboard (for
+	// Esc), so the closing menu must not pull focus back to its trigger.
+	const keepPageFocusRef = useRef(false);
 	// The view the panel shows right now, read after an async snip start.
 	const shownViewIdRef = useRef(viewId);
 	useEffect(() => {
@@ -1620,22 +1623,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							</Button>
 					</span>
 				</BrowserControlTooltip>
-				<BrowserControlTooltip label={t(regionSelecting ? "browser.cancelSelectArea" : "browser.selectArea")}>
-					<span className="inline-flex">
-						<Button
-							aria-label={t(regionSelecting ? "browser.cancelSelectArea" : "browser.selectArea")}
-							aria-pressed={regionSelecting}
-							className="browser-panel__annotate-btn aria-pressed:before:opacity-0"
-							disabled={!regionSelecting && !canSelectArea}
-							onClick={() => void toggleRegionSelect()}
-							size="icon-sm"
-							type="button"
-							variant="quiet"
-						>
-							<SquareDashedMousePointer aria-hidden="true" className="size-icon-base" />
-						</Button>
-					</span>
-				</BrowserControlTooltip>
 				{browserDownloads.downloads.length > 0 ? (
 					<DropdownMenu
 						onOpenChange={(open) => {
@@ -1712,6 +1699,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						align="end"
 						className={controlsView === "root" ? "w-56" : "w-64"}
 						data-browser-native-overlay="true"
+						onCloseAutoFocus={(event) => {
+							if (keepPageFocusRef.current) event.preventDefault();
+							keepPageFocusRef.current = false;
+						}}
 					>
 						{controlsView === "devices" ? (
 							<>
@@ -1873,6 +1864,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
 									<Camera aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.takeScreenshot")}</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									className="gap-2"
+									disabled={!regionSelecting && !canSelectArea}
+									onSelect={() => {
+										keepPageFocusRef.current = !regionSelecting;
+										void toggleRegionSelect();
+									}}
+								>
+									<SquareDashedMousePointer aria-hidden="true" className="size-icon-md shrink-0" />
+									<span className="flex-1">{t(regionSelecting ? "browser.cancelSelectArea" : "browser.selectArea")}</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem className="gap-2" disabled={!canOpenElsewhere} onSelect={() => void openPageElsewhere()}>
 									<ExternalLink aria-hidden="true" className="size-icon-md shrink-0" />

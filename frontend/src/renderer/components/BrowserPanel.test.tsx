@@ -910,19 +910,27 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
 	});
 
-	it("offers the area snip only while the session's chat can take an image", () => {
+	const openControls = () => userEvent.click(screen.getByRole("button", { name: "Browser controls" }));
+	const startSnip = async () => {
+		await openControls();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Snip to chat" }));
+	};
+
+	it("offers the area snip in the controls menu, only while the session's chat can take an image", async () => {
 		hookState.navState = { ...hookState.navState, url: "https://example.test/" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
-		const snip = screen.getByRole("button", { name: "Select an area to add to chat" });
-		expect(snip).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Snip to chat" })).toBeNull();
+		await openControls();
+		const snip = screen.getByRole("menuitem", { name: "Snip to chat" });
+		expect(snip).toHaveAttribute("data-disabled");
 		let stop = () => {};
 		act(() => {
 			stop = subscribeChatComposerImages("sess-1", async () => true);
 		});
-		expect(snip).toBeEnabled();
+		expect(snip).not.toHaveAttribute("data-disabled");
 		act(() => stop());
-		expect(snip).toBeDisabled();
+		expect(snip).toHaveAttribute("data-disabled");
 	});
 
 	it("snips an area of the page into the session's chat", async () => {
@@ -941,12 +949,18 @@ describe("BrowserPanel", () => {
 		const stop = subscribeChatComposerImages("sess-1", received);
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
-		await userEvent.click(screen.getByRole("button", { name: "Select an area to add to chat" }));
+		await startSnip();
 
 		// Annotate steps aside so the two overlays never stack.
 		expect(hookState.setAnnotationMode).toHaveBeenCalledWith(false);
 		expect(setRegionSelectMode).toHaveBeenCalledWith({ viewId: "42:sess-1", enabled: true });
-		expect(await screen.findByRole("button", { name: "Cancel area selection" })).toHaveAttribute("aria-pressed", "true");
+		// The page has the keyboard for Esc, so the closed menu leaves it there.
+		const controls = screen.getByRole("button", { name: "Browser controls" });
+		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		expect(controls).not.toHaveFocus();
+		await openControls();
+		expect(screen.getByRole("menuitem", { name: "Cancel area selection" })).toBeVisible();
 
 		act(() => deliverCapture?.({ viewId: "42:sess-1", image: { mimeType: "image/png", data: btoa("png-bytes") } }));
 
@@ -956,7 +970,7 @@ describe("BrowserPanel", () => {
 		expect(file.name).toMatch(/^browser-selection-.+\.png$/);
 		expect(await file.text()).toBe("png-bytes");
 		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("Added to chat"));
-		expect(screen.getByRole("button", { name: "Select an area to add to chat" })).toHaveAttribute("aria-pressed", "false");
+		expect(screen.getByRole("menuitem", { name: "Snip to chat" })).toBeVisible();
 		stop();
 	});
 
@@ -976,8 +990,7 @@ describe("BrowserPanel", () => {
 			() => new Promise<boolean>((resolve) => (finishStaging = resolve)),
 		);
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-		await userEvent.click(screen.getByRole("button", { name: "Select an area to add to chat" }));
-		await screen.findByRole("button", { name: "Cancel area selection" });
+		await startSnip();
 
 		act(() => deliverCapture?.({ viewId: "42:sess-1", image: { mimeType: "image/png", data: btoa("png-bytes") } }));
 		expect(useUiStore.getState().globalToast).toBeNull();
@@ -1001,7 +1014,7 @@ describe("BrowserPanel", () => {
 		const stop = subscribeChatComposerImages("sess-1", async () => true);
 		const { unmount } = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
-		await userEvent.click(screen.getByRole("button", { name: "Select an area to add to chat" }));
+		await startSnip();
 		expect(setRegionSelectMode).toHaveBeenCalledWith({ viewId: "42:sess-1", enabled: true });
 		unmount();
 		await act(async () => answerStart?.(true));

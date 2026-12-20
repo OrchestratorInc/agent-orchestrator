@@ -946,7 +946,7 @@
 	"browser.continueElsewhere.reason.signin": "Google에서 이 브라우저로는 로그인할 수 없습니다.",
 	"browser.screenshotCopied": "스크린샷을 클립보드에 복사했습니다",
 	"browser.screenshotFailed": "스크린샷을 찍을 수 없습니다",
-	"browser.selectArea": "영역을 선택해 채팅에 추가",
+	"browser.selectArea": "영역을 잘라 채팅에 추가",
 	"browser.cancelSelectArea": "영역 선택 취소",
 	"browser.selectAreaAdded": "채팅에 추가됨",
 	"browser.selectAreaChatBusy": "지금은 채팅에 이미지를 추가할 수 없습니다",
