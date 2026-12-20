@@ -131,6 +131,12 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
+// provider itself because the launch it needs changed (an Orchestrator V2
+// orchestrator's fixed permissions): the session should start again rather than
+// wait for the user to resume it.
+var ErrChatLaunchChanged = errors.New("chat provider launch changed")
+
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
 // only when every dimension is legacy hook text; trusted text and AO high-water
@@ -677,12 +683,13 @@ type ChatConfigOptionValue struct {
 // agent's organization without making grouped menus a protocol concern above
 // the adapter.
 type ChatConfigOptionChoice struct {
-	PermissionMode PermissionMode
-	Value          string
-	Name           string
-	Description    string
-	Group          string
-	GroupName      string
+	PermissionMode    PermissionMode
+	Value             string
+	Name              string
+	Description       string
+	Group             string
+	GroupName         string
+	UnavailableReason string
 }
 
 // ChatConfigOption is one live provider-owned session control.
@@ -817,6 +824,8 @@ type ChatMCPServer struct {
 	Status        string
 	Error         string
 	FailureReason string
+	// Origin is a remote server's scheme and host, when the provider reports it.
+	Origin string
 }
 
 // ChatMCPReloadResult distinguishes a complete post-reload inventory from a

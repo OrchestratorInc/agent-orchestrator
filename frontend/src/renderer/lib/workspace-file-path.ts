@@ -162,6 +162,17 @@ export function explicitWorkspaceFilePath(reference: string): string | undefined
 	return undefined;
 }
 
+/**
+ * True for text holding a Markdown-escaped amount (`~\$235/mo`): an agent
+ * escapes `$` so it does not open math, and a code span keeps the backslash.
+ * That backslash is not a separator. One after a name (`docs\$2024\a.md`,
+ * `C:\$Recycle.Bin\1`) or before another backslash is, and a bare `$` name
+ * is untouched.
+ */
+export function escapesCurrency(text: string): boolean {
+	return /(?:^|[^\w.\-/\\:])\\\$(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?![\d,\\]|\.\d)/.test(text.trim());
+}
+
 /** True for a normalized reference that names a location by absolute path. */
 export function isAbsoluteFileReference(path: string): boolean {
 	return path.startsWith("/") || path === "~" || path.startsWith("~/") || /^[A-Za-z]:\//.test(path);

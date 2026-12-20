@@ -164,21 +164,12 @@ type projectConfig struct {
 	Paused        bool                  `json:"paused,omitempty"`
 	Routines      []routineConfig       `json:"routines,omitempty"`
 	Digest        *digestConfig         `json:"digest,omitempty"`
-	Tell          *tellConfig           `json:"tell,omitempty"`
 	Retention     *retentionConfig      `json:"retention,omitempty"`
 }
 
 // digestConfig mirrors domain.DigestConfig.
 type digestConfig struct {
-	Enabled    bool   `json:"enabled,omitempty"`
-	MaxItems   int    `json:"maxItems,omitempty"`
-	MaxAge     string `json:"maxAge,omitempty"`
-	DoneMaxAge string `json:"doneMaxAge,omitempty"`
-}
-
-// tellConfig mirrors domain.TellConfig.
-type tellConfig struct {
-	MaxPerHour int `json:"maxPerHour,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // retentionConfig mirrors domain.RetentionConfig.
@@ -194,7 +185,7 @@ type routineConfig struct {
 	Instruction    string     `json:"instruction"`
 	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs          string     `json:"runAs,omitempty"`
-	CatchUp        string     `json:"catchUp,omitempty"`
+	CatchUp        string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
 	DeliversDigest bool       `json:"deliversDigest,omitempty"`
 	CreatedAt      *time.Time `json:"createdAt,omitempty"`
 	Paused         bool       `json:"paused,omitempty"`

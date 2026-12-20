@@ -221,6 +221,32 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 	}
 }
 
+func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
+	valid := "https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789&prompt=login"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk", false},
+		{"https://auth.augmentcode.com/other?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"http://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"https://auth.augmentcode.com.evil.test/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+	} {
+		if got := safeLoginURL("auggie", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(auggie, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	svc := New(nil, nil)
+	op := &loginOperation{snapshot: LoginSnapshot{AgentID: "auggie", Method: "browser", Status: "running"}}
+	output := &loginOutput{service: svc, operation: op}
+	_, _ = output.Write([]byte("Open this link in your browser to sign in:\n" + valid + "\nhttps://evil.example/authorize?state=1\n"))
+	if op.snapshot.LoginURL != valid {
+		t.Fatalf("LoginURL = %q, want %q", op.snapshot.LoginURL, valid)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
@@ -236,6 +262,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -246,6 +274,68 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	} {
 		if kind, _, _, _ := nativePrompt(tc.output); kind != tc.kind {
 			t.Errorf("nativePrompt(%q) = %q, want %q", tc.output, kind, tc.kind)
+		}
+	}
+}
+
+func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
+	piCanonical := "Select provider to configure:\n\n" +
+		"→ GitHub Copilot [subscription] • not configured\n" +
+		"  Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ := nativePrompt(piCanonical)
+	if kind != "menu" || selected != "GitHub Copilot" || options != nil {
+		t.Fatalf("piCanonical: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piUnreviewed := "Select provider to configure:\n\n" +
+		"→ Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piUnreviewed)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piBulletedCustom := "Select provider to configure:\n\n" +
+		"→ OpenAI • Enterprise [API key] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piBulletedCustom)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piConfiguredCheck := "Select provider to configure:\n\n" +
+		"→ OpenAI [API key] ✓ logged in\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piConfiguredCheck)
+	if kind != "menu" || selected != "OpenAI" || options != nil {
+		t.Fatalf("piConfiguredCheck: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	for name, screen := range map[string]string{
+		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
+		"piCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piEmbeddedTagCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI [subscription] ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
+			"→ OpenAI [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"Paste your API key:\n",
+		"piLoginFirstScreen": "Select authentication method:\n\n" +
+			"→ Sign in with an account\n" +
+			"  Sign in with an API key\n",
+	} {
+		kind, selected, options, _ = nativePrompt(screen)
+		if kind != "terminal_required" || selected != "" || options != nil {
+			t.Fatalf("%s: kind=%q selected=%q options=%v", name, kind, selected, options)
 		}
 	}
 }
@@ -462,6 +552,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
 		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},

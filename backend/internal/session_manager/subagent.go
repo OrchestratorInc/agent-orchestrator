@@ -56,8 +56,6 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	switch {
 	case !found || parent.IsTerminated:
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
-	case m.isBotSession(parent):
-		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
 	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
 	}
@@ -175,7 +173,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
 	bg = carrySpawnTrace(ctx, bg)
-	done, _ := m.registerBotStart(id, cancel)
+	done, _ := m.registerAsyncChatStart(id, cancel)
 	handedOff = true
 	launch := subagentLaunch{cfg: cfg, project: project, record: rec, systemPrompt: systemPrompt}
 	m.runInBackground(func() {
@@ -189,6 +187,24 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil
+}
+
+func (m *Manager) registerAsyncChatStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	defer m.asyncChatSpawnsMu.Unlock()
+	if _, running := m.asyncChatSpawns[id]; running {
+		return func() {}, false
+	}
+	m.asyncChatSpawns[id] = run
+	return func() {
+		m.asyncChatSpawnsMu.Lock()
+		if m.asyncChatSpawns[id] == run {
+			delete(m.asyncChatSpawns, id)
+		}
+		close(run.done)
+		m.asyncChatSpawnsMu.Unlock()
+	}, true
 }
 
 func subagentName(prompt string) string {
@@ -503,8 +519,12 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 			if saved.Model != "" {
 				settings.Model, settings.ReasoningEffort = saved.Model, saved.ReasoningEffort
 			}
-			if saved.ApprovalMode != "" {
-				settings.ApprovalMode = saved.ApprovalMode
+			mode, err := m.savedApprovalMode(ctx, conversation)
+			if err != nil {
+				return domain.ConversationSettings{}, err
+			}
+			if mode != "" {
+				settings.ApprovalMode = mode
 			}
 		}
 	}
@@ -515,8 +535,50 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 	return settings, nil
 }
 
+// savedApprovalMode is the mode a chat saved. One that Orchestrator V2 replaced
+// is still the user's in V1, before the orchestrator restarts in it.
+func (m *Manager) savedApprovalMode(ctx context.Context, conversation domain.ConversationRecord) (domain.PermissionMode, error) {
+	if conversation.ReplacedApprovalMode == nil {
+		return conversation.Settings.ApprovalMode, nil
+	}
+	mode, err := m.readOrchestratorMode(ctx)
+	if err != nil {
+		return "", err
+	}
+	if mode == domain.OrchestratorModeV2 {
+		return conversation.Settings.ApprovalMode, nil
+	}
+	return *conversation.ReplacedApprovalMode, nil
+}
+
+// actsForV2Orchestrator reports a V2 orchestrator, or a subagent whose parents
+// lead to one. An unreadable parent or mode is an error, never a "no".
+func (m *Manager) actsForV2Orchestrator(ctx context.Context, id domain.SessionID) (bool, error) {
+	seen := map[domain.SessionID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		rec, ok, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return false, errors.Errorf("load parent session %s: %w", id, err)
+		}
+		if !ok {
+			return false, nil
+		}
+		if rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			continue
+		}
+		if rec.Kind != domain.KindOrchestrator {
+			return false, nil
+		}
+		mode, err := m.readOrchestratorMode(ctx)
+		return mode == domain.OrchestratorModeV2, err
+	}
+	return false, nil
+}
+
 // clampToParent keeps a session started from another session no looser than it. Empty leaves the usual default.
-func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harness domain.AgentHarness, project domain.ProjectConfig) (domain.PermissionMode, error) {
+func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harness domain.AgentHarness, project domain.ProjectConfig, appPermissions domain.PermissionMode, capAtAuto bool) (domain.PermissionMode, error) {
 	requested := cfg.AgentConfig.Permissions
 	parent, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
 	if err != nil || !found {
@@ -526,8 +588,14 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 	if err != nil {
 		return "", err
 	}
-	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind}, project).Permissions
-	mode, err := clampPermission(harness, requested, usual, m.childPermissionCeiling(settings.ApprovalMode, harness, project), nil)
+	ceiling := m.childPermissionCeiling(settings.ApprovalMode, harness, project)
+	if capAtAuto && permissionRank(ceiling) > permissionRank(ports.PermissionModeAuto) {
+		ceiling = ports.PermissionModeAuto
+	}
+	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind, AgentConfig: ports.AgentConfig{
+		Permissions: appPermissions,
+	}}, project).Permissions
+	mode, err := clampPermission(harness, requested, usual, ceiling, nil)
 	if err != nil || mode == usual {
 		return requested, err
 	}

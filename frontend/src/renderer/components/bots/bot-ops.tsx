@@ -2,24 +2,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
-import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
-import { cloudProjectsQueryKey, toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 
 /**
  * What the bot screens (chat, setup questions, panel, repo tray) show and
- * change, whatever is behind them: a standalone bot, or a project that
- * Orchestrator V2 shows as its orchestrator. Each screen reads the bot from
- * its props and changes it only through these operations.
+ * change: a project that Orchestrator V2 shows as its orchestrator. Each
+ * screen reads the bot from its props and changes it only through these
+ * operations, so the screens never call a project route themselves.
  */
 
 /** One of the bot's repos. */
-export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string };
+export type BotViewRepo = { id: string; name: string; path: string; defaultBranch?: string; addedAt?: string; /** Part of the project's own folder, so it cannot be removed. */ fixed?: boolean };
 
 /** The bot as the screens draw it. */
 export type BotView = {
@@ -33,7 +32,7 @@ export type BotView = {
 	repos: BotViewRepo[];
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
-	/** A project's orchestrator rather than a standalone bot, so it is named one. */
+	/** True when this view represents a project's orchestrator in V2. */
 	orchestrator?: boolean;
 };
 
@@ -107,54 +106,15 @@ export function BotOpsProvider({ ops, children }: { ops: BotOps; children: React
 	return <BotOpsContext.Provider value={ops}>{children}</BotOpsContext.Provider>;
 }
 
-/** A standalone bot as the screens draw it. */
-export function standaloneBotView(bot: Bot): BotView {
-	return {
-		id: bot.id,
-		name: bot.name,
-		color: bot.color,
-		createdAt: bot.createdAt,
-		homeSessionId: bot.homeSessionId,
-		repos: bot.repos.map((repo) => ({ id: repo.id, name: repo.name, path: repo.path, defaultBranch: repo.defaultBranch, addedAt: repo.addedAt })),
-	};
-}
-
-/** A standalone bot's operations, through the bots API. */
-export function useStandaloneBotOps(bot: Bot): BotOps {
-	const replace = useReplaceBotRepos();
-	const update = useUpdateBot();
-	const bots = useBots();
-	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
-	return useMemo(() => ({
-		saveRepos: (paths: string[]) => replace.mutateAsync({
-			botId: bot.id,
-			repos: paths.map((path) => botRepoInputs(bot.repos).find((repo) => repo.path === path) ?? { path }),
-		}),
-		savingRepos: replace.isPending,
-		reposError: replace.error,
-		update: (patch) => update.mutate({ botId: bot.id, ...patch }),
-		updating: update.isPending,
-		updateError: update.error,
-		recentRepos: (bots.data ?? []).flatMap((other) => other.repos.map((repo) => ({ path: repo.path, name: repo.name, addedAt: repo.addedAt }))),
-		sessions: {
-			data: sessionsQuery.data?.map((session) => toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: "" })),
-			isLoading: sessionsQuery.isLoading,
-			// A retry of a failed first read goes back to pending; still failed until a list arrives.
-			failed: sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0),
-		},
-	}), [bot, bots.data, replace, sessionsQuery.data, sessionsQuery.errorUpdateCount, sessionsQuery.isError, sessionsQuery.isLoading, update]);
-}
-
-/** Provides a standalone bot's operations to the screens under it. */
-export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children: ReactNode }) {
-	const ops = useStandaloneBotOps(bot);
-	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
+/** The id a project's orchestrator has on the bot screens, apart from an equal id on another machine. */
+export function projectBotViewId(workspace: Pick<WorkspaceSummary, "id" | "hostId">): string {
+	return workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id;
 }
 
 /** A project's orchestrator as the bot screens draw it. */
 export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
 	return {
-		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
+		id: projectBotViewId(workspace),
 		name: bot.name,
 		color: bot.color,
 		// A project's orchestrator starts with its chat, so its chat's time opens the thread.
@@ -162,21 +122,23 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		homeSessionId,
 		objective: bot.objective ?? "",
 		orchestrator: true,
-		repos: repos.map((repo) => ({
-			id: repo.name,
-			name: repo.name,
-			path: repo.sourcePath || repo.relativePath,
-		})),
+		repos: repos.map(projectRepoView),
 	};
+}
+
+/** A project's repo as the bot screens list it. */
+export function projectRepoView(repo: ProjectRepo): BotViewRepo {
+	return { id: repo.name, name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" };
 }
 
 /**
  * A project's orchestrator's operations: its look, name and objective through
  * PATCH /projects/{id}/identity, its repos through /projects/{id}/repos, and its
  * sessions from the project. On its daemon (target.hostId) or in Orchestrator
- * Cloud (target.cloudOrgId), with the same operations.
+ * Cloud (target.cloudOrgId), with the same operations. `routines: false` skips
+ * reading its routines, for a screen that only edits its repos (Settings).
  */
-export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string): BotOps {
+export function useProjectBotOps(workspace: WorkspaceSummary, target: OrchestratorTarget = {}, homeSessionId?: string, hostLabel?: string, { routines: readRoutines = true }: { routines?: boolean } = {}): BotOps {
 	const projectId = workspace.id;
 	const hostId = target.hostId;
 	const cloudOrgId = target.cloudOrgId;
@@ -194,7 +156,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
-		enabled: !cloudOrgId,
+		enabled: !cloudOrgId && readRoutines,
 	});
 	const routinesKey = ["project-routines", hostId ?? "local", projectId];
 	// Every routine with a pause still saving: the mutation itself only names the latest.
