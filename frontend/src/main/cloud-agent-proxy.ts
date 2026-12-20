@@ -25,8 +25,8 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. With start, also one the agent has not used yet. */
-	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, start?: unknown) => Promise<string>;
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet. */
+	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
 	close: () => Promise<void>;
@@ -247,7 +247,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	};
 
 	return {
-		agentBrowserUrl: async (baseUrl, orgId, sessionId, start) => {
+		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
 				throw new Error("invalid cloud agent browser session");
@@ -265,7 +265,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const now = Date.now();
 			// Forget sessions whose wait is over, so closed ones do not pile up.
 			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
-			if (start !== true && notConnectedUntil.has(sessionKey)) return "";
+			if (startBrowser !== true && notConnectedUntil.has(sessionKey)) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
@@ -275,7 +275,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			} else {
 				notConnectedUntil.delete(sessionKey);
 			}
-			if (start === true && probe?.ok) await probe.body?.cancel().catch(() => undefined);
+			if (startBrowser === true && probe?.ok) await probe.body?.cancel().catch(() => undefined);
 			else if (!(await agentBrowserRunning(probe))) return "";
 			const key = await loadKey();
 			const { port, hosts } = await running(key);

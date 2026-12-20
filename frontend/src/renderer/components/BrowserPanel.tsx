@@ -774,8 +774,22 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setCloudBrowserPending(true);
 		const opened = await openCloudBrowser().catch(() => false);
 		setCloudBrowserPending(false);
-		if (!opened) showGlobalToast(t("browser.cloudBrowserUnavailable"), undefined, "top-center");
+		if (!opened) showGlobalToast(t("browser.cloudBrowserUnavailable"), undefined, { tone: "error", placement: "top-center" });
 	}, [openCloudBrowser, showGlobalToast, t]);
+	const cloudBrowserButton = openCloudBrowser ? (
+		<BrowserControlTooltip label={t("browser.openCloudBrowser")}>
+			<Button
+				aria-label={t("browser.openCloudBrowser")}
+				loading={cloudBrowserPending}
+				onClick={() => void showCloudBrowser()}
+				size="icon-sm"
+				type="button"
+				variant="quiet"
+			>
+				<Cloud aria-hidden="true" className="size-icon-sm" />
+			</Button>
+		</BrowserControlTooltip>
+	) : null;
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
@@ -1288,20 +1302,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</DndContext>
 			{/* The session strip's New terminal button, in its action slot. */}
 			<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-tab-strip-action>
-				{openCloudBrowser ? (
-					<BrowserControlTooltip label={t("browser.openCloudBrowser")}>
-						<Button
-							aria-label={t("browser.openCloudBrowser")}
-							disabled={cloudBrowserPending}
-							onClick={() => void showCloudBrowser()}
-							size="icon-sm"
-							type="button"
-							variant="quiet"
-						>
-							<Cloud aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</BrowserControlTooltip>
-				) : null}
+				{cloudBrowserButton}
 				<BrowserControlTooltip label={t("browser.openNewTab")}>
 					<Button
 						aria-label={t("browser.openNewTab")}
@@ -1860,7 +1861,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		>
 			<div className="flex shrink-0 items-center gap-0.5">{browserNavButtons}</div>
 			{browserAddressBar}
-			<div className="flex shrink-0 items-center gap-0.5">{browserToolbarActions}</div>
+			<div className="flex shrink-0 items-center gap-0.5">{browserToolbarActions}{cloudBrowserButton}</div>
 		</div>
 	);
 	return (

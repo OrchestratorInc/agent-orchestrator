@@ -1482,7 +1482,7 @@ export function useBrowserView({
 		const id = viewIdRef.current;
 		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return false;
 		const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
-		if (viewIdRef.current !== id) return false;
+		if (viewIdRef.current !== id) return true;
 		const agentTab = tabs?.find((tab) => tab.remote);
 		if (agentTab) {
 			await selectTab(agentTab.id);
@@ -1491,9 +1491,13 @@ export function useBrowserView({
 		const url = await aoBridge.cloudCp
 			.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
 			.catch(() => "");
-		if (!url || viewIdRef.current !== id) return false;
+		if (viewIdRef.current !== id) return true;
+		if (!url) return false;
 		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true });
-		if (viewIdRef.current === id) setTabsState(state);
+		if (viewIdRef.current !== id) return true;
+		setTabsState(state);
+		const opened = state.tabs.find((tab) => tab.remote);
+		if (opened && !opened.active) await selectTab(opened.id);
 		return true;
 	}, [cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, hasNativeBrowser, selectTab]);
 
