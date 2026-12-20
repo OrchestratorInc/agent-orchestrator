@@ -2,6 +2,7 @@ package failuretelemetry
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -49,24 +50,22 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 	Check(domain.HarnessClaudeCode, "auth", domain.AgentReadinessReasonAuthCheckTimeout)
 	Models(domain.HarnessCodex, "", context.DeadlineExceeded, true, false)
 
-	want := []map[string]any{
-		{"harness": "other", "operation": "other", "reason": "other", "error_code": "unknown"},
-		{"harness": "codex", "stage": "session_load", "error_code": "history_load_failed", "rpc_code": -32603},
-		{"harness": "codex", "method": "other", "outcome": "failed", "account": false},
-		{"harness": "claude-code", "check": "auth", "error_code": domain.AgentReadinessReasonAuthCheckTimeout},
-		{"harness": "codex", "error_code": "timeout", "stale_fallback": true, "explicit_refresh": false},
+	want := []struct {
+		name    string
+		payload map[string]any
+	}{
+		{ChatTurnFailed, map[string]any{"harness": "other", "operation": "other", "reason": "other", "error_code": "unknown"}},
+		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_load", "error_code": "history_load_failed", "rpc_code": -32603}},
+		{LoginFailed, map[string]any{"harness": "codex", "method": "other", "outcome": "failed", "account": false}},
+		{CheckFailed, map[string]any{"harness": "claude-code", "check": "auth", "error_code": domain.AgentReadinessReasonAuthCheckTimeout}},
+		{ModelsFailed, map[string]any{"harness": "codex", "error_code": "timeout", "stale_fallback": true, "explicit_refresh": false}},
 	}
 	if len(sink.events) != len(want) {
 		t.Fatalf("got %d events, want %d", len(sink.events), len(want))
 	}
 	for i, ev := range sink.events {
-		for _, key := range Keys[ev.Name] {
-			if got, ok := ev.Payload[key]; ok && got != want[i][key] {
-				t.Errorf("%s %s = %v, want %v", ev.Name, key, got, want[i][key])
-			}
-		}
-		if len(ev.Payload) != len(want[i]) {
-			t.Errorf("%s payload %v, want %v", ev.Name, ev.Payload, want[i])
+		if ev.Name != want[i].name || !reflect.DeepEqual(ev.Payload, want[i].payload) {
+			t.Errorf("event %d = %s %v, want %s %v", i, ev.Name, ev.Payload, want[i].name, want[i].payload)
 		}
 	}
 }
