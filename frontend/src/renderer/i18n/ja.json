@@ -2797,6 +2797,7 @@
 	"shell.noProject": "プロジェクトなし",
 	"shell.orchestrators": "オーケストレーター",
 	"shell.orchestratorsOptions": "オーケストレーターのオプション",
+	"shell.resizeSections": "オーケストレーターとセッションのサイズを変更",
 	"shell.sortBy": "並べ替え",
 	"shell.sortRecent": "最近",
 	"shell.sortName": "名前",

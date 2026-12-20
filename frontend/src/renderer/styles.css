@@ -1055,6 +1055,92 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	container-type: size;
 }
 
+/* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
+ * is dragged both wrappers are display: contents, so the sections stay rows of
+ * the grid above and share it as before. Once dragged, Orchestrators takes at
+ * most the saved height and Sessions the rest; neither drops below a header and
+ * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
+ * component), against the real sidebar space (100cqh), as the window resizes. */
+.sidebar-sections-split,
+.sidebar-sections-split__rest {
+	display: contents;
+}
+
+.sidebar-sections-split[data-split="custom"] {
+	--sidebar-section-min: 72px;
+	display: flex;
+	min-height: 0;
+	flex-direction: column;
+}
+
+.sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
+	flex: none;
+	max-height: max(
+		var(--sidebar-section-min),
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+	);
+}
+
+.sidebar-sections-split[data-split="custom"] > .sidebar-sections-split__rest {
+	display: grid;
+	min-height: 0;
+	flex: 0 1 auto;
+	grid-template-columns: minmax(0, 1fr);
+	grid-auto-rows: minmax(0, auto);
+	align-content: start;
+}
+
+/* The divider: a 9px hit strip with negative margins, so it takes no room,
+ * centred on the Orchestrators section's bottom margin (mb-2). Its hairline
+ * (::before) shows while the pointer is anywhere over the sidebar; over the
+ * strip itself, the cursor turns to row-resize and the pane split grip
+ * (::after) shows. Everything shows at once, with no fade. */
+.sidebar-section-divider {
+	position: relative;
+	z-index: 1;
+	height: 9px;
+	margin-top: calc(var(--space-2) / -2 - 4.5px);
+	margin-bottom: calc(var(--space-2) / 2 - 4.5px);
+	flex: none;
+	cursor: row-resize;
+	touch-action: none;
+}
+
+.sidebar-section-divider:focus-visible {
+	outline: none;
+}
+
+.sidebar-section-divider::before,
+.sidebar-section-divider::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	pointer-events: none;
+	opacity: 0;
+}
+
+.sidebar-section-divider::before {
+	top: 4px;
+	height: 1px;
+	background: var(--color-border);
+}
+
+.sidebar-section-divider::after {
+	top: 3.5px;
+	height: 2px;
+	background: linear-gradient(to right, transparent, color-mix(in oklch, var(--foreground) 30%, transparent), transparent);
+}
+
+[data-slot="sidebar-container"]:hover .sidebar-section-divider::before,
+.sidebar-section-divider:focus-visible::before,
+.sidebar-section-divider[data-dragging]::before,
+.sidebar-section-divider:hover::after,
+.sidebar-section-divider:focus-visible::after,
+.sidebar-section-divider[data-dragging]::after {
+	opacity: 1;
+}
+
 /* Session actions are portaled into the center pane. Make their responsive
  * labels follow that pane's width instead of the full window width. */
 .workspace-topbar-container {

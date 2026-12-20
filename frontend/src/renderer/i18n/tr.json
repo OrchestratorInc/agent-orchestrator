@@ -3296,6 +3296,7 @@
 	"shell.noProject": "Proje yok",
 	"shell.orchestrators": "Orkestratörler",
 	"shell.orchestratorsOptions": "Orkestratör seçenekleri",
+	"shell.resizeSections": "Orkestratörler ve Oturumlar boyutunu değiştirin",
 	"shell.sortBy": "Sırala",
 	"shell.sortRecent": "Son kullanılan",
 	"shell.sortName": "Ad",
