@@ -32,6 +32,8 @@ export type Viewer = { userId: string; isOwner: boolean };
 export type ArtifactThreadActions = Pick<ArtifactCommentsState, "reply" | "setStatus" | "edit" | "remove" | "markSent"> & {
 	/** Deleting a thread's first comment deletes the thread, its replies with it. */
 	removesThread?: boolean;
+	/** Unsent replies by thread ID and edits by comment ID, kept while the thread is closed. */
+	drafts?: Map<string, string>;
 };
 
 /** Unset where there is no session chat to add to. */
@@ -178,9 +180,14 @@ function NewCommentBox({ draft, onCancel, onChange, onSubmit }: {
  * Shift+Enter adds a line, and the send arrow shows once there is text. A
  * failed post keeps the text with Retry.
  */
-function ReplyBox({ onSubmit }: { onSubmit: (body: string, clientId: string) => Promise<unknown> }) {
+function ReplyBox({ drafts, onSubmit, threadId }: { drafts?: Map<string, string>; onSubmit: (body: string, clientId: string) => Promise<unknown>; threadId: string }) {
 	const { t } = useTranslation();
-	const [text, setText] = useState("");
+	const [text, setTyped] = useState(() => drafts?.get(threadId) ?? "");
+	const setText = (value: string) => {
+		setTyped(value);
+		if (value) drafts?.set(threadId, value);
+		else drafts?.delete(threadId);
+	};
 	const [failed, setFailed] = useState(false);
 	const [sending, setSending] = useState(false);
 	const clientId = useRef(crypto.randomUUID());
@@ -263,8 +270,12 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 	viewer: Viewer;
 }) {
 	const { t } = useTranslation();
-	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState(comment.body);
+	const [editing, setEditing] = useState(() => comments.drafts?.has(comment.id) ?? false);
+	const [draft, setDraft] = useState(() => comments.drafts?.get(comment.id) ?? comment.body);
+	const endEdit = () => {
+		comments.drafts?.delete(comment.id);
+		setEditing(false);
+	};
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -325,12 +336,15 @@ function CommentItem({ aside, comment, comments, readOnly = false, replies = 0, 
 						autoFocus
 						className="board-scrollbar min-h-10 w-full resize-none border-0 bg-transparent text-sm leading-5 text-foreground outline-none"
 						maxLength={ARTIFACT_COMMENT_MAX_BODY_LENGTH}
-						onChange={(event) => setDraft(event.target.value)}
+						onChange={(event) => {
+							setDraft(event.target.value);
+							comments.drafts?.set(comment.id, event.target.value);
+						}}
 						value={draft}
 					/>
 					<div className="flex justify-end gap-1">
-						<Button disabled={busy} onClick={() => setEditing(false)} size="xs" type="button" variant="quiet">{t("artifactComments.cancel")}</Button>
-						<Button disabled={busy || !draft.trim()} onClick={() => void run(() => comments.edit(comment.id, draft.trim()), () => setEditing(false))} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
+						<Button disabled={busy} onClick={endEdit} size="xs" type="button" variant="quiet">{t("artifactComments.cancel")}</Button>
+						<Button disabled={busy || !draft.trim()} onClick={() => void run(() => comments.edit(comment.id, draft.trim()), endEdit)} size="xs" type="button" variant="primary">{t("artifactComments.save")}</Button>
 					</div>
 				</div>
 			) : (
@@ -473,7 +487,7 @@ export function ThreadView({ comments, readOnly = false, sendTarget, thread, vie
 			{visibleComments(thread).map((comment, index) => (
 				<CommentItem aside={index === 0 ? aside : undefined} comment={comment} comments={comments} key={comment.id} readOnly={readOnly} replies={index === 0 && comments.removesThread ? repliesOf(thread) : 0} reply={index > 0} viewer={viewer} />
 			))}
-			{actions && !resolved ? <ReplyBox onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} /> : null}
+			{actions && !resolved ? <ReplyBox drafts={comments.drafts} onSubmit={(body, clientId) => comments.reply(thread.id, body, clientId)} threadId={thread.id} /> : null}
 			{statusError ? <p className="text-caption text-destructive" role="alert">{t("artifactComments.actionFailed")}</p> : null}
 			{canSend && sendTarget ? (
 				<SendThreadToAgentDialog markSent={comments.markSent} onOpenChange={setSendOpen} open={sendOpen} target={sendTarget} thread={thread} version={version} />

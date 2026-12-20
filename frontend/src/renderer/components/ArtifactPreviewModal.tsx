@@ -70,8 +70,9 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
 	// An unpublished file of your own takes comments even once its session is archived or gone.
 	const own = Boolean(artifact && !artifact.shared && canChangeSessionArtifacts(artifact.cloud, cloudUserId));
-	const live = Boolean(own && artifact && !artifact.kept && !artifact.archived);
-	const takesNotes = Boolean(own && artifact && !commentsOnPage(artifact) && notesPlaceable(artifact));
+	// Anyone who sees a live session may message it, as in its own viewer.
+	const live = Boolean(artifact && !artifact.shared && !artifact.kept && !artifact.archived);
+	const takesNotes = Boolean((own || live) && artifact && !commentsOnPage(artifact) && notesPlaceable(artifact));
 	const notesKey = artifact ? artifactCommentsKey(artifact.sessionId, artifact.path, artifact.cloud ? undefined : artifact.hostId, artifact.id) : "";
 	// Comment boxes and popovers go inside the dialog, which takes no clicks or focus outside it.
 	const [layer, setLayer] = useState<HTMLDivElement | null>(null);
@@ -188,7 +189,7 @@ function commentsOnPage(artifact: ArtifactRow): boolean {
 	return Boolean(artifact.shareUrl) && artifactCommentsKind(artifact.path) !== null;
 }
 
-/** `live`: its session takes this person's messages; `takesNotes`: a file of theirs whose comments are kept here. */
+/** `live`: its session takes this person's messages; `takesNotes`: a file whose comments are kept here. */
 function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNotes }: { artifact: ArtifactRow; live: boolean; onSent: () => void; sessionArtifacts?: readonly SessionFile[]; takesNotes: boolean }) {
 	const { t } = useTranslation();
 	// A send that ends after this preview closed, or moved to another file, opens nothing.
@@ -236,7 +237,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNo
 			void access.refetch();
 		};
 		if (artifact.kind === "html") return <CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />;
-		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={takesNotes ? false : artifact.archived || !live} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} published={commentsOnPage(artifact)} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
+		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes && !live} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} published={commentsOnPage(artifact)} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
 	}
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
@@ -253,5 +254,5 @@ function ArtifactPreviewBody({ artifact, live, onSent, sessionArtifacts, takesNo
 		);
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
-	return <ArtifactFileView artifact={identity} artifactName={artifact.name} canSend={live} hostId={artifact.hostId} onSent={openSent} path={artifact.path} published={commentsOnPage(artifact)} rawUrl={artifact.rawUrl} noFeedback={takesNotes ? false : artifact.archived || !live} readOnly sessionId={artifact.sessionId} />;
+	return <ArtifactFileView artifact={identity} artifactName={artifact.name} canSend={live} hostId={artifact.hostId} onSent={openSent} path={artifact.path} published={commentsOnPage(artifact)} rawUrl={artifact.rawUrl} noFeedback={!takesNotes && !live} readOnly sessionId={artifact.sessionId} />;
 }

@@ -1592,17 +1592,20 @@ describe("ArtifactsView", () => {
 		expect(await screen.findByRole("dialog", { name: "final.md" })).toBeInTheDocument();
 	});
 
-	it("offers no chat box on another member's cloud session file", async () => {
+	it("takes feedback on another member's live cloud session file, but not once it is archived", async () => {
 		const user = userEvent.setup();
 		const cloud = session("cloud-other", "Their notes", [{ name: "theirs.md", kind: "markdown", updatedAt: "2026-10-11T10:00:00Z" }]);
 		cloud.cloud = { orgId: "org-1", createdByUserId: "someone-else" } as WorkspaceSession["cloud"];
 		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [cloud] }];
-		renderView();
+		const view = renderView();
 		await user.click(within(artifactList()).getByRole("button", { name: /^theirs\.md/ }));
-		const dialog = within(screen.getByRole("dialog", { name: "theirs.md" }));
-		expect(dialog.queryByTestId("artifact-chat-dock")).not.toBeInTheDocument();
-		// Nor notes, which would have nowhere to go.
-		expect(dialog.getByTestId("artifact-file-preview")).toHaveAttribute("data-no-feedback", "true");
+		const preview = () => within(screen.getByRole("dialog", { name: "theirs.md" })).getByTestId("artifact-file-preview");
+		expect(preview()).toHaveAttribute("data-no-feedback", "false");
+		expect(preview()).toHaveAttribute("data-can-send", "true");
+		mocks.workspaces = [{ id: "ao", name: "AO", path: "/code/ao", sessions: [{ ...cloud, isTerminated: true, status: "terminated" }] }];
+		view.refresh();
+		// Not their file, and no session to send to.
+		expect(preview()).toHaveAttribute("data-no-feedback", "true");
 	});
 
 	it("offers no chat box for a kept artifact, whose session is gone", async () => {

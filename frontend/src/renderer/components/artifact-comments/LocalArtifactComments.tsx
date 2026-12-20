@@ -107,6 +107,9 @@ export function localThreadAsShared(thread: LocalArtifactThread, you: string): A
 	};
 }
 
+/** Replies and edits typed but not sent, by thread or comment, so closing the card loses none. */
+const threadDrafts = new Map<string, string>();
+
 /** A thread on an unpublished file, opened from its pin; Esc or a press elsewhere closes it. */
 export function ShownLocalNote({ className, comment, queue }: { className?: string; comment: PendingArtifactComment; queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
@@ -124,6 +127,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 			remove: async (commentId: string) => store().deleteThreadComment(key, threadId, commentId),
 			markSent: async () => undefined,
 			removesThread: true,
+			drafts: threadDrafts,
 		} as unknown as ArtifactThreadActions;
 	}, [key, threadId]);
 	const chat = useMemo<ArtifactCommentChat | null>(() => (canSend ? {
@@ -437,9 +441,9 @@ export function UnplacedNoteBox({ comment, queue }: { comment: PendingArtifactCo
 	// Above the bar at the foot of the file: the zoom controls, and the threads' controls any thread brings.
 	const footer = useArtifactCommentsStore((state) => (state.pending[queue.key]?.threads?.length ?? 0) > 0);
 	return (
-		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", zoomable || footer ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="">
-			{/* As wide as chat's box, or the view where a narrow panel holds less. */}
-			<div className="pointer-events-auto w-full max-w-80" ref={boxRef}>
+		<div className={cn("pointer-events-none absolute inset-x-0 top-4 z-10 flex items-end justify-center px-3", zoomable || footer ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="">
+			{/* As wide as chat's box, or the view where a narrow panel holds less; no taller than the view. */}
+			<div className="pointer-events-auto flex max-h-full w-full max-w-80 flex-col" ref={boxRef}>
 				<ShownLocalNote className="w-full" comment={comment} queue={queue} />
 			</div>
 		</div>

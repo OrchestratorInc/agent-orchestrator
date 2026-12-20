@@ -685,6 +685,43 @@ describe("ArtifactFileView", () => {
 		expect(within(await screen.findByTestId("local-thread-card")).getByText("Say which Friday")).toBeInTheDocument();
 	});
 
+	it("keeps an unsent reply and edit while the thread is closed, and drops them once sent or canceled", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nShip on Monday.", { status: 200 }));
+		const key = artifactCommentsKey("sess-draft", "draft.md");
+		const id = addNote(key, { sessionId: "sess-draft", path: "draft.md", name: "draft.md" }, { kind: "file" }, "Say which day");
+		renderWithQuery(<ArtifactFileView artifactName="draft.md" path="draft.md" rawUrl={RAW_URL} sessionId="sess-draft" />);
+		const open = async () => {
+			act(() => useArtifactCommentsStore.getState().setShown({ key, id }));
+			return within(await screen.findByTestId("local-thread-card"));
+		};
+		const pressOutside = async () => {
+			fireEvent.pointerDown(await screen.findByText("Ship on Monday."));
+			await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+		};
+		const reply = (card: Awaited<ReturnType<typeof open>>) => card.getByRole("textbox", { name: "Reply…" });
+		const edit = (card: Awaited<ReturnType<typeof open>>) => card.queryByRole("textbox", { name: "Edit" });
+
+		let card = await open();
+		await userEvent.type(reply(card), "Half a reply");
+		await userEvent.click(card.getByRole("button", { name: "Comment actions" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+		await userEvent.type(edit(card)!, " exactly");
+		await pressOutside();
+
+		card = await open();
+		expect(reply(card)).toHaveValue("Half a reply");
+		expect(edit(card)).toHaveValue("Say which day exactly");
+		await userEvent.click(card.getByRole("button", { name: "Cancel" }));
+		await userEvent.type(reply(card), "{Enter}");
+		await pressOutside();
+
+		card = await open();
+		expect(reply(card)).toHaveValue("");
+		expect(edit(card)).toBeNull();
+		expect(card.getByText("Say which day")).toBeInTheDocument();
+		expect(card.getByText("Half a reply")).toBeInTheDocument();
+	});
+
 	it("opens an image's thread at the bottom of the view while its picture is not drawn, as in an SVG's source or after a failed load", async () => {
 		fetchMock.mockImplementation(async () => new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
 		const key = artifactCommentsKey("sess-media", "logo.svg");
