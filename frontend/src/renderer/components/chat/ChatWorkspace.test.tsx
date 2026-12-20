@@ -6,6 +6,7 @@ import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
+import { ChatComposer } from "./ChatComposer";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, useState, type ComponentProps } from "react";
@@ -5450,10 +5451,13 @@ describe("ChatWorkspace timeline", () => {
 			fireEvent.scroll(log);
 		}
 		expect(reads.reduce((total, read) => total + read.mock.calls.length, 0)).toBe(0);
-		// Same overall content height can hide a changed prompt position. Detect
-		// DOM mutations too, including those queued before the observer callback.
-		reads[0]!.mockReturnValue({ top: 1000, height: 20 } as DOMRect);
+		// Style, class, and text deltas must not churn anchor geometry when layout height holds.
 		anchors[0]!.setAttribute("style", "padding-top: 20px");
+		fireEvent.scroll(log);
+		expect(reads.reduce((total, read) => total + read.mock.calls.length, 0)).toBe(0);
+		// Structural or anchor-attribute mutations refresh positions even when overall height holds.
+		reads[0]!.mockReturnValue({ top: 1000, height: 20 } as DOMRect);
+		anchors[0]!.setAttribute("data-chat-scroll-anchor", "updated");
 		fireEvent.scroll(log);
 		expect(reads.every((read) => read.mock.calls.length > 0)).toBe(true);
 		const marker = screen.getByRole("scrollbar", { name: "Conversation scrollbar" }).querySelector<HTMLElement>("[data-chat-scroll-marker]");
@@ -5994,6 +5998,89 @@ describe("ChatWorkspace timeline", () => {
 		act(() => useUiStore.getState().setInspectorOpen("ao-long", true));
 
 		expect(commits).toHaveLength(0);
+	});
+
+	it("keeps memoized ChatComposer and selection listeners stable across streaming deltas", () => {
+		const composerSpy = vi.spyOn(
+			ChatComposer as unknown as { type: (...args: unknown[]) => unknown },
+			"type",
+		);
+		const addDocListener = vi.spyOn(document, "addEventListener");
+		const removeDocListener = vi.spyOn(document, "removeEventListener");
+		const onCompact = vi.fn(async () => undefined);
+		const onChooseSettings = vi.fn();
+		const onChooseConfigOption = vi.fn(async () => []);
+		const onOpenFileAnnotation = vi.fn();
+		const skills = [{ name: "btw", displayName: "btw", description: "Side chat", source: "AO" }];
+		const models = [{ id: "sonnet", displayName: "Sonnet", default: true }];
+		const configOptions: never[] = [];
+		const makeDeltaSnapshot = (revision: number, text: string): ConversationSnapshot => ({
+			...chatFixture,
+			turns: [
+				{
+					id: "turn-live",
+					state: "running",
+					requestedAt: "2026-09-09T00:00:00Z",
+					startedAt: "2026-09-09T00:00:00Z",
+				},
+			],
+			items: [
+				{
+					kind: "message",
+					id: "m-user",
+					turnId: "turn-live",
+					sequence: 1,
+					revision: 0,
+					role: "user",
+					origin: "human",
+					text: "Stream some text",
+					streaming: false,
+					createdAt: "2026-09-09T00:00:00Z",
+				},
+				{
+					kind: "message",
+					id: "m-assistant",
+					turnId: "turn-live",
+					sequence: 2,
+					revision,
+					role: "assistant",
+					origin: "provider",
+					text,
+					streaming: true,
+					createdAt: "2026-09-09T00:00:01Z",
+				},
+			],
+		});
+		const props = {
+			excerptsEnabled: true,
+			settingsReady: true,
+			models,
+			configOptions,
+			skills,
+			onCompact,
+			onChooseSettings,
+			onChooseConfigOption,
+			onOpenFileAnnotation,
+		};
+		try {
+			const view = render(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(1, "Hello")} />);
+			const initialComposerRenders = composerSpy.mock.calls.length;
+			expect(initialComposerRenders).toBeGreaterThan(0);
+			addDocListener.mockClear();
+			removeDocListener.mockClear();
+
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(2, "Hello world")} />);
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(3, "Hello world from streaming")} />);
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(4, "Hello world from streaming deltas")} />);
+
+			expect(composerSpy.mock.calls.length).toBe(initialComposerRenders);
+			expect(addDocListener.mock.calls.filter(([type]) => type === "selectionchange")).toHaveLength(0);
+			expect(removeDocListener.mock.calls.filter(([type]) => type === "selectionchange")).toHaveLength(0);
+		} finally {
+			composerSpy.mockRestore();
+			addDocListener.mockRestore();
+			removeDocListener.mockRestore();
+		}
 	});
 
 	it("keeps conversation minimap markers when the transcript fits the viewport", () => {

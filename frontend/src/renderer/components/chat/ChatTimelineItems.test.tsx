@@ -18,6 +18,7 @@ import {
 	TurnActions,
 	TurnActionsCopyOnly,
 	TurnOutcome,
+	updateStreamGraphemes,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
@@ -1288,5 +1289,48 @@ describe("ApprovalCard outside the composer", () => {
 		expect(screen.queryByText("Command")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+	});
+});
+
+describe("updateStreamGraphemes", () => {
+	const fullGraphemes = (text: string) =>
+		Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
+
+	it("segments only the seam and appended suffix on strict growth", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const base = "a".repeat(500);
+		expect(updateStreamGraphemes(cache, base)).toEqual(fullGraphemes(base));
+
+		const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
+		const next = `${base}bc`;
+		let actual: string[];
+		try {
+			actual = updateStreamGraphemes(cache, next);
+			expect(segmentSpy).toHaveBeenCalledTimes(1);
+			expect(segmentSpy).toHaveBeenCalledWith("abc");
+		} finally {
+			segmentSpy.mockRestore();
+		}
+		expect(actual).toEqual(fullGraphemes(next));
+	});
+
+	it("preserves grapheme clusters across combining marks, ZWJ emojis, flags, surrogates, and rollbacks", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const steps = [
+			"Cafe",
+			"Cafe\u0301",
+			"Cafe\u0301 👨",
+			"Cafe\u0301 👨‍👩‍👧",
+			"Cafe\u0301 👨‍👩‍👧 🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D\uDE00",
+			"Rolled back",
+		];
+		for (const step of steps) {
+			expect(updateStreamGraphemes(cache, step)).toEqual(fullGraphemes(step));
+		}
 	});
 });

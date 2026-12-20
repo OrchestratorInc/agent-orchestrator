@@ -3034,14 +3034,14 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 }
 
 html:not([data-window-translucent="true"]) .edge-fade.edge-fade--surface,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface {
+.chat-scroll-viewport.edge-fade--surface {
 	mask-image: none;
 	-webkit-mask-image: none;
 	transition: none;
 }
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+.chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
 	display: block;
 	position: absolute;
 	inset-inline: 0;
@@ -3051,20 +3051,32 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-c
 	transition: opacity var(--duration-normal) var(--ease-out);
 }
 
+html[data-window-translucent="true"]:not([data-theme="light"]) .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+	--edge-fade-surface: var(--solid-bg-primary);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+	--edge-fade-surface: color-mix(in srgb, black 15%, var(--ao-shell-solid));
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"])[data-browser-native-live] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+	--edge-fade-surface: var(--ao-shell-solid);
+}
+
 html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-instant] ~ .edge-fade-cap,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-instant] ~ .edge-fade-cap {
+.chat-scroll-viewport.edge-fade--surface[data-fade-instant] ~ .edge-fade-cap {
 	transition: none;
 }
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--start,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
+.chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
 	top: 0;
 	height: var(--edge-fade-start-size, var(--edge-fade-size, 24px));
 	background: linear-gradient(to bottom, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
 }
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--end,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--end {
+.chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--end {
 	bottom: 0;
 	height: var(--edge-fade-end-size, var(--edge-fade-size, 24px));
 	background: linear-gradient(to top, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
@@ -3072,14 +3084,14 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-c
 
 html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-start] ~ .edge-fade-cap--start,
 html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-end] ~ .edge-fade-cap--end,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-start] ~ .edge-fade-cap--start,
-html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end] ~ .edge-fade-cap--end {
+.chat-scroll-viewport.edge-fade--surface[data-fade-start] ~ .edge-fade-cap--start,
+.chat-scroll-viewport.edge-fade--surface[data-fade-end] ~ .edge-fade-cap--end {
 	opacity: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
 	html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap,
-	html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+	.chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
 		transition: none;
 	}
 }

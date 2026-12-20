@@ -3219,4 +3219,28 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 			expect(latest.commands?.busy).toBe(false);
 		});
 	});
+
+	it("preserves command callback and retryControl identities across streaming rerenders", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ activeTurnId }) => useConversationCommands("ao-stable", undefined, false, true, activeTurnId),
+			{ initialProps: { activeTurnId: "turn-1" }, wrapper },
+		);
+		const first = result.current;
+		rerender({ activeTurnId: "turn-1" });
+		const second = result.current;
+
+		expect(second.compact).toBe(first.compact);
+		expect(second.chooseSettings).toBe(first.chooseSettings);
+		expect(second.interrupt).toBe(first.interrupt);
+		expect(second.resumeAgent).toBe(first.resumeAgent);
+		expect(second.rollback).toBe(first.rollback);
+		expect(second.retryControl).toBe(first.retryControl);
+		expect(second.localEchos).toBe(first.localEchos);
+	});
 });
