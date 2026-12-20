@@ -391,6 +391,53 @@ func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 	<-done
 }
 
+func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	trigger := &fakeTrigger{err: errors.New("reviewer workspace setup failed")}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	sweep := func() Result {
+		now = now.Add(DefaultSweepInterval)
+		res, _ := coord.EvaluateSession(context.Background(), "s1")
+		return res
+	}
+	for i := 0; i < triggerFailureLimit+2; i++ {
+		sweep()
+	}
+	if trigger.calls != triggerFailureLimit {
+		t.Fatalf("trigger calls = %d, want %d before the pause stops retries", trigger.calls, triggerFailureLimit)
+	}
+	d, ok, err := coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "trigger_paused" || !d.IsError || !strings.Contains(d.Reason, "reviewer workspace setup failed") {
+		t.Fatalf("decision = (%+v, %v, %v), want trigger_paused naming the failure", d, ok, err)
+	}
+	// A worker that goes busy and idle again does not earn new retries.
+	store.session.Activity.LastActivityAt = now
+	now = now.Add(time.Minute)
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
+		t.Fatalf("after activity: result %+v, calls %d, want still paused", res, trigger.calls)
+	}
+	// After the cooldown one probe runs; failing, it pauses again at once.
+	now = now.Add(triggerPauseCooldown)
+	sweep()
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+1 {
+		t.Fatalf("after cooldown: result %+v, calls %d, want one probe then paused", res, trigger.calls)
+	}
+	// A new head gets a fresh streak, and a success clears it.
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
+	trigger.err = nil
+	if res := sweep(); !res.Triggered {
+		t.Fatalf("new head result = %+v, want triggered", res)
+	}
+}
+
 func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }

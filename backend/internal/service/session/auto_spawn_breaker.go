@@ -338,6 +338,10 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) && autoSpawnReadableFailure(code) {
 		message = strings.TrimSpace(apiErr.Message)
+		if code == "CHAT_DRIVER_UNAVAILABLE" {
+			_, detail, _ := strings.Cut(message, ports.ErrChatDriverUnavailable.Error()+": ")
+			message = strings.TrimSuffix("The agent's chat connector is not available: "+detail, ": ")
+		}
 		if !strings.HasSuffix(message, ".") {
 			message += "."
 		}
@@ -356,7 +360,7 @@ func agentSpawnPausable(code string) bool {
 		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
 		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED",
 		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
-		ChatAgentUpdateRequiredCode, "STANDING_INSTRUCTIONS_UNSUPPORTED":
+		"CHAT_DRIVER_UNAVAILABLE", ChatAgentUpdateRequiredCode, "STANDING_INSTRUCTIONS_UNSUPPORTED":
 		return true
 	default:
 		return false
@@ -371,7 +375,7 @@ func autoSpawnReadableFailure(code string) bool {
 		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
 		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "TARGET_AGENT_UNAUTHORIZED",
 		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
-		ChatAgentUpdateRequiredCode, "SPAWN_TIMEOUT":
+		"CHAT_DRIVER_UNAVAILABLE", ChatAgentUpdateRequiredCode, "SPAWN_TIMEOUT":
 		return true
 	default:
 		return false

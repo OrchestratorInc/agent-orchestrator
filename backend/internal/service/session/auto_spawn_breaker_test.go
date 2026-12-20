@@ -350,6 +350,7 @@ func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 		{fmt.Errorf("spawn: %w: fatal: /Users/someone/repo is locked", sessionmanager.ErrWorkspaceCreate), "The agent could not be started (WORKSPACE_CREATE_FAILED)."},
 		{context.DeadlineExceeded, "Session spawn timed out before the agent could start."},
 		{fmt.Errorf("chat controller: persistent ACP host: %w", ports.ErrAgentAuthRequired), "The agent is installed but the project credential was rejected."},
+		{fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable), "The agent's chat connector is not available: pi-acp is not installed."},
 	} {
 		svc, st, fc, _ := newBreakerService(t)
 		fc.spawnErr = tc.failure
