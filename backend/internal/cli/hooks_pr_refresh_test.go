@@ -59,6 +59,9 @@ func TestPostToolUseHookReportsCreatedPRs(t *testing.T) {
 	}{
 		{"literal argv", "post-tool-use", `["printf","%s\n","gh","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, nil},
 		{"global repo argv", "post-tool-use", `["gh","--repo","acme/repo","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, []string{pr7}},
+		{"repo after pr", "post-tool-use", `["gh","pr","--repo","acme/repo","create"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},
+		{"multiline shell argv", "post-tool-use", `["/bin/bash","-lc","git push\ngh pr create --fill"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},
+		{"shell positional argument", "post-tool-use", `["sh","-c","echo \"$1\"","sh","gh pr create"]`, `"tool_response":"` + pr7 + `"`, nil},
 		{"claude result", "post-tool-use", `"gh pr create --draft --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n","stderr":"","interrupted":false}`, []string{pr7}},
 		{"two creates in one command", "post-tool-use", `"gh pr create -H perf/a --fill && gh pr create -H perf/b --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n` + pr8 + `\n"}`, []string{pr7, pr8}},
 		{"argv shell wrapper", "post-tool-use", `["bash","-lc","glab mr create --fill"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},

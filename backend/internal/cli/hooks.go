@@ -157,6 +157,9 @@ func hookShellCommand(payload []byte) string {
 	var command string
 	var argv []string
 	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		if script, ok := commanddetail.ShellScript(argv); ok {
+			return script
+		}
 		for i, arg := range argv {
 			quoted, err := syntax.Quote(arg, syntax.LangBash)
 			if err != nil {
@@ -166,7 +169,7 @@ func hookShellCommand(payload []byte) string {
 		}
 		return strings.Join(argv, " ")
 	}
-	return command
+	return commanddetail.UnwrapShell(command)
 }
 
 func hookIsInterrupt(payload []byte) bool {
@@ -205,7 +208,7 @@ func hookCreatedPRURLs(payload []byte, command string) []string {
 			return nil
 		}
 	}
-	return domain.CreatedPRURLs(commanddetail.UnwrapShell(command), output.String())
+	return domain.CreatedPRURLs(command, output.String())
 }
 
 // collectHookToolOutput appends every string in a tool result to out, one per

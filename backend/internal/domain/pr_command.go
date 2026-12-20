@@ -8,11 +8,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// A repository override can precede the subcommand, including the attached -R form.
+// gh accepts a repository override before or after "pr", including attached -R.
 const repoFlag = `(?:\s+(?:-R(?:=|\s+)?|--repo(?:=|\s+))\S+)?`
+const ghPR = `gh(?:\.exe)?` + repoFlag + `\s+pr` + repoFlag
 
 var (
-	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?` + repoFlag + `\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?` + repoFlag + `\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
+	prChangingCommand     = regexp.MustCompile(`\b(?:` + ghPR + `\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?` + repoFlag + `\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
 	shellLineContinuation = regexp.MustCompile(`\\\r?\n`)
 )
 
@@ -30,7 +31,7 @@ func CommandMayChangePR(command string) bool {
 // argument or a here-document must not turn printed examples into ownership.
 var prCreatingCommand = regexp.MustCompile(
 	`^(?:(?:command|exec|env|noglob)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*` +
-		`(?:\S*[/\\])?(?:gh(?:\.exe)?` + repoFlag + `\s+pr|glab(?:\.exe)?` + repoFlag + `\s+mr)\s+(?:create|new)(?:\s|$)`)
+		`(?:\S*[/\\])?(?:` + ghPR + `|glab(?:\.exe)?` + repoFlag + `\s+mr)\s+(?:create|new)(?:\s|$)`)
 
 func createsPR(command string) bool {
 	command = strings.TrimSpace(command)

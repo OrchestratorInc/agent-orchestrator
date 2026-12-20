@@ -79,4 +79,20 @@ func TestGHDelegationPreservesAOWithoutReenteringWrapper(t *testing.T) {
 	if err != nil || got != filepath.Join(realGH, ghName) {
 		t.Fatalf("gh=%q err=%v", got, err)
 	}
+
+	// A login shell can add a relative directory after PinGH has run.
+	t.Chdir(install)
+	if err := os.Mkdir("bin", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join("bin", ghName)
+	if err := os.WriteFile(local, []byte("local gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(os.PathListSeparator)
+	repinned := filepath.SplitList(env["PATH"])[0] + sep + "./bin" + sep + path
+	got, err = RealGH(repinned)
+	if err != nil || got != filepath.Join(install, local) {
+		t.Fatalf("login shell gh=%q err=%v, want local gh", got, err)
+	}
 }

@@ -71,9 +71,10 @@ func (c *commandContext) runGH(ctx context.Context, executable string, args []st
 	return 0
 }
 
-// gh's global repository flag can precede the command. Stop at the command so
-// flag values containing "pr create" cannot be mistaken for an invocation.
+// gh accepts repository flags before and between subcommands. Consume their
+// values separately so they cannot be mistaken for a command.
 func ghCreatesPR(args []string) bool {
+	seenPR := false
 	for len(args) > 0 {
 		switch {
 		case args[0] == "-R" || args[0] == "--repo":
@@ -83,11 +84,17 @@ func ghCreatesPR(args []string) bool {
 			args = args[2:]
 		case strings.HasPrefix(args[0], "--repo=") || strings.HasPrefix(args[0], "-R") && len(args[0]) > 2:
 			args = args[1:]
-		default:
-			if len(args) < 2 || args[0] != "pr" || (args[1] != "create" && args[1] != "new") {
+		case !seenPR:
+			if args[0] != "pr" {
 				return false
 			}
-			for i := 2; i < len(args); i++ {
+			seenPR = true
+			args = args[1:]
+		default:
+			if args[0] != "create" && args[0] != "new" {
+				return false
+			}
+			for i := 1; i < len(args); i++ {
 				switch args[i] {
 				case "--help", "-h", "--web", "-w", "--dry-run", "--web=true", "--dry-run=true", "--help=true":
 					return false

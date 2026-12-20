@@ -70,8 +70,14 @@ func RealGH(path string) (string, error) {
 		name = "gh.exe"
 	}
 	for _, dir := range filepath.SplitList(path) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
+		// Startup files can prepend relative entries after PinGH. Resolve
+		// them in the command's working directory, in shell search order.
+		if !filepath.IsAbs(dir) {
+			absolute, err := filepath.Abs(dir)
+			if err != nil {
+				continue
+			}
+			dir = absolute
 		}
 		if _, err := os.Stat(filepath.Join(dir, ghWrapperMarker)); err == nil {
 			continue
