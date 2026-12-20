@@ -9,6 +9,7 @@ import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
+import { cloudPoll } from "../lib/cloud-poll";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -25,7 +26,7 @@ export function cloudModelCatalogQueryPrefix(baseUrl: string, userId: string, or
  * MAX_UNVERIFIED_CATALOG_REFRESH_MS. An account with no session running may
  * not get its list for a long time, and every open picker shares the reads.
  */
-export const UNVERIFIED_CATALOG_REFRESH_MS = 15_000;
+export const UNVERIFIED_CATALOG_REFRESH_MS = 30_000;
 export const MAX_UNVERIFIED_CATALOG_REFRESH_MS = 5 * 60_000;
 
 /**
@@ -49,7 +50,7 @@ const releaseStreaks = new WeakMap<object, { epoch: number; base: number }>();
  * is still the release list. One query serves every picker of an account and
  * agent, so this is one schedule however many pickers are open.
  */
-export function unverifiedCatalogRefreshMs(query: Query<CloudModelCatalog, Error, CloudModelCatalog, readonly unknown[]>): number | false {
+export function unverifiedCatalogRefreshMs<TKey extends readonly unknown[]>(query: Query<CloudModelCatalog, Error, CloudModelCatalog, TKey>): number | false {
 	if (query.state.data?.source !== "release") return false;
 	let streak = releaseStreaks.get(query);
 	if (!streak || streak.epoch !== focusEpoch) {
@@ -97,7 +98,7 @@ export function cloudModelCatalogQueryOptions(scope: {
 		// reads again at the shortest wait.
 		refetchOnWindowFocus: (query) => query.state.data?.source === "release" ? "always" : true,
 		refetchOnReconnect: false,
-		refetchInterval: unverifiedCatalogRefreshMs,
+		refetchInterval: (query) => cloudPoll(query, unverifiedCatalogRefreshMs(query)),
 		retry: false,
 	});
 }

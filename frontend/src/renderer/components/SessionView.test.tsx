@@ -13,6 +13,7 @@ import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/p
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
+import { CHAT_EVENTS_SAFETY_POLL_MS } from "./chat/CloudSessionChatSurface";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
@@ -2900,7 +2901,7 @@ describe("SessionView", () => {
 			session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" };
 			render(<SessionView sessionId="sess-2" />);
 			await waitFor(() => expect(listSessionEventsMock).toHaveBeenCalledTimes(1));
-			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS - 1_000); });
 			expect(listSessionEventsMock).toHaveBeenCalledTimes(1);
 			await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
 			expect(listSessionEventsMock).toHaveBeenCalledTimes(2);

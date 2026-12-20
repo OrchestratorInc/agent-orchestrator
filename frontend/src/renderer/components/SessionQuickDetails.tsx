@@ -27,6 +27,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { REVIEW_SUMMARY_POLL_MS } from "../hooks/useCloudWorkspaceReview";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -78,6 +79,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/contex
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
+import { cloudPoll } from "../lib/cloud-poll";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -164,8 +166,8 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 	const cloudQuery = useQuery({
 		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
 		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
 		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
+		refetchInterval: (query) => cloudPoll(query, REVIEW_SUMMARY_POLL_MS),
 	});
 
 	if (session.cloud) {

@@ -15,6 +15,7 @@ import {
 } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const orchestratorChildrenQueryKey = ["cloud-session-children"] as const;
 
@@ -92,7 +93,6 @@ export function useOrchestratorChildren(session: WorkspaceSession) {
 		queryKey: [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id],
 		enabled,
 		retry: 1,
-		refetchInterval: preview ? false : 5000,
 		queryFn: async (): Promise<OrchestratorChildView[]> => {
 			if (preview) {
 				return sortChildViews((mockOrchestratorChildren[session.id] ?? []).map(toOrchestratorChildView));
@@ -103,5 +103,7 @@ export function useOrchestratorChildren(session: WorkspaceSession) {
 			const response = await client.listSessionChildren(orgId, session.id, { limit: 100 });
 			return sortChildViews(response.items.map(toOrchestratorChildView));
 		},
+		// A notification about a child reads them at once (useCloudNotifications).
+		refetchInterval: (query) => cloudPoll(query, preview ? false : 30_000),
 	});
 }

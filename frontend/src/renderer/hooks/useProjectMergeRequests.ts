@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import type { CloudCpMergeRequest } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudSessionLive } from "./useCloudSessionLive";
+import { cloudPoll } from "../lib/cloud-poll";
 
 /**
  * A fallback re-read for while a live stream is reconnecting; a request
@@ -33,9 +34,9 @@ export function useProjectMergeRequests(orgId: string | undefined, projectId: st
 	return useQuery({
 		queryKey,
 		enabled: enabled && ready && Boolean(orgId && projectId),
-		refetchInterval: MERGE_REQUESTS_REFRESH_MS,
 		retry: 1,
 		queryFn: async ({ signal }) => (await client.listProjectMergeRequests(orgId!, projectId!, { signal })).mergeRequests,
+		refetchInterval: (query) => cloudPoll(query, MERGE_REQUESTS_REFRESH_MS),
 	});
 }
 

@@ -7,6 +7,7 @@ import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { clientForSessionHost } from "./host-clients";
 import type { CloudSessionRequest, MovePushed } from "./move-session";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { cloudReadsPaused } from "./cloud-poll";
 
 /**
  * The last step of a move, kept until it succeeds. Once the session runs at
@@ -201,7 +202,10 @@ export function useFinishUnfinishedMoves() {
 			}
 		};
 		void run();
-		const timer = window.setInterval(() => void run(), RETRY_MS);
+		// Not while nobody can see the app; the next tick after coming back tries again.
+		const timer = window.setInterval(() => {
+			if (!cloudReadsPaused()) void run();
+		}, RETRY_MS);
 		return () => window.clearInterval(timer);
 	}, [client, hasMoves, userId]);
 }

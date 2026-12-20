@@ -108,7 +108,8 @@ describe("CloudSessionChatSurface event stream", () => {
 		// An idle chat: the stream is open and sends nothing.
 		await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS - 1_000); });
 		expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(1);
-		await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+		// The safety net waits its interval +20% at most (lib/cloud-poll).
+		await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS * 0.2 + 1_500); });
 		expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(2);
 		view.unmount();
 	});
@@ -118,7 +119,8 @@ describe("CloudSessionChatSurface event stream", () => {
 		openFails = true;
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(1));
-		await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+		// Three more reads, each at most 1.2 s apart (1 s +20%, lib/cloud-poll).
+		await act(async () => { await vi.advanceTimersByTimeAsync(3_700); });
 		expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThanOrEqual(4);
 		view.unmount();
 	});

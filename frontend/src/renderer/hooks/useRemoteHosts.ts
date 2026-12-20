@@ -1,6 +1,7 @@
 import { listRemoteHosts } from "../lib/remote-host-list";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../lib/bridge";
+import { useCloudTicker } from "../lib/cloud-poll";
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
@@ -13,8 +14,23 @@ const RETRY_TICK_MS = 500;
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 10_000;
 const HIDDEN_RETRY_MS = 30_000;
+/** How often the account's machines are read from AO Cloud (GET /me/hosts), paced by presence (lib/cloud-poll). */
 const ACCOUNT_SYNC_MS = 30_000;
 const NO_HOSTS: RemoteHost[] = [];
+
+/**
+ * The account sync a timed refresh is running, per account. Every mounted host
+ * list refreshes on the same tick (useCloudTicker), so they share one read.
+ */
+const timedAccountSyncs = new Map<string, Promise<void>>();
+
+function syncAccountHostsOnTimer(accountId: string): Promise<void> {
+	const running = timedAccountSyncs.get(accountId);
+	if (running) return running;
+	const sync = aoBridge.remotes.syncAccountHosts(accountId).finally(() => timedAccountSyncs.delete(accountId));
+	timedAccountSyncs.set(accountId, sync);
+	return sync;
+}
 
 function isOfflineError(error: unknown): boolean {
 	return error instanceof Error && error.message.endsWith(" is offline");
@@ -176,7 +192,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		let saved = await listRemoteHosts();
 		if (cloudBaseUrl) {
 			try {
-				await aoBridge.remotes.syncAccountHosts(accountId);
+				// A refresh someone asked for reads afresh; timed ones share a read under way.
+				await (quiet ? syncAccountHostsOnTimer(accountId) : aoBridge.remotes.syncAccountHosts(accountId));
 				saved = await listRemoteHosts();
 			} catch { /* Cloud outage must not hide locally paired machines. */ }
 		}
@@ -263,11 +280,11 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		window.addEventListener(HOSTS_CHANGED_EVENT, onChanged);
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
-	useEffect(() => {
-		if (!enabled || !cloudBaseUrl) return;
-		const timer = setInterval(() => { if (!document.hidden) void refresh({ quiet: true }); }, ACCOUNT_SYNC_MS);
-		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, refresh]);
+	// One timer per account for every mounted list: none while nobody can see
+	// the app, slower while idle, and a read on coming back.
+	useCloudTicker(enabled && cloudBaseUrl ? `account-hosts|${cloudBaseUrl}|${accountId}` : undefined, ACCOUNT_SYNC_MS, () => {
+		void refresh({ quiet: true });
+	});
 
 	const visible = enabled ? hosts : NO_HOSTS;
 	// Searching across machines reads which saved machines exist and which are

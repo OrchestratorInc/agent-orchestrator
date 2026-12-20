@@ -10,6 +10,7 @@ import {
 	type ArtifactCommentThread,
 	type ArtifactCommentThreadStatus,
 } from "../../../shared/artifact-comments";
+import { cloudPoll } from "../../lib/cloud-poll";
 
 /** How often an open panel asks whether anything changed. */
 export const ARTIFACT_COMMENTS_POLL_MS = ARTIFACT_COMMENTS_POLL_INTERVAL_MS;
@@ -86,8 +87,6 @@ export function useArtifactComments(slug: string | null, { panelOpen = false, en
 		enabled: enabled && ready && Boolean(slug),
 		staleTime: 0,
 		refetchOnWindowFocus: true,
-		refetchInterval: panelOpen ? ARTIFACT_COMMENTS_POLL_MS : false,
-		refetchIntervalInBackground: false,
 		retry: (count, error) => !isLostAccess(error) && count < 1,
 		queryFn: async ({ signal }): Promise<Cached> => {
 			const previous = queryClient.getQueryData<Cached>(key);
@@ -101,6 +100,7 @@ export function useArtifactComments(slug: string | null, { panelOpen = false, en
 			}
 			return { snapshot: result.snapshot, etag: result.etag };
 		},
+		refetchInterval: (query) => cloudPoll(query, panelOpen ? ARTIFACT_COMMENTS_POLL_MS : false),
 	});
 
 	const [pending, setPending] = useState<PendingWrite[]>([]);

@@ -23,6 +23,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
+import { cloudPoll } from "../lib/cloud-poll";
 import { beginOrgSessionsRead, noteOrgSessionsRead, orgSessionsStreamOpen, subscribeOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
 import { cloudLifecycleStage } from "../../../../packages/shared/cloud/session-lifecycle";
 import { getEventsConnectionState } from "../lib/events-connection";
@@ -1169,7 +1170,6 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		enabled: options.enabled !== false && ready,
 		subscribed: options.subscribed,
 		retry: 1,
-		refetchInterval: 15_000,
 		queryFn: async (): Promise<WorkspaceSummary[]> => {
 			const { shared } = await client.listSharedProjects();
 			const byProject = new Map<string, CloudCpSharedProject[]>();
@@ -1199,6 +1199,8 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			return workspaces;
 		},
+		// Each read is one list plus one per shared project, and nothing pushes a new share yet.
+		refetchInterval: (query) => cloudPoll(query, 30_000),
 	});
 }
 
@@ -1356,17 +1358,21 @@ export function useCloudSessionQuery(
 		// A session the control plane does not have (deleted) is not asked for
 		// again.
 		retry: (failures, error) => failures < 1 && !isCloudNotFound(error),
-		// The poll stops once the lookup fails (a deleted session, or the
-		// control plane unreachable: a window focus refetch resumes it once it
-		// answers again) or the session is terminated, whose lifecycle no longer
-		// moves on its own.
-		refetchInterval: (query) =>
-			poll && query.state.status !== "error" && !query.state.data?.isTerminated ? 5000 : false,
 		queryFn: async (): Promise<CloudCpSession | undefined> => {
 			if (orgId === undefined) return undefined;
 			const readStartedAt = renameReadStarted();
 			const response = await client.getSession(orgId, sessionId);
 			return withOptimisticCloudSessionTitle(response.session, readStartedAt);
+		},
+		// The poll stops once the lookup fails (a deleted session, or the
+		// control plane unreachable: a window focus refetch resumes it once it
+		// answers again) or the session is terminated, whose lifecycle no longer
+		// moves on its own. Every 5 s only while the session starts or wakes,
+		// which the person waits on; 30 s otherwise.
+		refetchInterval: (query) => {
+			const session = query.state.data;
+			if (!poll || query.state.status === "error" || session?.isTerminated) return cloudPoll(query, false);
+			return cloudPoll(query, !session || cloudSessionStarting(session, Date.now()) ? 5_000 : 30_000, { userDriven: true });
 		},
 	});
 	// A session of a project made elsewhere (opened from a link, or right after

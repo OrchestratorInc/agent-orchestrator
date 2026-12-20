@@ -2,8 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
+import { cloudPoll } from "../lib/cloud-poll";
 
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
+/** A Cloud orchestrator's chat is read on the control plane's pace (lib/cloud-poll). */
+const CLOUD_BOT_LAST_MESSAGE_REFETCH_MS = 30_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
 const BOT_LAST_MESSAGE_TAIL = 20;
 /** The daemon's smallest command-output cap: the preview reads messages, never tool output. */
@@ -47,6 +50,9 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 			return botLastMessageQueryOptions(homeSessionId as string, hostId).queryFn({ signal });
 		},
 		enabled: Boolean(homeSessionId),
-		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
+		refetchInterval: (query) => {
+			if (cloudOrgId) return cloudPoll(query, homeSessionId ? CLOUD_BOT_LAST_MESSAGE_REFETCH_MS : false);
+			return homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false;
+		},
 	});
 }

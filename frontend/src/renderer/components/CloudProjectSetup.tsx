@@ -32,6 +32,7 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
+import { cloudPoll } from "../lib/cloud-poll";
 
 // sleepWithAbort resolves after `ms`, or rejects with an AbortError the moment
 // the signal aborts, so a polling loop can stop immediately on unmount/cancel.
@@ -202,19 +203,20 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 		enabled: enabled && org !== undefined,
 		staleTime: 0,
 		refetchOnMount: "always",
+		queryFn: async () => {
+			if (!org) return [];
+			const { installations } = await client.listGitHubInstallations(org.id);
+			return installations;
+		},
 		refetchInterval: (query) => {
 			const installations = query.state.data ?? [];
 			const syncing = installations.some(
 				(installation) => installation.status === "active" && installation.syncStatus !== "ready",
 			);
-			if (syncing) return 2500;
+			// The person just connected GitHub and waits for its repositories.
+			if (syncing) return cloudPoll(query, 2500, { userDriven: true });
 			// GitHub may have removed an installation while this step stays open.
-			return installations.some((installation) => installation.status === "active") ? 15_000 : false;
-		},
-		queryFn: async () => {
-			if (!org) return [];
-			const { installations } = await client.listGitHubInstallations(org.id);
-			return installations;
+			return cloudPoll(query, installations.some((installation) => installation.status === "active") ? 30_000 : false);
 		},
 	});
 	const activeInstallations = installationsQuery.data?.filter((installation) => installation.status === "active") ?? [];

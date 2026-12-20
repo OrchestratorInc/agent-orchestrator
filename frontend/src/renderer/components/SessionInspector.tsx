@@ -163,6 +163,7 @@ import {
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { pullRequestDragProps } from "../lib/reference-drag";
+import { cloudPoll } from "../lib/cloud-poll";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -3066,8 +3067,10 @@ function CloudReviewsSection({
 		enabled: ready,
 		queryFn: () => client.getSessionReviewState(orgId, session.id),
 		retry: 1,
+		// While a review runs; there is no review stream yet. A reviewer whose
+		// terminal closes reads it at once (TerminalPane).
 		refetchInterval: (query) =>
-			query.state.data?.reviews.some((review) => review.status === "running") ? 2500 : false,
+			cloudPoll(query, query.state.data?.reviews.some((review) => review.status === "running") ? 30_000 : false),
 	});
 	const harnessesQuery = useQuery({
 		queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],

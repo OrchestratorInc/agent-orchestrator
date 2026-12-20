@@ -101,20 +101,20 @@ describe("cloud automation polling", () => {
 		expect(cloudAutomationPollInterval([])).toBe(60_000);
 		expect(cloudAutomationPollInterval([{ latestRun: run("completed") }, { latestRun: undefined }])).toBe(60_000);
 		for (const status of ["pending", "starting", "running"]) {
-			expect(cloudAutomationPollInterval([{ latestRun: run("failed") }, { latestRun: run(status) }])).toBe(15_000);
+			expect(cloudAutomationPollInterval([{ latestRun: run("failed") }, { latestRun: run(status) }])).toBe(30_000);
 		}
 	});
 
 	it("follows a run in flight closely when a newer skipped occurrence is the latest run", () => {
 		const skipped = run("skipped", { errorCode: "PREVIOUS_RUN_ACTIVE" });
-		expect(cloudAutomationPollInterval([{ latestRun: skipped, hiddenInFlightRun: run("running", { trigger: "manual" }) }])).toBe(15_000);
+		expect(cloudAutomationPollInterval([{ latestRun: skipped, hiddenInFlightRun: run("running", { trigger: "manual" }) }])).toBe(30_000);
 		expect(cloudAutomationPollInterval([{ latestRun: skipped }])).toBe(60_000);
 	});
 
 	it("polls a run history the same way", () => {
 		expect(cloudRunsPollInterval(undefined)).toBe(60_000);
 		expect(cloudRunsPollInterval([run("skipped"), run("timed_out")])).toBe(60_000);
-		expect(cloudRunsPollInterval([run("running"), run("completed")])).toBe(15_000);
+		expect(cloudRunsPollInterval([run("running"), run("completed")])).toBe(30_000);
 	});
 });
 
@@ -154,7 +154,7 @@ describe("useCloudAutomations", () => {
 		const { result } = renderHook(() => useCloudAutomations(), { wrapper });
 		await waitFor(() => expect(result.current.data).toHaveLength(1));
 		expect(mocks.client.listAutomationRuns).toHaveBeenCalledWith("org-1", "a", expect.objectContaining({ limit: expect.any(Number) }), expect.anything());
-		expect(cloudAutomationPollInterval(result.current.data)).toBe(15_000);
+		expect(cloudAutomationPollInterval(result.current.data)).toBe(30_000);
 		expect(cloudAutomationActiveRun(result.current.data![0])?.id).toBe("manual");
 	});
 
@@ -200,7 +200,7 @@ describe("useRunCloudAutomationNow", () => {
 		await act(async () => { await result.current.runNow.mutateAsync("a"); });
 		const cached = queryClient.getQueryData<CloudAutomation[]>(listKey);
 		expect(cached?.[0].latestRun?.id).toBe("queued");
-		expect(cloudAutomationPollInterval(cached)).toBe(15_000);
+		expect(cloudAutomationPollInterval(cached)).toBe(30_000);
 	});
 
 	it("refreshes the list when the control plane says a run is already going", async () => {

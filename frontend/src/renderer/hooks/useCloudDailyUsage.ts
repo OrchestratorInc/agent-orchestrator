@@ -8,6 +8,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
 import { localTimeZone } from "./useUsageReport";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const cloudDailyUsageQueryKey = ["cloud-daily-usage"] as const;
 
@@ -19,7 +20,7 @@ export function useCloudDailyUsage(orgId: string, days: number, enabled: boolean
 		enabled: ready && enabled && orgId !== "",
 		queryFn: ({ signal }) => client.getDailyBillingUsage(orgId, { days, timeZone }, { signal }),
 		staleTime: 60_000,
-		refetchInterval: 5 * 60_000,
+		refetchInterval: (query) => cloudPoll(query, 5 * 60_000),
 		// Switching 7 and 30 days keeps the bars on screen while the other loads.
 		placeholderData: keepPreviousData,
 	});

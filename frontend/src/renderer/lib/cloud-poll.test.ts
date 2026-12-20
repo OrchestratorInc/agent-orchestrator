@@ -1,0 +1,244 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PresenceLevel, PresenceSource } from "./app-presence";
+import { CLOUD_POLL_IDLE_MIN_MS, CLOUD_POLL_MIN_MS, cloudPollMs, createCloudPacer, jitteredMs, type CloudPacer, type CloudPollBase, type CloudPollOptions } from "./cloud-poll";
+
+function fakePresence(initial: PresenceLevel = "active") {
+	let level = initial;
+	const listeners = new Set<() => void>();
+	const source: PresenceSource = {
+		level: () => level,
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+	return {
+		source,
+		set(next: PresenceLevel) {
+			level = next;
+			for (const listener of [...listeners]) listener();
+		},
+	};
+}
+
+const MINUTES_10 = 10 * 60_000;
+
+describe("cloudPollMs", () => {
+	it("reads nothing while away or without an interval", () => {
+		expect(cloudPollMs("away", 60_000)).toBeUndefined();
+		const bases: CloudPollBase[] = [false, null, undefined, 0, -1, Number.NaN, Infinity];
+		for (const base of bases) expect(cloudPollMs("active", base)).toBeUndefined();
+	});
+
+	it("raises an interval to 30 s while active and 2 minutes while idle, unless the person waits on it", () => {
+		expect(cloudPollMs("active", 5_000)).toBe(CLOUD_POLL_MIN_MS);
+		expect(cloudPollMs("active", 90_000)).toBe(90_000);
+		expect(cloudPollMs("idle", 5_000)).toBe(CLOUD_POLL_IDLE_MIN_MS);
+		expect(cloudPollMs("idle", 600_000)).toBe(600_000);
+		expect(cloudPollMs("active", 5_000, { userDriven: true })).toBe(5_000);
+		expect(cloudPollMs("idle", 5_000, { userDriven: true })).toBe(CLOUD_POLL_IDLE_MIN_MS);
+	});
+
+	it("jitters a wait +-20%", () => {
+		expect([jitteredMs(1_000, 0), jitteredMs(1_000, 0.5), jitteredMs(1_000, 1)]).toEqual([800, 1_000, 1_200]);
+		expect([jitteredMs(1_000, -1), jitteredMs(1_000, 2)]).toEqual([800, 1_200]);
+	});
+
+	it("keeps a lease's own time while shown, and renews nothing while away", () => {
+		for (const unit of [0, 1]) {
+			expect(cloudPollMs("active", 5_000, { lease: true }, unit)).toBe(5_000);
+			expect(cloudPollMs("idle", 13 * 60_000, { lease: true }, unit)).toBe(13 * 60_000);
+		}
+		expect(cloudPollMs("away", 5_000, { lease: true })).toBeUndefined();
+	});
+
+	it("spreads each wait +-20% and never under the floor", () => {
+		expect(cloudPollMs("active", 60_000, {}, 0)).toBe(48_000);
+		expect(cloudPollMs("active", 60_000, {}, 1)).toBe(72_000);
+		expect(cloudPollMs("active", 30_000, {}, 0)).toBe(30_000);
+		expect(cloudPollMs("active", 30_000, {}, 1)).toBe(36_000);
+		expect(cloudPollMs("idle", 60_000, {}, 0)).toBe(120_000);
+		expect(cloudPollMs("active", 5_000, { userDriven: true }, 0)).toBe(4_000);
+		expect(cloudPollMs("active", 5_000, { userDriven: true }, 1)).toBe(6_000);
+	});
+});
+
+describe("cloud pacer", () => {
+	let client: QueryClient;
+	let stops: Array<() => void>;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000, gcTime: Infinity } } });
+		stops = [];
+	});
+
+	afterEach(() => {
+		for (const stop of stops) stop();
+		client.clear();
+		vi.useRealTimers();
+	});
+
+	/** Mounts an observer whose refetchInterval is paced, and records when each read started. */
+	async function observe(pacer: CloudPacer, base: number, options?: CloudPollOptions, key = "cloud-test") {
+		const reads: number[] = [];
+		const observer = new QueryObserver(client, {
+			queryKey: [key],
+			queryFn: async () => {
+				reads.push(Date.now());
+				return reads.length;
+			},
+			refetchInterval: (query) => pacer.poll(query, base, options),
+		});
+		stops.push(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toHaveLength(1);
+		return reads;
+	}
+
+	const gaps = (reads: number[]) => reads.slice(1).map((at, index) => at - reads[index]!);
+
+	it("reads every 30 to 36 s while active, with waits that differ", async () => {
+		const presence = fakePresence();
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 5_000);
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		const waits = gaps(reads);
+		expect(waits.length).toBeGreaterThanOrEqual(16);
+		expect(waits.length).toBeLessThanOrEqual(20);
+		expect(Math.min(...waits)).toBeGreaterThanOrEqual(CLOUD_POLL_MIN_MS);
+		expect(Math.max(...waits)).toBeLessThanOrEqual(36_000);
+		expect(new Set(waits).size).toBeGreaterThan(1);
+	});
+
+	it("keeps a shorter interval the person waits on, +-20%", async () => {
+		const presence = fakePresence();
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 5_000, { userDriven: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		const waits = gaps(reads);
+		expect(Math.min(...waits)).toBeGreaterThanOrEqual(4_000);
+		expect(Math.max(...waits)).toBeLessThanOrEqual(6_000);
+		expect(waits.length).toBeGreaterThanOrEqual(10);
+	});
+
+	it("reads every 2 to 2.4 minutes while idle", async () => {
+		const presence = fakePresence("idle");
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 5_000, { userDriven: true });
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		const waits = gaps(reads);
+		expect(waits.length).toBeGreaterThanOrEqual(4);
+		expect(Math.min(...waits)).toBeGreaterThanOrEqual(CLOUD_POLL_IDLE_MIN_MS);
+		expect(Math.max(...waits)).toBeLessThanOrEqual(144_000);
+	});
+
+	it("reads nothing while away and reads at once on coming back when a read is due", async () => {
+		const presence = fakePresence();
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 60_000);
+		presence.set("away");
+		await vi.advanceTimersByTimeAsync(MINUTES_10);
+		expect(reads).toHaveLength(1);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toHaveLength(2);
+		// Then on the timer again.
+		await vi.advanceTimersByTimeAsync(72_000);
+		expect(reads).toHaveLength(3);
+	});
+
+	it("does not read on coming back when the last read is recent", async () => {
+		const presence = fakePresence();
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 60_000);
+		presence.set("away");
+		await vi.advanceTimersByTimeAsync(10_000);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toHaveLength(1);
+	});
+
+	it("speeds up at once from idle to active when the active interval has passed", async () => {
+		const presence = fakePresence("idle");
+		const reads = await observe(createCloudPacer({ presence: presence.source }), 30_000);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(reads).toHaveLength(1);
+		presence.set("active");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(reads).toHaveLength(2);
+	});
+
+	it("gives the same wait until the query is read again", async () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source });
+		await observe(pacer, 60_000);
+		const query = client.getQueryCache().find({ queryKey: ["cloud-test"] })!;
+		const first = pacer.poll(query, 60_000);
+		expect(pacer.poll(query, 60_000)).toBe(first);
+		await query.fetch();
+		await vi.advanceTimersByTimeAsync(1);
+		// A later read draws again; over a few reads the wait changes.
+		const draws = new Set([first]);
+		for (let read = 0; read < 5; read++) {
+			await vi.advanceTimersByTimeAsync(1);
+			await query.fetch();
+			draws.add(pacer.poll(query, 60_000));
+		}
+		expect(draws.size).toBeGreaterThan(1);
+	});
+
+	it("runs every subscriber of a key on one timer, not while away, and at once on coming back", () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source, random: () => 0.5 });
+		const a = vi.fn();
+		const b = vi.fn();
+		const stopA = pacer.subscribeTicker("hosts", 30_000, a);
+		const stopB = pacer.subscribeTicker("hosts", 30_000, b);
+		expect(vi.getTimerCount()).toBe(1);
+		vi.advanceTimersByTime(30_000);
+		expect([a.mock.calls.length, b.mock.calls.length]).toEqual([1, 1]);
+		presence.set("away");
+		expect(vi.getTimerCount()).toBe(0);
+		vi.advanceTimersByTime(MINUTES_10);
+		expect(a).toHaveBeenCalledTimes(1);
+		presence.set("active");
+		expect([a.mock.calls.length, b.mock.calls.length]).toEqual([2, 2]);
+		presence.set("idle");
+		vi.advanceTimersByTime(119_000);
+		expect(a).toHaveBeenCalledTimes(2);
+		vi.advanceTimersByTime(1_000);
+		expect(a).toHaveBeenCalledTimes(3);
+		stopA();
+		vi.advanceTimersByTime(120_000);
+		expect([a.mock.calls.length, b.mock.calls.length]).toEqual([3, 4]);
+		stopB();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("keeps ticking when one subscriber throws", () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source, random: () => 0.5 });
+		const fine = vi.fn();
+		stops.push(pacer.subscribeTicker("k", 30_000, () => {
+			throw new Error("boom");
+		}));
+		stops.push(pacer.subscribeTicker("k", 30_000, fine));
+		// The failure is thrown again on its own, just after the tick (a 0 ms
+		// timer set during a fake tick runs 1 ms later).
+		vi.advanceTimersByTime(30_000);
+		expect(fine).toHaveBeenCalledTimes(1);
+		expect(() => vi.advanceTimersByTime(1)).toThrow("boom");
+		vi.advanceTimersByTime(29_999);
+		expect(fine).toHaveBeenCalledTimes(2);
+		expect(() => vi.advanceTimersByTime(1)).toThrow("boom");
+	});
+
+	it("says reads are paused only while away", () => {
+		const presence = fakePresence();
+		const pacer = createCloudPacer({ presence: presence.source });
+		expect(pacer.readsPaused()).toBe(false);
+		presence.set("idle");
+		expect(pacer.readsPaused()).toBe(false);
+		presence.set("away");
+		expect(pacer.readsPaused()).toBe(true);
+	});
+});

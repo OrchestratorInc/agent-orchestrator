@@ -24,6 +24,7 @@ import { useCloudOrg } from "./useCloudOrg";
 import { useMentionsOffered } from "./useMentionsOffered";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "./useWorkspaceQuery";
 import { orchestratorChildrenQueryKey } from "./useOrchestratorChildren";
+import { jitteredMs } from "../lib/cloud-poll";
 
 type UseCloudNotificationsOptions = {
 	/**
@@ -351,7 +352,8 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 				if (controller.signal.aborted) return;
 				refresh();
 				delay = failed ? Math.min(delay * 2, STREAM_RETRY_MAX_MS) : STREAM_RETRY_MS;
-				await pause(delay, controller.signal);
+				// +-20%, so apps that lost the stream together do not come back together.
+				await pause(jitteredMs(delay), controller.signal);
 			}
 		};
 		void run();
@@ -385,7 +387,7 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 				}, onError: refresh });
 				if (controller.signal.aborted) return;
 				refresh();
-				await pause(STREAM_RETRY_MS, controller.signal);
+				await pause(jitteredMs(STREAM_RETRY_MS), controller.signal);
 			}
 		};
 		void reconnect();

@@ -32,6 +32,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
 import { useChatRemoteHost, useChatRemoteSession } from "./chat-image-source";
 import { useChatBrowserOpen } from "./ChatMarkdown";
+import { cloudReadsPaused } from "../../lib/cloud-poll";
 
 type RenderImage = { src: string; alt: string };
 
@@ -312,6 +313,8 @@ function useCloudRenderUrl(path: string): CloudRenderUrl {
 	useEffect(() => {
 		if (!hasAccess) return;
 		const renewIfStale = () => {
+			// Not while nobody can see the app; coming back renews it (focus, visibility).
+			if (cloudReadsPaused()) return;
 			const state = queryClient.getQueryState<CloudRenderAccess>(queryKey);
 			if (state?.fetchStatus === "idle" && cloudRenderAccessFreshFor(state.data) === 0) void refetch();
 		};

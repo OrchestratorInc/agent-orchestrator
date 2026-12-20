@@ -8,6 +8,7 @@ import { CHAT_COMPACT_FEATURE, MESSAGE_RERUN_FEATURE, TURN_RETRY_FEATURE } from 
 import type { ChatEditOutcome } from "../../types/conversation";
 import type { ChatRetryControl } from "./ChatWorkspace";
 import type { CloudChatBranchView } from "./CloudSessionChatSurface";
+import { cloudPoll } from "../../lib/cloud-poll";
 
 /** What a Cloud chat needs to offer Retry, Edit, branch switching and Compact as a local chat does. */
 export interface CloudChatControlsInput {
@@ -51,8 +52,9 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 		queryKey: ["cloud-chat-branches", orgId ?? "", sessionId, lastActivation],
 		enabled: rerunOffered && lastActivation > 0,
 		staleTime: Number.POSITIVE_INFINITY,
-		refetchInterval: (query) => (query.state.status === "error" ? BRANCHES_RETRY_MS : false),
 		queryFn: ({ signal }) => client.getChatBranches(orgId as string, sessionId, { signal }),
+		// The chat waits on this read after the person's edit, so a failed one is tried again soon.
+		refetchInterval: (query) => cloudPoll(query, query.state.status === "error" ? BRANCHES_RETRY_MS : false, { userDriven: true }),
 	});
 	const branches = useMemo<CloudChatBranchView | undefined>(() => {
 		const data = branchesQuery.data;

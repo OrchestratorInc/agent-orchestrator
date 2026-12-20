@@ -7,6 +7,7 @@ import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
 export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
@@ -153,9 +154,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 		enabled: enabled && Boolean(projectId),
 		retry: false,
 		refetchOnWindowFocus: false,
+		// Only while the person waits for the project's chat to be ready.
 		refetchInterval: (query) => {
 			const state = query.state.data?.state;
-			return state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false;
+			return cloudPoll(query, state === "switching" || state === "waiting" ? ENSURE_CHAT_POLL_MS : false, { userDriven: true });
 		},
 	});
 }

@@ -20,6 +20,8 @@ import {
 	cloudWorkspaceReviewSummaryRetry,
 	invalidateCloudWorkspaceReviewEvent,
 	REVIEW_SUMMARY_MAX_FAILED_POLLS,
+	REVIEW_SUMMARY_MAX_POLL_MS,
+	REVIEW_SUMMARY_POLL_MS,
 	reviewSummaryFailedPolls,
 	reviewSummaryPollingStopped,
 	reviewSummaryPollInterval,
@@ -279,10 +281,11 @@ describe("Cloud workspace review summary polling", () => {
 	});
 
 	it("backs off after a failed poll and stops after too many in a row", () => {
-		expect(reviewSummaryPollInterval(0)).toBe(5_000);
-		expect(reviewSummaryPollInterval(1)).toBe(10_000);
-		expect(reviewSummaryPollInterval(2)).toBe(20_000);
-		expect(reviewSummaryPollInterval(5)).toBe(160_000);
+		expect(reviewSummaryPollInterval(0)).toBe(30_000);
+		expect(reviewSummaryPollInterval(1)).toBe(60_000);
+		expect(reviewSummaryPollInterval(2)).toBe(120_000);
+		expect(reviewSummaryPollInterval(3)).toBe(240_000);
+		expect(reviewSummaryPollInterval(5)).toBe(REVIEW_SUMMARY_MAX_POLL_MS);
 		expect(reviewSummaryPollInterval(REVIEW_SUMMARY_MAX_FAILED_POLLS)).toBe(false);
 	});
 
@@ -323,10 +326,11 @@ describe("Cloud workspace review summary polling", () => {
 			expect(starting.getWorkspaceReview).toHaveBeenCalledTimes(2);
 			expect(starting.query()?.state.status).toBe("pending");
 
-			// The timed-out summary is asked again by its backed-off poll (10 s), not before.
-			await vi.advanceTimersByTimeAsync(8_000);
+			// The timed-out summary is asked again by its backed-off poll (60 s
+			// +-20%, lib/cloud-poll), not before.
+			await vi.advanceTimersByTimeAsync(46_000);
 			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
-			await vi.advanceTimersByTimeAsync(1_000);
+			await vi.advanceTimersByTimeAsync(25_000);
 			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(2);
 		} finally {
 			timedOut.unsubscribe();
@@ -368,7 +372,8 @@ describe("Cloud workspace review summary polling", () => {
 		await observer.refetch();
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
 		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(false);
-		await vi.advanceTimersByTimeAsync(5_000);
+		// The next poll comes within the interval +20% (lib/cloud-poll).
+		await vi.advanceTimersByTimeAsync(REVIEW_SUMMARY_POLL_MS * 1.2 + 1_000);
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 2);
 
 		unsubscribe();
@@ -452,7 +457,7 @@ describe("Cloud workspace review summary polling", () => {
 		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
 		expect(find().state.errorUpdateCount).toBe(1);
 		expect(reviewSummaryFailedPolls(find())).toBe(1);
-		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(10_000);
+		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(60_000);
 		queryClient.clear();
 	});
 });

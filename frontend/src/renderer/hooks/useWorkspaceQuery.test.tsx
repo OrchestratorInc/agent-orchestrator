@@ -1145,13 +1145,34 @@ describe("cloud projects made elsewhere", () => {
 			vi.useRealTimers();
 		});
 
-		it("keeps polling a live session", async () => {
+		// A live session is read every 30 s, 24 to 36 s with the jitter. One
+		// that is starting, which the person waits on, every 5 s (4 to 6 s).
+		it("keeps polling a live session every 30 s", async () => {
 			getSessionMock.mockResolvedValue({ session: cloudSession("s-1", "cp-1") });
 			const { Wrapper } = clientWrapper();
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
-			await pollFor(10_000);
+			await pollFor(23_900);
+			expect(getSessionMock).toHaveBeenCalledTimes(1);
+			await pollFor(12_200);
+			expect(getSessionMock).toHaveBeenCalledTimes(2);
+			await pollFor(36_000);
+			expect(getSessionMock).toHaveBeenCalledTimes(3);
+			unmount();
+		});
+
+		it("polls a starting session every 5 s", async () => {
+			getSessionMock.mockResolvedValue({ session: { ...cloudSession("s-1", "cp-1"), observedState: "provisioning", updatedAt: new Date(Date.now()).toISOString() } });
+			const { Wrapper } = clientWrapper();
+			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
+			await pollFor(0);
+			expect(getSessionMock).toHaveBeenCalledTimes(1);
+			await pollFor(3_900);
+			expect(getSessionMock).toHaveBeenCalledTimes(1);
+			await pollFor(2_200);
+			expect(getSessionMock).toHaveBeenCalledTimes(2);
+			await pollFor(6_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(3);
 			unmount();
 		});
@@ -1162,7 +1183,7 @@ describe("cloud projects made elsewhere", () => {
 			const { result, unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-gone", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(result.current.isError).toBe(true);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
 			unmount();
 		});
@@ -1175,12 +1196,12 @@ describe("cloud projects made elsewhere", () => {
 			const { result, unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
 			expect(result.current.isError).toBe(false);
-			// The next poll fails, and its one retry too.
-			await pollFor(5_100);
+			// The next poll, 24 to 36 s later, fails, and its one retry too.
+			await pollFor(36_100);
 			expect(result.current.isError).toBe(true);
 			const calls = getSessionMock.mock.calls.length;
 			expect(calls).toBe(3);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(calls);
 			unmount();
 		});
@@ -1190,7 +1211,7 @@ describe("cloud projects made elsewhere", () => {
 			const { Wrapper } = clientWrapper();
 			const { unmount } = renderHook(() => useCloudSessionQuery("org-1", "s-1", true, true), { wrapper: Wrapper });
 			await pollFor(0);
-			await pollFor(30_000);
+			await pollFor(120_000);
 			expect(getSessionMock).toHaveBeenCalledTimes(1);
 			unmount();
 		});

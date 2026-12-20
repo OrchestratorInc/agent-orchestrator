@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
+import { cloudPoll } from "../lib/cloud-poll";
 
 /** How long before an access prefix expires it is replaced. */
 const ACCESS_REFRESH_MARGIN_MS = 2 * 60_000;
@@ -46,13 +47,14 @@ export function useCloudArtifactAccess(session: Pick<WorkspaceSession, "id" | "c
 		queryKey: cloudArtifactAccessQueryKey(baseUrl, orgId, session.id),
 		enabled: enabled && ready && orgId !== "",
 		staleTime: (query) => accessRefreshIn(query.state.data),
-		refetchInterval: (query) => accessRefreshIn(query.state.data),
 		refetchOnWindowFocus: true,
 		retry: 1,
 		queryFn: async ({ signal }): Promise<CloudArtifactAccess> => {
 			const access = await client.createSessionArtifactAccess(orgId, session.id, { signal });
 			return { root: `${baseUrl.replace(/\/+$/, "")}${access.filesPrefix}`, expiresAt: Date.parse(access.expiresAt) };
 		},
+		// Renewed before it lapses while the app is shown; coming back renews it.
+		refetchInterval: (query) => cloudPoll(query, accessRefreshIn(query.state.data), { lease: true }),
 		select: (access) => access.root,
 	});
 }

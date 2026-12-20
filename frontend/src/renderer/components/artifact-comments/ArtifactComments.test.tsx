@@ -652,7 +652,7 @@ describe("useArtifactComments", () => {
 		expect(result.current.openCount).toBe(1);
 	});
 
-	it("reads once when the panel opens, then every 30 seconds only while it is open", async () => {
+	it("reads once when the panel opens, then every 30 to 36 seconds only while it is open", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const client = fakeClient();
 		// The header's count reads always; opening comments adds the panel's own reader.
@@ -675,7 +675,10 @@ describe("useArtifactComments", () => {
 		// One read for opening, not a second that cancels the first.
 		expect(client.listArtifactShareComments).toHaveBeenCalledTimes(2);
 		expect(client.listArtifactShareComments.mock.calls.every(([, options]) => !options?.signal?.aborted)).toBe(true);
-		await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+		// 30 s, lengthened by up to 20% so apps that opened together drift apart.
+		await act(async () => { await vi.advanceTimersByTimeAsync(28_000); });
+		expect(client.listArtifactShareComments).toHaveBeenCalledTimes(2);
+		await act(async () => { await vi.advanceTimersByTimeAsync(7_100); });
 		await waitFor(() => expect(client.listArtifactShareComments).toHaveBeenCalledTimes(3));
 	});
 

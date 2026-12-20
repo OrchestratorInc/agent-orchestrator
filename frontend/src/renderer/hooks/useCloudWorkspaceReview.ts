@@ -30,6 +30,7 @@ import {
 	type WorkspaceHistoryResponse,
 	type WorkspaceViewParams,
 } from "./useSessionWorkspaceFiles";
+import { type PacedQuery, cloudPoll } from "../lib/cloud-poll";
 
 export const cloudWorkspaceReviewQueryKey = (baseUrl: string, orgId: string, sessionId: string) =>
 	["cloud-workspace-review", baseUrl, orgId, sessionId] as const;
@@ -45,8 +46,12 @@ function repositoryKey(client: CloudCpClient, baseUrl: string, orgId: string, se
 	return repository ? [...key, `repository:${repository}`] as const : key;
 }
 
-/** How often a visible summary is polled while it answers. */
-export const REVIEW_SUMMARY_POLL_MS = 5_000;
+/**
+ * How often a visible summary is polled while it answers. A change in the
+ * workspace reads it at once (invalidateCloudWorkspaceReviewEvent), so the
+ * poll is a safety net.
+ */
+export const REVIEW_SUMMARY_POLL_MS = 30_000;
 /** The longest wait between polls of a summary that keeps failing. */
 export const REVIEW_SUMMARY_MAX_POLL_MS = 5 * 60_000;
 /**
@@ -179,7 +184,7 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// for again (reviewSummaryPollInterval).
 		refetchInterval: args.visible === false
 			? false as const
-			: (query: ReviewSummaryQuery) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query)),
+			: (query: ReviewSummaryQuery & PacedQuery) => cloudPoll(query, reviewSummaryPollInterval(reviewSummaryFailedPolls(query))),
 		// A summary that stopped polling asks again when the window regains
 		// focus, so a worker that recovered meanwhile shows up without a
 		// Retry. The app's queries do not refetch on focus otherwise, and a

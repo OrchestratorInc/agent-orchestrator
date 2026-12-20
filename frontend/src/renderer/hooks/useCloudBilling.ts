@@ -10,6 +10,7 @@ import { useCloudGate } from "./useCloudGate";
 import { cloudBillingQueryKey } from "../lib/cloud-offering";
 import { useCloudOffering } from "./useCloudOffering";
 import { refreshCloudSessionLifecycle } from "./useWorkspaceQuery";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export { cloudBillingQueryKey };
 
@@ -36,11 +37,12 @@ export function useCloudBilling(options: { pollUntil?: number; refreshMs?: numbe
 		// Quickly while a Checkout or Portal visit may be changing the plan; otherwise
 		// as often as a caller showing live usage (the free hour's minutes) asks.
 		// refreshWhile limits that to the summaries the caller can use (not a Free plan's).
-		refetchInterval: (current) =>
-			!offering.selfServeBilling ? false
-				: options.pollUntil && Date.now() < options.pollUntil ? 5_000
-					: options.refreshMs && (!options.refreshWhile || options.refreshWhile(current.state.data)) ? options.refreshMs
-						: false,
+		refetchInterval: (current) => {
+			if (!offering.selfServeBilling) return cloudPoll(current, false);
+			// The person started the Checkout or Portal visit and waits for it.
+			if (options.pollUntil && Date.now() < options.pollUntil) return cloudPoll(current, 5_000, { userDriven: true });
+			return cloudPoll(current, options.refreshMs && (!options.refreshWhile || options.refreshWhile(current.state.data)) ? options.refreshMs : false);
+		},
 	});
 	// A trial or plan that just started resumes the sessions the control plane
 	// paused for the free hour: read the sessions again so the resume shows at once.

@@ -113,6 +113,7 @@ import { sameSentence, usageLimitSentence } from "../../../../../packages/shared
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 import { CloudChatNudge } from "../nudges/Nudges";
+import { cloudPoll } from "../../lib/cloud-poll";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -581,8 +582,12 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
 /** How often the chat's events are read while its stream is up: a safety net. */
-export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
-/** How often they are read while the stream is down or still opening. */
+export const CHAT_EVENTS_SAFETY_POLL_MS = 30_000;
+/**
+ * How often they are read while the stream is down or still opening: the poll
+ * stands in for the push in a chat someone has open, so it is not held to the
+ * 30 s floor (lib/cloud-poll), only slowed while idle and stopped while away.
+ */
 export const CHAT_EVENTS_FALLBACK_POLL_MS = 1_000;
 // Kept where the chat reads it; other readers prefetch with the same lifetime.
 export { CHAT_EVENTS_CACHE_MS };
@@ -2342,7 +2347,6 @@ export function CloudSessionChatSurface({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
 		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true),
 		staleTime: CLOUD_SKILLS_POLL_MS,
-		refetchInterval: CLOUD_SKILLS_POLL_MS,
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
 			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < 3),
 		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
@@ -2350,6 +2354,7 @@ export function CloudSessionChatSurface({
 			: modelsRetryDelay(failures, error),
 		queryFn: async ({ signal }) =>
 			(await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatSkills(cloud!.orgId, session.id, { signal }))).skills,
+		refetchInterval: (query) => cloudPoll(query, CLOUD_SKILLS_POLL_MS),
 	});
 	const skills = useMemo<ChatSkill[]>(
 		() => (skillsQuery.data ?? []).map((skill) => ({ ...skill, displayName: skill.displayName || skill.name })),
@@ -2364,12 +2369,14 @@ export function CloudSessionChatSurface({
 		// window, to exclude refusals that happened while the chat was closed.
 		staleTime: 0,
 		refetchOnMount: "always",
+		// The newest page first, then only what came after the newest event held.
+		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 		// The event stream delivers events as they are committed; the poll only
 		// catches what a dropped or not-yet-open stream missed. An open stream
 		// counts from the moment it opens, so an idle chat slows down at once.
-		refetchInterval: streaming ? CHAT_EVENTS_SAFETY_POLL_MS : CHAT_EVENTS_FALLBACK_POLL_MS,
-		// The newest page first, then only what came after the newest event held.
-		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
+		refetchInterval: (query) => streaming
+			? cloudPoll(query, CHAT_EVENTS_SAFETY_POLL_MS)
+			: cloudPoll(query, CHAT_EVENTS_FALLBACK_POLL_MS, { userDriven: true }),
 	});
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
