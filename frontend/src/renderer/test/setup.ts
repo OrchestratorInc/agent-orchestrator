@@ -133,6 +133,11 @@ if (typeof window !== "undefined") {
 		value: ResizeObserverStub,
 	});
 
+	// jsdom's rAF tracks pending callbacks around a single setInterval, which
+	// wedges after vi.useFakeTimers()/useRealTimers() if a frame was queued.
+	window.requestAnimationFrame = (callback) => window.setTimeout(() => callback(performance.now()), 16);
+	window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+
 	// jsdom has no Web Animations API. Components that animate from a
 	// requestAnimationFrame callback (the file tree's expand slide) would
 	// otherwise throw after their test has already passed.

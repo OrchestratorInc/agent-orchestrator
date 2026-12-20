@@ -2,6 +2,7 @@ import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@t
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sendTextToChat } from "../../lib/chat-context-bus";
 import { chatDraftScopeKey } from "../../lib/chat-drafts";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import type { CloudCpMentionCandidates } from "../../lib/cloud-cp/types";
@@ -269,9 +270,9 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
+		await waitFor(() => expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
 			{ kind: "person", id: "u-chen", name: "Chen Wei" },
-		]);
+		]));
 		first.view.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-1" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
@@ -284,7 +285,7 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(scope)).toHaveLength(1);
+		await waitFor(() => expect(readDraftMentions(scope)).toHaveLength(1));
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(first.onSend).toHaveBeenCalled());
 		await waitFor(() => expect(localStorage.getItem(`ao.chatDraftMentions:${scope}`)).toBeNull());
@@ -370,5 +371,38 @@ describe("a refused send with chips", () => {
 		first.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-refused" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
+	});
+
+	it("skips redundant localStorage writes for repeated empty mention lists", () => {
+		const scope = "mentions-empty-cache";
+		const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
+		const setSpy = vi.spyOn(Storage.prototype, "setItem");
+		try {
+			writeDraftMentions(scope, []);
+			removeSpy.mockClear();
+			setSpy.mockClear();
+			writeDraftMentions(scope, []);
+			writeDraftMentions(scope, []);
+			expect(removeSpy).not.toHaveBeenCalled();
+			expect(setSpy).not.toHaveBeenCalled();
+		} finally {
+			removeSpy.mockRestore();
+			setSpy.mockRestore();
+		}
+	});
+
+	it("preserves pending debounced mentions when external text is added to the chat", async () => {
+		const sessionId = "session-add-to-chat-mentions";
+		const scope = chatDraftScopeKey({ sessionId, incarnation: sessionId });
+		const first = renderComposer({ mentions: mentions(), draftSessionId: sessionId });
+		await typeInLexicalEditor(first.field, "@che");
+		await userEvent.keyboard("{Enter}");
+		await typeInLexicalEditor(first.field, "check this");
+		act(() => {
+			expect(sendTextToChat(sessionId, "quoted line")).toBe(true);
+		});
+		expect(readDraftMentions(scope)).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+		expect(first.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei");
+		first.view.unmount();
 	});
 });

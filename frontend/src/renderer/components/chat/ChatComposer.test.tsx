@@ -11,8 +11,9 @@ import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import { useUiStore } from "../../stores/ui-store";
-import { ChatComposer } from "./ChatComposer";
+import { ChatComposer, pendingDraftFlushCountForTest } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendReferenceToChat } from "../../lib/chat-context-bus";
@@ -23,6 +24,7 @@ import type { ChatSkill } from "../../types/conversation";
 import {
 	type ChatDraftExcerptReference,
 	activateChatDraftScope,
+	chatDraftScopeKey,
 	markChatComposerDeliveryAccepted,
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
@@ -1842,7 +1844,7 @@ describe("sent message recall", () => {
 		expect(readChatSessionDraft(sessionId).composer.text).toBe("saved draft");
 
 		await typeInComposer(field, " again");
-		expect(readChatSessionDraft(sessionId).composer.text).toBe("latest question again");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("latest question again"));
 		// Edited, it is the draft now: the walk is over and Down at its end is a no-op.
 		expect(press(field, "ArrowDown")).toBe(false);
 		await placeLexicalCaret(field, 0);
@@ -1931,7 +1933,7 @@ describe("sent message recall", () => {
 
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(field.querySelector('[data-composer-token="skill"]')).not.toBeNull());
-		expect(readChatSessionDraft(sessionId).composer.text).toBe(composerWireText(field));
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe(composerWireText(field)));
 		expect(composerWireText(field)).not.toBe("my saved draft");
 	});
 
@@ -4807,5 +4809,192 @@ describe("fresh sessions", () => {
 		await act(async () => { accept(); await pending; });
 		await waitFor(() => expect(screen.queryByText("Your next message starts a fresh session.")).not.toBeInTheDocument());
 		expect(readChatSessionDraft(sessionId).composer.resetContext).toBeUndefined();
+	});
+});
+
+describe("debounced draft persistence", () => {
+	it("flushes pending drafts synchronously on blur, unmount, scope switch, pagehide, and hidden visibilitychange", async () => {
+		const s0 = "debounce-flush-blur";
+		const blurred = render(<ChatComposer onSend={vi.fn()} draftSessionId={s0} />);
+		const blurField = screen.getByLabelText("Message the agent");
+		await typeInComposer(blurField, "before blur");
+		expect(readChatSessionDraft(s0).composer.text).toBe("");
+		fireEvent.blur(blurField);
+		expect(readChatSessionDraft(s0).composer.text).toBe("before blur");
+		blurred.unmount();
+
+		const s1 = "debounce-flush-unmount";
+		const first = render(<ChatComposer onSend={vi.fn()} draftSessionId={s1} />);
+		await typeInComposer(screen.getByLabelText("Message the agent"), "before unmount");
+		expect(readChatSessionDraft(s1).composer.text).toBe("");
+		first.unmount();
+		expect(readChatSessionDraft(s1).composer.text).toBe("before unmount");
+
+		const s2 = "debounce-flush-scope-a";
+		const s3 = "debounce-flush-scope-b";
+		const switched = render(<ChatComposer onSend={vi.fn()} draftSessionId={s2} />);
+		await typeInComposer(screen.getByLabelText("Message the agent"), "scope a draft");
+		expect(readChatSessionDraft(s2).composer.text).toBe("");
+		switched.rerender(<ChatComposer onSend={vi.fn()} draftSessionId={s3} />);
+		expect(readChatSessionDraft(s2).composer.text).toBe("scope a draft");
+		await typeInComposer(screen.getByLabelText("Message the agent"), "on pagehide");
+		expect(readChatSessionDraft(s3).composer.text).toBe("");
+		act(() => {
+			window.dispatchEvent(new Event("pagehide"));
+		});
+		expect(readChatSessionDraft(s3).composer.text).toBe("on pagehide");
+
+		await typeInComposer(screen.getByLabelText("Message the agent"), " hidden");
+		expect(readChatSessionDraft(s3).composer.text).toBe("on pagehide");
+		const hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+		Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+		try {
+			act(() => {
+				document.dispatchEvent(new Event("visibilitychange"));
+			});
+			expect(readChatSessionDraft(s3).composer.text).toBe("on pagehide hidden");
+		} finally {
+			if (hiddenDescriptor) Object.defineProperty(document, "hidden", hiddenDescriptor);
+			else delete (document as { hidden?: boolean }).hidden;
+			switched.unmount();
+		}
+	});
+
+	it("retains no pending flush callbacks across re-renders, typing, blurring, and unmounting", async () => {
+		const sessionId = "debounce-flush-no-leak";
+		const scopeKey = chatDraftScopeKey(sessionId);
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
+
+		const onSend = vi.fn();
+		const view = render(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="first" />);
+		const field = screen.getByLabelText("Message the agent");
+
+		await typeInComposer(field, "hello");
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(1);
+
+		view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="second" />);
+		await typeInComposer(field, " world");
+		view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="third" />);
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(1);
+
+		fireEvent.blur(field);
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("hello world");
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
+
+		await typeInComposer(field, " pagehide");
+		view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="fourth" />);
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(1);
+		act(() => {
+			window.dispatchEvent(new Event("pagehide"));
+		});
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("hello world pagehide");
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
+
+		await typeInComposer(field, " hidden");
+		view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="fifth" />);
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(1);
+		const hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+		Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+		try {
+			act(() => {
+				document.dispatchEvent(new Event("visibilitychange"));
+			});
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("hello world pagehide hidden");
+			expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
+		} finally {
+			if (hiddenDescriptor) Object.defineProperty(document, "hidden", hiddenDescriptor);
+			else delete (document as { hidden?: boolean }).hidden;
+		}
+
+		await typeInComposer(field, " unmount");
+		view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionId} emptyPlaceholder="sixth" />);
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(1);
+
+		view.unmount();
+		expect(readChatSessionDraft(sessionId).composer.text).toBe("hello world pagehide hidden unmount");
+		expect(pendingDraftFlushCountForTest(scopeKey)).toBe(0);
+		expect(pendingDraftFlushCountForTest()).toBe(0);
+	});
+});
+
+describe("post-paint snapshot deferral", () => {
+	async function insertCharactersWithoutPaint(field: HTMLElement, text: string) {
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+		if (!editor) throw new Error("Expected a Lexical editor");
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			for (const character of text) {
+				editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
+			}
+		});
+	}
+
+	it("defers snapshot publication past paint and coalesces rapid keystrokes", async () => {
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			const onDraftInput = vi.fn();
+			const { field } = renderComposer({ onDraftInput });
+			frames.length = 0;
+			onDraftInput.mockClear();
+
+			await insertCharactersWithoutPaint(field, "hi");
+			expect(composerWireText(field)).toBe("hi");
+			expect(onDraftInput).not.toHaveBeenCalled();
+			expect(frames).toHaveLength(1);
+
+			act(() => {
+				frames.shift()!(16);
+			});
+			expect(onDraftInput).not.toHaveBeenCalled();
+
+			act(() => {
+				vi.advanceTimersByTime(0);
+			});
+			expect(onDraftInput).toHaveBeenCalledTimes(1);
+			expect(onDraftInput).toHaveBeenCalledWith("hi", 2);
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("flushes synchronously on Enter immediately after typing and submits the exact latest text", async () => {
+		vi.useFakeTimers();
+		const frames: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			const onSend = vi.fn().mockResolvedValue(undefined);
+			const onDraftInput = vi.fn();
+			const { field } = renderComposer({ onSend, onDraftInput });
+			frames.length = 0;
+			onDraftInput.mockClear();
+
+			await insertCharactersWithoutPaint(field, "instant send");
+			expect(onDraftInput).not.toHaveBeenCalled();
+			expect(frames).toHaveLength(1);
+
+			await act(async () => {
+				fireEvent.keyDown(field, { key: "Enter" });
+			});
+			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length);
+			expect(onSend).toHaveBeenCalledTimes(1);
+			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+			vi.useRealTimers();
+		}
 	});
 });
