@@ -2383,6 +2383,7 @@ func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var tooOldErr *ports.ChatAgentVersionError
 	switch {
 	case err == nil:
 		return nil
@@ -2570,6 +2571,8 @@ func mapSessionError(err error) error {
 		// unavailable".
 		return apierr.Conflict("CHAT_RECOVERY_INCONCLUSIVE",
 			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
+	case errors.As(err, &tooOldErr):
+		return apierr.Conflict(ChatAgentUpdateRequiredCode, tooOldErr.Error(), ChatAgentUpdateRequiredDetails(tooOldErr))
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):
@@ -2615,6 +2618,26 @@ func mapSessionError(err error) error {
 	default:
 		return err
 	}
+}
+
+// ChatAgentUpdateRequiredCode is the API code for an agent too old for Chat.
+const ChatAgentUpdateRequiredCode = "CHAT_AGENT_UPDATE_REQUIRED"
+
+// ChatAgentUpdateRequiredDetails tells a client which agent to update and to
+// which version, so it can offer the update itself.
+func ChatAgentUpdateRequiredDetails(err *ports.ChatAgentVersionError) map[string]any {
+	details := map[string]any{
+		"agent":          string(err.Harness),
+		"product":        err.Product,
+		"minimumVersion": err.Minimum,
+	}
+	if err.Installed != "" {
+		details["installedVersion"] = err.Installed
+	}
+	if err.UpdateCommand != "" {
+		details["updateCommand"] = err.UpdateCommand
+	}
+	return details
 }
 
 // projectNotARepoError turns git's raw "not a git repository" exit 128 for a

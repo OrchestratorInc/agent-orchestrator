@@ -220,6 +220,28 @@ export function useStartHarnessUpdate(hostId?: string) {
 	}, [hostId, queryClient, t]);
 }
 
+/**
+ * Starts the update an agent needs before Chat can run, through the same
+ * flow as the notice. noUpdate: this computer cannot update it here (no newer
+ * release seen, or no method Orchestrator maintains), so the Agents page should explain.
+ */
+export function useUpdateAgentForChat(hostId?: string) {
+	const queryClient = useQueryClient();
+	const startHarnessUpdate = useStartHarnessUpdate(hostId);
+	return useCallback(async (agentId: AgentId): Promise<HarnessUpdateStart & { noUpdate?: boolean }> => {
+		let advisory = queryClient.getQueryData<AgentUpdateAdvisory>(updateAdvisoryQueryKey(agentId, hostId));
+		try {
+			if (!hasConfirmedHarnessUpdate(advisory)) advisory = await fetchUpdateAdvisory(agentId, hostId, true);
+		} catch {
+			return { noUpdate: true };
+		}
+		const methodId = maintenanceMethodId(advisory);
+		if (!methodId || !hasConfirmedHarnessUpdate(advisory)) return { noUpdate: true };
+		const result = await startHarnessUpdate({ agentId, methodId });
+		return !result.job && !result.error && !result.inUse ? { ...result, noUpdate: true } : result;
+	}, [hostId, queryClient, startHarnessUpdate]);
+}
+
 const pendingInstallRequests = new Set<symbol>();
 
 /** Marks an install request as in flight until it settles, before its job reaches the shared list. */

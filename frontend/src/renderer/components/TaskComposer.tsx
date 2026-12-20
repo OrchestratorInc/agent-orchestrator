@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
-import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
+import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
+import { isFailedInstallJob, useUpdateAgentForChat, versionLabel } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -121,6 +122,7 @@ const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
 	"CHAT_DRIVER_UNAVAILABLE",
 	"CHAT_DRIVER_INCOMPATIBLE",
+	"CHAT_AGENT_UPDATE_REQUIRED",
 	"CHAT_AUTH_REQUIRED",
 ]);
 
@@ -288,7 +290,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
@@ -1517,6 +1520,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 						setEffortTouched(true);
 						message = t("newTask.savedEffortUnsupported", { defaultValue: "The saved effort is unavailable. The agent default is selected. Review it and start again." });
 					} else message = t("newTask.selectedEffortUnsupported", { defaultValue: "The selected effort is unavailable. Choose another level before starting." });
+				} else if (err.code === "CHAT_AGENT_UPDATE_REQUIRED") {
+					const agent = typeof err.details?.agent === "string" ? err.details.agent : "";
+					const version = typeof err.details?.minimumVersion === "string" ? err.details.minimumVersion : "";
+					// An update command means the agent's own update does not fix it (Pi's pi-acp); the daemon's message names it.
+					if (!err.details?.updateCommand && version && (AGENT_OPTIONS as readonly string[]).includes(agent)) {
+						setErrorAction("update-agent");
+						setAgentUpdate({ agent: agent as AgentId, starting: false });
+						message = t("newTask.agentUpdateRequired", { agent: agentLabel(agent), version: versionLabel(version) });
+					}
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
 					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agents settings to install it, then try again." });
@@ -1687,6 +1699,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	// The free hour is used: Start the trial in Checkout (the plan the free hour
 	// ran on), or choose a plan when the org can no longer start a trial.
+	const updateAgentForChat = useUpdateAgentForChat(hostId);
+	const startAgentUpdate = async (agent: AgentId) => {
+		if (agentUpdate?.starting) return;
+		setAgentUpdate({ agent, starting: true });
+		const result = await updateAgentForChat(agent);
+		setAgentUpdate({ agent, starting: false });
+		if (result.job && !isFailedInstallJob(result.job)) {
+			setError(undefined);
+			setErrorAction(undefined);
+			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
+			return;
+		}
+		if (result.noUpdate || result.inUse) {
+			openGlobalSettings("harness", { focusAgentId: agent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true });
+			return;
+		}
+		setError(result.job?.error || result.error || t("settings.harness.updateFailed"));
+	};
 	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
 		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
 		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
@@ -1741,7 +1771,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
-		errorAction: errorAction === "install-agent" ? {
+		errorAction: errorAction === "update-agent" && agentUpdate ? {
+			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
+			onClick: () => void startAgentUpdate(agentUpdate.agent),
+		} : errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
 		} : errorAction === "open-compute" ? {

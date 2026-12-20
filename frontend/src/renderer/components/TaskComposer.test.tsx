@@ -105,10 +105,11 @@ vi.mock("../lib/api-client", () => ({
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
+	apiErrorDetails: () => undefined,
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
+	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: () => ({ GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete }),
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
@@ -5362,6 +5363,34 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate).toHaveBeenCalledTimes(2);
 		expect(delegate.mock.calls[0][0].body.mode).toBeUndefined();
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
+	});
+});
+
+describe("Chat launch with an agent too old for Chat", () => {
+	it("asks to update the agent to the version Chat needs and starts that update", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		const install = vi.fn(async () => ({ data: { target: "copilot", status: "running" } }));
+		h.post.mockImplementation(async (path: string, options) => {
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93", installedVersion: "1.0.80" } } };
+			if (path === "/api/v1/agents/{agent}/install") return install(options);
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		await screen.findByText("Update GitHub Copilot to version v1.0.93 to use Chat.");
+		fireEvent.click(screen.getByRole("button", { name: "Update" }));
+		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
+		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
 	});
 });
 

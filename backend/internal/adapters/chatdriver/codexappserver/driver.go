@@ -227,8 +227,9 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
-			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
+		return nil, errors.WithStack(&ports.ChatAgentVersionError{
+			Harness: domain.HarnessCodex, Product: "Codex", Installed: installed.String(), Minimum: minimumCodexVersion,
+		})
 	}
 
 	// Binary presence is not protocol compatibility. Complete the same initialize
