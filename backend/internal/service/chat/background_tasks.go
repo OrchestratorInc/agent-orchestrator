@@ -77,6 +77,7 @@ func (s *Service) publishBackgroundTasksChanged(id domain.SessionID) {
 	}
 }
 
+// SetUrgentWriteNotifier registers a callback fired after urgent conversation writes.
 func (s *Service) SetUrgentWriteNotifier(fn func()) {
 	s.deltaMu.Lock()
 	s.onUrgentWrite = fn
@@ -92,6 +93,7 @@ func (s *Service) notifyUrgentWrite() {
 	}
 }
 
+// SubscribeChatDeltas returns a channel of live committed assistant deltas and an unsubscribe function.
 func (s *Service) SubscribeChatDeltas() (<-chan domain.ChatDeltaEvent, func()) {
 	deltas := make(chan domain.ChatDeltaEvent, 256)
 	s.deltaMu.Lock()

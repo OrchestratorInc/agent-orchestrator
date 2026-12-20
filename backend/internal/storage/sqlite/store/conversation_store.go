@@ -3663,6 +3663,7 @@ func (s *Store) AppendAssistantDelta(
 	return err
 }
 
+// AppendAssistantDeltaResult folds a streaming delta into its message and returns the committed row metadata.
 func (s *Store) AppendAssistantDeltaResult(
 	ctx context.Context,
 	conversationID, providerItemID, providerTurnID, delta, messageID string,
@@ -3671,7 +3672,7 @@ func (s *Store) AppendAssistantDeltaResult(
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 
-	existing, err := q.SelectConversationMessageByProviderItem(ctx,
+	_, err := q.SelectConversationMessageByProviderItem(ctx,
 		gen.SelectConversationMessageByProviderItemParams{
 			ConversationID: conversationID,
 			ProviderItemID: providerItemID,
@@ -3687,13 +3688,21 @@ func (s *Store) AppendAssistantDeltaResult(
 			}); appendErr != nil {
 			return domain.AssistantDeltaResult{}, errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
 		}
+		updated, readErr := q.SelectConversationMessageByProviderItem(ctx,
+			gen.SelectConversationMessageByProviderItemParams{
+				ConversationID: conversationID,
+				ProviderItemID: providerItemID,
+			})
+		if readErr != nil {
+			return domain.AssistantDeltaResult{}, errors.Errorf("read updated delta %s: %w", providerItemID, readErr)
+		}
 		return domain.AssistantDeltaResult{
-			MessageID: existing.ID,
-			TurnID:    existing.TurnID.String,
-			Sequence:  existing.Sequence,
-			Revision:  existing.Revision + 1,
-			Streaming: existing.Streaming != 0,
-			CreatedAt: existing.CreatedAt,
+			MessageID: updated.ID,
+			TurnID:    updated.TurnID.String,
+			Sequence:  updated.Sequence,
+			Revision:  updated.Revision,
+			Streaming: updated.Streaming != 0,
+			CreatedAt: updated.CreatedAt,
 		}, nil
 
 	case errors.Is(err, sql.ErrNoRows):

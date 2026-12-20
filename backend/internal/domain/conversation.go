@@ -892,6 +892,7 @@ type ConversationMessage struct {
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
+// AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
 type AssistantDeltaResult struct {
 	MessageID string
 	TurnID    string
@@ -901,6 +902,7 @@ type AssistantDeltaResult struct {
 	CreatedAt time.Time
 }
 
+// ChatDeltaEvent is a committed assistant text delta pushed to opt-in live subscribers.
 type ChatDeltaEvent struct {
 	SessionID      SessionID `json:"sessionId"`
 	ConversationID string    `json:"conversationId"`

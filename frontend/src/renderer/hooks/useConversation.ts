@@ -18,6 +18,7 @@ import {
 	type QueryKey,
 	hashKey,
 	infiniteQueryOptions,
+	replaceEqualDeep,
 	useInfiniteQuery,
 	useIsMutating,
 	useMutation,
@@ -1500,6 +1501,7 @@ export function applyLiveChatDelta(queryClient: QueryClient, delta: LiveChatDelt
 	const { snapshot, needsRefresh } = applyLiveDeltaToSnapshot(live, delta);
 	if (snapshot !== live) {
 		const origin = liveDeltaOrigin.get(live) ?? live;
+		liveDeltaOrigin.set(snapshot, origin);
 		const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
 			...current,
 			pages: [snapshot, ...current.pages.slice(1)],
@@ -1696,6 +1698,26 @@ export function conversationSettled(queryClient: QueryClient, sessionId: string,
 	return chatControllerSettled(conversationControllerState(queryClient, sessionId, hostId));
 }
 
+function isConversationInfiniteData(value: unknown): value is InfiniteData<ConversationSnapshot> {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		Array.isArray((value as { pages?: unknown }).pages)
+	);
+}
+
+function shareConversationPages(oldData: unknown, newData: unknown): unknown {
+	const shared = replaceEqualDeep(oldData, newData);
+	if (!isConversationInfiniteData(newData) || !isConversationInfiniteData(shared)) return shared;
+	const newPage = newData.pages[0];
+	const sharedPage = shared.pages[0];
+	if (!newPage || !sharedPage) return shared;
+	const origin = liveDeltaOrigin.get(newPage);
+	if (origin) liveDeltaOrigin.set(sharedPage, origin);
+	else liveDeltaOrigin.delete(sharedPage);
+	return shared;
+}
+
 export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
@@ -1708,6 +1730,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 			touchConversationLru(client, sessionId, hostId);
 			return page;
 		},
+		structuralSharing: shareConversationPages,
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged

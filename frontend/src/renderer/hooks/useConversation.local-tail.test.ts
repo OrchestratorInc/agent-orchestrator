@@ -427,4 +427,50 @@ describe("applyLiveChatDelta", () => {
 			clearLiveChatDeltas(client);
 		}
 	});
+
+	it("preserves durable liveDeltaOrigin through default structural sharing so a seq 5 catch-up tail merges without a full reload", async () => {
+		const initialWire = wire({
+			oldestSequence: 1,
+			latestSequence: 4,
+			hasMoreBefore: true,
+			activeBranchId: "b1",
+			turns: [wireTurn("t1", "completed"), wireTurn("t2", "running")],
+			messages: [wireMessage("m1", "t1", 1), wireMessage("r1", "t1", 3), wireMessage("m2", "t2", 4)],
+			activities: [{ kind: "activity", id: "a1", turnId: "t1", sequence: 2, revision: 1, activityKind: "command", status: "completed", summary: "a1", createdAt: "" }],
+		});
+		getMock.mockResolvedValueOnce(initialWire);
+		await client.fetchInfiniteQuery(conversationQueryOptions("s1"));
+		const firstRowBefore = cached()?.pages[0].items[0];
+		expect(firstRowBefore?.id).toBe("m1");
+
+		expect(applyLiveChatDelta(client, {
+			sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+			sequence: 6, revision: 0, delta: "Hello", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+		})).toBe(false);
+
+		getMock.mockResolvedValueOnce(initialWire);
+		await client.fetchInfiniteQuery({ ...conversationQueryOptions("s1"), staleTime: 0 });
+		expect(cached()?.pages[0].latestSequence).toBe(6);
+		expect(cached()?.pages[0].items[0]).toBe(firstRowBefore);
+
+		getMock.mockResolvedValueOnce(wire({
+			afterSequence: 3,
+			oldestSequence: 4,
+			latestSequence: 5,
+			activeBranchId: "b1",
+			turns: [wireTurn("t2", "running")],
+			messages: [wireMessage("m2", "t2", 4)],
+			activities: [{ kind: "activity", id: "a2", turnId: "t2", sequence: 5, revision: 1, activityKind: "command", status: "completed", summary: "a2", createdAt: "" }],
+		}));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		expect(getMock).toHaveBeenCalledTimes(3);
+		expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2"]);
+		expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+			id: "r2",
+			revision: 0,
+			text: "Hello",
+			streaming: true,
+		});
+		clearLiveChatDeltas(client);
+	});
 });

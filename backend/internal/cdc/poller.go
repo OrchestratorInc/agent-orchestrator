@@ -117,7 +117,7 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		full := false
-		woken := false
+		urgent := false
 		budget, refilled := float64(p.burst), time.Now()
 		for {
 			// Reads are not cancellable (see poll), so a backlog of full batches
@@ -125,25 +125,30 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 			if ctx.Err() != nil {
 				return
 			}
-			if !full && !woken {
+			if !full && !urgent {
 				select {
 				case <-ctx.Done():
 					return
 				case <-t.C:
 				case <-p.wake:
 				case <-p.urgentWake:
+					urgent = true
 				}
 			}
-			woken = false
+			wasUrgent := urgent
+			urgent = false
 			n, err := p.poll(ctx)
 			if err != nil {
 				p.logger.Error("cdc poller: poll failed", "err", err)
 			}
 			full = err == nil && n == p.batch
 			if p.wake != nil && (err != nil || n > 0) {
-				// Space polls during a burst of writes.
+				// Space polls during a burst of writes; urgent wakes never incur spacing debt.
 				now := time.Now()
-				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval)) - 1
+				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval))
+				if !wasUrgent {
+					budget = max(0, budget-1)
+				}
 				refilled = now
 				wait := p.gap
 				if budget < 1 {
@@ -157,7 +162,7 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 				case <-timer.C:
 				case <-p.urgentWake:
 					timer.Stop()
-					woken = true
+					urgent = true
 				}
 			}
 		}
