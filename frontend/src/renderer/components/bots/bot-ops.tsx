@@ -151,10 +151,15 @@ export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children
 	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
 }
 
+/** The id a project's orchestrator has on the bot screens, apart from an equal id on another machine. */
+export function projectBotViewId(workspace: Pick<WorkspaceSummary, "id" | "hostId">): string {
+	return workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id;
+}
+
 /** A project's orchestrator as the bot screens draw it. */
 export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIdentityView, repos: ProjectRepo[], homeSessionId?: string): BotView {
 	return {
-		id: workspace.hostId ? `${workspace.hostId}:${workspace.id}` : workspace.id,
+		id: projectBotViewId(workspace),
 		name: bot.name,
 		color: bot.color,
 		// A project's orchestrator starts with its chat, so its chat's time opens the thread.

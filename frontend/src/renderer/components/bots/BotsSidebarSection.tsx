@@ -1,6 +1,6 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { MoreVertical, Plus, Settings, Trash2 } from "@/components/app-icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
 import { type Bot, useBots } from "../../hooks/useBots";
@@ -8,6 +8,7 @@ import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
 import { isSessionRowWorking } from "../../lib/session-presentation";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { cn } from "../../lib/utils";
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
@@ -81,17 +82,18 @@ export function BotsSidebarSection({ renderHeader, workspaces = [] }: SectionPro
  * The bots as faces only, for the collapsed sidebar rail (Interface v2), each
  * drawn by `renderBot` in the rail's own button. Nothing while Bots is off.
  */
-export function BotsSidebarRail({ renderBot, workspaces }: RailProps) {
+export function BotsSidebarRail({ renderBot, workspaces, remoteWorkspaces }: RailProps & { remoteWorkspaces: readonly WorkspaceSummary[] }) {
 	const enabled = useBotsExperience();
 	const mode = useOrchestratorMode();
 	// In Orchestrator V2 the faces are the projects' orchestrators.
-	if (mode === "v2") return <ProjectOrchestratorsRail workspaces={workspaces} renderBot={renderBot} />;
+	if (mode === "v2") return <ProjectOrchestratorsRail workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} renderBot={renderBot} />;
 	if (!enabled) return null;
 	return <BotsRail workspaces={workspaces} renderBot={renderBot} />;
 }
 
-function ProjectOrchestratorsRail({ renderBot, workspaces }: RailProps) {
+function ProjectOrchestratorsRail({ renderBot, workspaces, remoteWorkspaces }: RailProps & { remoteWorkspaces: readonly WorkspaceSummary[] }) {
 	const navigate = useNavigate();
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
 	const showing = useRouterState({
 		select: (state) => {
@@ -103,12 +105,12 @@ function ProjectOrchestratorsRail({ renderBot, workspaces }: RailProps) {
 	});
 	return (
 		<>
-			{workspaces.filter(isProjectBotWorkspace).map((workspace) => {
+			{[...workspaces, ...remoteWorkspaces].filter(isProjectBotWorkspace).map((workspace) => {
 				const key = `${workspace.hostId ?? ""}:${workspace.id}`;
 				const session = newestActiveOrchestrator(workspace.sessions);
 				return renderBot({
 					working: !!session && isSessionRowWorking(session),
-					bot: { id: key, name: workspace.identity?.name ?? workspace.name, color: workspace.identity?.color ?? "" },
+					bot: { id: key, name: [workspace.identity?.name ?? workspace.name, hosts.find((host) => host.hostId === workspace.hostId)?.label].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
 					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
 				});
