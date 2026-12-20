@@ -1582,7 +1582,7 @@ function Picker({
 					aria-label={title}
 					title={title}
 					disabled={disabled}
-					className={cn(TRIGGER_CLASS, LeadIcon ? "px-2" : undefined, alert ? "text-destructive" : undefined)}
+					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1.5" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}
