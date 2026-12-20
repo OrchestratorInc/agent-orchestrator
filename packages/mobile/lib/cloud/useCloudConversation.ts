@@ -9,7 +9,7 @@ import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
-import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
+import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
@@ -564,7 +564,7 @@ export function useCloudConversation(input: {
 		}).catch((cause) => {
 			// Connected meanwhile (the plan lifted, or a wake from elsewhere): nothing to explain.
 			if ((cause instanceof CloudError && cause.code === "SESSION_TERMINATED") || connectedRef.current) setWake({ phase: "idle" });
-			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
+			else if (isPlanRefusal(cause)) setWake({ phase: "refused", message: planRefusalMessage(cause) || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			else setWake({ phase: "failed", message: cloudErrorMessage(cause) });
 		});
 		// wakeAttempt re-runs this after an explicit retry.
@@ -746,7 +746,7 @@ export function useCloudConversation(input: {
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
 			// limit; one that connected meanwhile takes messages, so it is not kept.
-			if (isPlanRefusal(cause) && !connectedRef.current) setWake({ phase: "refused", message: cause.message || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
+			if (isPlanRefusal(cause) && !connectedRef.current) setWake({ phase: "refused", message: planRefusalMessage(cause) || "Your plan's usage limit is reached.", reset: planResetCopy(cause.resetsAt), ...(cause.code ? { code: cause.code } : {}) });
 			throw cause;
 		} finally {
 			setSending(false);

@@ -43,7 +43,8 @@ import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachme
 import { connectedAgents } from "../lib/cloud/agents";
 import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
-import { cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
+import { canManageCredits, cloudPlanBlock, cloudSessionBilled, freeHourOffer, planBlocksCloudSetup } from "../lib/cloud/plan";
+import { useCreditOverflow } from "../lib/cloud/credits";
 import { useCloudPlan } from "../lib/cloud/planStore";
 import { useCloudPlanWatch } from "../lib/cloud/useCloudPlanWatch";
 import { agentModelCatalog, isReleaseCatalog } from "../lib/cloud/modelCatalog";
@@ -227,6 +228,10 @@ function SpawnPage() {
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
 	const planBlock = cloudSelected ? cloudPlanBlock(cloudPlan?.summary, Date.now(), cloudSessionBilled(cloudProjectProvider, cloudState.org?.offering)) : undefined;
+	// A spent window the organization's credits can run past: an owner or
+	// admin turns running on credits on from here, and Start opens.
+	const creditOverflow = useCreditOverflow(cloudState.client, cloudState.org?.id);
+	const offerCredits = Boolean(planBlock?.continueOnCredits) && canManageCredits(cloudState.org?.role);
 	const [harness, setHarness] = useState("");
 	const [agentTouched, setAgentTouched] = useState(false);
 	const [mode, setMode] = useState<SessionMode>("chat");
@@ -670,7 +675,8 @@ function SpawnPage() {
 		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
 		: undefined;
 	const cloudNotices = [
-		...(planBlock ? [planBlock.message] : []),
+		...(planBlock ? [planBlock.continueOnCredits && !offerCredits ? `${planBlock.message} An owner or admin can let sessions run on usage credits.` : planBlock.message] : []),
+		...(offerCredits && creditOverflow.error ? [creditOverflow.error] : []),
 		...(cloudFileNotice ? [cloudFileNotice] : []),
 		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? ["Create a cloud project first: choose New cloud project from the project menu."] : []),
 	];
@@ -1311,7 +1317,12 @@ function SpawnPage() {
 					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
 					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
-					{planBlock ? <Button title="See plan" variant="secondary" icon="info" onPress={() => router.push("/sheets/cloud-plan")} /> : null}
+					{/* Side by side when both show: the dock rides the keyboard, and a
+					    second full-width row pushes the notice under the header. */}
+					{planBlock ? <View style={offerCredits ? styles.planActions : undefined}>
+						{offerCredits ? <Button title="Continue on credits" loading={creditOverflow.pending} onPress={() => void creditOverflow.set(true)} style={styles.planAction} /> : null}
+						<Button title="See plan" variant="secondary" icon="info" onPress={() => router.push("/sheets/cloud-plan")} style={offerCredits ? styles.planAction : undefined} />
+					</View> : null}
 				</View> : null}
 
 				<SpawnComposerControls
@@ -1411,6 +1422,8 @@ const makeStyles = (t: Theme) =>
 		// The chat composer's dock: its side margin and the gap to the keyboard.
 		dock: { paddingHorizontal: space.sm, paddingTop: space.xs, gap: space.xs },
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
+		planActions: { flexDirection: "row", gap: space.xs },
+		planAction: { flex: 1 },
 		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
