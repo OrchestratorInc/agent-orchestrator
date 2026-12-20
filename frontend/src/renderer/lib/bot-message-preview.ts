@@ -49,9 +49,10 @@ function oneLine(text: string): string {
  */
 const DIGEST_MARKER = "[digest]";
 
+/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
 function withoutDigestMarker(text: string): string {
 	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length) : text;
+	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
 }
 
 // A URL ends before trailing punctuation, so "at https://x.dev/." keeps its full stop.

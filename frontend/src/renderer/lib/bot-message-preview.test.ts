@@ -63,6 +63,7 @@ describe("messagePreviewText", () => {
 	it("drops the digest marker in any case", () => {
 		expect(messagePreviewText("[digest] The preview is ready.")).toBe("The preview is ready.");
 		expect(messagePreviewText("  [Digest]  Done.")).toBe("Done.");
+		expect(messagePreviewText("[digest]    **Bold** text")).toBe("Bold text");
 		expect(messagePreviewText("See [digest] below.")).toBe("See [digest] below.");
 	});
 
