@@ -1265,6 +1265,7 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 	if device.Platform == ports.DevicePlatformAndroid && startedHere {
 		// The emulator process the hub just started: the boot AO started.
 		device.BootID = p.emulatorBoots(ctx)[device.Name]
+		p.awaitAndroid(ctx, device.ID)
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does
