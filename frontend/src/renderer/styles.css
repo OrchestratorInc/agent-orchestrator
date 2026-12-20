@@ -3418,6 +3418,11 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 /* ── Global resize state (sidebar / inspector drag) ─────────────────────── */
+@property --ao-sidebar-w {
+	syntax: "*";
+	inherits: false;
+}
+
 /* No grip is painted on resize handles — DO NOT restore
    `body.is-resizing-x [data-slot="resize-handle"]::after` (rejected chrome). */
 body.is-resizing-x {
