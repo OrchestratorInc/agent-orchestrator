@@ -162,7 +162,7 @@ func registeredName(rel string) string {
 }
 
 func artifactPaths(files []MoveImportArtifact) []string {
-	var paths []string
+	paths := make([]string, 0, len(files))
 	for _, file := range files {
 		paths = append(paths, file.Path)
 	}
