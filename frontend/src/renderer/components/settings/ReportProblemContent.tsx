@@ -45,6 +45,7 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 					<a key={label} href={href} className="text-muted-foreground underline-offset-2 hover:underline"
 						onClick={(event) => {
 							event.preventDefault();
+							setError(null);
 							void aoBridge.app.openExternal(href).then(() => {
 								if (destination) void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "succeeded" });
 							}).catch(() => {
