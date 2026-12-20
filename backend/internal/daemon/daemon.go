@@ -787,7 +787,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexAccountSwitches:   store,
 		CodexAccounts: codexappserver.NewAccountFactoryWithResolver(func(resolveCtx context.Context) (string, error) {
 			return codexagent.New().ResolveBinary(resolveCtx)
-		}, log),
+		}, agentaccount.CodexSQLiteHome(codexHome), log),
 		CodexOperationGate: codexOperationGate,
 		ModelGate:          claudeModelGate,
 	}

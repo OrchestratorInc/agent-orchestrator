@@ -1424,6 +1424,7 @@ func (c *conversation) failPendingApprovals() {
 		delete(c.pendingInputs, id)
 		if !input.resolved {
 			input.result <- inputResult{err: errConversationClosed}
+			input.written <- errConversationClosed
 		}
 	}
 	c.mu.Unlock()

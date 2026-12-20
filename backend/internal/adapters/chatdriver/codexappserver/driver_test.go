@@ -40,8 +40,9 @@ func (f fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 // scriptedServer answers client requests from a canned table and lets a test push
 // notifications and server->client requests at the driver.
 type scriptedServer struct {
-	t        *testing.T
-	toClient io.WriteCloser
+	t          *testing.T
+	toClient   io.WriteCloser
+	fromClient io.Closer
 
 	mu                sync.Mutex
 	responses         map[string]string
@@ -130,8 +131,9 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 	serverReads, clientWrites := io.Pipe()
 
 	srv := &scriptedServer{
-		t:        t,
-		toClient: serverWrites,
+		t:          t,
+		toClient:   serverWrites,
+		fromClient: serverReads,
 		responses: map[string]string{
 			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,

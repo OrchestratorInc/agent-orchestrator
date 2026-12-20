@@ -21,6 +21,8 @@ import (
 
 const inputParams = `{"threadId":"thread-1","turnId":"turn-1","itemId":"tool-1","questions":[{"id":"first_value","header":"Direction","question":"Which direction should we take?","options":[{"label":"Native","description":"Use the native protocol"},{"label":"Bridge","description":"Keep the bridge"}]}]}`
 
+const multiQuestionInputParams = `{"threadId":"thread-1","turnId":"turn-1","itemId":"tool-2","questions":[{"id":"direction","header":"Direction","question":"Which direction should we take?","options":[{"label":"Native"},{"label":"Bridge"}]},{"id":"details","header":"Details","question":"Anything else?"}]}`
+
 func TestUserInputProtocolRoundTrip(t *testing.T) {
 	d, srv := newTestDriver(t)
 	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
@@ -109,6 +111,66 @@ func TestUserInputProtocolRoundTrip(t *testing.T) {
 	}
 	if err := responder.ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionCancel}); !errors.Is(err, ports.ErrChatRequestNotPending) {
 		t.Fatalf("stale question resolved: %v", err)
+	}
+}
+
+// A reply the transport could not carry must reach the answer caller as a
+// delivery error, while the typed answer stays in history.
+func TestUserInputReplyWriteFailureIsReported(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	srv.push(`{"id":"undelivered","method":"item/tool/requestUserInput","params":` + inputParams + `}`)
+	ev := nextEvent(t, conv.Events(), ports.ChatEventInputRequested)
+	if err := srv.fromClient.Close(); err != nil {
+		t.Fatal(err)
+	}
+	responder := conv.(ports.ChatInputResponder)
+	err = responder.ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUndelivered) || !errors.Is(err, ErrConnClosed) {
+		t.Fatalf("undelivered answer reported as %v", err)
+	}
+	resolved := nextEvent(t, conv.Events(), ports.ChatEventInputResolved)
+	var detail map[string]any
+	if err := json.Unmarshal(resolved.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if resolved.ActivityStatus != domain.ActivityStatusResolved || detail["action"] != "accept" || !reflect.DeepEqual(detail["content"], map[string]any{"first_value": "Native"}) {
+		t.Fatalf("answer was not preserved: %#v", resolved)
+	}
+	if err := responder.ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionCancel}); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("undelivered answer became actionable again: %v", err)
+	}
+}
+
+func TestUserInputMultiQuestionFormIsDelivered(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	srv.push(`{"id":"multi","method":"item/tool/requestUserInput","params":` + multiQuestionInputParams + `}`)
+	ev := nextEvent(t, conv.Events(), ports.ChatEventInputRequested)
+	if err := conv.(ports.ChatInputResponder).ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionAccept, Content: map[string]any{"direction": "Native", "details": "Ship it"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == `"multi"` && f.Method == "" })
+	var payload userInputReply
+	if err := json.Unmarshal(reply.Result, &payload); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]userInputAnswer{
+		"direction": {Answers: []string{"Native"}},
+		"details":   {Answers: []string{"user_note: Ship it"}},
+	}
+	if reply.Error != nil || !reflect.DeepEqual(payload.Answers, want) {
+		t.Fatalf("native answers = %s, error = %#v", reply.Result, reply.Error)
 	}
 }
 
@@ -433,8 +495,51 @@ func TestUserInputCancelledContextKeepsRequestPending(t *testing.T) {
 	if err := c.ResolveInput(context.Background(), "codex:5:other1", response); !errors.Is(err, ports.ErrChatRequestNotPending) {
 		t.Fatalf("foreign scope answered input: %v", err)
 	}
+	go func() {
+		<-parked.result
+		parked.written <- nil
+	}()
 	if err := c.ResolveInput(context.Background(), c.scopedID("1"), response); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A committed answer must survive caller cancellation: the service still records
+// it, so the adapter reports the post-commit cancellation as undelivered.
+func TestUserInputCommittedAnswerSurvivesCallerCancellation(t *testing.T) {
+	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-parked.result
+		cancel()
+	}()
+	err = c.ResolveInput(ctx, c.scopedID("1"), ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUnconfirmed) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("committed answer cancellation = %v", err)
+	}
+}
+
+// A write that already succeeded is not undone by the caller giving up.
+func TestUserInputAcknowledgedReplyIsNotReportedLost(t *testing.T) {
+	parked, _, err := parseUserInput(json.RawMessage(inputParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parked.written <- nil
+	c := &conversation{providerScopeID: "scope", pendingInputs: map[string]*parkedInput{"1": parked}, events: make(chan ports.ChatEvent, eventBuffer)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-parked.result
+		cancel()
+	}()
+	if err := c.ResolveInput(ctx, c.scopedID("1"), ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}}); err != nil {
+		t.Fatalf("acknowledged answer reported as lost: %v", err)
 	}
 }
 
