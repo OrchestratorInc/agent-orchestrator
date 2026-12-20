@@ -9,7 +9,7 @@ import { Diagram, DiagramColumn, DiagramNode } from "./diagram";
 import { Annotated, Mark } from "./annotated";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
-import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
+import { InstallDownloads } from "./install-downloads";
 import { Actions, AgentColumns, FeatureCard, FeatureGrid, Flow, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, Showcase, ShowcaseItem, TerminalArt } from "./landing";
 
 function textOf(node: ReactNode): string {
@@ -263,33 +263,6 @@ export function PlatformSupport({
         <PlatformCell platform="windows" status={windows} />
       </div>
       {note && <p className="mt-3 text-[13px] text-muted-foreground">{note}</p>}
-    </div>
-  );
-}
-
-export function InstallDownloads() {
-  const downloads = DESKTOP_DOWNLOADS;
-
-  return (
-    <div role="group" aria-label="Download the latest Orchestrator desktop release" className="docs-card-grid not-prose">
-      {downloads.map(({ platform, assets }) => (
-        <div key={platform} className="docs-card">
-          <div className="text-[16px] font-medium tracking-[-0.015em] text-foreground">{platform}</div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {assets.map(([label, asset]) => (
-              <a
-                key={asset}
-                href={downloadUrl(asset)}
-                aria-label={`${label}, ${platform}`}
-                className="docs-button"
-              >
-                <Download />
-                {label}
-              </a>
-            ))}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }
