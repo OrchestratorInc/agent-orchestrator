@@ -842,7 +842,7 @@ const api = {
 			ipcRenderer.invoke("browser:detachAgentTabs", viewId) as Promise<BrowserTabsState>,
 		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
 			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
-		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
+		openTab: (input: { viewId: string; url?: string; preview?: boolean; show?: boolean }) =>
 			ipcRenderer.invoke("browser:openTab", input) as Promise<BrowserTabsState>,
 		getProfile: (viewId: string) =>
 			ipcRenderer.invoke("browser:profile:get", viewId) as Promise<BrowserProfileViewState>,
@@ -1341,8 +1341,8 @@ const api = {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
 		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
+		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string, start?: boolean) =>
+			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId, start === true) as Promise<string>,
 		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
 			const channel = `cloudCp:stream:${streamId}`;
 			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);

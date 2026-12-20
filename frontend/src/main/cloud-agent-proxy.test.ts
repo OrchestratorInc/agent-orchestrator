@@ -170,6 +170,7 @@ describe("cloud agent proxy", () => {
 		proxy = createCloudAgentProxy(() => dataDir);
 		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
 		expect(seen.map((request) => request.url)).toEqual([route("stats")]);
+		expect(new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1", true)).pathname).toBe("/v/cdp");
 	});
 
 	it("tries again after its server failed to start", async () => {

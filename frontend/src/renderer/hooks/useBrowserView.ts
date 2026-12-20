@@ -104,6 +104,8 @@ export type BrowserViewModel = {
 	navigate: (url: string) => Promise<void>;
 	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
 	navigateFromAddress?: (url: string) => Promise<void>;
+	/** A Cloud session's: shows its sandbox's browser, starting it if the agent has not. False when it cannot. */
+	openCloudBrowser?: () => Promise<boolean>;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -1476,6 +1478,25 @@ export function useBrowserView({
 		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
 	);
 
+	const openCloudBrowser = useCallback(async () => {
+		const id = viewIdRef.current;
+		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return false;
+		const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
+		if (viewIdRef.current !== id) return false;
+		const agentTab = tabs?.find((tab) => tab.remote);
+		if (agentTab) {
+			await selectTab(agentTab.id);
+			return true;
+		}
+		const url = await aoBridge.cloudCp
+			.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
+			.catch(() => "");
+		if (!url || viewIdRef.current !== id) return false;
+		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true });
+		if (viewIdRef.current === id) setTabsState(state);
+		return true;
+	}, [cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, hasNativeBrowser, selectTab]);
+
 	// A preview never lands in an agent tab: it goes to the person's preview
 	// tab (one on its origin or another preview's), else to a new tab.
 	const showPreview = useCallback(
@@ -1684,6 +1705,7 @@ export function useBrowserView({
 			slotRef,
 			navigate,
 			navigateFromAddress,
+			openCloudBrowser: cloudSession ? openCloudBrowser : undefined,
 			goBack,
 			goForward,
 			reload,
@@ -1717,7 +1739,7 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, goBack, goForward, reload, stop, modelFindState,
+			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, openCloudBrowser, goBack, goForward, reload, stop, modelFindState,
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,

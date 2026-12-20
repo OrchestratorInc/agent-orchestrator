@@ -50,6 +50,7 @@ import {
 	ChevronRight,
 	ChevronUp,
 	CircleMinus,
+	Cloud,
 	Cookie,
 	Copy,
 	Download,
@@ -78,6 +79,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
 import { useLendHosts } from "../hooks/useLendHosts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useQuery } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -487,6 +490,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationState = { count: 0, screenshotCount: 0, hasDraft: false },
 		setAnnotationMode,
 		annotationAction = async () => undefined,
+		openCloudBrowser,
 	} = browserView;
 	const userBrowser = useUserBrowser();
 	const [urlInput, setUrlInput] = useState(navState.url);
@@ -762,12 +766,22 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
+	const [signinsVersion, setSigninsVersion] = useState(0);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	const [cloudBrowserPending, setCloudBrowserPending] = useState(false);
+	const showCloudBrowser = useCallback(async () => {
+		if (!openCloudBrowser) return;
+		setCloudBrowserPending(true);
+		const opened = await openCloudBrowser().catch(() => false);
+		setCloudBrowserPending(false);
+		if (!opened) showGlobalToast(t("browser.cloudBrowserUnavailable"), undefined, "top-center");
+	}, [openCloudBrowser, showGlobalToast, t]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			setSigninsVersion((version) => version + 1);
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
@@ -1274,6 +1288,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			</DndContext>
 			{/* The session strip's New terminal button, in its action slot. */}
 			<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-tab-strip-action>
+				{openCloudBrowser ? (
+					<BrowserControlTooltip label={t("browser.openCloudBrowser")}>
+						<Button
+							aria-label={t("browser.openCloudBrowser")}
+							disabled={cloudBrowserPending}
+							onClick={() => void showCloudBrowser()}
+							size="icon-sm"
+							type="button"
+							variant="quiet"
+						>
+							<Cloud aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					</BrowserControlTooltip>
+				) : null}
 				<BrowserControlTooltip label={t("browser.openNewTab")}>
 					<Button
 						aria-label={t("browser.openNewTab")}
@@ -1446,6 +1474,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const browserToolbarActions = (
 		<>
+			{openCloudBrowser && tabs.length > 0 ? (
+				<CloudSessionTabLocation
+					onAgentTab={onAgentTab}
+					onSendSignins={signinsTarget ? () => setSigninsOpen(true) : undefined}
+					signinsTarget={signinsTarget}
+					signinsVersion={signinsVersion}
+				/>
+			) : null}
 			{lentTo ? (
 				<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
 					{t("browser.lentTo", { name: lentTo })}
@@ -1800,6 +1836,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
 						onSent={(sites, failed) => {
+							setSigninsVersion((version) => version + 1);
 							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
 							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
 						}}
@@ -2043,6 +2080,45 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		</div>
 	);
 });
+
+function CloudSessionTabLocation({
+	onAgentTab,
+	onSendSignins,
+	signinsTarget,
+	signinsVersion,
+}: {
+	onAgentTab: boolean;
+	onSendSignins?: () => void;
+	signinsTarget: { orgId: string; projectId: string } | null;
+	signinsVersion: number;
+}) {
+	const { t } = useTranslation();
+	const { client, ready, baseUrl } = useCloudCp(onAgentTab && Boolean(signinsTarget));
+	const signins = useQuery({
+		queryKey: ["cloud-browser-signins", baseUrl, signinsTarget?.orgId, signinsTarget?.projectId, signinsVersion],
+		enabled: ready && onAgentTab && Boolean(signinsTarget),
+		retry: false,
+		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
+	});
+	if (!onAgentTab) {
+		return (
+			<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-location-label">
+				{t("browser.onThisComputer")}
+			</span>
+		);
+	}
+	const sites = signins.data?.saved ? signins.data.sites : 0;
+	return (
+		<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-testid="browser-location-label">
+			<span className="truncate">{sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}</span>
+			{onSendSignins && signins.isSuccess ? (
+				<Button className="shrink-0" onClick={onSendSignins} type="button" variant="link">
+					{sites > 0 ? t("browser.signins.update") : t("browser.signins.menuSend")}
+				</Button>
+			) : null}
+		</span>
+	);
+}
 
 function BrowserControlTooltip({
 	children,

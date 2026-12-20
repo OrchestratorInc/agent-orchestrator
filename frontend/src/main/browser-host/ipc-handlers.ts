@@ -548,7 +548,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
-      if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
+      if (!agentTabs.length) void openAgentTab(session, url, "", input.show === true).catch(() => undefined);
       for (const tab of agentTabs) {
         const moved = new URL(url);
         if (tab.agentTab) moved.searchParams.set("tab", tab.agentTab);

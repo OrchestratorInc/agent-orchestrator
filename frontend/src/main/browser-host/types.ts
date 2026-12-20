@@ -178,6 +178,7 @@ export type BrowserOpenTabInput = {
   viewId: string;
   url?: string;
   preview?: boolean;
+  show?: boolean;
 };
 
 export type BrowserShortcutInput = {

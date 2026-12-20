@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -29,6 +30,11 @@ function render(ui: ReactElement) {
 }
 
 const postMock = vi.hoisted(() => vi.fn());
+const getBrowserSignins = vi.hoisted(() => vi.fn());
+
+vi.mock("../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: { getBrowserSignins }, ready: true, loading: false, baseUrl: "https://cp.test", userId: "u1" }),
+}));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
@@ -72,6 +78,7 @@ const hookState = vi.hoisted(() => ({
 	activeTabId: "t1",
 	tabNotice: "",
 	agentBrowserActive: false,
+	openCloudBrowser: undefined as undefined | (() => Promise<boolean>),
 	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished" } | null,
 	profileState: { viewId: "42:sess-1", profileId: null as string | null, temporary: true },
 	previewUrl: undefined as string | undefined,
@@ -116,6 +123,7 @@ vi.mock("../hooks/useBrowserView", () => ({
 			closedTabs: hookState.closedTabs,
 			reopenClosedTab: hookState.reopenClosedTab,
 			agentBrowserActive: hookState.agentBrowserActive,
+			openCloudBrowser: hookState.openCloudBrowser,
 			agentBrowserActivity: hookState.agentBrowserActivity,
 			profileState: hookState.profileState,
 			devtoolsState: hookState.devtoolsState,
@@ -258,6 +266,7 @@ describe("BrowserPanel", () => {
 
 	beforeEach(() => {
 		useUiStore.setState({ globalToast: null, settingsModal: null });
+		hookState.openCloudBrowser = undefined;
 		hookState.navigate.mockReset();
 		hookState.goBack.mockReset();
 		hookState.goForward.mockReset();
@@ -832,6 +841,32 @@ describe("BrowserPanel", () => {
 		expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
 		openExternal.mockRestore();
 		writeText.mockRestore();
+	});
+
+	it("says where a Cloud session's tabs run, and opens its Cloud browser from the tab strip", async () => {
+		const openCloudBrowser = vi.fn().mockResolvedValue(false);
+		hookState.openCloudBrowser = openCloudBrowser;
+		hookState.tabs = [{ id: "t1", url: "https://example.com/", title: "", active: true }];
+		getBrowserSignins.mockResolvedValue({ saved: true, sites: 12, cookies: 40 });
+		const cloudSession = { ...session, cloud: { orgId: "org-1" } };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = () => (
+			<QueryClientProvider client={queryClient}>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={cloudSession} />
+			</QueryClientProvider>
+		);
+		const view = render(panel());
+
+		expect(screen.getByTestId("browser-location-label")).toHaveTextContent("On this computer · not the agent's browser");
+		await userEvent.click(screen.getByRole("button", { name: "Open the Cloud browser" }));
+		expect(openCloudBrowser).toHaveBeenCalledOnce();
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("The Cloud browser can't open right now. Try again in a moment."));
+
+		hookState.tabs = [{ id: "a1", url: "https://example.com/", title: "", active: true, remote: { tabId: "" } }];
+		view.rerender(<TooltipProvider>{panel()}</TooltipProvider>);
+		await waitFor(() => expect(screen.getByTestId("browser-location-label")).toHaveTextContent("Cloud browser · 12 sites signed in"));
+		expect(getBrowserSignins).toHaveBeenCalledWith("org-1", "ws-1", expect.anything());
+		expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
 	});
 
 	it("never hands an agent tab's host-local page to the person's browser", async () => {

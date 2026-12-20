@@ -54,6 +54,7 @@ export type ProjectEnvironment = Schemas["ProjectEnvironment"];
 export type ProjectEnvironmentVariable = Schemas["ProjectEnvironmentVariable"];
 export type PutProjectEnvironmentInput = Schemas["PutProjectEnvironmentInput"];
 export type ProjectIntakeStatus = Schemas["ProjectIntakeStatus"];
+export type BrowserSignins = Schemas["BrowserSignins"];
 export type Cue = Schemas["Cue"];
 export type CueDefinitionInput = Schemas["CueDefinitionInput"];
 export type InvokeCueInput = Schemas["InvokeCueInput"];
