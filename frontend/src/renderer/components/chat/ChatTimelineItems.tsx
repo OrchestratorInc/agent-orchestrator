@@ -368,6 +368,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const visibleGraphemeCountRef = useRef(targetGraphemes.length);
 	const targetGraphemesRef = useRef(targetGraphemes);
 	const messageIdRef = useRef(message.id);
+	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
 	const lastFrameAtRef = useRef<number | undefined>(undefined);
 	const snapshotTimerRef = useRef<number | undefined>(undefined);
@@ -450,10 +451,19 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	}, [cancelDrain, endFinishing]);
 
 	useLayoutEffect(() => {
+		if (openingDoneRef.current === null) {
+			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+		}
+		const markOpeningDone = (text: string) => {
+			if (!openingDoneRef.current && hasOpeningVisibleChars(text, STREAM_OPENING_IMMEDIATE_CHARS)) {
+				openingDoneRef.current = true;
+			}
+		};
 		const showWhole = () => {
 			cancelDrain();
 			visibleRef.current = message.text;
 			visibleGraphemeCountRef.current = targetGraphemes.length;
+			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
 		};
@@ -468,6 +478,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
 			visibleGraphemeCountRef.current = targetGraphemes.length;
+			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
 		}
@@ -520,17 +531,19 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
+				markOpeningDone(message.text);
 				setVisibleText(message.text);
 			} else if (snapshotTimerRef.current === undefined) {
 				snapshotTimerRef.current = window.setTimeout(() => {
 					snapshotTimerRef.current = undefined;
 					visibleRef.current = targetRef.current;
+					markOpeningDone(targetRef.current);
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
 			return;
 		}
-		if (!hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS)) {
+		if (!openingDoneRef.current) {
 			const opening = openingImmediatePrefix(targetGraphemesRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
 			if (opening.count >= targetGraphemesRef.current.length) {
 				showWhole();
@@ -538,6 +551,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			}
 			visibleRef.current = opening.text;
 			visibleGraphemeCountRef.current = opening.count;
+			markOpeningDone(opening.text);
 			setVisibleText(opening.text);
 			scheduleDrain();
 			return;

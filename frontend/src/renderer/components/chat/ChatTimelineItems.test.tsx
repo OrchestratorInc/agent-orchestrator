@@ -530,21 +530,48 @@ describe("AssistantMessage streaming", () => {
 		expect(frames.size).toBe(0);
 	});
 
+	it("preserves opening completion across a short provider rollback and resets on a new message id", () => {
+		const view = render(<AssistantMessage message={message({ text: "Hi" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Hey" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Hey there" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Hey there");
+		expect(frames.size).toBe(0);
+
+		const opening = "Hey there, this reaches the opening burst threshold and keeps streaming.";
+		view.rerender(<AssistantMessage message={message({ text: opening })} />);
+		expect(frames.size).toBeGreaterThan(0);
+
+		view.rerender(<AssistantMessage message={message({ text: "Short" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Short");
+		expect(frames.size).toBe(0);
+
+		view.rerender(<AssistantMessage message={message({ text: "Short continuation" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Short");
+		expect(frames.size).toBeGreaterThan(0);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe("Short continuation");
+		expect(frames.size).toBe(0);
+
+		view.rerender(<AssistantMessage message={message({ id: "assistant-2", text: "\n" })} />);
+		view.rerender(<AssistantMessage message={message({ id: "assistant-2", text: "\nFresh opening" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Fresh opening");
+		expect(frames.size).toBe(0);
+	});
+
 	it("shows a provider correction immediately and starts a fresh drain afterward", () => {
 		const view = render(<AssistantMessage message={message()} />);
 		view.rerender(<AssistantMessage message={message({ text: "a".padEnd(2000, "x") })} />);
 		runFrame(0);
 		runFrame(50);
-		const corrected = "Corrected opening past the immediate burst.";
-		view.rerender(<AssistantMessage message={message({ text: corrected })} />);
-		expect(document.querySelector("p")?.textContent).toBe(corrected);
+		view.rerender(<AssistantMessage message={message({ text: "Corrected" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Corrected");
 		expect(frames.size).toBe(0);
 
-		view.rerender(<AssistantMessage message={message({ text: corrected + " Next sentence" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Corrected text" })} />);
 		runFrame(190);
-		expect(document.querySelector("p")?.textContent).not.toBe(corrected + " Next sentence");
+		expect(document.querySelector("p")?.textContent).not.toBe("Corrected text");
 		drain(230);
-		expect(document.querySelector("p")?.textContent).toBe(corrected + " Next sentence");
+		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
 	});
 
 	it("does not force a character on high-refresh frames", () => {
@@ -655,14 +682,13 @@ describe("AssistantMessage streaming", () => {
 
 	it("resumes smoothing after a long message is corrected to a short snapshot", () => {
 		const view = render(<AssistantMessage message={message({ text: "x".repeat(4001) })} />);
-		const corrected = "Corrected opening past the immediate burst.";
-		view.rerender(<AssistantMessage message={message({ text: corrected })} />);
-		expect(document.querySelector("p")?.textContent).toBe(corrected);
+		view.rerender(<AssistantMessage message={message({ text: "Corrected" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Corrected");
 
-		view.rerender(<AssistantMessage message={message({ text: corrected + " Next" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Corrected text" })} />);
 		expect(frames.size).toBeGreaterThan(0);
 		drain();
-		expect(document.querySelector("p")?.textContent).toBe(corrected + " Next");
+		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
 		expect(frames.size).toBe(0);
 	});
 
