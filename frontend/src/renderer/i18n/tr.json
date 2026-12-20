@@ -2098,6 +2098,7 @@
 	"report.discord": "Discord",
 	"report.email": "E-posta",
 	"report.github": "GitHub",
+	"report.security": "Güvenlik açığını gizli olarak bildir",
 	"report.heading": "Ne yanlış gitti?",
 	"settings.agents": "Hesaplar",
 	"settings.codexAccounts.add": "Hesap ekle",

@@ -222,6 +222,8 @@ Start with the [development guide](docs/development.md) for prerequisites, local
 
 ### Report a bug
 
+For a suspected vulnerability, follow the [private security reporting instructions](SECURITY.md) before sharing any details.
+
 [Open a bug report](https://github.com/OrchestratorInc/agent-orchestrator/issues/new?template=bug_report.yml) from your own GitHub account. A few sentences on what you did and what went wrong are enough; version, OS, and repro steps help if you have them.
 
 A local coding agent can help gather evidence with the [bug-triage skill](.agents/skills/bug-triage/SKILL.md); keep its logs and notes in attachments, and review the draft before submitting it yourself. Please don't have a bot file issues for you.
