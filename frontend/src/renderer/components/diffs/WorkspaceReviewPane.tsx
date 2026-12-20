@@ -8,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, GitCompareArrows, MessageSquarePlus, MoreVertical, Pencil, SearchX } from "@/components/app-icons";
+import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -197,6 +197,7 @@ function useViewedFiles(sessionId: string, selectionKey: string, files: readonly
 }
 
 export function WorkspaceReviewPane({
+	allowVerticalScrollChaining = false,
 	annotation,
 	target,
 	onRetry,
@@ -218,6 +219,7 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 }: {
+	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
 	target: ReviewTarget;
@@ -859,6 +861,8 @@ export function WorkspaceReviewPane({
 	const emptyMessage = changes.kind === "uncommitted" || changes.kind === "staged" || changes.kind === "unstaged"
 		? t(`files.changes.empty.${changes.kind}`)
 		: changes.kind === "combined" ? t("files.noneChanged") : t("files.noneInSource");
+	const emptyLine = changes.kind === "staged" ? t("files.empty.staged") : changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined" ? t("files.empty.description") : undefined;
+	const settledEmpty = allFiles.length === 0 && filesKnown && target.state === "ready" && !loading && !firstError && !groupError && emptyLine !== undefined;
 	const conflict = target.conflict;
 
 	// A moved tip or base fails the read it fenced; the views' new tips key new reads.
@@ -995,10 +999,11 @@ export function WorkspaceReviewPane({
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
-			{files.length === 0 ? (
+			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
-					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">{t("files.browseAll")}</Button> : undefined}
-					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
+					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
+					description={settledEmpty ? emptyLine : undefined}
+					scene={settledEmpty ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}
@@ -1007,7 +1012,10 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1 pt-1"
+						className={cn(
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1 pt-1",
+							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
+						)}
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}

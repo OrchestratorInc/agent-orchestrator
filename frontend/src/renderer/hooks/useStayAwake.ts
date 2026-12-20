@@ -3,7 +3,7 @@ import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient 
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { mobileStatusQueryKey } from "../lib/mobile-status-key";
-import { awakeCapability, awakeQueryKey, type AwakeState, useAwake } from "./useAwake";
+import { awakeCapability, awakeQueryKey, type AwakeState, fetchAwakeState, useAwake } from "./useAwake";
 
 type MobileStatus = components["schemas"]["MobileStatusResponse"];
 // idleFallback: the sidebar asked for wake, not specifically closed-lid wake,
@@ -114,7 +114,7 @@ export function useStayAwake(enabled = true) {
 					let timeout: number | undefined;
 					try {
 						const confirmed = await Promise.race([
-							cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, staleTime: 0 }),
+							cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, queryFn: fetchAwakeState, staleTime: 0 }),
 							new Promise<undefined>((resolve) => { timeout = window.setTimeout(resolve, Math.max(0, deadline - Date.now())); }),
 						]);
 						if (!confirmed) break;
@@ -136,7 +136,7 @@ export function useStayAwake(enabled = true) {
 					// A safety stop can happen after the last poll. Re-read the daemon's
 					// structured pause state rather than interpreting its error wording.
 					await cache.cancelQueries({ queryKey: awakeQueryKey });
-					const latest = await cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, staleTime: 0 }).catch(() => undefined);
+					const latest = await cache.fetchQuery<AwakeState>({ queryKey: awakeQueryKey, queryFn: fetchAwakeState, staleTime: 0 }).catch(() => undefined);
 					if (!latest?.paused) throw e;
 					await awake.actAsync({ kind: "resume" });
 					await start();

@@ -629,10 +629,21 @@ WHERE conversation_id = sqlc.arg(conversation_id)
 -- so NULL keeps meaning "use whatever the conversation was started with".
 -- NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
 -- offset, so a multi-byte character here silently corrupts later queries.
+-- A changed approval mode also ends what Orchestrator V2 replaced.
 -- name: UpdateConversationTurnSettings :exec
 UPDATE conversations
-SET model = ?, reasoning_effort = ?, approval_mode = ?, opencode_mode = ?, auto_compact_window = ?, updated_at = ?
-WHERE id = ?;
+SET model = sqlc.arg(model), reasoning_effort = sqlc.arg(reasoning_effort),
+    replaced_approval_mode = CASE WHEN approval_mode IS sqlc.arg(approval_mode) THEN replaced_approval_mode END,
+    approval_mode = sqlc.arg(approval_mode), opencode_mode = sqlc.arg(opencode_mode),
+    auto_compact_window = sqlc.arg(auto_compact_window), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- Fixes the approval mode and keeps the user's own ('' when never chosen) to restore later.
+-- name: FixConversationApprovalMode :exec
+UPDATE conversations
+SET replaced_approval_mode = COALESCE(approval_mode, ''),
+    approval_mode = sqlc.arg(approval_mode), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND approval_mode IS NOT sqlc.arg(approval_mode);
 
 -- Token position for the conversation, latest wins.
 --
@@ -831,18 +842,19 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND turn_id = sqlc.arg(turn_id)
   AND kind = 'plan';
 
--- A running row on a turn that has already settled can never finish. Older
--- daemons stored replayed provider retry/limit notices this way, after their turn
--- had ended, so clients showed a spinner that never stopped. Give each one the
--- status SettleTurn would have written (terminalActivityStatus).
+-- Settle rows on finished turns and idle compactions with no restored outcome.
 -- name: SettleStrandedConversationActivities :exec
 UPDATE conversation_activities
-SET status = CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
+SET status = CASE WHEN turn_id IS NULL THEN 'failed'
+    ELSE CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
         WHEN 'completed' THEN 'completed'
         WHEN 'recovered' THEN 'recovered'
         WHEN 'interrupted' THEN 'cancelled'
         ELSE 'failed'
-    END,
+    END END,
+    detail_json = CASE WHEN turn_id IS NULL
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END,
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
@@ -851,13 +863,16 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND turn_id IN (
+  AND (turn_id IN (
       -- Every settled turn in the conversation, including turns an earlier
       -- session handled before a handoff kept them in this timeline.
       SELECT owner.id FROM conversation_turns AS owner
       WHERE owner.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
-  );
+  ) OR (
+      turn_id IS NULL AND kind = 'system'
+      AND json_extract(detail_json, '$.event') = 'compaction'
+  ));
 
 -- A background child's run (a SubagentRun row under its launch) carries no
 -- turn, and so can its steps, since the child runs on its own clock: none of
@@ -891,7 +906,11 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 -- states still identify the affected rows.
 -- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at),
+    detail_json = CASE WHEN turn_id IS NULL AND kind = 'system'
+        AND json_extract(detail_json, '$.event') = 'compaction'
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END
 WHERE status = 'running'
   AND (
       turn_id IN (
@@ -1514,7 +1533,8 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
-       conversation_turns.provider_switch_json
+       conversation_turns.provider_switch_json,
+       conversation_messages.authored_by_user
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -2369,6 +2389,13 @@ SET usage_limit_resets_at = sqlc.arg(resets_at)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND usage_limit_auto_resume = 1;
 
+-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = sqlc.arg(resets_at)
+WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL;
+
 -- Consent and its due deadline are checked in the transaction creating a retry.
 -- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns
@@ -2685,7 +2712,46 @@ GROUP BY t.id
 ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
+-- An orchestrator's conversation belongs to its project: only current_session_id names the session.
 SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
-WHERE c.session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+WHERE (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence;
+
+-- name: SelectFinalAssistantTextsForTurn :many
+-- The texts of a turn's assistant messages after its last tool call, oldest
+-- first: what the turn ended by saying. Narration before a tool call is not
+-- part of it, nor are usage, reasoning or system rows, which can come later.
+SELECT message.text FROM conversation_messages AS message
+WHERE message.turn_id = sqlc.arg(turn_id)
+  AND message.role = 'assistant'
+  AND message.text != ''
+  AND message.sequence > COALESCE((
+    SELECT MAX(activity.sequence) FROM conversation_activities AS activity
+    WHERE activity.turn_id = message.turn_id
+      AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+  ), 0)
+ORDER BY message.sequence ASC;
+
+-- The message that started a turn: its first user message, and whether it is
+-- the conversation's first user message (a spawned session's task).
+-- name: SelectTurnLeadUserMessage :one
+SELECT m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_messages earlier
+           WHERE earlier.conversation_id = m.conversation_id
+             AND earlier.role = 'user'
+             AND earlier.sequence < m.sequence
+       ) AS INTEGER) AS first_user_message
+FROM conversation_messages m
+WHERE m.conversation_id = ? AND m.turn_id = ? AND m.role = 'user'
+ORDER BY m.sequence
+LIMIT 1;
+
+-- The last thing the agent said in a turn.
+-- name: SelectTurnLastAssistantText :one
+SELECT text FROM conversation_messages
+WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
+ORDER BY sequence DESC
+LIMIT 1;

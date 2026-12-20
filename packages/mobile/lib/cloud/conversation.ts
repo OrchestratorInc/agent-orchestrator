@@ -13,6 +13,7 @@ import type {
 	MessageFile,
 	PlanStep,
 } from "../chat/types";
+import { cloudAgentLabel } from "./agents";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
@@ -289,6 +290,20 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (event.type === "session.model_unavailable") {
+			const model = str(payload.model)?.trim();
+			if (!model) continue;
+			const used = payload.reason === "plan" ? str(payload.usedModel) : undefined;
+			const agent = cloudAgentLabel(str(payload.harness) ?? session.harness);
+			items.push({
+				kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: used ? `${model} isn't on your Google plan. Running ${used} instead.`
+					: `${model} isn't available to your ${agent} account in the cloud, so this session uses the default model.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other

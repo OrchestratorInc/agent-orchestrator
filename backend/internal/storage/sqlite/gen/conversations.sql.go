@@ -773,7 +773,11 @@ func (q *Queries) FailDetachedSubagentActivities(ctx context.Context, arg FailDe
 
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?1
+SET status = 'failed', revision = revision + 1, updated_at = ?1,
+    detail_json = CASE WHEN turn_id IS NULL AND kind = 'system'
+        AND json_extract(detail_json, '$.event') = 'compaction'
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END
 WHERE status = 'running'
   AND (
       turn_id IN (
@@ -1005,6 +1009,25 @@ func (q *Queries) FinalizeConversationPlanActivity(ctx context.Context, arg Fina
 		arg.ConversationID,
 		arg.TurnID,
 	)
+	return err
+}
+
+const fixConversationApprovalMode = `-- name: FixConversationApprovalMode :exec
+UPDATE conversations
+SET replaced_approval_mode = COALESCE(approval_mode, ''),
+    approval_mode = ?1, updated_at = ?2
+WHERE id = ?3 AND approval_mode IS NOT ?1
+`
+
+type FixConversationApprovalModeParams struct {
+	ApprovalMode sql.NullString
+	UpdatedAt    time.Time
+	ID           string
+}
+
+// Fixes the approval mode and keeps the user's own (” when never chosen) to restore later.
+func (q *Queries) FixConversationApprovalMode(ctx context.Context, arg FixConversationApprovalModeParams) error {
+	_, err := q.db.ExecContext(ctx, fixConversationApprovalMode, arg.ApprovalMode, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -1963,7 +1986,8 @@ func (q *Queries) ListInterruptedSessions(ctx context.Context, jsonEach interfac
 const listPendingInteractions = `-- name: ListPendingInteractions :many
 SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
-WHERE c.session_id = ?1 AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+WHERE (c.session_id = ?1 OR c.current_session_id = ?1)
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence
 `
 
@@ -1973,6 +1997,7 @@ type ListPendingInteractionsRow struct {
 	Summary string
 }
 
+// An orchestrator's conversation belongs to its project: only current_session_id names the session.
 func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain.SessionID) ([]ListPendingInteractionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingInteractions, sessionID)
 	if err != nil {
@@ -3482,7 +3507,7 @@ func (q *Queries) SelectConversationBranches(ctx context.Context, conversationID
 }
 
 const selectConversationByID = `-- name: SelectConversationByID :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision FROM conversations WHERE id = ? LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision, replaced_approval_mode FROM conversations WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) SelectConversationByID(ctx context.Context, id string) (Conversation, error) {
@@ -3527,12 +3552,13 @@ func (q *Queries) SelectConversationByID(ctx context.Context, id string) (Conver
 		&i.AutoCompactWindow,
 		&i.QueueHeldTurnID,
 		&i.ConfigOptionsRevision,
+		&i.ReplacedApprovalMode,
 	)
 	return i, err
 }
 
 const selectConversationByReview = `-- name: SelectConversationByReview :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision FROM conversations WHERE current_review_id = ? LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision, replaced_approval_mode FROM conversations WHERE current_review_id = ? LIMIT 1
 `
 
 func (q *Queries) SelectConversationByReview(ctx context.Context, currentReviewID sql.NullString) (Conversation, error) {
@@ -3577,12 +3603,13 @@ func (q *Queries) SelectConversationByReview(ctx context.Context, currentReviewI
 		&i.AutoCompactWindow,
 		&i.QueueHeldTurnID,
 		&i.ConfigOptionsRevision,
+		&i.ReplacedApprovalMode,
 	)
 	return i, err
 }
 
 const selectConversationBySession = `-- name: SelectConversationBySession :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision FROM conversations WHERE current_session_id = ?
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision, replaced_approval_mode FROM conversations WHERE current_session_id = ?
 ORDER BY scope = 'project' DESC, created_at DESC, id DESC
 LIMIT 1
 `
@@ -3633,6 +3660,7 @@ func (q *Queries) SelectConversationBySession(ctx context.Context, currentSessio
 		&i.AutoCompactWindow,
 		&i.QueueHeldTurnID,
 		&i.ConfigOptionsRevision,
+		&i.ReplacedApprovalMode,
 	)
 	return i, err
 }
@@ -5020,6 +5048,45 @@ func (q *Queries) SelectConversationsAwaitingLogin(ctx context.Context) ([]Selec
 	return items, nil
 }
 
+const selectFinalAssistantTextsForTurn = `-- name: SelectFinalAssistantTextsForTurn :many
+SELECT message.text FROM conversation_messages AS message
+WHERE message.turn_id = ?1
+  AND message.role = 'assistant'
+  AND message.text != ''
+  AND message.sequence > COALESCE((
+    SELECT MAX(activity.sequence) FROM conversation_activities AS activity
+    WHERE activity.turn_id = message.turn_id
+      AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+  ), 0)
+ORDER BY message.sequence ASC
+`
+
+// The texts of a turn's assistant messages after its last tool call, oldest
+// first: what the turn ended by saying. Narration before a tool call is not
+// part of it, nor are usage, reasoning or system rows, which can come later.
+func (q *Queries) SelectFinalAssistantTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectFinalAssistantTextsForTurn, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectFirstHumanTurnOnBranch = `-- name: SelectFirstHumanTurnOnBranch :one
 SELECT conversation_turns.id
 FROM conversation_turns
@@ -5336,7 +5403,7 @@ func (q *Queries) SelectNextQueuedConversationTurn(ctx context.Context, conversa
 }
 
 const selectProjectConversation = `-- name: SelectProjectConversation :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision FROM conversations WHERE project_id = ? AND scope = 'project' LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, queue_held_turn_id, config_options_revision, replaced_approval_mode FROM conversations WHERE project_id = ? AND scope = 'project' LIMIT 1
 `
 
 func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *domain.ProjectID) (Conversation, error) {
@@ -5381,6 +5448,7 @@ func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *doma
 		&i.AutoCompactWindow,
 		&i.QueueHeldTurnID,
 		&i.ConfigOptionsRevision,
+		&i.ReplacedApprovalMode,
 	)
 	return i, err
 }
@@ -5435,7 +5503,8 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
-       conversation_turns.provider_switch_json
+       conversation_turns.provider_switch_json,
+       conversation_messages.authored_by_user
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -5456,6 +5525,7 @@ type SelectQueuedConversationBatchRow struct {
 	SenderProjectID     string
 	SenderDisplayName   string
 	ProviderSwitchJson  string
+	AuthoredByUser      int64
 }
 
 func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversationID string) ([]SelectQueuedConversationBatchRow, error) {
@@ -5477,6 +5547,7 @@ func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversatio
 			&i.SenderProjectID,
 			&i.SenderDisplayName,
 			&i.ProviderSwitchJson,
+			&i.AuthoredByUser,
 		); err != nil {
 			return nil, err
 		}
@@ -5827,6 +5898,66 @@ func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID st
 	return i, err
 }
 
+const selectTurnLastAssistantText = `-- name: SelectTurnLastAssistantText :one
+SELECT text FROM conversation_messages
+WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
+ORDER BY sequence DESC
+LIMIT 1
+`
+
+type SelectTurnLastAssistantTextParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+// The last thing the agent said in a turn.
+func (q *Queries) SelectTurnLastAssistantText(ctx context.Context, arg SelectTurnLastAssistantTextParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLastAssistantText, arg.ConversationID, arg.TurnID)
+	var text string
+	err := row.Scan(&text)
+	return text, err
+}
+
+const selectTurnLeadUserMessage = `-- name: SelectTurnLeadUserMessage :one
+SELECT m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM conversation_messages earlier
+           WHERE earlier.conversation_id = m.conversation_id
+             AND earlier.role = 'user'
+             AND earlier.sequence < m.sequence
+       ) AS INTEGER) AS first_user_message
+FROM conversation_messages m
+WHERE m.conversation_id = ? AND m.turn_id = ? AND m.role = 'user'
+ORDER BY m.sequence
+LIMIT 1
+`
+
+type SelectTurnLeadUserMessageParams struct {
+	ConversationID string
+	TurnID         sql.NullString
+}
+
+type SelectTurnLeadUserMessageRow struct {
+	Origin           domain.MessageOrigin
+	SenderSessionID  string
+	AuthoredByUser   int64
+	FirstUserMessage int64
+}
+
+// The message that started a turn: its first user message, and whether it is
+// the conversation's first user message (a spawned session's task).
+func (q *Queries) SelectTurnLeadUserMessage(ctx context.Context, arg SelectTurnLeadUserMessageParams) (SelectTurnLeadUserMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, selectTurnLeadUserMessage, arg.ConversationID, arg.TurnID)
+	var i SelectTurnLeadUserMessageRow
+	err := row.Scan(
+		&i.Origin,
+		&i.SenderSessionID,
+		&i.AuthoredByUser,
+		&i.FirstUserMessage,
+	)
+	return i, err
+}
+
 const selectVerifiedAuthenticationTurn = `-- name: SelectVerifiedAuthenticationTurn :one
 SELECT t.id, t.conversation_id, t.handled_by_session_id, t.provider_turn_id, t.controller_generation, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at, t.diff_json, t.rolled_back_at, t.plan_json, t.branch_id, t.promotion_started_at, t.promoted_to_turn_id, t.retry_of_turn_id, t.handled_by_review_id, t.usage_limit_resets_at, t.usage_limit_auto_resume, t.usage_limit_resume_error, t.batched_input, t.provider_input_text, t.failure_code, t.batch_delivery_kind, t.batch_delivery_steer_id, t.artifacts_json, t.released_after_sequence, t.released_rank, t.provider_switch_json FROM conversation_turns t
 JOIN conversations c ON c.id = t.conversation_id
@@ -6012,6 +6143,28 @@ type SetConversationTurnPlanSupersededParams struct {
 func (q *Queries) SetConversationTurnPlanSuperseded(ctx context.Context, arg SetConversationTurnPlanSupersededParams) error {
 	_, err := q.db.ExecContext(ctx, setConversationTurnPlanSuperseded, arg.Superseded, arg.ID)
 	return err
+}
+
+const setConversationTurnUsageLimitReset = `-- name: SetConversationTurnUsageLimitReset :execrows
+UPDATE conversation_turns
+SET usage_limit_resets_at = ?1
+WHERE id = ?2 AND conversation_id = ?3
+  AND state = 'failed' AND rolled_back_at IS NULL
+  AND usage_limit_resets_at IS NULL
+`
+
+type SetConversationTurnUsageLimitResetParams struct {
+	ResetsAt       sql.NullTime
+	ID             string
+	ConversationID string
+}
+
+func (q *Queries) SetConversationTurnUsageLimitReset(ctx context.Context, arg SetConversationTurnUsageLimitResetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConversationTurnUsageLimitReset, arg.ResetsAt, arg.ID, arg.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setQueuedConversationTurnProviderSwitch = `-- name: SetQueuedConversationTurnProviderSwitch :exec
@@ -6277,12 +6430,16 @@ func (q *Queries) SettleStoppedControllerTurns(ctx context.Context, arg SettleSt
 
 const settleStrandedConversationActivities = `-- name: SettleStrandedConversationActivities :exec
 UPDATE conversation_activities
-SET status = CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
+SET status = CASE WHEN turn_id IS NULL THEN 'failed'
+    ELSE CASE (SELECT settled.state FROM conversation_turns AS settled WHERE settled.id = conversation_activities.turn_id)
         WHEN 'completed' THEN 'completed'
         WHEN 'recovered' THEN 'recovered'
         WHEN 'interrupted' THEN 'cancelled'
         ELSE 'failed'
-    END,
+    END END,
+    detail_json = CASE WHEN turn_id IS NULL
+        THEN json_set(detail_json, '$.error', 'No result reported')
+        ELSE detail_json END,
     revision = revision + 1,
     updated_at = ?1
 WHERE conversation_activities.conversation_id = ?2
@@ -6291,13 +6448,16 @@ WHERE conversation_activities.conversation_id = ?2
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND turn_id IN (
+  AND (turn_id IN (
       -- Every settled turn in the conversation, including turns an earlier
       -- session handled before a handoff kept them in this timeline.
       SELECT owner.id FROM conversation_turns AS owner
       WHERE owner.conversation_id = ?2
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
-  )
+  ) OR (
+      turn_id IS NULL AND kind = 'system'
+      AND json_extract(detail_json, '$.event') = 'compaction'
+  ))
 `
 
 type SettleStrandedConversationActivitiesParams struct {
@@ -6305,10 +6465,7 @@ type SettleStrandedConversationActivitiesParams struct {
 	ConversationID string
 }
 
-// A running row on a turn that has already settled can never finish. Older
-// daemons stored replayed provider retry/limit notices this way, after their turn
-// had ended, so clients showed a spinner that never stopped. Give each one the
-// status SettleTurn would have written (terminalActivityStatus).
+// Settle rows on finished turns and idle compactions with no restored outcome.
 func (q *Queries) SettleStrandedConversationActivities(ctx context.Context, arg SettleStrandedConversationActivitiesParams) error {
 	_, err := q.db.ExecContext(ctx, settleStrandedConversationActivities, arg.UpdatedAt, arg.ConversationID)
 	return err
@@ -6599,8 +6756,11 @@ func (q *Queries) UpdateConversationTurnPlan(ctx context.Context, arg UpdateConv
 
 const updateConversationTurnSettings = `-- name: UpdateConversationTurnSettings :exec
 UPDATE conversations
-SET model = ?, reasoning_effort = ?, approval_mode = ?, opencode_mode = ?, auto_compact_window = ?, updated_at = ?
-WHERE id = ?
+SET model = ?1, reasoning_effort = ?2,
+    replaced_approval_mode = CASE WHEN approval_mode IS ?3 THEN replaced_approval_mode END,
+    approval_mode = ?3, opencode_mode = ?4,
+    auto_compact_window = ?5, updated_at = ?6
+WHERE id = ?7
 `
 
 type UpdateConversationTurnSettingsParams struct {
@@ -6617,6 +6777,7 @@ type UpdateConversationTurnSettingsParams struct {
 // so NULL keeps meaning "use whatever the conversation was started with".
 // NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
 // offset, so a multi-byte character here silently corrupts later queries.
+// A changed approval mode also ends what Orchestrator V2 replaced.
 func (q *Queries) UpdateConversationTurnSettings(ctx context.Context, arg UpdateConversationTurnSettingsParams) error {
 	_, err := q.db.ExecContext(ctx, updateConversationTurnSettings,
 		arg.Model,
