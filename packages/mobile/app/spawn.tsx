@@ -1084,14 +1084,14 @@ function SpawnPage() {
 	}, "Couldn't read that file.");
 	const pickPhotos = () => addAttachments(async () => {
 		const remaining = MAX_SPAWN_ATTACHMENTS - attachmentsRef.current.length;
-		if (remaining <= 0) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		if (remaining <= 0) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		// "compatible" asks iOS for a JPEG rather than the library's HEIC
 		// original, which most agents can't open.
 		const assets = await pickAttachmentPhotos({ base64: false, selectionLimit: remaining, compatible: true });
 		return assets?.map((asset, index) => photoPickerAttachment(asset, index, new File(asset.uri))) ?? null;
 	}, "Couldn't open your photo library.");
 	const takePhoto = () => addAttachments(async () => {
-		if (attachmentsRef.current.length >= MAX_SPAWN_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		if (attachmentsRef.current.length >= MAX_SPAWN_ATTACHMENTS) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		const assets = await takeAttachmentPhoto({ base64: false });
 		return assets?.map((asset, index) => photoPickerAttachment(asset, attachmentsRef.current.length + index, new File(asset.uri))) ?? null;
 	}, "Couldn't open the camera.");

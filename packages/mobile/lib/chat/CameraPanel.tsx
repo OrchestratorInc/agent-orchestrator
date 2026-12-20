@@ -14,6 +14,7 @@ import { cameraMenuIcons } from "./cameraMenuIcons";
 import { pinchedZoom, frameCorners } from "./cameraPanelLayout";
 import { ControlGlass } from "./control-glass";
 import { PanelStill, useAttachPanel } from "./useAttachPanel";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 /** The shutter's ring and the white button inside it. */
 export const SHUTTER_SIZE = 68;
@@ -76,7 +77,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 		const timer = setTimeout(() => {
 			if (started.current || closing.value) return;
 			if (cameraTry < CAMERA_START_TRIES) setCameraTry(cameraTry + 1);
-			else void finish(() => request.reject(new Error(CAMERA_UNAVAILABLE)));
+			else void finish(() => request.reject(new AoError("CAMERA_UNAVAILABLE", CAMERA_UNAVAILABLE)));
 		}, CAMERA_START_WAIT_MS);
 		return () => clearTimeout(timer);
 	}, [cameraTry, closing, finish, ready, request]);
@@ -94,11 +95,11 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 		blink.value = withSequence(withTiming(BLINK_DEPTH, { duration: BLINK_IN_MS }), withTiming(0, { duration: BLINK_OUT_MS }));
 		try {
 			const picture = await camera.current?.takePictureAsync({ quality: 0.82, base64: request.base64, imageType: "jpg", exif: false });
-			if (!picture) throw new Error(CAMERA_CAPTURE_FAILED);
+			if (!picture) throw new AoError("CAMERA_CAPTURE_EMPTY", CAMERA_CAPTURE_FAILED);
 			const photo = { uri: picture.uri, width: picture.width, height: picture.height, mimeType: "image/jpeg", base64: picture.base64 ?? null };
 			void land(photo);
 		} catch {
-			void finish(() => request.reject(new Error(CAMERA_CAPTURE_FAILED)));
+			void finish(() => request.reject(new AoError("CAMERA_CAPTURE_FAILED", CAMERA_CAPTURE_FAILED)));
 		}
 	}
 
@@ -157,7 +158,7 @@ export function CameraPanel({ request }: { request: AttachPanelRequest }) {
 								animateShutter={false}
 								// Once running, a mount error is iOS resetting media services, and
 								// the camera restarts itself.
-								onMountError={() => { if (!started.current) void finish(() => request.reject(new Error(CAMERA_UNAVAILABLE))); }}
+								onMountError={() => { if (!started.current) void finish(() => request.reject(new AoError("CAMERA_UNAVAILABLE", CAMERA_UNAVAILABLE))); }}
 							/>
 						</View>
 					</GestureDetector>

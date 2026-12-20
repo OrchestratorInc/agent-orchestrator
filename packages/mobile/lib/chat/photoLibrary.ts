@@ -1,5 +1,6 @@
 import type { CapturedPhoto } from "./attachPanelStore";
 import type { LibraryAccess, LibraryPage, LibraryPhoto } from "./photoLibrary.types";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 // Android has no photos panel: Google Play only lets a chat app read photos
 // through the system picker, which needs no access, so the library module is
@@ -17,5 +18,5 @@ export async function recentPhotos(_after?: string | null): Promise<LibraryPage>
 }
 
 export async function readLibraryPhoto(_photo: LibraryPhoto, _options: { base64: boolean }): Promise<CapturedPhoto> {
-	throw new Error("The photo library isn't available here.");
+	throw new AoError("PHOTO_LIBRARY_UNAVAILABLE", "The photo library isn't available here.");
 }

@@ -12,6 +12,7 @@ import { photoGridCell, photoGridRowLayout, PHOTO_GRID_COLUMNS, PHOTO_GRID_GAP }
 import { readLibraryPhoto, recentPhotos } from "./photoLibrary";
 import type { LibraryPhoto } from "./photoLibrary.types";
 import { PanelStill, useAttachPanel } from "./useAttachPanel";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 export const PHOTO_READ_FAILED = "Couldn't read that photo. Try again.";
 /** How long a photo may take to read before the panel says it is working on it. */
@@ -73,7 +74,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 		} catch {
 			clearTimeout(working);
 			setReading(false);
-			letGo(() => request.reject(new Error(PHOTO_READ_FAILED)));
+			letGo(() => request.reject(new AoError("PHOTO_READ_FAILED", PHOTO_READ_FAILED)));
 		}
 	};
 	const browse = () => {
