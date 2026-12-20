@@ -2321,6 +2321,7 @@ func (s *Service) Interrupt(ctx context.Context, id domain.SessionID) error {
 	return controller.Interrupt(ctx)
 }
 
+// InterruptPreservingQueue interrupts a session's in-flight turn without cancelling queued messages.
 func (s *Service) InterruptPreservingQueue(ctx context.Context, id domain.SessionID) error {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return err

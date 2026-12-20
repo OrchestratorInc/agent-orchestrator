@@ -2651,7 +2651,6 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	cutoff := c.cancelQueuedAt
 	c.cancelQueuedAt = time.Time{}
-	drainAfterInterrupt := c.drainAfterInterrupt
 	c.drainAfterInterrupt = false
 	handoff := c.handoff
 	c.queuedSwitchAsked = false
@@ -2664,9 +2663,6 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			c.log.Error("failed to cancel queued turns", "session", c.sessionID, "error", err)
 			return err
 		}
-		allowDispatch = true
-	}
-	if drainAfterInterrupt {
 		allowDispatch = true
 	}
 	if handoff != controllerHandoffNone && handoff != controllerHandoffInterfaceDrain {
@@ -3427,6 +3423,7 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	return c.interruptTurn(ctx, "", false)
 }
 
+// InterruptPreservingQueue interrupts the active turn without cancelling queued messages.
 func (c *Controller) InterruptPreservingQueue(ctx context.Context) error {
 	return c.interruptTurn(ctx, "", true)
 }
@@ -4810,12 +4807,17 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			activityEvent = "chat.account.reauth"
 		}
 		c.reportActivity(ctx, activityState, activityEvent, now)
+		c.mu.Lock()
+		drainAfterInterrupt := c.drainAfterInterrupt
+		c.drainAfterInterrupt = false
+		c.mu.Unlock()
 		// Only a completed turn releases queued work; a failed or recovered one holds
 		// the queue so it cannot cascade through the same outage (issue #4861). A
 		// prompt the host's watchdog failed for silence is not an outage: the
 		// provider never answered, so the queued messages get their own turns.
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
-			errors.Is(event.Err, ports.ErrChatPromptStalled)
+			errors.Is(event.Err, ports.ErrChatPromptStalled) ||
+			(drainAfterInterrupt && settledTurnState(event) == domain.TurnStateInterrupted)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
 			settledTurnState(event) == domain.TurnStateCompleted {
