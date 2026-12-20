@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -38,6 +39,14 @@ func TestCodexResumeOfAThreadThatNeverStarted(t *testing.T) {
 				t.Fatalf("resume: %v", err)
 			}
 			defer func() { _ = conv.Close() }()
+			start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+			var params map[string]json.RawMessage
+			if err := json.Unmarshal(start.Params, &params); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := params["cwd"]; ok {
+				t.Error("fresh fallback must inherit the process workspace")
+			}
 			if got := conv.ProviderConversationID(); got != "thread-new" {
 				t.Fatalf("thread = %q, want the new thread-new", got)
 			}

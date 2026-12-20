@@ -5,7 +5,6 @@ package agentruntime
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -313,7 +312,7 @@ func appendClaudeSystemPrompt(cmd []string, promptFile, prompt string) ([]string
 
 func buildCodexLaunch(cfg LaunchConfig) []string {
 	cmd := codexBaseCommand(cfg.Binary, cfg.Permission, cfg.ProviderArgs)
-	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
+	cmd = appendCodexCommon(cmd, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--", cfg.Prompt)
 	}
@@ -322,7 +321,7 @@ func buildCodexLaunch(cfg LaunchConfig) []string {
 
 func buildCodexRestore(cfg RestoreConfig, identity string) []string {
 	cmd := append([]string{cfg.Binary, "resume"}, codexBaseArgs(cfg.Permission, cfg.ProviderArgs)...)
-	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
+	cmd = appendCodexCommon(cmd, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	cmd = append(cmd, identity)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--", cfg.Prompt)
@@ -338,14 +337,12 @@ func codexBaseArgs(policy PermissionPolicy, providerArgs []string) []string {
 	args := []string{
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 	}
 	args = append(args, CodexPermissionArgs(policy)...)
 	return append(args, providerArgs...)
 }
 
-func appendCodexCommon(cmd []string, workspace, model, promptFile, prompt string) []string {
-	cmd = append(cmd, CodexWorkspaceTrustArgs(workspace)...)
+func appendCodexCommon(cmd []string, model, promptFile, prompt string) []string {
 	if model = strings.TrimSpace(model); model != "" {
 		cmd = append(cmd, "--model", model)
 	}
@@ -358,28 +355,14 @@ func appendCodexCommon(cmd []string, workspace, model, promptFile, prompt string
 	return cmd
 }
 
-// CodexWorkspaceTrustArgs returns the invocation-scoped project trust override
-// for a checkout, including its resolved path when it differs.
-func CodexWorkspaceTrustArgs(workspace string) []string {
-	path := strings.TrimSpace(workspace)
-	if path == "" {
-		return nil
-	}
-	keys := []string{path}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
-		keys = append(keys, resolved)
-	}
-	entries := make([]string, 0, len(keys))
-	for _, key := range keys {
-		entries = append(entries, codexTOMLString(key)+`={trust_level="trusted"}`)
-	}
-	return []string{"-c", "projects={" + strings.Join(entries, ",") + "}"}
-}
-
 func codexTOMLString(value string) string {
 	if !containsTOMLControl(value) && !strings.Contains(value, "'") {
 		return "'" + value + "'"
 	}
+	return codexTOMLBasicString(value)
+}
+
+func codexTOMLBasicString(value string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range value {

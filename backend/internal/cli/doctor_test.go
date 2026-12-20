@@ -82,7 +82,7 @@ func TestDoctorChecksHarnessVersions(t *testing.T) {
 				return []byte(strings.TrimPrefix(name, "/bin/") + " 1.2.3\n"), nil
 			}
 			// The codex launch-flag canary probes the same binary.
-			if name == "/bin/codex" && len(args) > 0 && (args[0] == "--dangerously-bypass-hook-trust" || args[0] == "features") {
+			if name == "/bin/codex" && len(args) > 0 && args[0] == "features" {
 				return []byte("ok\n"), nil
 			}
 			t.Fatalf("unexpected harness command: %s %v", name, args)
@@ -1148,6 +1148,9 @@ func codexCanaryFake(t *testing.T, probeOutput string, probeErr error) func(cont
 		case name == "/bin/codex" && len(args) == 1 && args[0] == "--version":
 			return []byte("codex-cli 0.136.0\n"), nil
 		case name == "/bin/codex":
+			if len(args) < 2 || args[0] != "features" || !strings.Contains(strings.Join(args, " "), "hooks.state=") {
+				t.Error("expected offline session configuration probe")
+			}
 			return []byte(probeOutput), probeErr
 		default:
 			t.Fatalf("unexpected command: %s %v", name, args)
@@ -1169,7 +1172,7 @@ func TestDoctorCodexLaunchFlagsPass(t *testing.T) {
 func TestDoctorCodexLaunchFlagsWarnOnRejectedFlag(t *testing.T) {
 	setConfigEnv(t)
 	c := doctorContext(t, map[string]string{"git": "/bin/git", "codex": "/bin/codex"},
-		codexCanaryFake(t, "error: unexpected argument '--dangerously-bypass-hook-trust' found\n", errors.New("exit status 2")))
+		codexCanaryFake(t, "error: invalid session config\n", errors.New("exit status 2")))
 
 	check := findDoctorCheck(t, c.runDoctor(context.Background()), "codex-launch-flags")
 	if check.Level != doctorWarn || !strings.Contains(check.Message, "rejected Orchestrator's launch flags") {
