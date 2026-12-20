@@ -1143,7 +1143,9 @@ describe("shell workspace startup", () => {
 });
 
 describe("shell route loader", () => {
-	const loader = Route.options.loader as (args: { context: { queryClient: Pick<QueryClient, "fetchQuery" | "getQueryData"> } }) => Promise<unknown>;
+	const loader = Route.options.loader as (args: {
+		context: { queryClient: Pick<QueryClient, "fetchQuery" | "getQueryData" | "getQueryState"> };
+	}) => Promise<unknown>;
 
 	beforeEach(() => {
 		setApiDaemonStatus({ state: "stopped" });
@@ -1177,6 +1179,27 @@ describe("shell route loader", () => {
 		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData } as unknown as QueryClient } })).resolves.toBe(workspaces);
 		expect(refreshDaemonStatus).toHaveBeenCalledTimes(1);
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
+	});
+
+	it("bypasses the cached fast path and fetches with staleTime 0 when the workspace query is errored", async () => {
+		setApiDaemonStatus({ state: "ready", port: 4777 });
+		setEventsConnectionState("connected");
+		const freshWorkspaces = [...workspaces];
+		const fetchQuery = vi.fn().mockResolvedValueOnce(freshWorkspaces);
+		const getQueryData = vi.fn(() => workspaces);
+		const getQueryState = vi.fn(() => ({ status: "error" as const }));
+
+		await expect(
+			loader({
+				context: {
+					queryClient: { fetchQuery, getQueryData, getQueryState } as unknown as QueryClient,
+				},
+			}),
+		).resolves.toBe(freshWorkspaces);
+		expect(refreshDaemonStatus).not.toHaveBeenCalled();
+		expect(getQueryData).not.toHaveBeenCalled();
+		expect(fetchQuery).toHaveBeenCalledTimes(1);
+		expect(fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 	});
 });
 

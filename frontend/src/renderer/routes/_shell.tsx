@@ -183,12 +183,13 @@ export const Route = createFileRoute("/_shell")({
 		}
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
 		if (useUiStore.getState().firstRunLaunch) return;
-		if (liveReady) {
+		const errored = context.queryClient.getQueryState?.(workspaceQueryKey)?.status === "error";
+		if (liveReady && !errored) {
 			const cached = context.queryClient.getQueryData?.(workspaceQueryKey);
 			if (cached !== undefined) return cached;
 		}
 		return context.queryClient
-			.fetchQuery({ ...workspaceQueryOptions, staleTime: SHELL_LOADER_STALE_MS })
+			.fetchQuery({ ...workspaceQueryOptions, staleTime: errored ? 0 : SHELL_LOADER_STALE_MS })
 			.catch((error: unknown) => {
 				if (isCancelledError(error)) return undefined;
 				throw error;
