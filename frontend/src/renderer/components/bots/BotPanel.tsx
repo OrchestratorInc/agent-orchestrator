@@ -229,7 +229,6 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					shadow
 					disabled={ops.updating}
 					onChange={(color) => ops.update({ color })}
 				/>

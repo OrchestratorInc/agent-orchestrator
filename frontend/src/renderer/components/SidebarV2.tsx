@@ -1381,10 +1381,11 @@ export const SidebarV2 = memo(function SidebarV2({
 				{isCollapsedRail ? (
 					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
 						<BotsSidebarRail
-							renderBot={({ bot, active, open }) => (
+							workspaces={workspaces}
+							renderBot={({ bot, active, open, working }) => (
 								<SidebarMenuItem key={bot.id}>
 									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
-									<SidebarTopNavRow active={active} icon={<BotMascot color={bot.color} size="xs" className="!size-[18px]" />} label={bot.name} onClick={open} tooltip={bot.name} />
+									<SidebarTopNavRow active={active} icon={<BotMascot sidebar working={working} color={bot.color} size="xs" className="!size-[18px]" />} label={bot.name} onClick={open} tooltip={bot.name} />
 								</SidebarMenuItem>
 							)}
 						/>
@@ -1420,6 +1421,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						{/* Bots take the same small section label as Orchestrators and Sessions;
 						    the label itself opens and shuts the list. */}
 						<BotsSidebarSection
+							workspaces={workspaces}
 							renderHeader={({ label, open, onToggle, trailing }) => (
 								<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" data-bots-header="">
 									<Pressable
@@ -1975,6 +1977,7 @@ const ProjectItem = memo(function ProjectItem({
 	// The project's live orchestrator (if any) backs the hover Orchestrator
 	// button: navigate to it when present, otherwise spawn one first.
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
+	const botWorking = !!orchestrator && isSessionRowWorkingIndicator(getSessionRowIndicator(orchestrator));
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, workspace.hostId);
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
@@ -2362,7 +2365,7 @@ const ProjectItem = memo(function ProjectItem({
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
 											) : v2Bot
-												? <BotMascot color={v2Bot.color} baton={false} size="xs" className="size-icon-sm" />
+												? <BotMascot sidebar working={botWorking} color={v2Bot.color} size="xs" className="size-icon-sm" />
 												: <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 											{!(!expanded && projectActivity === "input") && folderReply ? (
 												<ReplyBadge
@@ -2392,7 +2395,7 @@ const ProjectItem = memo(function ProjectItem({
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
 										{v2Bot
-											? <BotMascot color={v2Bot.color} baton={false} size="sm" />
+											? <BotMascot sidebar working={botWorking} color={v2Bot.color} size="sm" />
 											: <ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
@@ -2442,7 +2445,7 @@ const ProjectItem = memo(function ProjectItem({
 									expanded={expanded}
 									// The group names the project once, so its rows show only their branch.
 									icon={v2Bot
-										? <BotMascot color={v2Bot.color} baton={false} size="xs" className="shrink-0" />
+										? <BotMascot sidebar working={botWorking} color={v2Bot.color} size="xs" className="shrink-0" />
 										: <ProjectIcon avatarUrl={avatarUrl} className="size-4 shrink-0" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />}
 									label={displayName}
 									marks={
@@ -3343,7 +3346,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						type="button"
 					>
 						{v2Bot ? (
-							<BotMascot color={v2Bot.color} baton={false} size={detailed ? "md" : "sm"} className="relative z-[1]" />
+							<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={v2Bot.color} size={detailed ? "md" : "sm"} className="relative z-[1]" />
 						) : (
 							<ProjectIcon
 								avatarUrl={avatarUrl}
