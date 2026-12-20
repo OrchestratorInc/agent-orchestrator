@@ -81,4 +81,35 @@ describe("the snapshot renderer without the app window", () => {
 			await fs.rm(directory, { recursive: true, force: true });
 		}
 	});
+
+	it("gives the window a 5:4 job's shape before it draws, and leaves a 16:9 job's as the window opened", async () => {
+		const sized: Array<[number, number]> = [];
+		class FakeWindow {
+			webContents = {
+				setWindowOpenHandler: () => undefined,
+				on: () => undefined,
+				setAudioMuted: () => undefined,
+				setFrameRate: () => undefined,
+				loadURL: () => Promise.resolve(),
+				startPainting: () => undefined,
+				stopPainting: () => undefined,
+				// The page fails at once, so the render ends right after sizing the window.
+				executeJavaScript: () => Promise.reject(new Error("no page")),
+			};
+			once() {}
+			isDestroyed() {
+				return false;
+			}
+			destroy() {}
+			setContentSize(width: number, height: number) {
+				sized.push([width, height]);
+			}
+		}
+		const renderer = createArtifactSnapshotRenderer({ BrowserWindow: FakeWindow as never, pageUrl: () => "app://renderer/artifact-snapshot.html", preload: "preload.js", shellOpen: () => true });
+		await expect(renderer.render(job("wide.html"))).rejects.toThrow();
+		expect(sized).toEqual([]);
+		await expect(renderer.render({ ...job("tile.html"), size: "5:4" })).rejects.toThrow();
+		expect(sized).toEqual([[640, 512]]);
+		renderer.close();
+	});
 });

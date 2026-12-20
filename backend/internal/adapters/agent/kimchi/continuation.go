@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -50,7 +49,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 		var err error
 		home, err = os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("kimchi: resolve native home: %w", err)
+			return "", errors.Errorf("kimchi: resolve native home: %w", err)
 		}
 	}
 	if home == "" || !filepath.IsAbs(home) {
@@ -58,7 +57,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir := filepath.Join(home, ".config", "kimchi", "harness")
 	if requested, _ := kimchiEnvValue(env, kimchiCodingAgentDirEnv); requested != "" && !sameKimchiRoot(requested, dir) {
-		return "", fmt.Errorf("kimchi: this runtime ignores KIMCHI_CODING_AGENT_DIR; requested root %q differs from its native home root %q", requested, dir)
+		return "", errors.Errorf("kimchi: this runtime ignores KIMCHI_CODING_AGENT_DIR; requested root %q differs from its native home root %q", requested, dir)
 	}
 	return dir, nil
 }
@@ -117,7 +116,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return name == bare || strings.HasSuffix(name, suffix)
 	})
 	if err != nil {
-		return "", false, fmt.Errorf("kimchi: scan transcripts: %w", err)
+		return "", false, errors.Errorf("kimchi: scan transcripts: %w", err)
 	}
 	return path, found, nil
 }
@@ -148,13 +147,13 @@ func relocateKimchiImportedSession(ctx context.Context, configDir, nativeID, tra
 		return "", err
 	}
 	if !sameKimchiRoot(configDir, nativeRoot) {
-		return "", fmt.Errorf("kimchi: cannot import from root %q; this runtime only loads sessions from native home root %q", configDir, nativeRoot)
+		return "", errors.Errorf("kimchi: cannot import from root %q; this runtime only loads sessions from native home root %q", configDir, nativeRoot)
 	}
 	if transcriptPath == "" {
 		return "", errors.New("kimchi: no native transcript for native resume")
 	}
 	if launchCWD == "" || !filepath.IsAbs(launchCWD) {
-		return "", fmt.Errorf("kimchi: launch directory must be absolute, got %q", launchCWD)
+		return "", errors.Errorf("kimchi: launch directory must be absolute, got %q", launchCWD)
 	}
 	name := filepath.Base(transcriptPath)
 	if name != sessionID+".jsonl" && !strings.HasSuffix(name, "_"+sessionID+".jsonl") {
@@ -186,7 +185,7 @@ func relocateKimchiImportedSession(ctx context.Context, configDir, nativeID, tra
 		return ctx.Err()
 	}
 	if err := importcopy.CopyOnce(transcriptPath, dest, rewrite, check); err != nil {
-		return "", fmt.Errorf("kimchi: prepare resume copy: %w", err)
+		return "", errors.Errorf("kimchi: prepare resume copy: %w", err)
 	}
 	// Existing copies may hold AO turns, but must still be valid native input.
 	if err := validateKimchiResumeCopy(ctx, dest, sessionID, launchCWD); err != nil {
@@ -212,7 +211,7 @@ func checkKimchiLookup(dir, sessionID, dest string) error {
 		name := entry.Name()
 		if name == sessionID+".jsonl" || strings.HasSuffix(name, "_"+sessionID+".jsonl") {
 			if filepath.Join(dir, name) != dest || !entry.Type().IsRegular() {
-				return fmt.Errorf("kimchi: ambiguous or non-regular resume path %s", filepath.Join(dir, name))
+				return errors.Errorf("kimchi: ambiguous or non-regular resume path %s", filepath.Join(dir, name))
 			}
 		}
 	}
@@ -225,7 +224,7 @@ func validateKimchiResumeCopy(ctx context.Context, path, sessionID, cwd string) 
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("kimchi: resume copy %s is not a regular file", path)
+		return errors.Errorf("kimchi: resume copy %s is not a regular file", path)
 	}
 	f, err := os.Open(path) //nolint:gosec // exact provider lookup path
 	if err != nil {
@@ -242,7 +241,7 @@ func validateKimchiResumeCopy(ctx context.Context, path, sessionID, cwd string) 
 		if len(bytes.TrimSpace(line)) > 0 {
 			session, err := records.observe(line)
 			if err != nil {
-				return fmt.Errorf("kimchi: invalid resume copy: %w", err)
+				return errors.Errorf("kimchi: invalid resume copy: %w", err)
 			}
 			if recordCWD, _ := importcopy.StringField(line, "cwd"); session && recordCWD != cwd {
 				return errors.New("kimchi: resume copy session record does not match the raw launch cwd")
@@ -256,7 +255,7 @@ func validateKimchiResumeCopy(ctx context.Context, path, sessionID, cwd string) 
 		}
 	}
 	if err := records.complete(); err != nil {
-		return fmt.Errorf("kimchi: invalid resume copy: %w", err)
+		return errors.Errorf("kimchi: invalid resume copy: %w", err)
 	}
 	return nil
 }
@@ -280,7 +279,7 @@ func (k *kimchiRecords) observe(line []byte) (bool, error) {
 		} `json:"message"`
 	}
 	if err := json.Unmarshal(line, &rec); err != nil {
-		return false, fmt.Errorf("kimchi: invalid transcript record: %w", err)
+		return false, errors.Errorf("kimchi: invalid transcript record: %w", err)
 	}
 	if k.sessions == 0 && rec.Type != "session" {
 		return false, errors.New("kimchi: first transcript record must be a session")
@@ -321,7 +320,7 @@ func encodeKimchiCwdDir(cwd string) string {
 func canonicalKimchiSessionID(value string) (string, error) {
 	id := strings.TrimSpace(value)
 	if !kimchiSessionIDPattern.MatchString(id) {
-		return "", fmt.Errorf("kimchi: invalid native session id %q", value)
+		return "", errors.Errorf("kimchi: invalid native session id %q", value)
 	}
 	return id, nil
 }

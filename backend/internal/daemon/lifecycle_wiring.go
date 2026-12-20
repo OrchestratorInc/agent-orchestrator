@@ -2,12 +2,11 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -25,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	activityobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/activity"
 	artifactsobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/artifacts"
@@ -49,6 +49,8 @@ type notificationSink interface {
 // lifecycleStack owns the runtime reaper goroutine started with the lifecycle
 // reducer. The reducer itself is only used for wiring observations into storage.
 type lifecycleStack struct {
+	// orchestratorTurnEnded hears each orchestrator turn that ends; set once wake outcomes exist.
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
 	// LCM is the Lifecycle Manager (the canonical write path). It is exposed so
 	// startSession can share the same reducer the reaper drives, rather than
 	// standing up a second store+LCM pair that would diverge under writes.
@@ -86,7 +88,8 @@ type lifecycleStack struct {
 // turn is running; a session change brings it back to its 2 s tick at once.
 const turnFailureIdleTick = 30 * time.Second
 
-func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
+func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, runtime ports.Runtime, messenger ports.AgentMessenger, notifier notificationSink, agentEvents ports.AgentEvents, telemetry ports.EventSink, agents ports.AgentResolver, logger *slog.Logger, sessionChanges <-chan struct{}) *lifecycleStack {
+	orchestratorTurnEnded := &atomic.Pointer[func(domain.SessionRecord)]{}
 	lcm := lifecycle.New(store, messenger,
 		lifecycle.WithNotificationSink(notifier),
 		lifecycle.WithTelemetry(telemetry),
@@ -97,12 +100,15 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		lifecycle.WithActiveSteering(activeTurnSteering(agents)),
 		lifecycle.WithStartupSignalGate(startupSignalGatesInput(agents)),
 		lifecycle.WithUrgentNudgeGate(urgentNudgeWaitingInputSafe(agents)),
+		lifecycle.WithPromptReporting(activitydispatch.ReportsPrompts),
 		lifecycle.WithDataDir(dataDir),
+		lifecycle.WithAgentEvents(agentEvents),
+		lifecycle.WithTurnRecorder(workerTurnRecorder{store: store, logger: logger, orchestratorTurnEnded: orchestratorTurnEnded}),
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
 	activityStart := make(chan struct{})
-	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart})
+	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, Rechecks: lcm})
 	turnFailurePoller := activityobserver.NewTurnFailureObserver(store, lcm, agents, activityobserver.TurnFailureConfig{
 		Logger:   logger,
 		Wake:     sessionChanges,
@@ -118,18 +124,19 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 	artifactVersions := artifactversions.New(store, dataDir, logger)
 	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
 	return &lifecycleStack{
-		LCM:              lcm,
-		ArtifactVersions: artifactVersions,
-		runtimeReaper:    rp,
-		reaperStart:      reaperStart,
-		reaperDone:       rp.Start(ctx),
-		activityDone:     activityPoller.Start(ctx),
-		turnFailureDone:  turnFailurePoller.Start(ctx),
-		nativeDone:       nativeSessionPoller.Start(ctx),
-		herdr:            herdrServer,
-		artifactsDone:    artifactsPoller.Start(ctx),
-		activity:         activityPoller,
-		activityStart:    activityStart,
+		orchestratorTurnEnded: orchestratorTurnEnded,
+		LCM:                   lcm,
+		ArtifactVersions:      artifactVersions,
+		runtimeReaper:         rp,
+		reaperStart:           reaperStart,
+		reaperDone:            rp.Start(ctx),
+		activityDone:          activityPoller.Start(ctx),
+		turnFailureDone:       turnFailurePoller.Start(ctx),
+		nativeDone:            nativeSessionPoller.Start(ctx),
+		herdr:                 herdrServer,
+		artifactsDone:         artifactsPoller.Start(ctx),
+		activity:              activityPoller,
+		activityStart:         activityStart,
 	}
 }
 
@@ -267,10 +274,14 @@ func (l *lifecycleStack) Stop() {
 // processes; ordinary daemon replacement still preserves them for adoption.
 type sessionLifecycle interface {
 	Reconcile(ctx context.Context) error
+	WriteProjectFiles(ctx context.Context, projectID domain.ProjectID) error
+	RefreshReposFiles(ctx context.Context) error
+	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
+	HibernateIdleSubagents(ctx context.Context) error
 	// ReconcileWorkspaceCleanup finishes interrupted workspace cleanups and
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
@@ -286,6 +297,20 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetOrchestratorMode(mode func(context.Context) (domain.OrchestratorMode, error))
+	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
+	MoveTerminalOrchestratorsToChat(ctx context.Context) error
+	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetComputerUseRemote(target func(context.Context) (hostID, label string))
+	SetComputerUseBinding(bind func(sessionID, target string))
+	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
+	SetDevicesOffered(offered func() bool)
+	SetCommitAttributionEnabled(enabled func(context.Context) bool)
+	SetSkillSharingEnabled(enabled func(context.Context) bool)
+	SetCanvasEnabled(enabled func(context.Context) bool)
+	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
+	RefreshClaudeInChrome(ctx context.Context)
+	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
@@ -295,9 +320,11 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
+	SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error
 	// SetShellTerminalCloser late-binds Kill/Cleanup to close a session's
 	// scoped shell terminals before its worktree is torn down. shellterm.Service
 	// is built after Session Manager during boot (see startShellTerminals), so
@@ -324,6 +351,7 @@ type sessionLifecycle interface {
 	// session's durable metadata before the next prompt routes. A later TUI
 	// rebuild reads it back so ChatUI model changes survive the handoff.
 	PersistChatModel(ctx context.Context, id domain.SessionID, model string) error
+	PersistChatEffort(ctx context.Context, id domain.SessionID, effort string) error
 }
 
 // sessionLifecycleMessenger adapts sessionLifecycle to ports.AgentMessenger so
@@ -375,13 +403,13 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Logger:       log,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("session workspace: %w", err)
+		return nil, nil, nil, errors.Errorf("session workspace: %w", err)
 	}
 	scratchWS, err := scratchworkspace.New(scratchworkspace.Options{
 		ManagedRoot: filepath.Join(cfg.DataDir, "worktrees"),
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("scratch session workspace: %w", err)
+		return nil, nil, nil, errors.Errorf("scratch session workspace: %w", err)
 	}
 	ws := workspacerouter.New(workspacerouter.Deps{
 		Git:      gitWS,
@@ -401,13 +429,13 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Browser:             browserLifecycle,
 		BrowserCapabilities: browserCapabilities,
 		AgentBrowserURL:     cfg.AgentBrowserURL,
-		AgentBrowserToken:   cfg.AgentBrowserToken,
 		DataDir:             cfg.DataDir,
 		RunFilePath:         cfg.RunFilePath,
 		BackgroundContext:   ctx,
 		Logger:              log,
 		ReconcileWorkers:    startupReconcileWorkers,
 		CodexOperationGate:  codexOperationGate,
+		TerminateOnPRMerge:  cfg.TerminateOnPRMerge,
 	})
 	mgr.SetAgentReadiness(agentReadiness)
 	scmProvider := newMultiSCMProvider(cfg.GitLab, log)
@@ -452,7 +480,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// writer.
 	if reviewers == nil {
 		if reviewers, err = reviewer.NewResolver(); err != nil {
-			return nil, nil, nil, fmt.Errorf("reviewer resolver: %w", err)
+			return nil, nil, nil, errors.Errorf("reviewer resolver: %w", err)
 		}
 	}
 	reviewerChat, _ := chat.(reviewcore.ReviewerChatController)
@@ -463,6 +491,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Sessions:   store,
 		PRs:        store,
 		Projects:   store,
+		RuleFiles:  gitWS,
 		Launcher: reviewcore.NewLauncher(reviewers, runtime, cfg.DataDir,
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
@@ -527,10 +556,10 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrNotFound)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrNotFound)
 	}
 	if rec.IsTerminated {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrTerminated)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrTerminated)
 	}
 	if m.agents != nil {
 		agent, found := m.agents.Agent(rec.Harness)
@@ -538,7 +567,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 			lock, _ := m.inputLocks.LoadOrStore(id, &terminalMessageAdmission{})
 			admission, validAdmission := lock.(*terminalMessageAdmission)
 			if !validAdmission {
-				return fmt.Errorf("session %s: invalid input admission state", id)
+				return errors.Errorf("session %s: invalid input admission state", id)
 			}
 			admission.Lock()
 			defer admission.Unlock()
@@ -546,7 +575,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error)
 			})
 			if !supports {
-				return fmt.Errorf("session %s: current rendered terminal unavailable", id)
+				return errors.Errorf("session %s: current rendered terminal unavailable", id)
 			}
 			screen, err := reader.GetStyledOutput(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, terminalAdmissionCaptureLines)
 			if err != nil {
@@ -562,7 +591,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				if !hasWitness || !witness.TerminalMessageObserved(admission.pending, admission.baseline, screen) {
 					// Admission resets only on a new runtime handle or launch, so name the
 					// recovery instead of looking like a transient failure.
-					return fmt.Errorf("session %s: prior terminal submission remains unconfirmed; check the terminal, then kill and restore the session to resume Orchestrator input", id)
+					return errors.Errorf("session %s: prior terminal submission remains unconfirmed; check the terminal, then kill and restore the session to resume Orchestrator input", id)
 				}
 				admission.pending = ""
 			}
@@ -574,7 +603,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				return err
 			}
 			if !exists || current.IsTerminated || current.Metadata.RuntimeHandleID != rec.Metadata.RuntimeHandleID || current.Metadata.RuntimeLaunchID != rec.Metadata.RuntimeLaunchID {
-				return fmt.Errorf("session %s: runtime changed before input", id)
+				return errors.Errorf("session %s: runtime changed before input", id)
 			}
 			admission.pending = message
 			admission.baseline = screen
@@ -583,7 +612,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 			if err := m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, message); err != nil {
 				// A runtime may report an error after applying input, so a failed write
 				// stays pending until a native witness or a new runtime generation.
-				return fmt.Errorf("session %s: terminal submission may have been written: %w", id, err)
+				return errors.Errorf("session %s: terminal submission may have been written: %w", id, err)
 			}
 			// A socket write acknowledgement precedes native acceptance. Hold admission
 			// until the adapter witnesses submission through busy chrome or a committed
@@ -600,9 +629,9 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 				}
 				select {
 				case <-ctx.Done():
-					return fmt.Errorf("session %s: terminal submission written but unconfirmed: %w", id, ctx.Err())
+					return errors.Errorf("session %s: terminal submission written but unconfirmed: %w", id, ctx.Err())
 				case <-deadline.C:
-					return fmt.Errorf("session %s: terminal submission written but native echo unconfirmed; do not automatically retry", id)
+					return errors.Errorf("session %s: terminal submission written but native echo unconfirmed; do not automatically retry", id)
 				case <-ticker.C:
 				}
 			}
@@ -611,7 +640,7 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 	}
 	handleID := rec.Metadata.RuntimeHandleID
 	if handleID == "" {
-		return fmt.Errorf("session %s: %w", id, sessionmanager.ErrIncompleteHandle)
+		return errors.Errorf("session %s: %w", id, sessionmanager.ErrIncompleteHandle)
 	}
 	return m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, message)
 }
@@ -663,7 +692,7 @@ func (m *modeAwareMessenger) Send(ctx context.Context, id domain.SessionID, mess
 		m.mu.RUnlock()
 	}
 	if target == nil {
-		return fmt.Errorf("mode-aware lifecycle messenger bound without a target")
+		return errors.Errorf("mode-aware lifecycle messenger bound without a target")
 	}
 	return target.Send(ctx, id, message)
 }
@@ -735,7 +764,7 @@ func buildAgentResolver(defaultAgent string, log *slog.Logger) (ports.AgentResol
 	}
 	resolver := agentRegistry{reg: reg}
 	if _, ok := resolver.Agent(domain.AgentHarness(defaultAgent)); !ok {
-		return nil, fmt.Errorf("configured agent %q is not a registered adapter", defaultAgent)
+		return nil, errors.Errorf("configured agent %q is not a registered adapter", defaultAgent)
 	}
 	ids := make([]string, 0)
 	for _, mf := range reg.Manifests() {
@@ -756,16 +785,16 @@ var _ gitworktree.RepoResolver = projectRepoResolver{}
 func (r projectRepoResolver) RepoPath(projectID domain.ProjectID) (string, error) {
 	rec, ok, err := r.store.GetProject(context.Background(), string(projectID))
 	if err != nil {
-		return "", fmt.Errorf("look up project %q: %w", projectID, err)
+		return "", errors.Errorf("look up project %q: %w", projectID, err)
 	}
 	if !ok {
-		return "", fmt.Errorf("no project registered with id %q — add one with `ao project add`: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("no project registered with id %q — add one with `ao project add`: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	if !rec.ArchivedAt.IsZero() {
-		return "", fmt.Errorf("project %q is archived: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("project %q is archived: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	if rec.Path == "" {
-		return "", fmt.Errorf("project %q has no repo path on record: %w", projectID, sessionmanager.ErrProjectNotResolvable)
+		return "", errors.Errorf("project %q has no repo path on record: %w", projectID, sessionmanager.ErrProjectNotResolvable)
 	}
 	return rec.Path, nil
 }
@@ -802,9 +831,11 @@ var _ sessionmanager.ChatLauncher = chatLauncher{}
 // forward compiles but silently turns the feature off.
 var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
+var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
+var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
+var _ sessionmanager.ChatSettler = chatLauncher{}
 var _ interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
-	RunPromptSuggestionTask(context.Context, domain.SessionID, string, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
@@ -898,12 +929,8 @@ func (c chatLauncher) StartChat(ctx context.Context, cfg sessionmanager.ChatStar
 	return c.svc.StartChat(ctx, cfg)
 }
 
-func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-
-func (c chatLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turnID string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunPromptSuggestionTask(ctx, id, turnID, harness, cfg, prompt)
+func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
+	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
@@ -914,9 +941,10 @@ func (c chatLauncher) RelaySessionChatTurn(ctx context.Context, id domain.Sessio
 	return c.svc.RelaySessionChatTurn(ctx, id, text, clientMessageID, options)
 }
 
-func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error) {
+func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
+		SenderSessionID:    string(sender),
 		SpawnOpeningPrompt: true,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,
@@ -931,6 +959,14 @@ func (c chatLauncher) DrainChatQueue(ctx context.Context, id domain.SessionID) e
 	return c.svc.DrainQueued(ctx, id)
 }
 
+func (c chatLauncher) OpenChats() []domain.SessionID {
+	return c.svc.OpenChats()
+}
+
+func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatSettled(ctx, id)
+}
+
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
 	return c.svc.HasLiveChatController(id)
 }
@@ -943,8 +979,26 @@ func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.Se
 	return c.svc.SwitchToInstalledRelease(ctx, id, minIdle)
 }
 
+func (c chatLauncher) RestartForNewPrompt(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForNewPrompt(ctx, id)
+}
+
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChatForUpdate(ctx, id)
+}
+
+func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForLaunchChange(ctx, id)
+}
+
+func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
+
+func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
+	return c.svc.SaveConversationModel(ctx, id, model, effort)
+}
+
+func (c chatLauncher) MoveUsageLimitedSession(ctx context.Context, id domain.SessionID) bool {
+	return c.svc.MoveUsageLimitedSession(ctx, id)
 }
 
 // WaitForWake lets a version move hold its restart permit until the provider
@@ -980,6 +1034,12 @@ func (c chatLauncher) MarkAccountSwitch(ctx context.Context, id domain.SessionID
 	return c.svc.MarkAccountSwitch(ctx, id, accountID)
 }
 
+// RecordInterfaceTransitionBoundary shows a degraded handoff's boundary notice
+// in the Chat timeline without sending it to the agent.
+func (c chatLauncher) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {
+	return c.svc.RecordInterfaceTransitionBoundary(ctx, id, transitionID, summary)
+}
+
 func (c chatLauncher) PrepareChatHandoff(
 	ctx context.Context,
 	id domain.SessionID,
@@ -994,6 +1054,23 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
+}
+
+// createdPRClaimer hands the pull requests an agent just opened to the session
+// service, which claims them in the background. The chat service starts before
+// the session service exists, so it holds this late-bound handle; a report that
+// arrives before Bind is dropped, leaving the PR to branch attribution and the
+// agent's own claim.
+type createdPRClaimer struct {
+	sessions atomic.Pointer[sessionsvc.Service]
+}
+
+func (c *createdPRClaimer) Bind(svc *sessionsvc.Service) { c.sessions.Store(svc) }
+
+func (c *createdPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if svc := c.sessions.Load(); svc != nil {
+		svc.ClaimCreatedPRs(id, urls)
+	}
 }
 
 // reviewPRRefresher lets a review trigger fetch a worker's PR fresh from the
@@ -1019,16 +1096,54 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 	case err == nil:
 		return nil
 	case errors.As(err, &owned):
-		return fmt.Errorf("%w: %s belongs to active session %s", reviewcore.ErrPROwnedElsewhere, prURL, owned.Owner)
+		return errors.Errorf("%w: %s belongs to active session %s", reviewcore.ErrPROwnedElsewhere, prURL, owned.Owner)
 	case errors.Is(err, sessionsvc.ErrPRNotFound):
-		return fmt.Errorf("%w: pull request %s was not found on the provider", reviewcore.ErrNotFound, prURL)
+		return errors.Errorf("%w: pull request %s was not found on the provider", reviewcore.ErrNotFound, prURL)
 	case errors.Is(err, sessionsvc.ErrPRNotOpen):
-		return fmt.Errorf("%w: pull request %s is not open", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: pull request %s is not open", reviewcore.ErrInvalid, prURL)
 	case errors.Is(err, sessionsvc.ErrInvalidPRRef), errors.Is(err, sessionsvc.ErrProjectMismatch):
-		return fmt.Errorf("%w: %s is not a pull request in this project's repository", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: %s is not a pull request in this project's repository", reviewcore.ErrInvalid, prURL)
 	case errors.Is(err, sessionsvc.ErrSCMUnavailable):
-		return fmt.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
+		return errors.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
 	default:
 		return err
+	}
+}
+
+// SetOrchestratorTurnEnded makes fn hear each orchestrator turn that ends, off the lifecycle lock.
+func (s *lifecycleStack) SetOrchestratorTurnEnded(fn func(domain.SessionRecord)) {
+	s.orchestratorTurnEnded.Store(&fn)
+}
+
+// workerTurnRecorder keeps each worker's latest turn for the V2 silent-stop check, and passes each
+// orchestrator turn that ends on to wake outcomes, which end the wake it ran.
+type workerTurnRecorder struct {
+	store                 *sqlite.Store
+	logger                *slog.Logger
+	orchestratorTurnEnded *atomic.Pointer[func(domain.SessionRecord)]
+}
+
+func (r workerTurnRecorder) TurnStarted(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnStarted(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn start", "sessionID", rec.ID, "error", err)
+	}
+}
+
+func (r workerTurnRecorder) TurnEnded(rec domain.SessionRecord, at time.Time) {
+	if rec.Kind == domain.KindOrchestrator && r.orchestratorTurnEnded != nil {
+		// Run apart: the recorder is called under the lifecycle lock and must not block.
+		if fn := r.orchestratorTurnEnded.Load(); fn != nil {
+			go (*fn)(rec)
+		}
+		return
+	}
+	if rec.Kind != domain.KindWorker {
+		return
+	}
+	if err := r.store.RecordWorkerTurnEnded(context.Background(), rec.ID, at); err != nil {
+		r.logger.Warn("record worker turn end", "sessionID", rec.ID, "error", err)
 	}
 }

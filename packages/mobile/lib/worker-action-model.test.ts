@@ -12,7 +12,7 @@ import {
 	type WorkerActionState,
 } from "./worker-action-model";
 
-const ALL_ACTIONS: readonly WorkerActionId[] = ["open", "pin", "unpin", "rename", "resume", "restore", "openPr", "delete"];
+const ALL_ACTIONS: readonly WorkerActionId[] = ["open", "pin", "unpin", "markRead", "markUnread", "rename", "resume", "restore", "openPr", "delete"];
 
 const state = (over: Partial<WorkerActionState> = {}): WorkerActionState => ({
 	pinned: false,
@@ -27,6 +27,13 @@ const ids = (over: Partial<WorkerActionState> = {}) => workerContextActions(stat
 describe("workerContextActions", () => {
 	it("offers the always-available actions on a plain running worker", () => {
 		expect(ids()).toEqual(["open", "pin", "rename", "delete"]);
+	});
+
+	it("offers marking read or unread after pin, only where the machine keeps read state", () => {
+		expect(ids({ readable: true, unread: true })).toEqual(["open", "pin", "markRead", "rename", "delete"]);
+		expect(ids({ readable: true, unread: false })).toEqual(["open", "pin", "markUnread", "rename", "delete"]);
+		expect(ids({ unread: true })).not.toContain("markRead");
+		expect(workerContextActions(state({ readable: true })).find((item) => item.id === "markUnread")?.title).toBe("Mark as unread");
 	});
 
 	it("flips pin to unpin for a pinned worker", () => {
@@ -48,6 +55,14 @@ describe("workerContextActions", () => {
 		expect(ids({ stopped: true })).not.toContain("restore");
 		expect(ids({ terminated: true })).toContain("restore");
 		expect(ids({ terminated: true })).not.toContain("resume");
+	});
+
+	// A session whose spawn failed before it had a workspace is refused by the
+	// daemon on every restore, so the menu must not offer one (or a resume).
+	it("offers no restore for a terminated session the daemon cannot restore", () => {
+		expect(ids({ terminated: true, restorable: false })).not.toContain("restore");
+		expect(ids({ terminated: true, restorable: false })).not.toContain("resume");
+		expect(ids({ terminated: true, restorable: true })).toContain("restore");
 	});
 
 	it("prefers restore when a session is both terminated and stopped", () => {
@@ -90,6 +105,14 @@ describe("workerContextActions", () => {
 
 	it("opens with Open, so the menu's first item is the row's own tap", () => {
 		expect(ids({ terminated: true, hasPr: true, pinned: true })[0]).toBe("open");
+	});
+
+	// A session someone shared is its owner's: as on the desktop, a guest
+	// doesn't pin, rename, resume, restore or archive it.
+	it("offers only Open and the pull request on a shared session", () => {
+		expect(ids({ shared: true })).toEqual(["open"]);
+		expect(ids({ shared: true, hasPr: true, pinned: true, stopped: true })).toEqual(["open", "openPr"]);
+		expect(ids({ shared: true, terminated: true })).toEqual(["open"]);
 	});
 });
 

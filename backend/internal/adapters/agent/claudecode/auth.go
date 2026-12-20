@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -236,14 +237,31 @@ func (p *Plugin) resolveProviderContext(
 		WorkingDir:    workingDir,
 		CommandEnv:    env,
 	}).WithClaudeSettings(ctx)
-	report, cliOK := reportFn(ctx, binary, workingDir, opts.CommandEnv)
+	// `claude auth status` renews an expired stored login on its own, and a
+	// refused renewal wipes the login (#8724). Every Claude Code process that
+	// finds the token expired tries that renewal, and the refresh token is
+	// single-use, so checks racing the user's sessions sign the account out
+	// about eight hours after sign-in. For such a login the CLI is not asked:
+	// the network probe and model discovery already wait for it, and the next
+	// session renews it once.
+	firstParty, firstPartyFound := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, opts)
+	report, cliOK := claudeAuthReport{}, false
+	if !firstPartyFound || !firstParty.ExpiredButRenewable(claudeNow()) {
+		report, cliOK = reportFn(ctx, binary, workingDir, opts.CommandEnv)
+		// The CLI can renew a token that expired since the read above; read the
+		// login it left, not the one before it.
+		firstParty, firstPartyFound = agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, opts)
+	}
 	reported := ""
 	if cliOK {
 		reported = report.APIProvider
 	}
 	provider, providerOK := agentcreds.ResolveProvider(reported, opts)
 	credential, found := agentcreds.Credential{}, false
-	if providerOK {
+	switch {
+	case providerOK && provider == agentcreds.ProviderFirstParty:
+		credential, found = firstParty, firstPartyFound
+	case providerOK:
 		credential, found = agentcreds.ResolveLocal(ctx, provider, opts)
 	}
 	return claudeProviderContext{
@@ -674,10 +692,15 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		if result.State == agentcreds.StateInvalid {
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: message}
 		}
+		// A gateway without a models endpoint still serves requests; the
+		// catalog can fall back to the model configured for it.
+		if result.HTTPStatus == http.StatusNotFound || result.HTTPStatus == http.StatusMethodNotAllowed {
+			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: message}
+		}
 		return nil, errors.New(message)
 	}
 	if len(result.Models) == 0 {
-		return nil, errors.New("provider reported no Claude models")
+		return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: "provider reported no Claude models"}
 	}
 
 	models := make([]ports.AgentModelInfo, 0, len(result.Models))

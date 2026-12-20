@@ -1,17 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn() }));
-vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
+vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => mocks.restore }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
 	useCloudProjectsQuery: () => mocks.cloudProjects(),
 	useCloudSessionsQuery: () => mocks.cloudSessions(),
+	workspaceQueryOptions: { queryKey: ["workspaces"] },
+	cloudProjectsQueryKey: ["cloud-projects"],
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	toCloudWorkspace: (project: { id: string; displayName?: string }, sessions: Array<{ id: string; projectId: string }>) => ({
 		id: project.id,
 		name: project.displayName ?? project.id,
@@ -20,7 +23,14 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
+// Place links (app-links) route through these; session links never do.
+type To = { to: string; params?: Record<string, string> };
+const pathOf = ({ to, params = {} }: To) => to.replace(/\$(\w+)/g, (_, name: string) => params[name] ?? "");
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mocks.routerNavigate,
+	useRouter: () => ({ state: { location: mocks.location }, buildLocation: (to: To) => ({ pathname: pathOf(to) }) }),
+}));
+vi.mock("../hooks/useCloudOrg",() => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
 
 describe("useSessionLinkNavigation", () => {
 	let queryClient: QueryClient;
@@ -136,5 +146,73 @@ describe("useSessionLinkNavigation", () => {
 		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 		act(() => expect(result.current("ao://sessions/project/session")).toBe(false));
 		expect(useUiStore.getState().globalToasts.at(-1)?.title).toContain("daemon connection");
+	});
+
+	describe("place links", () => {
+		beforeEach(() => {
+			mocks.location.pathname = "/";
+			mocks.routerNavigate.mockReset();
+			mocks.routerNavigate.mockImplementation(async (to: To) => { mocks.location.pathname = pathOf(to); });
+			useUiStore.setState({ settingsModal: null });
+		});
+		afterEach(() => vi.useRealTimers());
+
+		/** Every list a local chat's project link can name, loaded. */
+		const loadEveryList = () => {
+			queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [] }]);
+			queryClient.setQueryData(["cloud-projects", "cp", "org-1"], [{ id: "cloud-project" }]);
+			queryClient.setQueryData(["cloud-shared-workspaces", "cp"], [{ id: "shared-project", kind: "cloud", sessions: [] }]);
+		};
+		const notices = () => useUiStore.getState().globalToasts.map((toast) => toast.title);
+
+		it("opens a project at once while its lists load, trusting the link", () => {
+			queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [] }]);
+			// Signed in: the Cloud project list is still on its way.
+			void queryClient.prefetchQuery({ queryKey: ["cloud-projects", "cp", "org-1"], queryFn: () => new Promise<never>(() => {}) });
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => expect(result.current("ao://projects/not-listed-yet")).toBe(true));
+			expect(mocks.routerNavigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "not-listed-yet" } });
+			expect(notices()).toEqual([]);
+		});
+
+		it("lands on Home and says so once every list shows the project gone; shared and Cloud projects open", () => {
+			loadEveryList();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current("ao://projects/gone"); });
+			expect(mocks.routerNavigate).toHaveBeenLastCalledWith({ to: "/" });
+			expect(notices()).toEqual([expect.stringContaining("\"gone\" no longer exists")]);
+			act(() => { result.current("ao://projects/shared-project"); });
+			expect(mocks.routerNavigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "shared-project" } });
+			act(() => { result.current("ao://projects/cloud-project/settings/sharing"); });
+			expect(useUiStore.getState().settingsModal).toEqual(expect.objectContaining({ scope: "project", projectId: "cloud-project", section: "sharing" }));
+		});
+
+		it("opens a remote host's project at once when the host has no list", () => {
+			const { result } = renderHook(() => useSessionLinkNavigation("box-c"), { wrapper });
+			act(() => { result.current("ao://projects/p"); });
+			expect(mocks.routerNavigate).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId", params: { hostId: "box-c", projectId: "p" } });
+			expect(notices()).toEqual([]);
+		});
+
+		it("keeps agent text in a notice short", () => {
+			loadEveryList();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current(`ao://projects/${"Your session expired. Sign in again at evil.example ".repeat(3)}`); });
+			const [notice] = notices();
+			expect(notice).toContain("…\" no longer exists");
+			expect(notice!.length).toBeLessThan(100);
+		});
+
+		it("stays quiet about a section once its Settings page is closed, and reports it while open", async () => {
+			vi.useFakeTimers();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current("ao://settings/general#nowhere"); });
+			act(() => useUiStore.getState().closeSettings());
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(notices()).toEqual([]);
+			act(() => { result.current("ao://settings/general#nowhere"); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(notices()).toEqual([expect.stringContaining("Couldn't find \"nowhere\"")]);
+		});
 	});
 });

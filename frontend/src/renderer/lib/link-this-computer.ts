@@ -26,27 +26,41 @@ export function fitLabel(name: string): string {
  * account does not list this computer. With ifUnlisted, a listed computer is
  * left as it is and its host id returned. All are decided before the machine
  * moves its account token here, which cuts off an account that had it.
+ *
+ * A listed computer keeps the name its account gave it. signal stops the link
+ * before the token moves and before the listing is saved, so a sign-in that
+ * changed meanwhile does not list the computer under another account.
  */
 export async function linkThisComputer(
 	cloudBaseUrl: string,
 	accountId: string,
 	hostId: string,
 	password: string,
-	options: { url?: string; ifListed?: boolean; ifUnlisted?: boolean } = {},
+	options: { url?: string; ifListed?: boolean; ifUnlisted?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ hostId: string; added: boolean }> {
 	const directory = await readAccountHostDirectory(cloudBaseUrl);
-	const listed = directory.hosts.some((host) => host.hostId === hostId);
+	const listedHost = directory.hosts.find((host) => host.hostId === hostId);
+	const listed = listedHost !== undefined;
 	if (options.url === undefined && !directory.fixedAddresses) return { hostId: "", added: false };
 	if (options.ifListed && !listed) return { hostId: "", added: false };
 	// Already listed: nothing to do, and no new credential for the account.
 	if (options.ifUnlisted && listed) return { hostId, added: false };
+	options.signal?.throwIfAborted();
 	const issued = await apiClient.POST("/api/v1/remote-host/account-token", {
 		headers: { Authorization: `Bearer ${password}`, "X-AO-Account-ID": accountId },
 	});
-	if (issued.error || !issued.data) throw apiErrorException(issued.error);
+	if (issued.error || !issued.data) {
+		const err = apiErrorException(issued.error);
+		if (issued.response?.status) {
+			Object.assign(err, { status: issued.response.status });
+		}
+		throw err;
+	}
+	const label = fitLabel(listedHost?.label ?? "") || fitLabel(await aoBridge.remotes.computerName());
+	options.signal?.throwIfAborted();
 	await saveAccountRemoteHost(cloudBaseUrl, {
 		hostId: issued.data.hostId,
-		label: fitLabel(await aoBridge.remotes.computerName()),
+		label,
 		url: options.url,
 		token: issued.data.token,
 		// AO Cloud then needs the machine's own signature on its requests. An

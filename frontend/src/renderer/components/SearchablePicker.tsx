@@ -107,13 +107,13 @@ export function SearchablePicker({
 					aria-controls={open ? `${ariaLabel.replace(/\W+/g, "-").toLowerCase()}-options` : undefined}
 					disabled={disabled}
 					className={cn(
-						"flex h-control-form w-full items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] px-3 text-[13px] text-foreground transition-colors hover:border-foreground/30 disabled:cursor-not-allowed disabled:opacity-50",
+						"flex h-control-form w-full items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] px-3 text-control text-foreground transition-colors hover:border-foreground/30 disabled:opacity-50",
 						className,
 					)}
 				>
-					{selected?.private ? <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+					{selected?.private ? <Lock className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
 					<span className={cn("min-w-0 flex-1 truncate", !selected && "text-muted-foreground")}>{selected?.label ?? placeholder}</span>
-					<ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<ChevronDown className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 				</Pressable>
 			</PopoverTrigger>
 			{/* Mounted with the picker, so the list saying it is loading is heard. */}
@@ -121,14 +121,14 @@ export function SearchablePicker({
 			<PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-56 overflow-hidden p-0">
 				{searchable ? (
 					<div className="flex h-10 items-center gap-2 border-b border-border px-3">
-						<Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<Search className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<input
 							autoFocus
 							aria-label={searchPlaceholder}
 							placeholder={searchPlaceholder}
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
-							className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+							className="h-full min-w-0 flex-1 bg-transparent text-control text-foreground outline-none placeholder:text-muted-foreground"
 						/>
 					</div>
 				) : null}
@@ -144,7 +144,7 @@ export function SearchablePicker({
 				>
 					{filtered.length === 0 && loading ? (
 						<p className="flex items-center justify-center gap-2 px-3 py-5 text-xs text-muted-foreground">
-							<Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+							<Loader2 className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />
 							{loadingText ?? t("common.loading")}
 						</p>
 					) : filtered.length === 0 ? <p className="px-3 py-5 text-center text-xs text-muted-foreground">{t("common.noMatches", { defaultValue: "No matches" })}</p> : null}
@@ -155,14 +155,14 @@ export function SearchablePicker({
 							aria-selected={option.value === value}
 							aria-label={option.label}
 							onClick={() => { onChange(option.value); setOpen(false); }}
-							className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-[13px] text-foreground hover:bg-accent focus-visible:bg-accent"
+							className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-control text-foreground hover:bg-accent focus-visible:bg-accent"
 						>
-							{option.private ? <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : <span className="w-3.5 shrink-0" />}
+							{option.private ? <Lock className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" /> : <span className="w-3.5 shrink-0" />}
 							<span className="min-w-0 flex-1">
 								<span className="block truncate">{option.label}</span>
-								{option.description ? <span className="block truncate text-[11px] text-muted-foreground">{option.description}</span> : null}
+								{option.description ? <span className="block truncate text-caption text-muted-foreground">{option.description}</span> : null}
 							</span>
-							{option.value === value ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+							{option.value === value ? <Check className="size-icon-sm shrink-0 text-primary" aria-hidden="true" /> : null}
 						</Pressable>
 					))}
 				</div>
@@ -171,9 +171,9 @@ export function SearchablePicker({
 						<Pressable
 							disabled={action.disabled}
 							onClick={() => { setOpen(false); action.onSelect(); }}
-							className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent disabled:opacity-60"
+							className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-control text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent disabled:opacity-60"
 						>
-							<Plus className="size-3.5 shrink-0" aria-hidden="true" />
+							<Plus className="size-icon-sm shrink-0" aria-hidden="true" />
 							<span className="min-w-0 flex-1 truncate">{action.label}</span>
 						</Pressable>
 					</div>

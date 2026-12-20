@@ -25,6 +25,27 @@ export async function typeInLexicalEditor(field: HTMLElement, text: string): Pro
 	});
 }
 
+/**
+ * Backspace at the end of the text: its last character goes. Lexical's own
+ * delete moves through the DOM selection, which JSDOM cannot, so the text
+ * node is changed directly.
+ */
+export async function deleteBackwardInLexicalEditor(field: HTMLElement): Promise<void> {
+	const editor = lexicalEditor(field);
+	await act(async () => {
+		field.focus();
+		editor.update(() => {
+			const last = $getRoot().getLastDescendant();
+			if ($isTextNode(last)) {
+				const text = last.getTextContent();
+				if (text.length <= 1) last.remove();
+				else last.setTextContent(text.slice(0, -1));
+			}
+			$getRoot().selectEnd();
+		}, { discrete: true });
+	});
+}
+
 /** Reproduce a key pressed before React paints Lexical's latest text update. */
 export async function typeAndPressInLexicalEditor(
 	field: HTMLElement,
@@ -80,6 +101,18 @@ export async function placeLexicalCaretAtEnd(field: HTMLElement): Promise<void> 
 	});
 }
 
+/** Selects the text of the first draft line, as a drag or Cmd/Ctrl+A over it would. */
+export async function selectFirstLineText(field: HTMLElement): Promise<void> {
+	const editor = lexicalEditor(field);
+	await act(async () => {
+		editor.update(() => {
+			const node = $getRoot().getFirstDescendant();
+			if (!$isTextNode(node)) throw new Error("Expected composer text");
+			node.select(0, node.getTextContentSize());
+		}, { discrete: true });
+	});
+}
+
 export function lexicalEditorText(field: HTMLElement): string {
 	return lexicalEditor(field)
 		.getEditorState()
@@ -101,7 +134,7 @@ export function drawnComposerPlaceholder(field: HTMLElement): string | null {
 	if (!box) return null;
 	const suggestion = box.querySelector('[data-testid="prompt-suggestion"]');
 	if (suggestion) return `suggestion: ${suggestion.textContent}`;
-	const hint = box.querySelector<HTMLElement>('span[aria-hidden="false"] > span');
+	const hint = box.querySelector<HTMLElement>('[data-slot="composer-placeholder"]');
 	if (!hint) return null;
 	return hint.style.opacity === "0" ? `fading: ${hint.textContent}` : hint.textContent;
 }

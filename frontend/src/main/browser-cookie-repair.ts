@@ -51,7 +51,7 @@ function hostOf(cookie: RepairCookie): string {
 	return (cookie.domain ?? "").replace(/^\.+/, "");
 }
 
-function urlOf(cookie: RepairCookie): string {
+export function urlOf(cookie: RepairCookie): string {
 	return `${cookie.secure ? "https" : "http"}://${hostOf(cookie)}${cookie.path || "/"}`;
 }
 
@@ -106,7 +106,7 @@ function sameCookie(a: RepairCookie, b: RepairCookie): boolean {
  * touches the site's real cookie, so a failure or crash here cannot sign anyone
  * out. cookies.remove would also take every other cookie the URL can see.
  */
-function expire(session: RepairSession, cookie: RepairCookie): Promise<void> {
+export function expire(session: RepairSession, cookie: RepairCookie): Promise<void> {
 	return session.cookies.set({
 		url: urlOf(cookie),
 		name: cookie.name,

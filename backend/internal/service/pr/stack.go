@@ -2,11 +2,11 @@ package pr
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -125,7 +125,7 @@ func (s *ActionService) Stack(ctx context.Context, prID, prURL string) (StackRes
 		return StackResult{}, nil
 	}
 	if err != nil {
-		return StackResult{}, fmt.Errorf("read pull request stack: %w", err)
+		return StackResult{}, errors.Errorf("read pull request stack: %w", err)
 	}
 	if inStack {
 		view, err := s.stackView(ctx, repo, stack)
@@ -156,14 +156,14 @@ func (s *ActionService) stackParent(ctx context.Context, repo ports.SCMRepo, tra
 	}
 	parent, ok, err := s.stacker.FindOpenPullRequest(ctx, repo, target)
 	if err != nil {
-		return ports.SCMPRRef{}, false, fmt.Errorf("find parent pull request: %w", err)
+		return ports.SCMPRRef{}, false, errors.Errorf("find parent pull request: %w", err)
 	}
 	if !ok || parent.Number == tracked.Number {
 		return ports.SCMPRRef{}, false, nil
 	}
 	stack, inStack, err := s.stacker.PullRequestStack(ctx, parent)
 	if err != nil {
-		return ports.SCMPRRef{}, false, fmt.Errorf("read parent stack: %w", err)
+		return ports.SCMPRRef{}, false, errors.Errorf("read parent stack: %w", err)
 	}
 	if inStack && (!stack.Open || len(stack.Layers) == 0 || stack.Layers[len(stack.Layers)-1].Number != parent.Number) {
 		return ports.SCMPRRef{}, false, nil
@@ -183,7 +183,7 @@ func (s *ActionService) stackView(ctx context.Context, repo ports.SCMRepo, stack
 	if s.reader != nil {
 		observations, err := s.reader.FetchPullRequests(ctx, refs)
 		if err != nil {
-			return Stack{}, fmt.Errorf("refresh stack layers: %w", err)
+			return Stack{}, errors.Errorf("refresh stack layers: %w", err)
 		}
 		for _, observation := range observations {
 			if observation.Fetched {
@@ -264,17 +264,17 @@ func (s *ActionService) AddToStack(ctx context.Context, prID, prURL string) (Sta
 		return StackResult{}, err
 	}
 	if !ok {
-		return StackResult{}, fmt.Errorf("%w: no pull request to stack on", ErrInvalidTransition)
+		return StackResult{}, errors.Errorf("%w: no pull request to stack on", ErrInvalidTransition)
 	}
 	stack, err := s.stacker.RegisterStacked(ctx, ports.SCMStackRegisterRequest{Repo: repo, Parent: parent.Number, Child: tracked.Number})
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
-			return StackResult{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+			return StackResult{}, errors.Errorf("%w: %w", ErrUnsupported, err)
 		case errors.Is(err, ports.ErrSCMRejected):
-			return StackResult{}, fmt.Errorf("%w: %w", ErrPRRejected, err)
+			return StackResult{}, errors.Errorf("%w: %w", ErrPRRejected, err)
 		default:
-			return StackResult{}, fmt.Errorf("add to stack: %w", err)
+			return StackResult{}, errors.Errorf("add to stack: %w", err)
 		}
 	}
 	view, err := s.stackView(ctx, repo, stack)
@@ -299,12 +299,12 @@ func (s *ActionService) MergeStack(ctx context.Context, request StackMergeReques
 		method = ports.SCMMergeSquash
 	}
 	if !method.Valid() {
-		return StackMergeResult{}, fmt.Errorf("%w: unknown merge method %q", ErrInvalidAction, request.Method)
+		return StackMergeResult{}, errors.Errorf("%w: unknown merge method %q", ErrInvalidAction, request.Method)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
 	stack, inStack, err := s.stacker.PullRequestStack(ctx, ref)
 	if err != nil {
-		return StackMergeResult{}, fmt.Errorf("read pull request stack: %w", err)
+		return StackMergeResult{}, errors.Errorf("read pull request stack: %w", err)
 	}
 	if !inStack || !stack.Open {
 		return StackMergeResult{}, ErrPRHeadChanged
@@ -324,7 +324,7 @@ func (s *ActionService) MergeStack(ctx context.Context, request StackMergeReques
 			return StackMergeResult{}, ErrPRHeadChanged
 		}
 		if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-			return StackMergeResult{}, fmt.Errorf("%w: #%d", ErrPRPreconditions, layer.Number)
+			return StackMergeResult{}, errors.Errorf("%w: #%d", ErrPRPreconditions, layer.Number)
 		}
 		landing = append(landing, fresh)
 		numbers = append(numbers, layer.Number)
@@ -334,15 +334,15 @@ func (s *ActionService) MergeStack(ctx context.Context, request StackMergeReques
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMUnsupported):
-			return StackMergeResult{}, fmt.Errorf("%w: %w", ErrUnsupported, err)
+			return StackMergeResult{}, errors.Errorf("%w: %w", ErrUnsupported, err)
 		case errors.Is(err, ports.ErrSCMNotFound):
-			return StackMergeResult{}, fmt.Errorf("%w: %w", ErrPRNotFound, err)
+			return StackMergeResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return StackMergeResult{}, fmt.Errorf("%w: %w", ErrPRHeadChanged, err)
+			return StackMergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		case errors.Is(err, ports.ErrSCMNotMergeable):
-			return StackMergeResult{}, fmt.Errorf("%w: %w", ErrPRNotMergeable, err)
+			return StackMergeResult{}, errors.Errorf("%w: %w", ErrPRNotMergeable, err)
 		default:
-			return StackMergeResult{}, fmt.Errorf("merge stack: %w", err)
+			return StackMergeResult{}, errors.Errorf("merge stack: %w", err)
 		}
 	}
 	// The provider has the layers now, so recording them must outlive the
@@ -386,7 +386,7 @@ func layersToLand(stack ports.SCMStack, number int, expected []StackHead) ([]por
 			return nil, ports.SCMStackLayer{}, ErrPRHeadChanged
 		}
 		if !layer.Open || layer.Draft {
-			return nil, ports.SCMStackLayer{}, fmt.Errorf("%w: #%d", ErrPRNotMergeable, layer.Number)
+			return nil, ports.SCMStackLayer{}, errors.Errorf("%w: #%d", ErrPRNotMergeable, layer.Number)
 		}
 	}
 	return layers, target, nil
@@ -420,18 +420,18 @@ func (s *ActionService) recordStackLayer(ctx context.Context, fresh ports.SCMObs
 func (s *ActionService) loadStackPR(ctx context.Context, prID, prURL string) (domain.PullRequest, ports.SCMRepo, error) {
 	number, err := parsePRNumber(prID)
 	if err != nil || strings.TrimSpace(prURL) == "" {
-		return domain.PullRequest{}, ports.SCMRepo{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return domain.PullRequest{}, ports.SCMRepo{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	tracked, ok, err := s.store.GetPR(ctx, prURL)
 	if err != nil {
-		return domain.PullRequest{}, ports.SCMRepo{}, fmt.Errorf("load pull request: %w", err)
+		return domain.PullRequest{}, ports.SCMRepo{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != number {
 		return domain.PullRequest{}, ports.SCMRepo{}, ErrPRNotFound
 	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return domain.PullRequest{}, ports.SCMRepo{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return domain.PullRequest{}, ports.SCMRepo{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	return tracked, repo, nil
 }

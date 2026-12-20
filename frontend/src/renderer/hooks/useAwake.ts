@@ -22,6 +22,23 @@ export type AwakeCondition = components["schemas"]["AwakeCondition"];
 export type AwakeStart = components["schemas"]["StartAwakeRequest"];
 export const awakeQueryKey = ["awake"] as const;
 
+async function readAwake(detailed: boolean): Promise<AwakeState> {
+	const { data, error } = detailed
+		? await apiClient.GET("/api/v1/awake/observations")
+		: await apiClient.GET("/api/v1/awake");
+	if (error) throw apiErrorException(error);
+	if (!data) throw new Error("Stay Awake status is unavailable");
+	return data;
+}
+
+/**
+ * Reads the Stay Awake status for `awakeQueryKey`. Pass it to every
+ * `fetchQuery` on that key: a fetch without its own queryFn fails with
+ * "Missing queryFn" once no mounted `useAwake` is observing the key, as when
+ * picking the footer menu row closes the menu mid-start.
+ */
+export const fetchAwakeState = () => readAwake(false);
+
 type Action =
 	| { kind: "start"; request: Partial<AwakeStart> }
 	| { kind: "end"; id: string }
@@ -46,14 +63,7 @@ export function useAwake(enabled = true, detailed = false) {
 	const query = useQuery<AwakeState>({
 		queryKey: detailed ? [...awakeQueryKey, "observations"] : awakeQueryKey,
 		enabled,
-		queryFn: async () => {
-			const { data, error } = detailed
-				? await apiClient.GET("/api/v1/awake/observations")
-				: await apiClient.GET("/api/v1/awake");
-			if (error) throw apiErrorException(error);
-			if (!data) throw new Error("Stay Awake status is unavailable");
-			return data;
-		},
+		queryFn: () => readAwake(detailed),
 		// Back off while the endpoint is failing (Stay Awake disabled at startup,
 		// daemon restarting) so every poll is not reported as a fresh API error.
 		refetchInterval: enabled ? (q) => (q.state.status === "error" ? 60_000 : pushed ? AWAKE_PUSH_BACKSTOP_MS : 5_000) : false,

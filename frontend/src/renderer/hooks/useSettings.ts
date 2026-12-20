@@ -9,11 +9,14 @@
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
+import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
+import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
 /** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels">;
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions">;
 
 export const settingsQueryKey = ["settings"] as const;
 
@@ -37,6 +40,24 @@ export interface Settings {
 	versionRefresh?: boolean;
 	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
 	computerUse?: boolean;
+	/** Claude in Chrome for every Claude Code launch: follow Claude's own setting, or turn it on or off. */
+	claudeInChrome?: "follow" | "on" | "off";
+	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
+	commitAttribution?: boolean;
+	/** Every agent gets the user's skills it does not load itself. */
+	skillSharing?: boolean;
+	/** A worker session is archived once all its pull requests merge. */
+	archiveOnMerge?: boolean;
+	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
+	canvas?: boolean;
+	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
+	botsExperience?: boolean;
+	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
+	notificationsRevamp?: boolean;
+	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
+	orchestratorMode?: "v1" | "v2";
+	/** Which V2 orchestrator messages notify. Absent on a daemon that predates it. */
+	orchestratorNotifications?: { needsYou: boolean; routines: boolean };
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -49,9 +70,12 @@ const settingsReadTimeoutMs = 10_000;
 // ("AO daemon is starting"); without a refetch the whole cloud offering stays
 // hidden until a manual reload. Poll like the workspace query so it self-heals
 // once the daemon is ready.
-const settingsRefetchInterval = 15_000;
+const settingsRefetchInterval = (query: Query<Settings>) => {
+	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
+};
 
-function settingsQueryOptions(hostId?: string) {
+export function settingsQueryOptions(hostId?: string) {
 	return {
 		queryKey: hostId ? ["settings", hostId] : settingsQueryKey,
 		retry: 5,
@@ -65,6 +89,8 @@ function settingsQueryOptions(hostId?: string) {
 				signal: AbortSignal.any([signal, AbortSignal.timeout(settingsReadTimeoutMs)]),
 			});
 			if (error) throw error;
+			// This computer's setting rides the daily ao.app.active heartbeat.
+			if (!hostId) setArchiveOnMergeSnapshot(data?.archiveOnMerge);
 			return {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
@@ -80,6 +106,23 @@ function settingsQueryOptions(hostId?: string) {
 				versionRefresh: data?.versionRefresh ?? false,
 				// A daemon that predates the setting never adds the instruction.
 				computerUse: data?.computerUse ?? false,
+				// A daemon that predates the setting follows Claude's own.
+				claudeInChrome: data?.claudeInChrome ?? "follow",
+				// A daemon that predates the beta never adds attribution.
+				commitAttribution: data?.commitAttribution ?? false,
+				// Absent on a daemon that predates the setting, which hides the row.
+				skillSharing: data?.skillSharing,
+				// Absent on a daemon that predates the setting, which hides the row.
+				archiveOnMerge: data?.archiveOnMerge,
+				// Absent on a daemon that predates the setting, which hides the row.
+				canvas: data?.canvas,
+				// A daemon that predates bots has none to show.
+				botsExperience: data?.botsExperience ?? false,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				notificationsRevamp: data?.notificationsRevamp,
+				// Absent on a daemon that predates V2, which keeps the switch hidden.
+				orchestratorMode: data?.orchestratorMode,
+				orchestratorNotifications: data?.orchestratorNotifications,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
@@ -148,14 +191,14 @@ export function useUpdateSessionInterface() {
 	};
 }
 
-/** Saves which models one harness offers without replacing other harnesses' entries. */
+/** Saves one harness's preferences; a field left out keeps its saved value. */
 export function useUpdateHarnessDefault(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
-		mutationFn: async ({ agentId, disabledModels }: { agentId: string; disabledModels: string[] }) => {
+		mutationFn: async ({ agentId, ...body }: { agentId: string } & components["schemas"]["UpdateHarnessDefaultRequest"]) => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/harness-defaults/{agent}", {
-				params: { path: { agent: agentId } }, body: { disabledModels },
+				params: { path: { agent: agentId } }, body,
 			});
 			if (error) throw error;
 			return data;
@@ -165,7 +208,7 @@ export function useUpdateHarnessDefault(hostId?: string) {
 			await queryClient.invalidateQueries({ queryKey: key, exact: true });
 		},
 	});
-	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {
@@ -225,6 +268,125 @@ export function useUpdateAccountHandoff() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches the Orchestrator attribution beta. Applies to sessions started afterwards. */
+export function useUpdateCommitAttribution() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/commit-attribution", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export function useUpdateSkillSharing() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches archiving worker sessions once all their pull requests merge; a
+ * saved change is reported with where it was made. */
+export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/archive-on-merge", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// Not awaited: the notice closes on the save, not on the refetch.
+		onSuccess: (_data, enabled) => {
+			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled, source });
+			void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+		},
+	});
+
+	return {
+		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
+export function useUpdateCanvas() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
+
+/** Saves Claude in Chrome for Claude Code; the daemon restarts open Claude chats in the background. */
+export function useUpdateClaudeInChrome(onSettled?: () => void) {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (mode: ClaudeInChromeMode) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/claude-in-chrome", {
+				body: { mode },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon may have saved the mode even when its reply failed.
+		onSettled: () => {
+			onSettled?.();
+			return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+		},
+	});
+
+	return {
+		update: (mode: ClaudeInChromeMode) => mutation.mutate(mode),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

@@ -1,6 +1,7 @@
 package commanddetail
 
 import (
+	"bytes"
 	"encoding/json"
 	"unicode/utf8"
 )
@@ -57,14 +58,71 @@ func TailChars(text string, limit int) (string, bool) {
 	return text[start:], start > 0
 }
 
+// maxKeptStringBytes is the longest string an over-cap object keeps. Ids,
+// titles, paths and sizes fit; a page or a file's contents do not.
+const maxKeptStringBytes = 512
+
 // TruncatedJSON keeps a payload only while it is small enough to be worth keeping.
+//
+// An object over the cap keeps its short fields and loses its long strings
+// whole, never cut, so nothing reads half a file as if it were all of it; it is
+// marked truncated like the stand-in. That keeps what a call is about (the
+// frame ids, titles and sizes of a canvas write whose pages are long) without
+// storing the pages. A payload still over the cap becomes the stand-in.
 func TruncatedJSON(raw json.RawMessage) any {
 	if len(raw) <= MaxToolPayloadChars {
 		return raw
 	}
-	return map[string]any{
+	stub := map[string]any{
 		"truncated": true,
 		"bytes":     len(raw),
 		"note":      "payload exceeded the daemon's tool payload cap and was not stored",
 	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return stub
+	}
+	fields, ok := dropLongStrings(value).(map[string]any)
+	if !ok {
+		return stub
+	}
+	for key, v := range stub {
+		fields[key] = v
+	}
+	fields["note"] = "payload exceeded the daemon's tool payload cap; its long text fields were not stored"
+	kept, err := json.Marshal(fields)
+	if err != nil || len(kept) > MaxToolPayloadChars {
+		return stub
+	}
+	return json.RawMessage(kept)
+}
+
+// dropLongStrings removes strings longer than maxKeptStringBytes: an object
+// loses the field, a list keeps the slot as null so later items keep their place.
+func dropLongStrings(value any) any {
+	switch v := value.(type) {
+	case string:
+		if len(v) > maxKeptStringBytes {
+			return nil
+		}
+		return v
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			if s, ok := item.(string); ok && len(s) > maxKeptStringBytes {
+				continue
+			}
+			out[key] = dropLongStrings(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = dropLongStrings(item)
+		}
+		return out
+	}
+	return value
 }

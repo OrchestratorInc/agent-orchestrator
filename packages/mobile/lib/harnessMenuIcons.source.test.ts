@@ -65,7 +65,8 @@ describe("menu marks the installed binaries have", () => {
 		expect(hasMenuIcon("codex")).toBe(true);
 		expect(hasMenuIcon(" Codex ")).toBe(true);
 		for (const key of [...LOGO_KEYS].filter((key) => !MENU_ICON_KEYS.has(key))) expect(hasMenuIcon(key), key).toBe(false);
-		expect(hasMenuIcon("gemini")).toBe(false);
+		// A harness added after the latest store build has no image set in the binary yet.
+		expect(hasMenuIcon("a-harness-added-later")).toBe(false);
 	});
 
 	// Every catalog lookup goes through HarnessImage, which checks hasMenuIcon

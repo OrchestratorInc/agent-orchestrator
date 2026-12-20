@@ -24,7 +24,8 @@ const agyBottomScan = 14
 // Antigravity CLI 1.3.4, in tmux and in AO's own terminal, draws a ">" composer
 // between two "─" rules, then a footer:
 //
-//	idle      "? for shortcuts"
+//	idle      "? for shortcuts", shown only while the composer is empty; 1.5
+//	          also draws a gray mode hint in the empty composer
 //	working   "esc to cancel", with a spinner and "Generating..." above
 //	draft     "> <text>" with a footer holding only the model
 //	dialogs   approvals and folder trust list choices above "↑/↓ Navigate"
@@ -53,7 +54,8 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	switch {
 	case strings.Contains(footer, "esc to cancel"):
 		observation.Work = ports.TerminalSurfaceWorkActive
-	case strings.Contains(footer, "? for shortcuts") && observation.Composer == ports.TerminalComposerEmpty:
+	case strings.Contains(footer, "? for shortcuts"):
+		observation.Composer = ports.TerminalComposerEmpty
 		observation.Work = ports.TerminalSurfaceWorkIdle
 	}
 	return observation

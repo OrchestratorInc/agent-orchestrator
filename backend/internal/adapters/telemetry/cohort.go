@@ -2,12 +2,13 @@ package telemetry
 
 import (
 	"crypto/rand"
-	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // experimentCohortFile holds this install's experiment bucket, 0-99. It is
@@ -64,6 +65,16 @@ func loadOrAssignExperimentCohort(dataDir string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ReadExperimentCohort returns this install's bucket without assigning one.
+// ok is false when none was assigned yet or it cannot be read.
+func ReadExperimentCohort(dataDir string) (int, bool) {
+	if dataDir == "" {
+		return 0, false
+	}
+	cohort, err := readExperimentCohort(filepath.Join(dataDir, experimentCohortFile))
+	return cohort, err == nil
 }
 
 func readExperimentCohort(file string) (int, error) {

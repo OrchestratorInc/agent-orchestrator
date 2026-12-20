@@ -32,6 +32,12 @@ export type OrchestratorChildView = {
 	isTerminated: boolean;
 	updatedAt: string;
 	prs: PullRequestFacts[];
+	/** The worker's branch, for search and Copy branch. */
+	branch: string;
+	/** Why the worker has not started yet; `capacity_unavailable` while it is queued for cloud capacity. */
+	startupError?: { code: string; message: string; at: string };
+	/** `terminated` once AO stopped trying to start it. */
+	runtimeState?: string;
 };
 
 function toPullRequestFacts(pr: CloudCpSessionPullRequest): PullRequestFacts {
@@ -58,6 +64,9 @@ export function toOrchestratorChildView(child: CloudCpSessionChild): Orchestrato
 		isTerminated: child.isTerminated,
 		updatedAt: child.updatedAt,
 		prs: child.prs.map(toPullRequestFacts),
+		branch: child.branch,
+		startupError: child.startupError ? { code: child.startupError.code, message: child.startupError.message, at: child.startupError.at } : undefined,
+		runtimeState: child.runtimeState,
 	};
 }
 
