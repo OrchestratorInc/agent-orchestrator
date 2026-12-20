@@ -421,6 +421,10 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	// A worker that goes busy and idle again does not earn new retries.
 	store.session.Activity.LastActivityAt = now
 	now = now.Add(time.Minute)
+	now = now.Add(DefaultSweepInterval)
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code != "trigger_paused" {
+		t.Fatalf("inspected decision after activity = %+v, want the pause still shown", d)
+	}
 	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
 		t.Fatalf("after activity: result %+v, calls %d, want still paused", res, trigger.calls)
 	}
