@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,9 @@ type Model struct {
 	Description       string   `json:"description,omitempty"`
 	Languages         []string `json:"languages,omitempty"`
 	License           string   `json:"license,omitempty"`
+	// LanguageControl is true when the engine can be forced to one language.
+	// Phonon recognizes its languages on its own; GGUF models take a decoder language.
+	LanguageControl bool `json:"languageControl"`
 }
 
 // Status reports model selection and live installation/recording state.
@@ -249,11 +253,11 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	result.Preparing = s.worker != nil && !s.worker.ready
 	if runtime.GOOS == "darwin" {
-		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true})
+		result.Models = append(result.Models, Model{ID: "native-macos", Name: "macOS · on-device", Installed: true, Available: true, LanguageControl: true})
 	}
 	for _, m := range models {
 		available, reason := modelAvailability(m, s.host)
-		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license})
+		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.gguf()})
 	}
 	return result, nil
 }
@@ -512,8 +516,43 @@ func (s *Service) ensureWorker(m modelSpec) error {
 	return nil
 }
 
-// Open reserves the selected worker for one streaming recording.
-func (s *Service) Open(ctx context.Context) (*Session, error) {
+// normalizeLanguage reduces a BCP-47 tag to the base language the engines name ("de-DE" -> "de").
+func normalizeLanguage(language string) string {
+	language = strings.TrimSpace(strings.ToLower(language))
+	base, _, _ := strings.Cut(language, "-")
+	return base
+}
+
+// languageSupported checks a forced language against what the selected engine can do.
+// An empty language means automatic and is always allowed.
+func languageSupported(m modelSpec, language string) error {
+	if language == "" {
+		return nil
+	}
+	if !m.gguf() {
+		return InvalidError("Phonon recognizes its languages automatically and cannot be forced to one: leave the language automatic, or choose a Whisper or Parakeet model")
+	}
+	if len(m.languages) > 0 && !slices.Contains(m.languages, language) {
+		return InvalidError("this model does not support " + language + "; it supports: " + strings.Join(m.languages, ", "))
+	}
+	return nil
+}
+
+// startCommand is the first line of the worker protocol, carrying the forced language when there is one.
+func startCommand(language string) string {
+	if language == "" {
+		return "{\"type\":\"start\"}\n"
+	}
+	data, _ := json.Marshal(struct {
+		Type     string `json:"type"`
+		Language string `json:"language"`
+	}{"start", language})
+	return string(data) + "\n"
+}
+
+// Open reserves the selected worker for one streaming recording. An empty
+// language leaves the engine's own detection in place.
+func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -539,13 +578,17 @@ func (s *Service) Open(ctx context.Context) (*Session, error) {
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
 	}
+	language = normalizeLanguage(language)
+	if err := languageSupported(m, language); err != nil {
+		return nil, err
+	}
 	if err := s.ensureWorker(m); err != nil {
 		return nil, err
 	}
 
 	s.recording = true
 	session := &Session{svc: s, worker: s.worker}
-	if _, err := io.WriteString(s.worker.input, "{\"type\":\"start\"}\n"); err != nil {
+	if _, err := io.WriteString(s.worker.input, startCommand(language)); err != nil {
 		s.recording = false
 		s.stopWorker()
 		return nil, err

@@ -3,7 +3,7 @@ import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
 import { checkDictationInput } from "./dictation-preflight";
-import { dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
+import { dictationForcedLanguage, dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -42,6 +42,7 @@ export const dictationClient = {
 		active = undefined;
 		const started = ++generation;
 		finishRequested = false;
+		const language = dictationForcedLanguage();
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
 			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
@@ -61,7 +62,7 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true });
+			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;
@@ -79,6 +80,8 @@ export const dictationClient = {
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
+		// The daemon passes this to the worker's decoder; absent leaves detection automatic.
+		if (language) base.searchParams.set("language", language);
 		const socket = new WebSocket(base);
 		let stream: MediaStream | undefined;
 		let context: AudioContext | undefined;

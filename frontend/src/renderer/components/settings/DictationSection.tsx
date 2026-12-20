@@ -132,6 +132,9 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	);
 	const languages = [...new Set((status.data?.models ?? []).flatMap((model) => model.languages ?? []))].sort();
 	const compute = status.data?.compute === "mlx" ? t("dictation.computeMlx") : t("dictation.computeCpu");
+	const selectedModel = (status.data?.models ?? []).find((model) => model.id === selected);
+	// Phonon recognizes its languages on its own; the daemon refuses forcing one there.
+	const canForceLanguage = selectedModel?.languageControl !== false;
 	const startTest = async () => {
 		if (checkingMic.current) return;
 		checkingMic.current = true;
@@ -188,7 +191,10 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					</SelectContent>
 				</Select>
 			</SettingsRow>
-			<SettingsRow label={t("dictation.language")} description={t("dictation.languageDescription")}>
+			<SettingsRow
+				label={t("dictation.language")}
+				description={canForceLanguage ? t("dictation.languageDescription") : t("dictation.languageUnsupported")}
+			>
 				<Select
 					value={language}
 					onValueChange={(code) => {
@@ -202,7 +208,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						<SelectItem value="system">{t("dictation.systemLanguage")}</SelectItem>
 						{languages.map((code) => (
-							<SelectItem key={code} value={code}>
+							<SelectItem key={code} value={code} disabled={!canForceLanguage}>
 								{languageName(code, language === "system" ? dictationLanguage() : language)}
 							</SelectItem>
 						))}

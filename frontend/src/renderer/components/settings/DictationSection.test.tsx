@@ -128,6 +128,18 @@ it("filters the expanded catalog by model name and language", async () => {
 	expect(screen.queryByText("Whisper Tiny English")).not.toBeInTheDocument();
 });
 
+it("says when the selected engine cannot be forced to a language", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			selected: "phonon-2.5",
+			models: initial.models.map((model) => (model.id === "phonon-2.5" ? { ...model, languageControl: false } : model)),
+		},
+	});
+	await show();
+	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
+});
+
 it("explains a platform limit and unloads the loaded model", async () => {
 	api.GET.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: true } });
 	api.POST.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: false } });

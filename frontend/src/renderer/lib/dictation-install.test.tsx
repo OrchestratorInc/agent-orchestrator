@@ -29,7 +29,7 @@ const idle: DictationStatus = {
 	platformReason: "",
 	compute: "mlx",
 	loaded: false,
-	models: [{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 1 }],
+	models: [{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 1, languageControl: false }],
 };
 const busy = (done: number): DictationStatus => ({
 	...idle,

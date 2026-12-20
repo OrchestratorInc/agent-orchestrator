@@ -11247,6 +11247,7 @@ export interface components {
             downloadBytes: number;
             id: string;
             installed: boolean;
+            languageControl: boolean;
             languages?: string[];
             license?: string;
             name: string;
@@ -24767,7 +24768,10 @@ export interface operations {
     };
     streamDictation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                language?: null | string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

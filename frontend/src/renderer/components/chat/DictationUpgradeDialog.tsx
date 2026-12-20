@@ -35,7 +35,7 @@ const modelNames: Record<string, string> = {
 	[accurateModel]: "Parakeet TDT 0.6B v3",
 };
 
-type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number };
+type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number; languages?: string[] };
 
 function DictationRow({
 	icon,
@@ -156,6 +156,7 @@ export function useDictationUpgrade(ownerKey?: string) {
 						available: found.available,
 						unavailableReason: found.unavailableReason,
 						bytes: found.downloadBytes ?? 0,
+						languages: found.languages,
 					};
 			}
 			setOptions({
@@ -243,10 +244,15 @@ export function useDictationUpgrade(ownerKey?: string) {
 		setOpen(false);
 	};
 	// What Enter would pick: macOS speech when it is there (no download), else the
-	// first engine that can actually run here, language-matched first.
+	// first engine that can actually run here and speak the wanted language.
+	const wanted = dictationLanguage().split("-")[0]?.toLowerCase() ?? "";
+	const speaks = (id: string) => {
+		const languages = options.models[id]?.languages;
+		return !languages || languages.length === 0 || languages.includes(wanted);
+	};
 	const preferred = options.native
 		? nativeModel
-		: ([english ? englishModel : "", recommendedModel, accurateModel].find((id) => id && options.models[id]?.available) ?? "");
+		: ([english ? englishModel : "", recommendedModel, accurateModel].find((id) => id && options.models[id]?.available && speaks(id)) ?? "");
 	return {
 		requestStart,
 		dialog: (

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dictationClient } from "../../lib/dictation-client";
 import { resetDictationInstall } from "../../lib/dictation-install";
+import { setDictationLanguage } from "../../lib/dictation-preferences";
 import { dictationUpgradeKey, useDictationUpgrade } from "./DictationUpgradeDialog";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), explore: vi.fn(), toast: vi.fn() }));
@@ -134,6 +135,24 @@ it("preselects an engine that can run when the recommended one cannot", async ()
 	await userEvent.click(screen.getByText("Dictate"));
 	expect(await screen.findByRole("button", { name: "Use more accurate model" })).toHaveAttribute("aria-current", "true");
 	expect(screen.getByRole("button", { name: "Use recommended model" })).not.toHaveAttribute("aria-current");
+});
+
+it("offers no English-only engine for another language", async () => {
+	setDictationLanguage("de");
+	try {
+		api.GET.mockResolvedValue({
+			data: {
+				...initial,
+				models: [model, { ...model, id: "phonon-2.5-en", name: "Phonon 2.5 English", languages: ["en"] }],
+			},
+		});
+		render(<Harness />);
+		await userEvent.click(screen.getByText("Dictate"));
+		expect(await screen.findByRole("button", { name: "Use recommended model" })).toHaveAttribute("aria-current", "true");
+		expect(screen.queryByRole("button", { name: "Use English model" })).not.toBeInTheDocument();
+	} finally {
+		setDictationLanguage(null);
+	}
 });
 
 it("does not start dictation when the chooser is closed while a selection is still pending", async () => {

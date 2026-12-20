@@ -78,7 +78,7 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 	if err := s.Install(context.Background(), "phonon-2.5"); err == nil {
 		t.Fatal("installed during recording")
 	}
-	if _, err := s.Open(context.Background()); err == nil {
+	if _, err := s.Open(context.Background(), ""); err == nil {
 		t.Fatal("opened second recording")
 	}
 }
@@ -237,6 +237,73 @@ func TestStatusReportsPlatformAndUnload(t *testing.T) {
 	}
 }
 
+func TestLanguageIsValidatedPerEngine(t *testing.T) {
+	phonon, _ := findModel("phonon-2.5")
+	english, _ := findModel("phonon-2.5-en")
+	whisper, ok := findModel("handy-computer/whisper-small-gguf")
+	if !ok {
+		t.Fatal("missing whisper fixture")
+	}
+	cases := []struct {
+		name     string
+		model    modelSpec
+		language string
+		want     string
+	}{
+		{"automatic", phonon, "", ""},
+		{"phonon cannot force a language", phonon, "de-DE", "cannot be forced"},
+		{"english phonon cannot force one either", english, "de", "cannot be forced"},
+		{"whisper takes a language", whisper, "de-DE", ""},
+		{"whisper refuses an unknown one", whisper, "xx", "does not support"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := languageSupported(tc.model, normalizeLanguage(tc.language))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStartCommandCarriesTheLanguage(t *testing.T) {
+	if got := startCommand(""); got != "{\"type\":\"start\"}\n" {
+		t.Fatalf("automatic start = %q", got)
+	}
+	if got := startCommand("de"); got != "{\"type\":\"start\",\"language\":\"de\"}\n" {
+		t.Fatalf("forced start = %q", got)
+	}
+}
+
+func TestOpenRefusesAForcedLanguagePhononCannotHonor(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	installedModel(t, s, "phonon-2.5")
+	if _, err := s.Open(context.Background(), "de"); err == nil || !strings.Contains(err.Error(), "cannot be forced") {
+		t.Fatalf("got %v", err)
+	}
+	if s.worker != nil {
+		t.Fatal("started a worker for a refused language")
+	}
+}
+
+func TestStatusReportsLanguageControlPerModel(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	for _, m := range statusForTest(t, s).Models {
+		wants := m.ID == "native-macos" || strings.Contains(m.ID, "/")
+		if m.LanguageControl != wants {
+			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
+		}
+	}
+}
+
 func TestModelAvailabilityAndDarwinFallbackLock(t *testing.T) {
 	phonon, ok := findModel("phonon-2.5")
 	if !ok {
@@ -371,7 +438,7 @@ done
 	}
 	var prepared *worker
 	for attempt := range 4 {
-		session, err := s.Open(context.Background())
+		session, err := s.Open(context.Background(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -400,7 +467,7 @@ func TestOpenCanCancelWhileWorkerResets(t *testing.T) {
 	s.worker = &worker{resetting: make(chan struct{}), cancel: func() {}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := s.Open(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Open(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Open returned %v", err)
 	}
 }

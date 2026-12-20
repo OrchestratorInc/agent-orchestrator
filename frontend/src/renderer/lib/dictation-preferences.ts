@@ -57,6 +57,11 @@ export function dictationLanguage(): string {
 	return dictationLanguagePreference() || appI18n.language || (typeof navigator === "undefined" ? "en" : navigator.language || "en");
 }
 
+/** The language forced on the recognizer, or undefined to leave recognition automatic. */
+export function dictationForcedLanguage(): string | undefined {
+	return dictationLanguagePreference() ?? undefined;
+}
+
 export function setDictationLanguage(language: string | null) {
 	write(keys.language, language);
 }

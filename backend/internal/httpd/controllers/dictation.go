@@ -97,7 +97,7 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return conn.Write(writeCtx, websocket.MessageText, data)
 	}
-	session, err := c.Svc.Open(ctx)
+	session, err := c.Svc.Open(ctx, r.URL.Query().Get("language"))
 	if err != nil {
 		_ = write(dictation.Event{Type: "error", Message: err.Error()})
 		return
