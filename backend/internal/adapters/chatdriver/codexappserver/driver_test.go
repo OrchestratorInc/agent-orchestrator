@@ -2184,6 +2184,85 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 	})
 
+	t.Run("idle_stale_discard_releases_replayed_notifications", func(t *testing.T) {
+		replay := strings.Join([]string{
+			`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"inProgress","items":[]}}}`,
+			`{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-detached","itemId":"m1","delta":"done while detached"}}`,
+			`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"completed","items":[]}}}`,
+		}, "\n") + "\n"
+
+		for _, reconnectOnly := range []bool{true, false} {
+			name := "resume"
+			if reconnectOnly {
+				name = "reconnect_only"
+			}
+			t.Run(name, func(t *testing.T) {
+				staleDriver, staleSrv := newTestDriver(t)
+				staleSrv.replyError("initialize", -32600, "Already initialized")
+				staleSrv.reply("thread/backgroundTerminals/list", `{"data":[],"nextCursor":null}`)
+				staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				freshDriver, _ := newTestDriver(t)
+				freshProc, err := freshDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var discarded *conversation
+				freshDriver.persistent = true
+				freshDriver.onConversation = func(conv *conversation) {
+					if discarded == nil {
+						discarded = conv
+					}
+				}
+				connects := 0
+				freshDriver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					connects++
+					if connects == 1 {
+						return &persistenthost.Transport{
+							Stdin:         staleProc.stdin,
+							Stdout:        io.MultiReader(strings.NewReader(replay), staleProc.stdout),
+							Reconnected:   true,
+							NextRequestID: 41,
+							AOMCPURL:      oldURL,
+							ActiveTurn:    false,
+						}, nil
+					}
+					return &persistenthost.Transport{Stdin: freshProc.stdin, Stdout: freshProc.stdout}, nil
+				}
+
+				conv, err := freshDriver.Resume(context.Background(), ports.ChatResumeConfig{
+					SessionID: "ao-1", ProviderConversationID: "thread-1",
+					DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+					ReconnectOnly: reconnectOnly,
+				})
+				if reconnectOnly {
+					if !errors.Is(err, ports.ErrChatHostNotRunning) || !errors.Is(err, ports.ErrChatLaunchChanged) {
+						t.Fatalf("Reconnect error = %v, want ErrChatHostNotRunning + ErrChatLaunchChanged", err)
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("Resume: %v", err)
+					}
+					defer func() { _ = conv.Close() }()
+				}
+				if discarded == nil {
+					t.Fatal("stale conversation was not created")
+				}
+				select {
+				case <-discarded.conn.relayDone:
+				case <-time.After(2 * time.Second):
+					t.Fatal("discarded stale conversation leaked its notification relay goroutine")
+				}
+				if _, ok := <-discarded.conn.notifs(); ok {
+					t.Fatal("discarded stale conversation left notifs channel open")
+				}
+			})
+		}
+	})
+
 	t.Run("idle_resume_rebuilds_with_new_url", func(t *testing.T) {
 		staleDriver, staleSrv := newTestDriver(t)
 		staleSrv.replyError("initialize", -32600, "Already initialized")

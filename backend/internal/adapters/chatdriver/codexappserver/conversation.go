@@ -160,6 +160,7 @@ type conversation struct {
 	endedItem string
 	endedFrom int64
 
+	started      atomic.Bool
 	pumpDone     chan struct{}
 	eventsMu     sync.RWMutex
 	eventsClosed bool
@@ -210,6 +211,7 @@ func (c *conversation) start(threadID, model, effort string) {
 	c.threadID = threadID
 	c.threadModel = model
 	c.threadEffort = effort
+	c.started.Store(true)
 	go c.pump()
 }
 
@@ -1454,6 +1456,9 @@ func (c *conversation) failPendingApprovals() {
 // Close releases the controller without touching provider-side history.
 func (c *conversation) Close() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		if c.proc.terminate == nil {
 			c.failPendingApprovals()
 		}
@@ -1468,6 +1473,9 @@ func (c *conversation) Close() error {
 // daemon-wide shutdown; explicit session/controller replacement calls this.
 func (c *conversation) Terminate() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		c.failPendingApprovals()
 		if c.proc.terminate != nil {
 			c.closeErr = c.proc.terminate()

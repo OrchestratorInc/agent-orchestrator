@@ -324,7 +324,7 @@ func (s *Service) RestartForLaunchChange(ctx context.Context, id domain.SessionI
 	return true, err
 }
 
-const endpointRefreshTimeout = 30 * time.Second
+var endpointRefreshTimeout = 30 * time.Second
 
 func (s *Service) requestEndpointRefresh(id domain.SessionID, source *Controller) {
 	go func() {

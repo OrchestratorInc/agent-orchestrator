@@ -1837,12 +1837,18 @@ func (m *sideManager) finishFailedEndpointRefresh(side domain.SideConversation, 
 	if m.refreshing[side.ID] == run {
 		delete(m.refreshing, side.ID)
 	}
-	if current, lookupErr := m.store.SideConversation(context.Background(), side.ID); lookupErr == nil &&
-		current.AppRunID == m.runID && current.Generation == side.Generation {
-		m.recordOpenFailure(side, err)
+	failed := false
+	if m.ctx.Err() == nil {
+		if current, lookupErr := m.store.SideConversation(context.Background(), side.ID); lookupErr == nil &&
+			current.AppRunID == m.runID && current.Generation == side.Generation {
+			m.recordOpenFailure(side, err)
+			failed = true
+		}
 	}
 	m.mu.Unlock()
-	m.announce(side.ID)
+	if failed {
+		m.announce(side.ID)
+	}
 }
 
 func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConversation, runtime *sideRuntime, run *sideRefreshRun) {
@@ -1916,8 +1922,12 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 			return
 		}
 	}
-	if ctx.Err() != nil || m.ctx.Err() != nil {
-		m.clearEndpointRefreshRun(side.ID, run)
+	if err := ctx.Err(); err != nil {
+		if m.ctx.Err() != nil {
+			m.clearEndpointRefreshRun(side.ID, run)
+			return
+		}
+		m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("side provider could not resume; retry the connection: %w", err))
 		return
 	}
 	if latest, readErr := m.store.SideConversation(ctx, side.ID); readErr == nil && latest.Generation == freshSide.Generation {
@@ -1938,14 +1948,19 @@ func (m *sideManager) refreshEndpoint(ctx context.Context, side domain.SideConve
 		ProviderScopeID: freshSide.ID, ProviderIDsScoped: true,
 	})
 	if err != nil {
-		if ctx.Err() != nil || m.ctx.Err() != nil {
+		if m.ctx.Err() != nil {
 			m.clearEndpointRefreshRun(side.ID, run)
 			return
 		}
 		m.finishFailedEndpointRefresh(freshSide, run, errors.Errorf("side provider could not resume; retry the connection: %w", err))
 		return
 	}
-	if ctx.Err() != nil || m.ctx.Err() != nil {
+	if m.ctx.Err() != nil {
+		_ = conv.Close()
+		m.clearEndpointRefreshRun(side.ID, run)
+		return
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
 		if h, ok := conv.(ports.ChatProviderHibernator); ok {
 			_ = h.Hibernate()
 		} else {

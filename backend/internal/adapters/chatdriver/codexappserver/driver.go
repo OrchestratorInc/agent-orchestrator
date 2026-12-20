@@ -110,12 +110,13 @@ func (fixedCodexPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, erro
 
 // Driver opens Codex conversations over `codex app-server`.
 type Driver struct {
-	plugin       codexPlugin
-	log          *slog.Logger
-	spawn        spawnFunc
-	versionProbe versionProbeFunc
-	persistent   bool
-	connectHost  persistentConnectFunc
+	plugin         codexPlugin
+	log            *slog.Logger
+	spawn          spawnFunc
+	versionProbe   versionProbeFunc
+	persistent     bool
+	connectHost    persistentConnectFunc
+	onConversation func(*conversation)
 	// asyncCompaction reports whether the last Codex that named its version can
 	// compact in the background.
 	asyncCompaction atomic.Bool
@@ -788,6 +789,9 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 	}
 
 	conv := newConversation(proc, d.log, providerScopeID)
+	if d.onConversation != nil {
+		d.onConversation(conv)
+	}
 	conv.codexHome = env["CODEX_HOME"]
 	conv.browserCapability = env["AO_BROWSER_CAPABILITY"]
 	if err := d.initialize(ctx, conv); err != nil {
@@ -907,6 +911,9 @@ func (d *Driver) connectSession(
 		},
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
+	if d.onConversation != nil {
+		d.onConversation(conv)
+	}
 	conv.codexHome = env["CODEX_HOME"]
 	conv.workspace = workdir
 	conv.shellEnv = shellEnv

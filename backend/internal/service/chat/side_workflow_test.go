@@ -1221,6 +1221,221 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 	}
 }
 
+type ctxResumeSideDriver struct {
+	*connectedSideForkDriver
+	resumeCtx func(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error)
+}
+
+func (d *ctxResumeSideDriver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	if d.resumeCtx != nil {
+		return d.resumeCtx(ctx, cfg)
+	}
+	return d.connectedSideForkDriver.Resume(ctx, cfg)
+}
+
+func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetry(t *testing.T) {
+	restoreTimeout := chatsvc.SetEndpointRefreshTimeout(150 * time.Millisecond)
+	t.Cleanup(restoreTimeout)
+
+	ctx := context.Background()
+	aoRelay := &ports.ChatMCPServerConfig{Name: "ao", Type: "stdio", Command: "/opt/ao-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}
+	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
+		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
+	}, domain.HarnessCodex)
+	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:41001/mcp/side/" + hostID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-old-" + hostID},
+		}, true
+	})
+
+	ref := h.source(t)
+	side := h.side(t, "refresh-timeout-side", true)
+	if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "First question", ClientMessageID: "timeout-q-1", Excerpts: []ports.ChatExcerptReference{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool {
+		return s.Side.State == "ready" && len(s.Turns) == 1 && s.Turns[0].ProviderTurnID != ""
+	})
+	h.provider(0).emit(
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: snap.Turns[0].ProviderTurnID, ProviderItemID: "side-reply-1", Text: "Answer 1"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: snap.Turns[0].ProviderTurnID, TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == "completed"
+	})
+
+	records, err := h.svc.ExportSideChatLaunch(ctx, "workflow")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("ExportSideChatLaunch = %+v, %v", records, err)
+	}
+	wire, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wire, &records); err != nil {
+		t.Fatal(err)
+	}
+
+	staleConv := &staleEndpointConversation{
+		hibernationConversation: &hibernationConversation{fakeConversation: newFakeConversation()},
+		reconnected:             true,
+	}
+	staleConv.providerConversationID = records[0].ProviderForkID
+	staleConv.turnSeq = 1
+	staleConv.needsRefresh.Store(true)
+	staleConv.bgRunning.Store(true)
+
+	freshConv := newFakeConversation()
+	freshConv.providerConversationID = records[0].ProviderForkID
+	freshConv.turnSeq = 1
+
+	resumeStarted := make(chan struct{})
+	var resumeAttempts atomic.Int32
+	replacementMain := newFakeConversation()
+	baseDriver := &connectedSideForkDriver{}
+	baseDriver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+		return replacementMain, nil
+	}
+	replacementDriver := &ctxResumeSideDriver{
+		connectedSideForkDriver: baseDriver,
+		resumeCtx: func(resumeCtx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+			if cfg.SessionID == testSession {
+				return replacementMain, nil
+			}
+			switch resumeAttempts.Add(1) {
+			case 1:
+				return staleConv, nil
+			case 2:
+				close(resumeStarted)
+				<-resumeCtx.Done()
+				return nil, resumeCtx.Err()
+			default:
+				return freshConv, nil
+			}
+		},
+	}
+
+	var replIDs atomic.Int64
+	replacement := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
+		Drivers: fakeRegistry{driver: replacementDriver}, AppRunID: "workflow", DataDir: t.TempDir(),
+		NewID: func() string { return fmt.Sprintf("repl-to-%d", replIDs.Add(1)) },
+	})
+	t.Cleanup(func() { replacement.StopAll(context.Background()) })
+	replacement.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:42002/mcp/side/" + hostID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-new-" + hostID},
+		}, true
+	})
+	if _, err := replacement.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default",
+		ProviderConversationID: h.conv.ProviderConversationID(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.InitializeSideChats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.RecoverSideChatLaunch(ctx, "workflow", records); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
+		if err == nil && snap.Side.State == "ready" && staleConv.backgroundChecks.Load() >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recovered side did not reach ready: %+v %v", snap, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, updates, unsubscribe, err := replacement.WatchSideChat(ctx, testSession, side.ID)
+	if err != nil {
+		t.Fatalf("WatchSideChat: %v", err)
+	}
+	defer unsubscribe()
+
+	staleConv.bgRunning.Store(false)
+	replacement.RefreshStaleEndpoints(ctx)
+	select {
+	case <-resumeStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("endpoint refresh did not reach driver.Resume")
+	}
+	if staleConv.calls.Load() != 1 {
+		t.Fatalf("stale side Hibernate calls = %d, want 1", staleConv.calls.Load())
+	}
+
+	if _, err := replacement.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{
+		Text: "Queued while refresh times out", ClientMessageID: "timeout-q-2",
+	}); err != nil {
+		t.Fatalf("SendSideQuestion during refresh: %v", err)
+	}
+
+	// Avoid SideSnapshot here because it triggers ensureRestore on ready sides.
+	var failedSide domain.SideConversation
+	failDeadline := time.After(5 * time.Second)
+	for {
+		sides, err := replacement.ListIndependentSideChats(ctx, testSession)
+		if err != nil {
+			t.Fatalf("ListIndependentSideChats: %v", err)
+		}
+		if len(sides) == 1 && sides[0].State == "failed" {
+			failedSide = sides[0]
+			break
+		}
+		select {
+		case <-updates:
+		case <-failDeadline:
+			t.Fatalf("side did not transition to failed after refresh timeout; got %+v", sides)
+		}
+	}
+	if failedSide.RecreateRequired {
+		t.Fatalf("timed-out refresh marked side RecreateRequired: %+v", failedSide)
+	}
+	if !failedSide.HasWork {
+		t.Fatalf("timed-out refresh dropped queued work flag: %+v", failedSide)
+	}
+	if !strings.Contains(failedSide.ErrorMessage, context.DeadlineExceeded.Error()) {
+		t.Fatalf("failedSide.ErrorMessage = %q, want %q", failedSide.ErrorMessage, context.DeadlineExceeded.Error())
+	}
+
+	if err := replacement.RetrySideConnection(ctx, testSession, side.ID); err != nil {
+		t.Fatalf("RetrySideConnection: %v", err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for freshConv.sendCallCount() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "Queued while refresh times out" {
+		t.Fatalf("freshConv sentTexts = %v, want queued question dispatched after retry", got)
+	}
+	freshConv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-2", ProviderItemID: "side-reply-2", Text: "Recovered answer"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		snap, err := replacement.SideSnapshot(ctx, testSession, side.ID, time.Time{}, 50)
+		if err == nil && snap.Side.State == "ready" && len(snap.Turns) == 2 && snap.Turns[1].State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queued turn did not complete after RetrySideConnection: %+v %v", snap, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSideBoundaryDeliveryOrderAndTranscriptWording(t *testing.T) {
 	for _, harnessType := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessOpenCode} {
 		t.Run(string(harnessType), func(t *testing.T) {
