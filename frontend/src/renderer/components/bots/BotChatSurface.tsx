@@ -113,7 +113,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 						{!homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
-							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
+							<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 						) : home ? (
 							// Every setup stack opens on the greeting, stamped with when the bot was made.
 							<TimelineStartTime.Provider value={bot.createdAt || undefined}>
@@ -160,7 +160,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 						) : homeMissing ? (
 							<BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (
-							<BotNotice>{t(bot.orchestrator ? "orchestratorView.loading" : "bots.loading")}</BotNotice>
+							<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 						)}
 					</div>
 				</div>
@@ -174,7 +174,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					splitRef={splitRef}
 				>
 					{inspector.enabled ? inspector.rail : (
-						<aside aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.panel")} className="h-full min-h-0 overflow-y-auto pt-toolbar">
+						<aside aria-label={t("orchestratorView.details")} className="h-full min-h-0 overflow-y-auto pt-toolbar">
 							<BotPanel bot={bot} />
 						</aside>
 					)}
@@ -187,8 +187,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					<Button
 						variant="quiet"
 						size="icon-sm"
-						aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
-						title={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						aria-label={t("orchestratorView.details")}
+						title={t("orchestratorView.details")}
 						aria-pressed={panelOpen}
 						onClick={() => onPanelOpenChange(!panelOpen)}
 					>

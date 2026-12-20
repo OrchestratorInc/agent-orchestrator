@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, use
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import {
@@ -18,8 +18,8 @@ import {
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
-import { LAST_CLONE_DESTINATION_KEY, clonePhaseKeys, joinCloneDestination, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
+import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
+import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
 import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
@@ -28,10 +28,11 @@ import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
-import { type BotView, useBotOps } from "./bot-ops";
+import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
 import { GitHubIcon } from "../GitHubIcon";
+import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { SearchablePicker } from "../SearchablePicker";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
@@ -458,7 +459,12 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
-	const { data: workspaces = [] } = useWorkspaceQuery();
+	// A self-hosted orchestrator's repos are folders on its machine, so that
+	// machine's projects are the ones to suggest.
+	const host = ops.host;
+	const local = useWorkspaceQuery({ enabled: !host });
+	const remote = useRemoteHostWorkspacesQuery(host?.id ?? "", { enabled: Boolean(host) });
+	const workspaces = (host ? remote.data : local.data) ?? NO_WORKSPACES;
 	const [error, setError] = useState<string>();
 	// Picked folders that aren't Git repos on a remote yet, set up one at a time before the repos are saved.
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
@@ -472,28 +478,25 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	const step = openSetupStep(record);
 	const busy = ops.savingRepos || checking;
 
-	// This machine's projects, as folders to suggest. Never the orchestrator's own
+	// Its machine's projects, as folders to suggest. Never the orchestrator's own
 	// project, nor any folder Orchestrator owns (a V2-made orchestrator's): those
 	// hold only Orchestrator's files, not a repo to coordinate.
 	const projects = useMemo(
 		() => workspaces
-			.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path)
-			.filter((workspace) => !workspace.rootManaged && !(bot.orchestrator && workspace.id === bot.id))
+			.filter((workspace) => workspace.hostId === host?.id && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path)
+			.filter((workspace) => !workspace.rootManaged && projectBotViewId(workspace) !== bot.id)
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
-		[workspaces, bot.orchestrator, bot.id],
+		[workspaces, host?.id, bot.id],
 	);
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.
 	const cloud = Boolean(sources);
 	// Repos picked before Continue; it starts from the bot's own.
 	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
-	// A self-hosted orchestrator's repos are folders on its machine: this
-	// machine's projects and recent folders are not suggested.
-	const host = ops.host;
-	const localCandidates = useMemo(() => (host ? [] : botRepoCandidates(ops.recentRepos, projects)), [host, ops.recentRepos, projects]);
+	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, projects), [host, ops.recentRepos, projects]);
 	const candidates = useMemo(
-		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : localCandidates),
-		[localCandidates, sources],
+		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : folderCandidates),
+		[folderCandidates, sources],
 	);
 	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
 	useEffect(() => setError(undefined), [step]);
@@ -571,12 +574,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		} finally {
 			setChecking(false);
 		}
-		if (pending.length && host) {
-			// Setting a folder up (a first commit, a GitHub repository) runs where the
-			// folder is; this machine's repo setup can't reach a host's folder.
-			setError(t("bots.repos.setUpOnHost", { folder: nameOf(pending[0].path), host: host.label }));
-			return;
-		}
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths, keptSetUp(paths));
 	};
@@ -605,7 +602,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	};
 	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
 	const pickedBlocked = picked.some((path) => blockedOf(path));
-	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
@@ -669,13 +666,10 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 					<FolderOpen aria-hidden="true" />
 					{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
 				</Button>
-				{/* A clone lands on this machine, so a self-hosted orchestrator has none. */}
-				{host ? null : (
-					<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => cloning.start()}>
-						<GitFork aria-hidden="true" />
-						{t("bots.repos.clone")}
-					</Button>
-				)}
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => cloning.start()}>
+					<GitFork aria-hidden="true" />
+					{t("bots.repos.clone")}
+				</Button>
 			</>
 		);
 		footerEnd = (
@@ -742,23 +736,17 @@ type CloneFlow =
 	| { stage: "folder"; url: string; name: string; error?: string }
 	| { stage: "cloning"; url: string; name: string; progress: CloneProgress | null };
 
-function lastCloneParent(): { parent: string; remembered: boolean } {
-	try {
-		const parent = window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY);
-		if (parent) return { parent, remembered: true };
-	} catch {
-		// Storage can be blocked; the default folder still works.
-	}
-	return { parent: "~/ao/projects", remembered: false };
-}
+const NO_WORKSPACES: WorkspaceSummary[] = [];
 
 function isAbort(error: unknown) {
 	return error instanceof DOMException && error.name === "AbortError";
 }
 
 /** The clone's first question: the repo's link, typed into the card. */
-function CloneLinkCard({ initial, error, onBack, onContinue }: {
+function CloneLinkCard({ initial, hostLabel, error, onBack, onContinue }: {
 	initial: string;
+	/** The host that clones, whose Git credentials are used; this computer without one. */
+	hostLabel?: string;
 	error?: string;
 	onBack: () => void;
 	onContinue: (url: string) => void;
@@ -770,7 +758,7 @@ function CloneLinkCard({ initial, error, onBack, onContinue }: {
 	return (
 		<div role="group" aria-label={question} className={cn(CARD_CLASS, "pt-3")} data-setup-question="">
 			<p className="px-3 pt-0.5 pb-0.5 text-sm font-medium text-foreground">{question}</p>
-			<p className="px-3 pb-2 text-xs text-muted-foreground">{t("createProject.cloneCredentialsHint")}</p>
+			<p className="px-3 pb-2 text-xs text-muted-foreground">{hostLabel ? t("bots.setup.clone.hostCredentialsHint", { host: hostLabel }) : t("createProject.cloneCredentialsHint")}</p>
 			<div className="px-2.5 py-1">
 				<Input
 					aria-label={question}
@@ -835,11 +823,14 @@ function CloneLinkRecord({ url, color, onChange }: { url: string; color: string;
 function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string) => void }) {
 	const { t } = useTranslation();
 	const bubble = useContext(BubbleReplies);
-	const clone = usePreparedClone();
+	// The clone runs on the machine the bot works on.
+	const host = useBotOps().host;
+	const clone = usePreparedClone(host?.id);
+	const [pickingFolder, setPickingFolder] = useState(false);
 	const [flow, setFlow] = useState<CloneFlow>();
-	// The destination check before the clone, so Cancel and leaving the page stop it too and no clone starts after them.
-	const checking = useRef<AbortController | null>(null);
-	useEffect(() => () => checking.current?.abort(), []);
+	// The whole clone, from the destination check to picking the repo, so Cancel and leaving the page stop it at any step.
+	const running = useRef<AbortController | null>(null);
+	useEffect(() => () => running.current?.abort(), []);
 
 	const start = () => setFlow({ stage: "link", url: "" });
 
@@ -850,11 +841,14 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 
 	const cloneInto = async (url: string, name: string, parent: string) => {
 		setFlow({ stage: "cloning", url, name, progress: null });
-		try {
-			const controller = new AbortController();
-			checking.current = controller;
-			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+		const controller = new AbortController();
+		running.current = controller;
+		const stopIfCancelled = () => {
 			if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+		};
+		try {
+			const check = await clone.checkDestination({ remoteUrl: url, destinationParent: parent }, controller.signal);
+			stopIfCancelled();
 			if (check.exists) {
 				if (check.canUseExisting) {
 					onCloned(check.path);
@@ -864,19 +858,24 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 				}
 				return;
 			}
-			const prepared = await clone.prepare(url, parent, (progress) =>
-				setFlow((current) => (current?.stage === "cloning" ? { ...current, progress } : current)),
-			);
+			// A retry after the clone was done but not handed over finishes that one; its folder is already there.
+			const prepared = (clone.matches({ remoteUrl: url, destinationParent: parent }) ? clone.current() : null)
+				?? await clone.prepare(url, parent, (progress) =>
+					setFlow((current) => (current?.stage === "cloning" ? { ...current, progress } : current)),
+				);
 			// Keep the checkout and drop AO's claim to clean it up: it now belongs to the bot.
 			await clone.cleanup();
+			stopIfCancelled();
 			try {
-				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, parent);
+				window.localStorage.setItem(cloneParentKey(host?.id), parent);
 			} catch {
 				// Only the next default folder is lost.
 			}
 			onCloned(prepared.path);
 			setFlow(undefined);
 		} catch (err) {
+			// Cancel has already gone back to the folder question, and may be on to another clone by now.
+			if (controller.signal.aborted) return;
 			// A cancelled clone goes back to the folder question; a failed one to the link, with why.
 			setFlow(isAbort(err) ? { stage: "folder", url, name } : { stage: "link", url, error: apiErrorMessage(err, t("bots.repos.cloneFailed")) });
 		}
@@ -886,10 +885,10 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 	let status: ReactNode = null;
 	if (flow?.stage === "link") {
 		// Keyed by the error so a failed clone opens the card again with its link.
-		body = <CloneLinkCard key={flow.error ?? ""} initial={flow.url} error={flow.error} onBack={() => setFlow(undefined)} onContinue={takeLink} />;
+		body = <CloneLinkCard key={flow.error ?? ""} initial={flow.url} hostLabel={host?.label} error={flow.error} onBack={() => setFlow(undefined)} onContinue={takeLink} />;
 	} else if (flow?.stage === "folder") {
 		const { url, name } = flow;
-		const { parent, remembered } = lastCloneParent();
+		const { parent, remembered } = lastCloneParent(host?.id);
 		const choices: Choice[] = [
 			{
 				id: "last",
@@ -902,7 +901,11 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 				id: "other",
 				label: t("bots.setup.clone.otherFolder"),
 				onChoose: () => {
-					void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+					if (host) {
+						setPickingFolder(true);
+						return;
+					}
+					void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
 						if (chosen) void cloneInto(url, name, chosen);
 					});
 				},
@@ -912,6 +915,19 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 			<>
 				<CloneLinkRecord url={url} color={bot.color} onChange={() => setFlow({ stage: "link", url })} />
 				<QuestionCard question={t("bots.setup.clone.folderQuestion")} color={bot.color} choices={choices} busy={false} error={flow.error} />
+				{host && pickingFolder ? (
+					<RemoteDirectoryPicker
+						hostId={host.id}
+						hostLabel={host.label}
+						connected
+						initialPath={parent}
+						onClose={() => setPickingFolder(false)}
+						onChoose={(chosen) => {
+							setPickingFolder(false);
+							void cloneInto(url, name, chosen);
+						}}
+					/>
+				) : null}
 			</>
 		);
 	} else if (flow) {
@@ -919,7 +935,7 @@ function useChatClone({ bot, onCloned }: { bot: BotView; onCloned: (path: string
 		// What is happening, in a few words: no percent and no timer.
 		const label = phase ? t(clonePhaseKeys[phase]) : t("bots.setup.clone.cloning", { name: flow.name });
 		const cancel = (
-			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { checking.current?.abort(); clone.cancel(); }}>
+			<Button variant="quiet" size="xs" className="shrink-0 text-muted-foreground" onClick={() => { running.current?.abort(); clone.cancel(); setFlow({ stage: "folder", url: flow.url, name: flow.name }); }}>
 				{t("bots.setup.clone.cancel")}
 			</Button>
 		);
