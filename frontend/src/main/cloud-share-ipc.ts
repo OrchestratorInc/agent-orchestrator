@@ -1064,7 +1064,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		try {
 			frameFiles = await resolveCanvasFrameFiles(doc);
 		} catch (error) {
-			if (error instanceof CloudShareError && error.code === "file_missing") {
+			const missing = (error instanceof CloudShareError && error.code === "file_missing")
+				|| (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+			if (missing) {
 				const latest = await readCanvasForShare(deps.daemonDataDir(), file.sessionId);
 				if (!sameShareFingerprint(latest.fingerprint, doc.fingerprint)) {
 					return {
@@ -1077,6 +1079,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 						},
 					};
 				}
+				throw error instanceof CloudShareError ? error : new CloudShareError("file_missing", "A canvas frame is no longer available.");
 			}
 			throw error;
 		}

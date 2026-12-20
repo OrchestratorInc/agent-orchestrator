@@ -78,7 +78,7 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
  * What a delete removes: one file, or every file of a session when path is
  * unset, on the remote host hostId names, or on this computer when unset.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: CloudShareFile["source"] };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: CloudShareFile["source"]; excludeSource?: CloudShareFile["source"] };
 
 /** Waits for the publishes made on what a delete removes, and returns their files. */
 async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
@@ -87,6 +87,7 @@ async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[
 		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
 			&& scope.sessionId === entry.target.sessionId
 			&& (scope.source === undefined || (entry.target.source ?? "local") === scope.source)
+			&& (scope.excludeSource === undefined || (entry.target.source ?? "local") !== scope.excludeSource)
 			&& (scope.path === undefined || (entry.target.source !== "canvas" && scope.path === entry.target.path))));
 	await Promise.allSettled(running.map(({ done }) => done));
 	return running.map(({ target }) => target);
@@ -208,11 +209,9 @@ export async function sessionCanvasDeleteTargets(baseUrl: string, session: Works
 	}];
 }
 
-/** deleteTargets for every artifact of a session, plus a local session's published canvas if any. */
+/** deleteTargets for every artifact of a session. */
 export async function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
-	const targets = await deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
-	const canvasTargets = await sessionCanvasDeleteTargets(baseUrl, session, bridge);
-	return canvasTargets.length > 0 ? [...targets, ...canvasTargets] : targets;
+	return deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
 }
 
 /**
