@@ -19,7 +19,7 @@ The project board is the home screen. The sidebar on the left stays on every scr
 	<Mark x={7.6} y={97.1} title="Sidebar footer">Your account, **Usage**, **Mobile** (**Connect mobile** on Windows and Linux) and **Settings**.</Mark>
 </Annotated>
 
-A card's column follows its pull request. **Validating** holds Orchestrator's own loop: a draft, a review Orchestrator is running or one that requested changes, a pull request Orchestrator's review has not approved yet while **Auto-review** is on, and failing CI while **Automatically fix CI failures** is on. A person's review that requests changes puts the card in **In review**, and so does an approved pull request with conflicts or failing CI when no fix loop is running. **Ready** holds approved or mergeable pull requests with nothing blocking the merge, and merged or closed ones.
+A card's column follows its pull request. **Validating** holds Orchestrator's own loop: a draft, a review Orchestrator is running or one that requested changes, a pull request Orchestrator's review has not approved yet while **Auto-review** is on, and failing CI while **Automatically fix CI failures** is on. A person's review that requests changes puts the card in **In review**, and so does an approved pull request with conflicts or failing CI when no fix loop is running. **Ready** holds approved or mergeable pull requests with nothing blocking the merge, and merged or closed ones. A pull request stacked on a parent pull request that is still open stays in **In review** even when approved, because it can only merge into the parent's branch until the parent lands.
 
 Select a session in the sidebar or on the board to open it. The center pane holds the agent; the inspector on the right holds everything about its work.
 
