@@ -479,6 +479,12 @@ func TestAccountHandoffDeferredRetrySkipsAfterTheSessionLeftTheTarget(t *testing
 }
 
 func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
+	t.Run("same account", func(t *testing.T) { checkHandoffWake(t, false) })
+	t.Run("account changed during wake", func(t *testing.T) { checkHandoffWake(t, true) })
+}
+
+func checkHandoffWake(t *testing.T, switchDuringWake bool) {
+	t.Helper()
 	resumed := newFakeConversation()
 	resumed.turnSeq = 100
 	h, old := hibernationHarnessWith(t, "", func(opts *chatsvc.Options) {
@@ -489,7 +495,13 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	})
 	hh := handoffHarnessFor(t, h, domain.HarnessCodex)
 	ctx := context.Background()
-	source := failUsageLimitedTurn(t, h, usageLimitMessage(domain.HarnessCodex, true, h.now()))
+	limit := usageLimitMessage(domain.HarnessCodex, true, h.now())
+	var source domain.ConversationTurn
+	if switchDuringWake {
+		source = failUsageLimitedEvent(t, h, "CI is failing", limit)
+	} else {
+		source = failUsageLimitedTurn(t, h, limit)
+	}
 	hh.tick(t)
 	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
 	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
@@ -499,6 +511,11 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	h.svc.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
 		if wakes.Add(1) == 1 {
 			return errors.New("native resume refused")
+		}
+		if switchDuringWake {
+			if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, "acct-c", h.now()); err != nil {
+				return err
+			}
 		}
 		record, _, err := hh.st.GetSession(ctx, id)
 		if err != nil {
@@ -525,6 +542,12 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	h.advance(time.Minute)
 	hh.tick(t)
 	hh.tick(t)
+	if switchDuringWake {
+		if _, retry := handoffNotes(t, h, source.ID); retry != "skipped" || len(resumed.sentMessages()) != 0 {
+			t.Fatalf("retry=%q sends=%d, want no continuation on the successor account", retry, len(resumed.sentMessages()))
+		}
+		return
+	}
 	if wakes.Load() != 2 || len(resumed.sentMessages()) != 1 {
 		t.Fatalf("wakes=%d sends=%d, want one retry after the second wake", wakes.Load(), len(resumed.sentMessages()))
 	}

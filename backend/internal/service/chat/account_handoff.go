@@ -413,7 +413,7 @@ func (s *Service) retryAccountHandoff(ctx context.Context, store accountHandoffS
 		return s.giveUpRetry(ctx, h, errors.New("messages sent during the move are still being delivered"))
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	err := s.retryAccountHandoffOnController(attemptCtx, h)
+	err := s.retryAccountHandoffOnController(attemptCtx, deps.accounts, h)
 	cancel()
 	if err == nil {
 		s.recordAccountHandoffRetry(ctx, h, accountHandoffRetrySent)
@@ -439,13 +439,13 @@ func (s *Service) giveUpRetry(ctx context.Context, h *accountHandoff, cause erro
 	return done, err
 }
 
-func (s *Service) retryAccountHandoffOnController(ctx context.Context, h *accountHandoff) error {
+func (s *Service) retryAccountHandoffOnController(ctx context.Context, accounts AccountHandoffAccounts, h *accountHandoff) error {
 	controller, release, err := s.workingController(ctx, h.sessionID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	_, err = controller.retryAccountHandoffTurn(ctx, h.turnID)
+	_, err = controller.retryAccountHandoffTurn(ctx, accounts, h)
 	return err
 }
 
@@ -465,12 +465,19 @@ func actionableUsageLimitTurn(ctx context.Context, turns Store, source domain.Co
 	return err
 }
 
-func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
+func (c *Controller) retryAccountHandoffTurn(ctx context.Context, accounts AccountHandoffAccounts, h *accountHandoff) (domain.ConversationTurn, error) {
 	if !c.sendMu.TryLock() {
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
 	defer c.sendMu.Unlock()
-	source, err := c.store.TurnByID(ctx, turnID)
+	bound, err := accounts.SessionAccountID(ctx, c.sessionID, c.harness)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	if bound != h.targetAccount {
+		return domain.ConversationTurn{}, ports.ErrAgentAccountChanged
+	}
+	source, err := c.store.TurnByID(ctx, h.turnID)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -480,7 +487,7 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 	if err := actionableUsageLimitTurn(ctx, c.store, source, c.harness); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedSwitchedLogin)
+	return c.retryTurnLocked(ctx, h.turnID, false, LimitResolvedSwitchedLogin)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
