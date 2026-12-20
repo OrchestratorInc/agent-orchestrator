@@ -4526,3 +4526,79 @@ func TestDiscoverSubjects_StandaloneSessionKeepsItsTrackedPRs(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
+	now := time.Unix(10_000, 0).UTC()
+	repoKey := prKey(testRepo, 0)
+	listed := ports.SCMPRObservation{
+		ProviderID:   "PR_42",
+		URL:          "https://github.com/o/r/pull/42",
+		HTMLURL:      "https://github.com/o/r/pull/42",
+		Number:       42,
+		Title:        "Fix PR row status",
+		SourceBranch: "feat",
+		TargetBranch: "main",
+		HeadSHA:      "sha42",
+		HeadRepo:     "o/r",
+		BaseRepo:     "o/r",
+		Author:       "alice",
+	}
+
+	t.Run("preserves title on newly discovered PR when refresh fails", func(t *testing.T) {
+		store := testStoreWithSession()
+		provider := &fakeProvider{
+			openPRs:  map[string][]ports.SCMPRObservation{repoKey: {listed}},
+			fetchErr: errors.New("rate limited"),
+		}
+		obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		prs := store.prs["p-1"]
+		if len(prs) != 1 {
+			t.Fatalf("stored PRs = %d, want 1", len(prs))
+		}
+		if prs[0].Title != "Fix PR row status" {
+			t.Fatalf("stored title = %q, want %q", prs[0].Title, "Fix PR row status")
+		}
+	})
+
+	t.Run("does not overwrite an already-stored PR with a bare baseline", func(t *testing.T) {
+		store := testStoreWithSession()
+		existing := domain.PullRequest{
+			URL:          listed.URL,
+			HTMLURL:      listed.HTMLURL,
+			SessionID:    "p-1",
+			Number:       42,
+			Title:        "Fix PR row status",
+			CI:           domain.CIPassing,
+			Mergeability: domain.MergeMergeable,
+			SourceBranch: "feat",
+			TargetBranch: "main",
+			HeadSHA:      "sha42",
+			Provider:     "github",
+			Host:         "github.com",
+			Repo:         "o/r",
+			ProviderID:   "PR_42",
+		}
+		store.prs["p-1"] = []domain.PullRequest{existing}
+		provider := &fakeProvider{
+			openPRs: map[string][]ports.SCMPRObservation{repoKey: {listed}},
+		}
+		obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+		sessionRepos := []sessionRepo{{session: store.sessions[0], repo: testRepo, branch: "feat"}}
+		subjects := map[string]*subject{}
+		guards := map[string]repoGuardState{repoKey: {}}
+
+		listedPRs, _ := obs.discoverNewPRs(context.Background(), sessionRepos, subjects, guards, now, nil)
+
+		stored := store.prs["p-1"][0]
+		if stored.Title != existing.Title || stored.CI != domain.CIPassing || stored.Mergeability != domain.MergeMergeable {
+			t.Fatalf("stored PR was clobbered: %+v", stored)
+		}
+		key := keyForTrackedPR(existing, testRepo)
+		if subjects[key] == nil || !listedPRs[key] {
+			t.Fatalf("expected existing PR to be queued for refresh under key %q", key)
+		}
+	})
+}
