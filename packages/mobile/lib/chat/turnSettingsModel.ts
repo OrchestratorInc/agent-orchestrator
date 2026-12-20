@@ -4,9 +4,11 @@ import { effortLabel } from "../modelEffort";
 import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
 import { AGY_MODEL_EFFORT, displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, isPlanBinary, isPlanChoice, isPlanMode, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
 import { agentModelDisplayLabel, isDefaultPlaceholderLabel } from "../../../shared/models/agent-model-choices";
-import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
+import { findModelVariant, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
+import { modelFamilies } from "../modelAvailability";
 
 export type TurnSettingChoice = {
+	unavailableReason?: string;
 	value: string;
 	label: string;
 	description?: string;
@@ -225,6 +227,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 				value: model.id,
 				label: model.displayName,
 				description: model.description || undefined,
+				unavailableReason: model.unavailableReason,
 				selected: model.id === selectedModel?.id,
 			})),
 			fastModels: nativeModels.filter((model) => model.supportsFast).map((model) => model.id),
@@ -310,7 +313,7 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 
 // A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
 function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
-	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
+	const families = modelFamilies(models.map((model) => ({ ...model, label: model.displayName })));
 	if (families.length === models.length) return undefined;
 	const running = selected ? findModelVariant(families, selected.id) : undefined;
 	const effort = running?.variant.effort;
@@ -323,11 +326,11 @@ function foldModelList(models: ChatModel[], selected: ChatModel | undefined, sav
 			const variant = family === running?.family ? running.variant
 				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
 				: family.defaultVariant;
-			return { value: variant.id, label: family.label, selected: family === running?.family };
+			return { value: variant.id, label: family.label, unavailableReason: family.unavailableReason, selected: family === running?.family };
 		}),
 		target: { kind: "settings", key: "model" },
 	}];
-	if (!running || running.family.efforts.length < 2) return rows;
+	if (!running || models.find((model) => model.id === running.variant.id)?.unavailableReason || running.family.efforts.length < 2) return rows;
 	rows.push({
 		id: "variant-effort",
 		label: "Effort",
@@ -559,6 +562,7 @@ export type TurnSettingWrite =
 
 /** The write for a row's choice: a select's value, or a boolean row's new state. */
 export function turnSettingWrite(settings: TurnSettings, row: TurnSettingRow, choice: string | boolean): TurnSettingWrite {
+	if (typeof choice === "string" && row.choices.find((item) => item.value === choice)?.unavailableReason) return { kind: "settings", settings };
 	if (row.target.kind === "option") {
 		// An on/off the agent sends as a select: the choice that state sends.
 		const sent = typeof choice === "boolean" && row.toggle ? (choice ? row.toggle.on : row.toggle.off) : undefined;

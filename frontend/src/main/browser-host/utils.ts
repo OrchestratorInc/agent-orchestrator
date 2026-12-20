@@ -23,7 +23,6 @@ import {
   TEMPORARY_BROWSER_PARTITION_PREFIX,
   UNTRUSTED_BEGIN,
   UNTRUSTED_END,
-  type ApprovalBinding,
   type BrowserDevToolsState,
   type BrowserEntry,
   type BrowserLogEntry,
@@ -99,26 +98,6 @@ export function shouldHandleAppShortcutInBrowserContext(
     ) === null
   );
 }
-
-// Isolated world for the approval gate's element read; page scripts cannot
-// patch the DOM APIs it uses.
-
-export function parseApprovalBinding(value: unknown): ApprovalBinding | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { tabId, document, ref } = value as Record<string, unknown>;
-  if (typeof tabId !== "string" || typeof document !== "number") {
-    // A binding the runtime cannot read must not be ignored.
-    return { tabId: "", document: -1 };
-  }
-  const focus = (value as Record<string, unknown>).focus;
-  return {
-    tabId,
-    document,
-    ...(typeof ref === "string" && ref ? { ref: ref.replace(/^@/, "") } : {}),
-    ...(typeof focus === "string" && focus ? { focus } : {}),
-  };
-}
-
 
 export function canWriteBrowserClipboard(
   webContents: Pick<WebContents, "getURL"> | null,
@@ -279,8 +258,10 @@ export function withDefaultScheme(raw: string): string {
 
 // Treat input as a navigable host when the authority (the part before any
 // path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
+// dot (a domain). Bare words like "hi" fail this and become a search instead,
+// as do bare numbers like "2.5" or "1.2.3" that the URL parser expands to IPv4.
 export function looksLikeHost(raw: string): boolean {
+  if (/^\d+(?:\.\d+){1,2}$/.test(raw)) return false;
   const host = raw.split(/[/?#]/, 1)[0];
   if (host === "") return false;
   if (host.startsWith("[") && host.includes("]")) return true;

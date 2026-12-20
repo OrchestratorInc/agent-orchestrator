@@ -199,8 +199,8 @@ function EditButton({ editor, label, showLabel }: { editor: ReturnType<typeof us
  * ⌘↵ saves, Escape cancels (asking first when the title was changed).
  * Without `edit` it is the plain title.
  */
-export function PREditableTitle({ className, edit, pr }: { className?: string; edit?: PREdit; pr: SessionPRSummary }) {
-	const titleClass = "m-0 min-w-0 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]";
+export function PREditableTitle({ className, headingClassName, edit, pr }: { className?: string; headingClassName?: string; edit?: PREdit; pr: SessionPRSummary }) {
+	const titleClass = cn("m-0 min-w-0 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", headingClassName ?? "text-heading");
 	if (!edit) return <h2 className={cn(titleClass, className)}>{pr.title}</h2>;
 	return <EditableTitle className={className} edit={edit} pr={pr} titleClass={titleClass} />;
 }

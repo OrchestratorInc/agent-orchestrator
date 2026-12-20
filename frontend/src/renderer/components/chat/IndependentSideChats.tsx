@@ -20,7 +20,7 @@ import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } f
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
-import { PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
+import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -318,11 +318,11 @@ export function SideComposer({
 							}
 						}}
 						onPaste={(event) => {
-							if (!pasteAsFiles || !ready || sending) return;
+							if (!ready || sending) return;
 							const clipboard = event.clipboardData;
-							const pasted = Array.from(clipboard?.files ?? []);
+							const pasted = clipboardFiles(clipboard).filter((file) => pasteAsFiles || file.type.startsWith("image/"));
 							const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
-							const textAsFile = text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
+							const textAsFile = pasteAsFiles && text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
 							if (textAsFile) pasted.push(new globalThis.File([text], pastedTextFileName(text, [...draft.attachments.map((file) => file.name), ...files.map((file) => file.name), ...pasted.map((file) => file.name)]), { type: "text/plain" }));
 							else if (pasted.length === 0) return;
 							if (text === "" || textAsFile) event.preventDefault();
@@ -372,12 +372,11 @@ export function SideComposer({
 							shape="pill"
 							aria-label={running && !canSend ? t("sideChat.stopTurn") : t("sideChat.sendMessage")}
 							onClick={running && !canSend ? onInterrupt : undefined}
-							disabled={running && !canSend ? false : !canSend}
+							loading={sending && !running && !canSend}
+							disabled={!running && !canSend}
 						>
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
-							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
 								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}

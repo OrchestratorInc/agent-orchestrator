@@ -278,8 +278,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 						{/* A running service needs no row; only its absence is worth reporting. */}
 						{current.daemon !== "running" ? (
 							<SettingsRow label={t("settings.computerUse.service")} description={<span className="text-error">{t("settings.computerUse.serviceNotRunning")}</span>}>
-								<Button type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
-									{action === "start" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+								<Button loading={action === "start"} loadingLabel={t("remote.starting")} type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
 									{t("settings.computerUse.start")}
 								</Button>
 							</SettingsRow>
@@ -391,8 +390,8 @@ function PermissionsGear({ label: labelOverride, busy, disabled, onClick }: { la
 	const { t } = useTranslation();
 	const label = labelOverride ?? t("settings.computerUse.openPermissions");
 	return (
-		<Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled || busy} onClick={onClick}>
-			{busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Settings aria-hidden="true" />}
+		<Button loading={busy} type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+			<Settings aria-hidden="true" />
 		</Button>
 	);
 }

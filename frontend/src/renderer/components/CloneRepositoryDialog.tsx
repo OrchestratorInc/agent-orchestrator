@@ -492,8 +492,8 @@ export default function CloneRepositoryDialog({
 					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 						<div className="flex items-center justify-end gap-3">
 							{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
-							<Button type="submit" variant="primary" disabled={!canContinue}>
-								{cloning && !activity ? <><LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+							<Button loading={cloning || Boolean(activity)} loadingLabel={t(activity ? "createProject.cloneWorking" : "createProject.cloning")} type="submit" variant="primary" disabled={!canContinue}>
+								{t(error ? "createProject.retry" : "createProject.cloneContinue")}
 							</Button>
 						</div>
 					</div>
