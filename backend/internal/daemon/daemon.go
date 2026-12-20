@@ -74,7 +74,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
-	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -421,7 +420,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// is handed to httpd, which mounts it at /mux. Raw PTY bytes never flow
 	// through the CDC change_log -- only session-state events do.
 	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
-	managedPreview := previewserver.New(log, cfg.DataDir)
 	previewPages := preview.NewReloader(ctx, log)
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
@@ -807,7 +805,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reviewer resolver: %w", err)
 	}
 	steps.done(stepChatSetup)
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, previewLifecycle{servers: managedPreview, pages: previewPages}, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, previewPages, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -985,8 +983,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		tunable.SetModelCatalog(agentSvc)
 	}
 
-	// servers isn't clobbered. See preview_wiring.go (issue #4500).
-	wireManagedPreviewExit(managedPreview, sessionSvc, log)
 	previewPages.Bind(sessionSvc)
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
@@ -1466,7 +1462,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// restoration follows in the background after the listener is live.
 	if reconcileErr := sessMgr.ReconcileStartupSafety(ctx); reconcileErr != nil {
 		stop()
-		managedPreview.Close()
 		lcStack.Stop()
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
@@ -1732,18 +1727,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return sqlite.OpenReadOnly(ctx, dataDir)
 			},
 		}),
-		Browser:                  browserService,
-		BrowserChrome:            browserChrome,
-		Panes:                    paneBroker,
-		CloudSuggestions:         cloudsuggest.NewBroker(),
-		LinkPreview:              linkpreviewsvc.New(nil),
-		PRPreview:                prPreview,
-		SessionSearch:            sessionSearchSvc,
-		PreviewServer:            managedPreview,
-		PreviewPages:             previewPages,
-		Devices:                  deviceSvc,
-		SessionCapabilities:      browserAuthority,
-		ShellPreviewCapabilities: shellTermSvc,
+		Browser:             browserService,
+		BrowserChrome:       browserChrome,
+		Panes:               paneBroker,
+		CloudSuggestions:    cloudsuggest.NewBroker(),
+		LinkPreview:         linkpreviewsvc.New(nil),
+		PRPreview:           prPreview,
+		SessionSearch:       sessionSearchSvc,
+		PreviewPages:        previewPages,
+		Devices:             deviceSvc,
+		SessionCapabilities: browserAuthority,
 	})
 	if err != nil {
 		stop()
@@ -2102,7 +2095,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		log.Error("Codex account switch worker shutdown", "err", err)
 	}
 	codexSwitchCancel()
-	managedPreview.Close()
 	if err := deviceSvc.Shutdown(); err != nil {
 		log.Error("device support shutdown", "err", err)
 	}

@@ -732,7 +732,6 @@ the report. Re-running skips rows that already exist.
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
-| `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
 | `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
@@ -854,16 +853,9 @@ directory, and served through AO's confined loopback preview origin. Absolute
 paths and `file://` URLs must resolve inside that workspace; explicit HTTP and
 HTTPS targets remain regular browser URLs.
 
-`ao preview start [configuration]` loads `.ao/launch.json` from the session
-workspace, starts that exact command under a session-owned supervisor, selects
-or records its loopback port, waits for readiness, and opens application
-targets in the Browser panel. `status` reports bounded recent logs and `stop`
-terminates the managed process tree. Multiple configurations must be selected
-by name; AO does not assign confidence scores to arbitrary localhost servers.
-This is an optional, reusable project configuration, not a prerequisite for
-preview. Agents must not create it automatically. Static HTML and Markdown use
-the direct file preview and must not cause package-manager scaffolding,
-dependency installation, or a development server to be introduced.
+Static HTML and Markdown use the direct file preview and must not cause
+package-manager scaffolding, dependency installation, or a development server
+to be introduced.
 
 Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.

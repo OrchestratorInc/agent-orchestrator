@@ -49,7 +49,6 @@ func TestLiveNativeACPForks(t *testing.T) {
 			cfg.Env["AO_SESSION"] = string(cfg.SessionID)
 			cfg.Env["AO_DATA_DIR"] = cfg.DataDir
 			delete(cfg.Env, "AO_BROWSER_CAPABILITY")
-			delete(cfg.Env, "AO_PREVIEW_CAPABILITY")
 			parent, err := driver.Start(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -71,7 +70,6 @@ func TestLiveNativeACPForks(t *testing.T) {
 			childCfg.Env["AO_SESSION"] = string(childCfg.SessionID)
 			childCfg.Env["AO_DATA_DIR"] = cfg.DataDir
 			delete(childCfg.Env, "AO_BROWSER_CAPABILITY")
-			delete(childCfg.Env, "AO_PREVIEW_CAPABILITY")
 			t.Cleanup(func() { _ = persistenthost.Shutdown(context.Background(), cfg.DataDir, string(childCfg.SessionID)) })
 			child, err := driver.(ports.ChatIsolatedForker).ForkIntoHost(ctx, parent.ProviderConversationID(), "", childCfg)
 			if err != nil {

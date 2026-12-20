@@ -62,7 +62,7 @@ func SplitSession(env []string) ([]string, map[string]string) {
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
-		case "AO_SESSION_ID", "AO_SESSION", "AO_ISSUE_ID", "AO_RUNTIME_LAUNCH_ID", "AO_BROWSER_CAPABILITY", "AO_PREVIEW_CAPABILITY":
+		case "AO_SESSION_ID", "AO_SESSION", "AO_ISSUE_ID", "AO_RUNTIME_LAUNCH_ID", "AO_BROWSER_CAPABILITY":
 			session[key] = value
 		default:
 			common = append(common, entry)

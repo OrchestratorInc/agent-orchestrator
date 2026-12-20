@@ -25,17 +25,16 @@ func (s *Store) InsertShellTerminal(ctx context.Context, rec shelltermsvc.ShellT
 
 func insertShellTerminalParams(rec shelltermsvc.ShellTerminalRecord) gen.InsertShellTerminalParams {
 	return gen.InsertShellTerminalParams{
-		HandleID:                  rec.HandleID,
-		ProjectID:                 optionalProjectID(rec.ProjectID),
-		SessionID:                 optionalSessionID(rec.SessionID),
-		WorkingDir:                rec.WorkingDir,
-		Title:                     rec.Title,
-		TitleExplicit:             rec.TitleExplicit,
-		AppRunID:                  rec.AppRunID,
-		Transient:                 rec.Transient,
-		CommandOwner:              rec.CommandOwner,
-		CreatedAt:                 rec.CreatedAt,
-		PreviewCapabilityVerifier: rec.PreviewCapabilityVerifier,
+		HandleID:      rec.HandleID,
+		ProjectID:     optionalProjectID(rec.ProjectID),
+		SessionID:     optionalSessionID(rec.SessionID),
+		WorkingDir:    rec.WorkingDir,
+		Title:         rec.Title,
+		TitleExplicit: rec.TitleExplicit,
+		AppRunID:      rec.AppRunID,
+		Transient:     rec.Transient,
+		CommandOwner:  rec.CommandOwner,
+		CreatedAt:     rec.CreatedAt,
 	}
 }
 
@@ -229,16 +228,15 @@ func optionalSessionID(id domain.SessionID) sql.NullString {
 
 func shellTerminalFromGen(row gen.ShellTerminal) shelltermsvc.ShellTerminalRecord {
 	rec := shelltermsvc.ShellTerminalRecord{
-		HandleID:                  row.HandleID,
-		WorkingDir:                row.WorkingDir,
-		Title:                     row.Title,
-		TitleExplicit:             row.TitleExplicit,
-		AppTitle:                  row.AppTitle,
-		AppRunID:                  row.AppRunID,
-		Transient:                 row.Transient,
-		CommandOwner:              row.CommandOwner,
-		CreatedAt:                 row.CreatedAt,
-		PreviewCapabilityVerifier: row.PreviewCapabilityVerifier,
+		HandleID:      row.HandleID,
+		WorkingDir:    row.WorkingDir,
+		Title:         row.Title,
+		TitleExplicit: row.TitleExplicit,
+		AppTitle:      row.AppTitle,
+		AppRunID:      row.AppRunID,
+		Transient:     row.Transient,
+		CommandOwner:  row.CommandOwner,
+		CreatedAt:     row.CreatedAt,
 	}
 	if row.ProjectID != nil {
 		rec.ProjectID = *row.ProjectID

@@ -194,10 +194,9 @@ surface (`npm run sqlc`, `npm run api`).
   DevTools panels can remain open while agent automation continues. The
   user-facing DevTools connection is unrestricted; agent CDP commands remain
   policy-limited.
-- Preview targets are explicit: `ao preview`, `ao preview <target>`, or
-  `ao preview start` selects what the panel shows. A fresh worker never opens a
-  static entry point on its own. An open workspace file reloads when the page or
-  a file it loaded changes.
+- Preview targets are explicit: `ao preview` or `ao preview <target>` selects
+  what the panel shows. A fresh worker never opens a static entry point on its
+  own. An open workspace file reloads when the page or a file it loaded changes.
 - Real daemon wiring via the generated `openapi-fetch` typed client
   (`src/api/schema.ts`); mock data only in `VITE_NO_ELECTRON` web-preview mode.
 - Agent pickers consume the normalized readiness snapshot, show cached state
