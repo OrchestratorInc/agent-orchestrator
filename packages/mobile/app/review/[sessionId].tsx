@@ -619,8 +619,15 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	const [failure, setFailure] = useState("");
 	useEffect(() => {
 		let current = true;
+		let seq = 0;
 		let timer: ReturnType<typeof setInterval> | undefined;
-		const read = () => void backend.mergeRequested?.(sessionId, pr.url).then((pending) => { if (current) setRequested(pending); }, () => undefined);
+		const read = () => {
+			const request = ++seq;
+			void backend.mergeRequested?.(sessionId, pr.url).then(
+				(pending) => { if (current && request === seq) setRequested(pending); },
+				() => undefined,
+			);
+		};
 		const start = () => {
 			read();
 			if (!timer) timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);

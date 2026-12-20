@@ -66,7 +66,8 @@ export function useCloudReviewerConversation(input: {
 	const [events, setEvents] = useState<CloudClientEvent[]>();
 	const [error, setError] = useState<string>();
 	const held = useRef<CloudClientEvent[]>([]);
-	const loading = useRef(false);
+	const identityToken = useRef(0);
+	const loadingToken = useRef<number | null>(null);
 	const pendingRefresh = useRef(false);
 	const mounted = useRef(true);
 	const activeRef = useRef(active);
@@ -75,31 +76,36 @@ export function useCloudReviewerConversation(input: {
 		mounted.current = true;
 		return () => {
 			mounted.current = false;
+			identityToken.current += 1;
+			loadingToken.current = null;
 			pendingRefresh.current = false;
 		};
 	}, []);
 
 	const refresh = useCallback(async (retainIfBusy = false) => {
 		if (!orgId || !sessionId || !reviewRunId) return;
-		if (loading.current) {
+		const token = identityToken.current;
+		if (loadingToken.current === token) {
 			if (retainIfBusy) pendingRefresh.current = true;
 			return;
 		}
-		loading.current = true;
+		loadingToken.current = token;
 		try {
 			const next = await loadReviewChatEvents(client, orgId, sessionId, reviewRunId, held.current);
+			if (token !== identityToken.current) return;
 			held.current = next;
 			setEvents(next);
 			setError(undefined);
 		} catch (cause) {
+			if (token !== identityToken.current) return;
 			setError(cloudErrorMessage(cause));
 			setEvents((current) => current ?? held.current);
 		} finally {
-			loading.current = false;
-			if (pendingRefresh.current && mounted.current && activeRef.current && isAppActive()) {
+			if (loadingToken.current === token) loadingToken.current = null;
+			if (token === identityToken.current && pendingRefresh.current && mounted.current && activeRef.current && isAppActive()) {
 				pendingRefresh.current = false;
 				void refresh();
-			} else {
+			} else if (token === identityToken.current) {
 				pendingRefresh.current = false;
 			}
 		}
@@ -107,10 +113,13 @@ export function useCloudReviewerConversation(input: {
 
 	// A different review starts from nothing.
 	useEffect(() => {
+		identityToken.current += 1;
+		loadingToken.current = null;
+		pendingRefresh.current = false;
 		held.current = [];
 		setEvents(undefined);
 		setError(undefined);
-	}, [orgId, reviewRunId, sessionId]);
+	}, [client, orgId, reviewRunId, sessionId]);
 
 	useEffect(() => {
 		if (!active) return;
