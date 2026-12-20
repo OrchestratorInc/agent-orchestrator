@@ -375,7 +375,8 @@ describe("steer message", () => {
 		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 	});
 
-	it("keeps an automation steer's annotation and comment", () => {
+	it("keeps an automation steer's annotation and comment", async () => {
+		const user = userEvent.setup();
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -395,12 +396,14 @@ describe("steer message", () => {
 				})}
 			/>,
 		);
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText("look at this")).toBeInTheDocument();
 		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 
-	it("renders a CLI steer as an attributed automation block with a session link", () => {
+	it("renders a CLI steer as an attributed automation disclosure with a session link", async () => {
+		const user = userEvent.setup();
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -418,15 +421,17 @@ describe("steer message", () => {
 				})}
 			/>,
 		);
-		expect(screen.getByText("Backend worker")).toBeInTheDocument();
-		expect(screen.getByText("focus on the API")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Backend worker" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-1/worker-1",
 		);
+		expect(screen.queryByText("focus on the API")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button"));
+		expect(screen.getByText("focus on the API")).toBeInTheDocument();
 	});
 
-	it("renders an idle automation message with the same sender header and link", () => {
+	it("renders an idle automation message with the same sender disclosure and link", async () => {
+		const user = userEvent.setup();
 		const message: ConversationMessage = {
 			kind: "message",
 			id: "message-1",
@@ -447,6 +452,8 @@ describe("steer message", () => {
 			"href",
 			"ao://sessions/project-1/worker-1",
 		);
+		expect(screen.queryByText("use the simpler approach")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText("use the simpler approach")).toBeInTheDocument();
 		expect(screen.queryByText("[from worker-1] use the simpler approach")).not.toBeInTheDocument();
 	});
@@ -474,16 +481,17 @@ describe("steer message", () => {
 
 		const label = screen.getByText(/A very long backend worker/);
 		expect(label.closest(".cursor-chat-origin-message")).toContainElement(label);
-		expect(screen.getByRole("button", { name: "Show full report" })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
-		expect(screen.getByRole("button", { name: "Hide report" })).toBeInTheDocument();
+		const toggle = screen.getByRole("button");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByRole("link", { name: "ao://sessions/project-2/worker-2" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-2/worker-2",
 		);
 	});
 
-	it("loads an automation steer's image only once its report is opened", async () => {
+	it("loads an automation steer's image only once its disclosure is opened", async () => {
 		const user = userEvent.setup();
 		const steer = (body: string) => (
 			<SteerMessage
@@ -498,12 +506,11 @@ describe("steer message", () => {
 		const pixel = 'img[src="https://example.org/pixel.png"]';
 		const short = render(steer("![status](https://example.org/pixel.png) all green"));
 		expect(document.querySelector(pixel)).toBeNull();
-		expect(screen.getByText("status")).toBeInTheDocument();
 		short.unmount();
 
 		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
 		expect(document.querySelector(pixel)).toBeNull();
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		await user.click(screen.getByRole("button"));
 		expect(document.querySelector(pixel)).not.toBeNull();
 	});
 });

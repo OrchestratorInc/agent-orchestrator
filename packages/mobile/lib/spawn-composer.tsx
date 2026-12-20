@@ -14,6 +14,7 @@ import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from ".
 import { usePressFeedback } from "./pressFeedback";
 import type { SpawnComposerVoice } from "./spawn-composer-controls.types";
 import { useImagePaste } from "./chat/useImagePaste";
+import { useSettledField } from "./chat/useSettledField";
 import { DictationField } from "./voice/DictationField";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
@@ -49,7 +50,7 @@ export type SpawnComposerProps = {
 	 * opens; absent where the task's agent has none to offer (Cloud).
 	 */
 	onLoadSkills?: () => Promise<ChatSkill[]>;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };
@@ -124,6 +125,9 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
 	const latest = useRef({ prompt, onChangePrompt, onSpawn });
 	latest.current = { prompt, onChangePrompt, onSpawn };
+	const changePrompt = (value: string) => { latest.current.prompt = value; latest.current.onChangePrompt(value); };
+	const start = () => latest.current.onSpawn(latest.current.prompt);
+	const { settle, blurred } = useSettledField(field);
 	// The expand column is cleared from the first word, so the button showing rewraps nothing.
 	const expandColumn = !promptEmpty && !dictating;
 	const showExpand = draftLong && expandColumn;
@@ -145,7 +149,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 			accessibilityState={{ disabled, busy }}
 			disabled={disabled}
 			android_ripple={sendFeedback.android_ripple}
-			onPress={onSpawn}
+			onPress={() => settle(start)}
 			testID="spawn-submit"
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, disabled && !busy && styles.inactive]}
 		>
@@ -187,12 +191,12 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					onLayout={(event) => { pasteLayout(event); onFieldLayout(event); }}
 					accessibilityLabel="Task prompt"
 					value={prompt}
-					onChangeText={onChangePrompt}
+					onChangeText={changePrompt}
 					// Hidden under the open editor, the field still reports a caret as the
 					// editor's typing updates its text: the editor's caret is the draft's.
 					onSelectionChange={(event) => { if (!editor.editorOpen.current) skills.onSelectionChange(event); }}
 					onFocus={skills.onFocus}
-					onBlur={skills.onBlur}
+					onBlur={() => { skills.onBlur(); blurred(); }}
 					placeholder={placeholder}
 					placeholderTextColor={t.textFaint}
 					maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
@@ -214,8 +218,8 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 							placeholder,
 							fieldLabel: "Task prompt",
 							sendLabel: "Start task",
-							onChange: (value) => latest.current.onChangePrompt(value),
-							onSend: () => latest.current.onSpawn(),
+							onChange: changePrompt,
+							onSend: start,
 						});
 					}}
 				/> : null}

@@ -110,6 +110,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		MCPSignIn:             claudeMCPSignIn,
 		MCPToggle:             claudeMCPToggle,
 		HistoryNotice:         claudeTranscriptNotice,
+		AgentNotice:           claudeAgentNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
 		PlansSpanTurns: true,
@@ -582,7 +583,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// running/idle report is the only sign that the agent is working.
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
-	options := map[string]any{}
+	// Remote Control stays off in AO chats: the flag settings layer outranks the
+	// user's settings and /config, so claude-agent-acp never starts it on a wake.
+	options := map[string]any{"settings": map[string]any{"remoteControlAtStartup": false}}
 	if cfg.PromptSuggestions && !cfg.DisableTools {
 		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
 		// the adapter drops it unless it is forwarded raw.
@@ -611,6 +614,12 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	} else {
 		// Starting a subagent asks no more than Claude's own Agent tool does.
 		options["allowedTools"] = []string{"mcp__ao__subagent_start"}
+		if cfg.NoFileEdits {
+			// The workspace stays read-only in every mode, bypass included, whatever
+			// the user's own allow rules say. Edits elsewhere ask, and AO allows only
+			// those inside the orchestrator's artifacts folder.
+			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
+		}
 		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
 			options["extraArgs"] = chrome
 		}

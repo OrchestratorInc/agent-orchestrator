@@ -106,10 +106,6 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 			d.due.LateBecause = domain.RoutineLatePaused
 		}
 		switch {
-		case d.expired:
-			if err := h.recordMissed(ctx, d, projectID, t); err != nil {
-				return err
-			}
 		case !d.changed:
 			if err := h.recordRoutine(ctx, d, projectID, domain.RoutineRunSkippedUnchanged, t); err != nil {
 				return err
@@ -121,11 +117,14 @@ func (h *HealthLoop) unpauseProject(ctx context.Context, project domain.ProjectR
 			payload.Routines = append(payload.Routines, d.due)
 		}
 	}
+	// A brief's digest goes out before it runs; a failed digest must not hold back the unpause wake either.
+	digestErr := h.deliverBriefDigest(ctx, projectID, workers, waking)
 	// A routine worker that cannot start retries on the next tick; it must not hold back the unpause wake.
 	var workerErr error
 	if len(workers) > 0 {
 		workerErr = h.startRoutineWorkers(ctx, projectID, workers, t)
 	}
+	workerErr = errors.Join(digestErr, workerErr)
 	if payload.Empty() {
 		delete(h.wasPaused, projectID)
 		return workerErr

@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // clientName identifies AO to the provider. It shows up in the app-server's
@@ -175,6 +176,7 @@ func capabilities() ports.ChatCapabilities {
 		ports.ChatCapabilityFork:     true,
 		ports.ChatCapabilityRename:   true,
 		ports.ChatCapabilitySkills:   true,
+		ports.ChatCapabilityImages:   true,
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
@@ -427,8 +429,10 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
@@ -525,6 +529,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// loaded thread. Host replay bridges output and unresolved server requests
 		// across the daemon detach without waiting for the active turn to settle.
 		conv.readOnly = cfg.ReadOnly
+		conv.noFileEdits = cfg.NoFileEdits
+		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
@@ -535,8 +541,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
 		"threadId":          cfg.ProviderConversationID,
@@ -852,10 +860,15 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 		oldest, _ := parseCodexVersion(asyncCompactionCodexVersion)
 		conv.asyncCompaction = !version.less(oldest)
 		d.asyncCompaction.Store(conv.asyncCompaction)
-		return err
+	} else {
+		// A shared app-server answers only its first chat; later ones use that answer.
+		conv.asyncCompaction = d.asyncCompaction.Load()
 	}
-	// A shared app-server answers only its first chat; later ones use that answer.
-	conv.asyncCompaction = d.asyncCompaction.Load()
+	if conv.asyncCompaction && (err == nil || alreadyInitialized(err)) {
+		// Thread config overrides the user's Codex config, so the key goes only
+		// where that config is known to leave it unset.
+		conv.asyncCompaction = conv.configLeavesUnset(ctx, "features.async_compaction")
+	}
 	return err
 }
 
@@ -863,11 +876,15 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 // reports whether the app-server had not been initialized before.
 func (d *Driver) initializeIfNeeded(ctx context.Context, conv *conversation) (bool, error) {
 	err := d.initialize(ctx, conv)
-	var refused *rpcError
-	if errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized") {
+	if alreadyInitialized(err) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func alreadyInitialized(err error) bool {
+	var refused *rpcError
+	return errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized")
 }
 
 // initializeConnection returns the user agent, which carries the Codex version:
@@ -928,7 +945,7 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	if c.disableNetwork {
 		return false
 	}
-	if c.readOnly {
+	if c.readOnly || c.noFileEdits {
 		return true
 	}
 	if turnMode == "" {
@@ -938,12 +955,38 @@ func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool 
 	return sandbox == "danger-full-access"
 }
 
-func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, sandbox, reviewer string) {
+// launchApprovalSettings maps a launch onto Codex's thread settings. A reviewer
+// (readOnly) never asks; a launch that may not edit files keeps the user's
+// approval policy inside the read-only sandbox, so apply_patch cannot write and
+// any escalation still reaches the user.
+func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits bool) (policy, sandbox, reviewer string) {
 	if readOnly {
 		return "never", "read-only", "user"
 	}
+	if noFileEdits {
+		return noFileEditsApproval()
+	}
 	policy, sandbox = approvalSettings(mode)
 	return policy, sandbox, approvalReviewer(mode)
+}
+
+// noFileEditsApproval is the posture of an orchestrator that writes only its
+// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
+// user answers (never Codex's own reviewer). Every patch reaches AO, which
+// applies it only inside the artifacts folder, and so does every command
+// Codex does not know to be read-only, which AO runs only when an orchestrator
+// may (orchestratorshell): the sandbox alone would let a network write through.
+func noFileEditsApproval() (policy, sandbox, reviewer string) {
+	return "untrusted", "read-only", "user"
+}
+
+// writableDir is the one folder an orchestrator that may not edit files writes:
+// its session's artifacts folder.
+func writableDir(noFileEdits bool, dataDir string, sessionID, skillSessionID domain.SessionID) string {
+	if !noFileEdits {
+		return ""
+	}
+	return sessionartifacts.Dir(dataDir, ports.SkillsOf(sessionID, skillSessionID))
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
@@ -1074,8 +1117,10 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		return nil, errors.New("side provider host already owns a conversation")
 	}
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
+	conv.noFileEdits = cfg.NoFileEdits
+	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{

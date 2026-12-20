@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -154,7 +156,8 @@ type reading struct {
 	confirmedSeq uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
-	renewalPending bool
+	renewalPending     bool
+	backgroundInterval time.Duration
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -251,7 +254,7 @@ func (s *Service) SetLimitLog(log ports.AgentLimitReadingStore) {
 	s.limitLog = log
 }
 
-// KeepReadingLimits reads each account's limits again once its last reading is stale, so the window history keeps going while no screen asks for limits.
+// KeepReadingLimits records window history while no screen asks for limits.
 func (s *Service) KeepReadingLimits(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -263,11 +266,92 @@ func (s *Service) KeepReadingLimits(ctx context.Context, every time.Duration) {
 			if !s.keepingLimits(ctx) {
 				continue
 			}
-			if _, err := s.List(ctx, false); err != nil && ctx.Err() == nil {
+			if err := s.pollLimits(ctx); err != nil && ctx.Err() == nil {
 				s.log.DebugContext(ctx, "background limits read failed", "error", err)
 			}
 		}
 	}
+}
+
+func (s *Service) pollLimits(ctx context.Context) error {
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return err
+	}
+	running, err := s.store.RunningAgentAccounts(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "list running accounts; reading limits as if all were idle", "error", err)
+	}
+	now := s.now()
+	var wg sync.WaitGroup
+	for _, account := range accounts {
+		s.mu.Lock()
+		prev := s.readings[account.ID]
+		if !prev.hasWindows() {
+			due := s.needsReadingLocked(account.ID, false)
+			s.mu.Unlock()
+			if due {
+				wg.Go(func() { s.refreshReading(ctx, account, false) })
+			}
+			continue
+		}
+		reset := prev.resetBy(now)
+		active := running[account.ID]
+		if active || reset {
+			prev.backgroundInterval = freshFor
+		}
+		interval := max(freshFor, prev.backgroundInterval)
+		s.mu.Unlock()
+		if !reset && !prev.endsUnread(now) && now.Sub(prev.at) < interval {
+			continue
+		}
+		wg.Go(func() {
+			r := s.refreshReading(ctx, account, true)
+			if active || reset || !r.hasWindows() || prev.identity != r.identity {
+				return
+			}
+			if reflect.DeepEqual(withoutTimes(*prev.limits), withoutTimes(*r.limits)) {
+				s.mu.Lock()
+				r.backgroundInterval = min(2*interval, 30*time.Minute)
+				s.mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return nil
+}
+
+// withoutTimes drops the times that move between reads of an unused account.
+func withoutTimes(l domain.AgentAccountLimits) domain.AgentAccountLimits {
+	l.FetchedAt, l.AutoResumeResetsAt = time.Time{}, nil
+	l.Windows = slices.Clone(l.Windows)
+	for i := range l.Windows {
+		l.Windows[i].ResetsAt = nil
+	}
+	return l
+}
+
+func (r *reading) hasWindows() bool {
+	return r != nil && r.identityErr == "" && r.limitsErr == "" && r.limits != nil && len(r.limits.Windows) > 0
+}
+
+func (r *reading) resetBy(now time.Time) bool {
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(r.at) && !w.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsUnread reports a window in its last minutes with no recent reading, so the history keeps its final use.
+func (r *reading) endsUnread(now time.Time) bool {
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(now) && w.ResetsAt.Sub(now) <= freshFor && w.ResetsAt.Sub(r.at) > freshFor {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) keepingLimits(ctx context.Context) bool {
@@ -322,6 +406,7 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	Refreshing      bool
 }
 
 type seenOrg struct{ id, name string }
@@ -381,6 +466,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
+		refreshing := display && s.backgroundWaiters[account.ID]
 		s.mu.Unlock()
 		provider := s.providers[account.Provider]
 		// The computer's own login of a provider many computers lack (agy) is
@@ -388,7 +474,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem

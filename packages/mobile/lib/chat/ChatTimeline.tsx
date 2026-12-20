@@ -28,7 +28,7 @@ import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { Spinner } from "../Spinner";
@@ -1405,6 +1405,8 @@ const TimelineItem = memo(function TimelineItem({
 				</>
 			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
+		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1534,7 +1536,7 @@ function SystemSignal({ icon, title, detail, danger }: { icon: keyof typeof Feat
  * store, and doing that for every bubble would defeat TimelineItem's memo.
  */
 function StagedAttachments({ sessionId, paths, spaced }: { sessionId: string; paths: string[]; spaced: boolean }) {
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const styles = useThemedStyles(makeStyles);
 	const tileSize = attachmentTileSize(paths.filter(isImageAttachment).length);
 	return <View style={[styles.attachments, spaced && styles.attachmentsSpaced]}>

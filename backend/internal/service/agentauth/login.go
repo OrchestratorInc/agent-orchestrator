@@ -79,6 +79,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	case "command-code":
 		return []LoginMethod{{"browser", "Command Code account in browser", false}}
+	case "auggie":
+		return []LoginMethod{{"browser", "Auggie account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
@@ -135,13 +137,14 @@ type LoginSnapshot struct {
 }
 
 type loginOperation struct {
-	snapshot      LoginSnapshot
-	cancel        context.CancelFunc
-	done          chan struct{}
-	terminalID    string
-	cleanupFailed bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	snapshot        LoginSnapshot
+	cancel          context.CancelFunc
+	done            chan struct{}
+	terminalID      string
+	cleanupFailed   bool
+	alreadyLoggedIn bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
 	// observed before the code was typed, so only a rejection printed after
 	// it fails the login.
@@ -428,6 +431,14 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		err := cmd.Wait()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
+		}
+		if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn && s.probeOwnAccountSignIn(afterLogin, agentID) {
+				err = nil
+			}
 		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
@@ -1076,13 +1087,28 @@ func (s *Service) signInConfirmedWhileRunning(ctx context.Context, op *loginOper
 // satisfied by it, and given back unless the probe finds the harness's own
 // sign-in.
 func (s *Service) probeOwnSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State)
+	})
+}
+
+func (s *Service) probeOwnAccountSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State) &&
+			auth.Account != nil &&
+			auth.Account.Method == domain.AgentAccountMethodAccount &&
+			auth.Account.SourceKind != domain.AgentCredentialSourceEnvironment
+	})
+}
+
+func (s *Service) probeOwnSignInWith(ctx context.Context, agentID string, accept func(domain.AgentAuthenticationObservation) bool) bool {
 	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer probeCancel()
 	released, err := s.releaseSubscriptionKey(probeCtx, agentID)
 	if err != nil {
 		return false
 	}
-	if nativeSignInFound(s.nativeSignInState(probeCtx, agentID)) {
+	if auth, ok := s.nativeSignInObservation(probeCtx, agentID); ok && accept(auth) {
 		return true
 	}
 	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -1186,35 +1212,44 @@ type signInProber interface {
 // nativeSignInState probes agentID afresh after its native sign-in exited.
 // Without a prober, or when the probe fails, the state is unknown.
 func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.AgentAuthenticationState {
-	prober, ok := s.agents.(signInProber)
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
 	if !ok {
 		return domain.AgentAuthenticationUnknown
+	}
+	return auth.State
+}
+
+func (s *Service) nativeSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	prober, ok := s.agents.(signInProber)
+	if !ok {
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	prober.InvalidateAgentAuthentication(agentID)
 	snapshot, err := prober.EnsureAgentReadiness(ctx, agentID, domain.AgentReadinessPurposeLaunch)
 	if err != nil {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	// An inconclusive check keeps the last state it saw, marked stale: after
 	// a CLI signs out, that is the old sign-in. Only a fresh check counts.
 	if snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
-	return snapshot.Authentication.State
+	return snapshot.Authentication, true
 }
 
 var (
-	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►]\s*([^\r\n]+?)\s*$`)
+	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►→]\s*([^\r\n]+?)\s*$`)
 	// A cursor glyph may lead the highlighted entry of a numbered picker.
-	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
+	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►→]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
 	nativeInteractiveWords = regexp.MustCompile(`(?i)\b(select|choose|enter|password|api key|token|credential)s?\b`)
 	// What may follow a numbered menu's last entry while it is still the
 	// prompt on screen: cursor glyphs, key hints, and a final input prompt
 	// holding at most the digit typed into it.
-	nativeMenuGlyphs  = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
-	nativeMenuPrompt  = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
-	nativeMenuHint    = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
-	nativeSecretWords = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeMenuGlyphs     = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
+	nativeMenuPrompt     = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
+	nativeMenuHint       = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
+	nativeSecretWords    = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeFollowUpPrompt = regexp.MustCompile(`(?i)(?:\b(?:paste|enter|provide|type|input)\b[^\r\n]{0,40}\b(?:api key|key|token|password|secret|credential|code)\b|^\s*(?:api key|token|password|secret|credential|code)\s*[:?>❯›])`)
 )
 
 // nativeScreenLines bounds how far above the end of the output an arrow
@@ -1256,13 +1291,16 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		}
 		return "terminal_required", "", nil, nil
 	}
+	if newest := lastTextLines(lines, 1); len(newest) > 0 && nativeFollowUpPrompt.MatchString(newest[0]) {
+		return "terminal_required", "", nil, nil
+	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
 	for i := len(screen) - 1; i >= 0; i-- {
 		match := nativeSelectedLine.FindStringSubmatch(screen[i])
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
 		}
-		label := strings.ToLower(strings.TrimSpace(match[1]))
+		label := nativeOptionLabel(screen[i], match[1])
 		if strings.Trim(label, "0123456789") == "" {
 			continue // the digit typed into an answered numbered menu
 		}
@@ -1275,6 +1313,45 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		return "terminal_required", "", nil, nil
 	}
 	return "waiting", "", nil, nil
+}
+
+func nativeOptionLabel(line, raw string) string {
+	label := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.TrimSpace(line), "→") {
+		return strings.ToLower(label)
+	}
+	if trimmed, ok := stripPiSelectorSuffix(label); ok {
+		label = strings.TrimSuffix(trimmed, " ✦")
+	}
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func stripPiSelectorSuffix(label string) (string, bool) {
+	kinds := []string{" [subscription]", " [account]", " [API key]"}
+	statuses := []string{
+		" • not configured",
+		" • stored key did not resolve",
+		" • subscription configured",
+		" • account configured",
+		" • API key configured",
+	}
+	for _, kind := range kinds {
+		for _, status := range statuses {
+			if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
+				return trimmed, true
+			}
+		}
+	}
+	best := -1
+	for _, kind := range kinds {
+		if idx := strings.LastIndex(label, kind+" ✓ "); idx > best {
+			best = idx
+		}
+	}
+	if best >= 0 {
+		return label[:best], true
+	}
+	return label, false
 }
 
 // lastTextLines returns up to n of the last lines that hold letters, skipping
@@ -1532,7 +1609,11 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "auggie":
+			return []string{"auth", "login", "--headless"}, false, nil
+		case "cursor", "continue", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -1840,6 +1921,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	w.tail += string(p)
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
+	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
 	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")

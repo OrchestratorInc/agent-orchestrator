@@ -524,6 +524,42 @@ func TestSendTurnRejectsEmptyText(t *testing.T) {
 	}
 }
 
+func TestSendTurnForwardsImageContent(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	if !conv.Capabilities().Has(ports.ChatCapabilityImages) {
+		t.Fatal("codex conversation should advertise ChatCapabilityImages")
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "fix issue pr",
+		Content: []ports.ChatContent{
+			{Type: "image", Data: "aGk=", MIMEType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Input []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatalf("turn/start params: %v", err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Type != "text" || params.Input[0].Text != "fix issue pr" ||
+		params.Input[1].Type != "image" || params.Input[1].URL != "data:image/png;base64,aGk=" {
+		t.Fatalf("input = %+v", params.Input)
+	}
+}
+
 // The whole approval design in one test: the provider blocks on a server->client
 // request, AO surfaces it with the provider's own decision list, and the user's
 // choice is what unblocks the turn.
@@ -1013,6 +1049,45 @@ func TestAsyncCompactionIsOnOnlyWhereCodexSurvivesAFailedSummary(t *testing.T) {
 	}
 }
 
+func TestAsyncCompactionIsLeftToTheUsersCodexConfigWhenItSetsIt(t *testing.T) {
+	const userSetsIt = `{"config":{"features":{"async_compaction":false}},"origins":{"features.async_compaction":{"name":{"type":"user"},"version":"1"}}}`
+	for name, test := range map[string]struct {
+		config, readError string
+		want              bool
+	}{
+		"set in the user's config": {config: userSetsIt, want: false},
+		"not set":                  {config: `{"config":{},"origins":{}}`, want: true},
+		"config unreadable":        {readError: "config/read failed", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			if test.readError != "" {
+				srv.replyError("config/read", -32603, test.readError)
+			} else {
+				srv.respondTo("config/read", test.config)
+			}
+			resumed, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-1", WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resumed.Close() }()
+			resume := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+			if got := strings.Contains(string(resume.Params), "async_compaction"); got != test.want {
+				t.Fatalf("async_compaction sent = %v, want %v: %s", got, test.want, resume.Params)
+			}
+
+			srv.replyError("initialize", -32600, "Already initialized")
+			joined := &conversation{conn: resumed.(*conversation).conn}
+			if _, err := d.initializeIfNeeded(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+			if joined.asyncCompaction != test.want {
+				t.Fatalf("chat on a shared app-server: async compaction = %v, want %v", joined.asyncCompaction, test.want)
+			}
+		})
+	}
+}
+
 func TestInstalledCodexVersionAugmentsNodePATHForNPMLauncher(t *testing.T) {
 	launcher, _ := npmCodexLauncherWithNodeOutsidePATH(t)
 
@@ -1240,7 +1315,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
 		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
 	} {
-		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly)
+		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
 			t.Errorf("approval settings(%q, readOnly=%t) = %q/%q/%q, want %q/%q/%q", tc.mode, tc.readOnly, policy, sandbox, reviewer, tc.policy, tc.sandbox, tc.reviewer)
 		}
@@ -1249,7 +1324,7 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
 		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
 		t.Fatalf("read-only turn settings = %#v", params)
@@ -1284,6 +1359,104 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 	if turnParams["approvalPolicy"] != "never" || turnParams["approvalsReviewer"] != "user" || !reflect.DeepEqual(turnParams["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
 		t.Fatalf("background turn settings = %#v", turnParams)
+	}
+}
+
+// A V2 orchestrator writes only its artifacts folder: whatever the user's mode,
+// its thread and every turn stay in the read-only sandbox (network on for ao and
+// gh) and ask, so each artifact patch comes back to AO for a path check.
+func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
+	for _, tc := range []struct {
+		mode   ports.PermissionMode
+		policy string
+	}{
+		{ports.PermissionModeBypassPermissions, "untrusted"},
+		{ports.PermissionModeAcceptEdits, "untrusted"},
+		{ports.PermissionModeAuto, "untrusted"},
+		{ports.PermissionModeAsk, "untrusted"},
+	} {
+		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
+		if policy != tc.policy || sandbox != "read-only" {
+			t.Errorf("launch settings(%q, noFileEdits) = %q/%q, want %q/read-only", tc.mode, policy, sandbox, tc.policy)
+		}
+		params := map[string]any{}
+		applyTurnSettings(params, ports.ChatTurnSettings{Approval: tc.mode}, false, true, false)
+		if params["approvalPolicy"] != tc.policy ||
+			!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+			t.Errorf("turn settings(%q, noFileEdits) = %#v", tc.mode, params)
+		}
+	}
+	params := map[string]any{}
+	applyTurnSettings(params, ports.ChatTurnSettings{Model: "gpt"}, false, true, false)
+	if !reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+		t.Fatalf("a turn without an approval choice must still restate the sandbox: %#v", params)
+	}
+	if conv := (&conversation{noFileEdits: true, launchMode: ports.PermissionModeAcceptEdits}); !conv.SandboxAllowsNetwork("") {
+		t.Fatal("the no-edit sandbox keeps network for ao and gh")
+	}
+}
+
+func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeBypassPermissions, NoFileEdits: true, Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var startParams map[string]any
+	if err := json.Unmarshal(start.Params, &startParams); err != nil {
+		t.Fatal(err)
+	}
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "untrusted" || startParams["approvalsReviewer"] != "user" {
+		t.Fatalf("no-edit thread settings = %#v", startParams)
+	}
+}
+
+func TestNoFileEditsDeclinesFileChanges(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"edit-1","status":"inProgress","changes":[{"path":"/work/repo/main.go","diff":"","kind":{"type":"update"}}]}}`))
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"move-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "a.md")+`","diff":"","kind":{"type":"update","move_path":"/work/repo/a.md"}}]}}`))
+	for name, params := range map[string]string{
+		"no conn data":   `{"threadId":"thread-1","turnId":"turn-1","itemId":"unknown"}`,
+		"workspace edit": `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1"}`,
+		"move out":       `{"threadId":"thread-1","turnId":"turn-1","itemId":"move-1"}`,
+		"grant root":     `{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1","grantRoot":"/"}`,
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`), Params: json.RawMessage(params),
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "decline"}) || len(conv.pending) != 0 {
+			t.Fatalf("%s: file change = %#v, %v, pending = %#v", name, result, err, conv.pending)
+		}
+	}
+}
+
+// A patch that writes only inside the artifacts folder follows the user's mode.
+func TestNoFileEditsAcceptsArtifactPatches(t *testing.T) {
+	artifacts := t.TempDir()
+	c := &conn{fileChanges: map[string][]string{}}
+	c.recordFileChange(codexproto.MethodItemStarted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"inProgress","changes":[{"path":"`+filepath.Join(artifacts, "plan.md")+`","diff":"","kind":{"type":"add"}}]}}`))
+	conv := &conversation{noFileEdits: true, writableDir: artifacts, conn: c, launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+	result, err := conv.handleServerRequest(context.Background(), serverRequest{
+		Method: "item/fileChange/requestApproval", ID: json.RawMessage(`7`),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1"}`),
+	})
+	if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": "accept"}) {
+		t.Fatalf("artifact patch = %#v, %v", result, err)
+	}
+	// A later patch update that reaches outside the folder is declined.
+	c.recordFileChange(codexproto.MethodItemFileChangePatchUpdated, json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"doc-1","changes":[{"path":"/work/repo/x.go","diff":"","kind":{"type":"add"}}]}`))
+	if conv.patchOnlyInside(json.RawMessage(`{"itemId":"doc-1"}`)) {
+		t.Fatal("a patch update outside the artifacts folder must not be accepted")
+	}
+	c.recordFileChange(codexproto.MethodItemCompleted, json.RawMessage(`{"item":{"type":"fileChange","id":"doc-1","status":"completed","changes":[]}}`))
+	if paths := c.fileChangePaths("doc-1"); len(paths) != 0 {
+		t.Fatalf("a completed item is forgotten, got %v", paths)
 	}
 }
 
@@ -2033,4 +2206,28 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, errConversationClosed)
 	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
 	errorstest.RequireStackless(t, ErrConnClosed)
+}
+
+// An orchestrator's commands reach AO (untrusted approvals): ao and read-only
+// commands run, anything else is declined without asking the user, including
+// network writes the read-only sandbox would let through.
+func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
+	for command, want := range map[string]string{
+		"/bin/zsh -lc 'ao session list'":     "accept",
+		"/bin/zsh -lc 'gh pr view 4'":        "accept",
+		"git status":                         "accept",
+		"/bin/zsh -lc 'gh pr merge 4'":       "decline",
+		"/bin/zsh -lc 'git push origin dev'": "decline",
+		"curl -X POST https://example.com":   "decline",
+		"":                                   "decline",
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "cmd-1", "command": command})
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: codexproto.MethodItemCommandExecutionRequestApproval, ID: json.RawMessage(`7`), Params: params,
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": want}) || len(conv.pending) != 0 {
+			t.Fatalf("%q: command = %#v, %v, pending = %#v, want %s", command, result, err, conv.pending, want)
+		}
+	}
 }

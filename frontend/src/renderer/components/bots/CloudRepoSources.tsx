@@ -194,8 +194,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				{/* The two ways to add this folder share the row. Upload a copy opens the review, whose Back leaves the card. */}
 				<div className="mt-1 flex items-center gap-2 border-t border-border px-0.5 pt-2">
 					{/* What a copy is shows on hover; the review card it opens is where the copy is decided. */}
-					<Button size="sm" variant="secondary" className="min-w-0 flex-1" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
-					<Button size="sm" variant="primary" className="min-w-0 flex-1" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
+					<Button type="button" size="sm" variant="secondary" className="min-w-0 flex-1" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
+					<Button type="button" size="sm" variant="primary" className="min-w-0 flex-1" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccess")}
 					</Button>
@@ -242,7 +242,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				) : null}
 				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} cardShown={Boolean(error && installationNeeded)} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
-					<Button
+					<Button type="button"
 						size="sm"
 						variant="secondary"
 						onClick={() => {
@@ -255,7 +255,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
+					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !step.owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
 						{t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>
@@ -367,11 +367,11 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 				</div>
 				{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
 				<DialogFooter className="flex-row items-center justify-center">
-					<Button variant="secondary" size="sm" onClick={onGiveAccess}>
+					<Button type="button" variant="secondary" size="sm" onClick={onGiveAccess}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccessMore")}
 					</Button>
-					<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
+					<Button type="button" variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
 						<Check aria-hidden="true" />
 						{t("projectBots.cloudRepos.add")}
 					</Button>

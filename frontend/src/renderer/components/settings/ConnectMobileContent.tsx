@@ -229,6 +229,10 @@ interface MobileStatus {
 	enabled: boolean;
 	/** An AO account holds this machine's account token, listed or not. */
 	accountLinked?: boolean;
+	/** The account that holds it, when the link said which. */
+	accountOwner?: string;
+	/** AO Cloud refused the last address publish: no listing holds the current token. */
+	accountLinkRefused?: boolean;
 	/** User intent, independent of whether cloudflared is installed or running. */
 	noPublicTunnel?: boolean;
 	useTailscale?: boolean;
@@ -300,6 +304,20 @@ const TUNNEL_WAIT_MS = 90_000;
 export function tunnelUrl(status: MobileStatus): string | null {
 	const tunnel = status.endpoints?.find((endpoint) => endpoint.kind === "tunnel" && endpoint.secure);
 	return tunnel ? `https://${tunnel.host}:${tunnel.port}` : null;
+}
+
+/** The tailnet HTTPS address Tailscale Serve gives this computer, or null, as Allow access lists it. */
+export function tailnetUrl(status: MobileStatus): string | null {
+	return status.securePairing?.active && status.securePairing.host ? `https://${status.securePairing.host}` : null;
+}
+
+/**
+ * Whether an account other than accountId holds this computer's account
+ * token. Then accountId's listing of it, if any, names a token the computer
+ * no longer accepts. A link that did not name its account counts as held here.
+ */
+export function heldByAnotherAccount(status: Pick<MobileStatus, "accountLinked" | "accountOwner">, accountId: string): boolean {
+	return Boolean(status.accountLinked && status.accountOwner && accountId && status.accountOwner !== accountId);
 }
 
 /** Polls until the tunnel has a public address; null when no connector is installed or on its way. */

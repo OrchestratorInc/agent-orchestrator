@@ -21,8 +21,10 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
-	const [path, setPath] = useState(initialPath);
-	const [lookup, setLookup] = useState(initialPath);
+	// Browsing takes absolute paths only, so a "~/…" default, which may not exist there yet, opens the host's home folder.
+	const start = initialPath.startsWith("~") ? "" : initialPath;
+	const [path, setPath] = useState(start);
+	const [lookup, setLookup] = useState(start);
 	const directory = useQuery({
 		queryKey: ["remote-fs-dirs", hostId, lookup],
 		enabled: connected,
