@@ -709,3 +709,34 @@ func TestAgentSpawnChatDriverPauseKeepsTerminalAndHostFailuresOut(t *testing.T) 
 		t.Fatal("Chat connector failures paused a Terminal spawn")
 	}
 }
+
+type chatDefaultCommander struct{ *fakeCommander }
+
+func (chatDefaultCommander) ResolveSessionMode(_ context.Context, _ domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if requested.Valid() {
+		return requested
+	}
+	return domain.SessionModeChat
+}
+
+func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	explicitChat, defaultStart := agentStart, agentStart
+	explicitChat.RequestedMode = domain.SessionModeChat
+	fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), explicitChat)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), defaultStart); err != nil {
+		t.Fatalf("default-mode start under a Chat pause = %v, want it admitted to fall back to Terminal", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), explicitChat); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("explicit Chat start after the fallback = %v, want still paused", err)
+	}
+}
