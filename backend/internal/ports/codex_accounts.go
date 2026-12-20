@@ -12,6 +12,7 @@ import (
 // Safe account-protocol failures cross the adapter/service boundary without
 // retaining raw provider messages, which may contain request or account details.
 var (
+	ErrCodexSQLiteHome                  = errors.Errorf("%w: Codex SQLite directory must be private to the account", ErrAgentAccountUnshared)
 	ErrCodexOAuthTokenRevoked           = errors.New("codex oauth token revoked")
 	ErrCodexCapacityRequestRejected     = errors.New("codex capacity request rejected")
 	ErrCodexCapacityProviderUnavailable = errors.New("codex capacity provider unavailable")
@@ -21,9 +22,9 @@ var (
 // CodexAccountContext selects the isolated Codex home used by one structured
 // account client. AO-owned homes always force Codex's file credential store.
 type CodexAccountContext struct {
-	Home       string
-	SQLiteHome string
-	Managed    bool
+	Home          string
+	PrivateSQLite bool
+	Managed       bool
 }
 
 // CodexAccountObservation is the safe subset of account/read retained by AO.
