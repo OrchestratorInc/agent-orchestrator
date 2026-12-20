@@ -2171,6 +2171,7 @@
 	"report.discord": "Discord",
 	"report.email": "Электронная почта",
 	"report.github": "GitHub",
+	"report.security": "Сообщить об уязвимости конфиденциально",
 	"report.heading": "Что пошло не так?",
 	"settings.agents": "Аккаунты",
 	"settings.codexAccounts.add": "Добавить аккаунт",

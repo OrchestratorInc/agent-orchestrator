@@ -2149,6 +2149,7 @@
 	"report.discord": "Discord",
 	"report.email": "メール",
 	"report.github": "GitHub",
+	"report.security": "脆弱性を非公開で報告",
 	"report.heading": "何がうまくいきませんでしたか？",
 	"report.subtitle": "問題を見つけましたか？内容を教えてください。",
 	"settings.agents": "アカウント",

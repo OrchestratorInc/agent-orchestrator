@@ -88,6 +88,18 @@ describe("Report a problem", () => {
 		for (const name of ["GitHub", "Discord", "Email"]) expect(screen.getByRole("link", { name })).toHaveAttribute("href");
 		expect(screen.getByText("Starts an agent that gathers logs, asks what went wrong and can file the issue for you.")).toBeInTheDocument();
 	});
+	it("opens the security policy without including diagnostics or submitting a report", async () => {
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderReport();
+		await waitFor(() => expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toContain("body="));
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		const url = "https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md";
+		expect(policy).toHaveAttribute("href", url);
+		fireEvent.click(policy);
+		await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(url));
+		expect(useUiStore.getState().newTaskRequest).toBeNull();
+		expect(captureRendererEvent).toHaveBeenCalledExactlyOnceWith("ao.support.opened");
+	});
 	it("prefills GitHub diagnostics and keeps Discord and email as plain links", async () => {
 		vi.spyOn(aoBridge.app, "getVersion").mockResolvedValue("1.2.3");
 		vi.spyOn(aoBridge.daemon, "getStatus").mockResolvedValue({ state: "ready", message: "Failed /Users/alice/repo token=private" });

@@ -2204,6 +2204,7 @@
 	"report.discord": "Discord",
 	"report.email": "E-mail",
 	"report.github": "GitHub",
+	"report.security": "Signaler une vulnérabilité en privé",
 	"report.heading": "Qu'est-ce qui s'est mal passé ?",
 	"report.subtitle": "Vous avez trouvé un problème ? Dites-nous ce qui s'est passé.",
 	"settings.agents": "Comptes",

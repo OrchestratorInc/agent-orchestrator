@@ -2149,6 +2149,7 @@
 	"report.discord": "Discord",
 	"report.email": "E-Mail",
 	"report.github": "GitHub",
+	"report.security": "Sicherheitslücke vertraulich melden",
 	"report.heading": "Was ist schiefgelaufen?",
 	"report.subtitle": "Ein Problem gefunden? Erzählen Sie uns, was passiert ist.",
 	"settings.agents": "Konten",

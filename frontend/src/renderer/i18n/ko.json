@@ -2149,6 +2149,7 @@
 	"report.discord": "Discord",
 	"report.email": "이메일",
 	"report.github": "GitHub",
+	"report.security": "취약점을 비공개로 신고",
 	"report.heading": "무엇이 잘못되었나요?",
 	"report.subtitle": "문제를 발견하셨나요? 상황을 알려 주세요.",
 	"settings.agents": "계정",

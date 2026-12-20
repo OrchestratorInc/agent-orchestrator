@@ -2180,6 +2180,7 @@
 	"report.discord": "Discord",
 	"report.email": "Email",
 	"report.github": "GitHub",
+	"report.security": "Report a vulnerability privately",
 	"report.heading": "What went wrong?",
 	"settings.agents": "Accounts",
 	"settings.codexAccounts.add": "Add account",

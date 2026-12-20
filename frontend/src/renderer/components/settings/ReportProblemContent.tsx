@@ -40,15 +40,16 @@ export function ReportProblemContent({ active }: { active: boolean }) {
 					["report.github", githubUrl, "github"],
 					["report.discord", "https://discord.gg/WjKNa7EbB8", "discord"],
 					["report.email", "mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc", "email"],
+					["report.security", "https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md", null],
 				] as const).map(([label, href, destination]) => (
 					<a key={label} href={href} className="text-muted-foreground underline-offset-2 hover:underline"
 						onClick={(event) => {
 							event.preventDefault();
 							void aoBridge.app.openExternal(href).then(() => {
-								void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "succeeded" });
+								if (destination) void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "succeeded" });
 							}).catch(() => {
 								setError(t("report.linkFailed"));
-								void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "failed" });
+								if (destination) void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: "failed" });
 							});
 						}}>{t(label)}</a>
 				))}
