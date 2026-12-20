@@ -265,7 +265,7 @@ func (c *DevicesController) open(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID)})
+	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID), Own: in.Own, Model: strings.TrimSpace(in.Model)})
 	writeLease(w, r, lease, err)
 }
 

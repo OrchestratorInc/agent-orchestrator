@@ -207,6 +207,24 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 	}
 }
 
+func TestDevicesAPI_OpenRefusesADeviceAndOneOfItsOwn(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	for _, body := range []string{`{"deviceId":"A","own":true}`, `{"deviceId":"A","model":"iPhone Duo"}`} {
+		res, err := http.Post(srv.URL+"/api/v1/sessions/ao-1/device/open", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(answer), "DEVICE_OPEN_INVALID") {
+			t.Errorf("%s answered %d %s", body, res.StatusCode, answer)
+		}
+	}
+}
+
 func TestDevicesAPI_OpenNeedsOptIn(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
 	svc.SetAvailable(true)

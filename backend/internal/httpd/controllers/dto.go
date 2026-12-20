@@ -6157,13 +6157,15 @@ type DevicePlatformQuery struct {
 	Platform string `query:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices: ios or android."`
 }
 
-// OpenSessionDeviceRequest narrows the device a session wants. Both fields
-// are optional: the resolver picks from the project and this machine. A
+// OpenSessionDeviceRequest narrows the device a session wants. Every field
+// is optional: the resolver picks from the project and this machine. A
 // session holds one device per platform, so opening the other platform adds
 // one; with no platform named it reopens the session's only device.
 type OpenSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android"`
 	DeviceID string `json:"deviceId,omitempty" description:"Simulator UDID, emulator serial, or device name."`
+	Own      bool   `json:"own,omitempty" description:"Open a simulator or emulator made for this session, making it if there is none."`
+	Model    string `json:"model,omitempty" description:"Like own, for one of this model, such as iPhone 17 Pro or Pixel 9."`
 }
 
 // InstallSessionDeviceRequest installs a built app on the session's device.

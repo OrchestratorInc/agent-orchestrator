@@ -370,3 +370,30 @@ func TestWriteDeviceLease_SaysAPhoneIsTheUsers(t *testing.T) {
 		t.Fatalf("emulator lease called a phone:\n%s", emulator.String())
 	}
 }
+
+func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+	for want, args := range map[string][]string{
+		`{"own":true}`:           {"--own"},
+		`{"model":"iPhone Duo"}`: {"--model", "iPhone Duo"},
+	} {
+		if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, args...)...); err != nil {
+			t.Fatalf("%v: %v\nstderr=%s", args, err, errOut)
+		}
+		if capture.body != want {
+			t.Errorf("%v sent %s, want %s", args, capture.body, want)
+		}
+	}
+	sent := len(capture.requests)
+	for _, args := range [][]string{{"--own"}, {"--model", "iPhone Duo"}} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open", "--device", "A"}, args...)...); err == nil {
+			t.Errorf("--device with %v was accepted", args)
+		}
+	}
+	if len(capture.requests) != sent {
+		t.Error("a refused command reached the daemon")
+	}
+}

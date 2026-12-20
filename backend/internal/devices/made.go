@@ -220,7 +220,7 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 				return Lease{}, err
 			}
 			if got.before != "" {
-				note = "This session's earlier " + got.before + " was deleted, and another could not be made, so this is a different device. Install the app again."
+				note = "This session's earlier " + got.before + " was deleted, and another could not be made, so this is a different device. Install the app again"
 			}
 			break
 		}
@@ -229,7 +229,7 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 		}
 		lease, err := s.open(ctx, id, OpenRequest{Platform: platform, DeviceID: got.device.ID}, nil)
 		if errorCode(err) == codeDeviceInUse && s.heldByOther(got.device.key(), id) {
-			note = "This session's " + got.device.Model + " is in use by another session, so this is a different device."
+			note = "This session's " + got.device.Model + " is in use by another session, so this is a different device"
 			skip[got.device.key()] = true
 			if own {
 				continue
@@ -239,11 +239,11 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 		switch {
 		case lease.SessionID == "":
 		case got.before != "":
-			lease.Reason = "This session's earlier " + got.before + " was deleted, so this is a new one. Install the app again."
+			lease.Reason = "This session's earlier " + got.before + " was deleted, so this is a new one. Install the app again"
 		case note != "":
 			lease.Reason = note
 		default:
-			lease.Reason = "Made for this session."
+			lease.Reason = "Made for this session"
 		}
 		return lease, err
 	}
@@ -267,7 +267,7 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 	}
 	lease, err = s.open(ctx, id, OpenRequest{Platform: platform, DeviceID: got.device.ID}, nil)
 	if note == "" {
-		note = "No device was free, so Orchestrator made this one for the session."
+		note = "No device was free, so Orchestrator made this one for the session"
 	}
 	if lease.SessionID != "" {
 		lease.Reason = note

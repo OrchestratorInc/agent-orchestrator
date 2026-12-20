@@ -132,14 +132,18 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 
-	var deviceID string
+	var deviceID, model string
+	var own bool
 	open := &cobra.Command{
 		Use:   "open",
 		Short: "Pick, boot and lease a device to this session, and print how to drive it",
 		Long: "Pick, boot and lease a simulator or emulator to this session. Without flags\n" +
 			"Orchestrator picks the platform from the project and this machine. Reopening returns the\n" +
 			"session's existing device of that platform; opening the other platform adds a\n" +
-			"second device, so the session holds one of each.",
+			"second device, so the session holds one of each.\n\n" +
+			"When none is free, Orchestrator makes one. --own asks for one made for this session, and\n" +
+			"--model for one of that model. Orchestrator deletes a device it made a few days after the\n" +
+			"session ends.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			body, err := withPlatform(map[string]any{})
@@ -147,7 +151,16 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			if deviceID != "" {
+				if own || model != "" {
+					return usageError{errors.New("--device cannot be used with --own or --model")}
+				}
 				body["deviceId"] = deviceID
+			}
+			if own {
+				body["own"] = true
+			}
+			if model != "" {
+				body["model"] = model
 			}
 			var out sessionDeviceDTO
 			if err := ctx.sessionDeviceCall(cmd.Context(), "open", body, &out); err != nil {
@@ -157,6 +170,8 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator or connected phone serial, or device name")
+	open.Flags().BoolVar(&own, "own", false, "use a simulator or emulator made for this session")
+	open.Flags().StringVar(&model, "model", "", "use one of this model made for this session, e.g. \"iPhone 17 Pro\" or \"Pixel 9\"")
 	cmd.AddCommand(open)
 
 	cmd.AddCommand(&cobra.Command{

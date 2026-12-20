@@ -8534,7 +8534,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +
 			"Build with the project's own tools, then drive the device with the agent-device command `ao device open` prints; it is already bound to this session's device, so run it with a subcommand and nothing else. " +
-			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session."
+			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session. " +
+			"Do not create them either: `ao device open --own`, or `--model \"iPhone 17 Pro\"`, makes one for this session and Orchestrator deletes it after the session ends."
 	}
 	if !chat {
 		return pointer
