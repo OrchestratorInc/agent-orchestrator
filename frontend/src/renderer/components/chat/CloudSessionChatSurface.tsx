@@ -19,6 +19,7 @@ import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWo
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
@@ -51,7 +52,7 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
-import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
+import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
 import { daemonTurnIds } from "./background-turns";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
@@ -3871,17 +3872,22 @@ export function CloudSessionChatSurface({
 				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
 				// The session this send targets: a retry after it must not follow a later switch.
 				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
-				const sendMessage = (afterSwitch?: boolean) => send.mutateAsync({
-					sessionId: session.id,
-					orgId: cloud?.orgId,
-					// A message of only files and captures or quotes starts with them.
-					text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
-					attachmentIds: message.attachmentIds,
-					clientMessageId,
-					...(content.length ? { display: { text: message.displayText, content } } : {}),
-					...(mentions?.length ? { mentions } : {}),
-					...(afterSwitch ? { afterSwitch } : {}),
-				});
+				const sendMessage = (afterSwitch?: boolean) => {
+					if (isOrchestratorSession(session)) {
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId));
+					}
+					return send.mutateAsync({
+						sessionId: session.id,
+						orgId: cloud?.orgId,
+						// A message of only files and captures or quotes starts with them.
+						text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
+						attachmentIds: message.attachmentIds,
+						clientMessageId,
+						...(content.length ? { display: { text: message.displayText, content } } : {}),
+						...(mentions?.length ? { mentions } : {}),
+						...(afterSwitch ? { afterSwitch } : {}),
+					});
+				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
 				const deliver = () => {

@@ -10,6 +10,8 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
+import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useUiStore } from "../../stores/ui-store";
 import { BotColorPicker } from "../bots/BotColorPicker";
 import { BotMascot } from "../bots/BotMascot";
@@ -226,6 +228,7 @@ export function NewOrchestratorOnboarding() {
 			if (!projectId) {
 				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
 				setMade({ id: projectId, cloud, name: shownName.trim() });
+				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
 			}
 			await addRepos(projectId, cloud, picked.map((repo) => repo.path));
 			writeBotSetup(projectBotViewId({ id: projectId, hostId }), {
