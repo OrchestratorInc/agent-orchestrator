@@ -8,7 +8,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
 import { type BotOps, BotOpsProvider, type BotView, type ProjectRoutine } from "./bot-ops";
 
-const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [], orchestrator: true };
+const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [] };
 
 function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boolean) => void): BotOps {
 	return {
