@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -113,6 +114,16 @@ type ProviderSwitchSendResult struct {
 	State    *domain.ProviderSwitchState
 }
 
+// A target can accept ordinary sends as soon as it is published. Keep its
+// held queue reserved until Resume is recorded or the attempt fails.
+type resumeSwitchKey struct{}
+
+type switchResume struct{ done atomic.Bool }
+
+func (c *Controller) waitingForResume(ctx context.Context) bool {
+	return c.pendingResume != nil && !c.pendingResume.done.Load() && ctx.Value(resumeSwitchKey{}) != c.pendingResume
+}
+
 // SwitchProviderAndSend switches, then sends msg to the agent it switched to:
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
@@ -136,9 +147,15 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
+		if !delivered {
+			resume := &switchResume{}
+			defer resume.done.Store(true)
+			ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
+		}
 	}
-	// A retry of a message still queued behind its switch finds the old agent running.
-	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
+	// A queued pick has not switched yet. Resume has already switched once,
+	// even if it needs to switch back when its message reaches the front.
+	switched := !delivered || request.ResumeTurnID != "" || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
 	if !delivered {
 
 		// A retry after the switch went through finds the target already active,

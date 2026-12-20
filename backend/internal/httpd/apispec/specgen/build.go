@@ -257,8 +257,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPackSkillRequest":                          "PackSkillRequest",
 	"ControllersUnreadableLocalSkill":                      "UnreadableLocalSkill",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
-	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
 	"ControllersUpdateNotificationsRevampRequest":          "UpdateNotificationsRevampRequest",
+	"ControllersUpdateOrchestratorNotificationsRequest":    "UpdateOrchestratorNotificationsRequest",
+	"ControllersOrchestratorNotificationSettings":          "OrchestratorNotificationSettings",
 	"ControllersUpdateOrchestratorModeRequest":             "UpdateOrchestratorModeRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
@@ -1163,8 +1164,6 @@ func operations() []operation {
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, cloudSuggestionOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
-	ops = append(ops, botOperations()...)
-	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, repoSetupOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, systemOperations()...)
@@ -2315,20 +2314,19 @@ func shellTerminalOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "application/gzip"},
 		},
 		{
-			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
-			summary: "Show or hide bots in the app",
-			reqBody: controllers.UpdateBotsExperienceRequest{},
+			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
+			summary: "Mirror the app's Notifications revamp switch",
+			reqBody: controllers.UpdateNotificationsRevampRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/settings/notifications-revamp", id: "updateNotificationsRevamp", tag: "settings",
-			summary: "Mirror the app's Notifications revamp switch",
-			reqBody: controllers.UpdateNotificationsRevampRequest{},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/orchestrator-notifications", id: "updateOrchestratorNotifications", tag: "settings",
+			summary: "Choose which V2 orchestrator messages notify the user",
+			reqBody: controllers.UpdateOrchestratorNotificationsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -6593,70 +6591,5 @@ func dictationOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/dictation", id: "getDictation", tag: "dictation", summary: "List local dictation models and installation progress", resps: getResponses},
 		{method: http.MethodPost, path: "/api/v1/dictation", id: "changeDictation", tag: "dictation", summary: "Install, select or delete a local speech model", reqBody: controllers.DictationRequest{}, resps: changeResponses},
 		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
-	}
-}
-
-// botOperations declares the local bot surface: bots and their repos. Bots
-// have no project.
-func botOperations() []operation {
-	errs := func(statuses ...int) []respUnit {
-		out := make([]respUnit, 0, len(statuses))
-		for _, status := range statuses {
-			out = append(out, respUnit{status, envelope.APIError{}})
-		}
-		return out
-	}
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/bots", id: "listBots", tag: "bots",
-			summary: "List bots with their repos",
-			resps: append([]respUnit{{http.StatusOK, controllers.ListBotsResponse{}}},
-				errs(http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/bots", id: "createBot", tag: "bots",
-			summary: "Create a bot with its repos and start its home session",
-			reqBody: controllers.CreateBotRequest{},
-			resps: append([]respUnit{{http.StatusCreated, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/bots/{botId}", id: "getBot", tag: "bots",
-			summary:    "Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends",
-			pathParams: []any{controllers.BotIDParam{}},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
-			summary:    "Change a bot's name, color or settings",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.UpdateBotRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
-			summary:    "Delete a bot. Returns at once; the bot's sessions are stopped, its folder removed (keeping session folders with uncommitted changes) and the bot deleted in the background",
-			pathParams: []any{controllers.BotIDParam{}},
-			resps: append([]respUnit{{http.StatusNoContent, nil}},
-				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
-			summary:    "Replace a bot's repos. Rewrites the home session's REPOS.md",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.ReplaceBotReposRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/bots/{botId}/objective", id: "setBotObjective", tag: "bots",
-			summary:    "Replace a bot's objective. Rewrites the home session's OBJECTIVE.md. An agent may call it only when the user lets the bot change its objective",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.SetBotObjectiveRequest{},
-			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
-				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -573,9 +571,7 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
 	}
-	// A bot's session has no project: like `ao spawn` there, the daemon starts
-	// the bot's worker from the calling session.
-	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
+	if body["projectId"] == nil {
 		projectID, err := resolveProjectID(ctx, s, args)
 		if err != nil {
 			return nil, err

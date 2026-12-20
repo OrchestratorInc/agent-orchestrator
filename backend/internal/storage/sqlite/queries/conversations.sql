@@ -931,15 +931,20 @@ WHERE status = 'running'
       )
   );
 
--- Restart reconciliation: a turn left running by a dead controller is not
--- evidence the work finished, so it is settled honestly rather than silently
--- completed.
+-- Restart reconciliation fails work left in flight. Intake held by a usage
+-- limit can stay queued when the same conversation resumes its provider.
 -- name: SettleOrphanedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND state IN ('queued', 'running')
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id)
+           AND EXISTS (SELECT 1 FROM conversations
+                       WHERE id = conversation_turns.conversation_id
+                         AND current_session_id = conversation_turns.handled_by_session_id));
 
 -- name: SettleStoppedControllerTurns :exec
 UPDATE conversation_turns
@@ -947,6 +952,8 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = sqlc.arg(held_conversation_id))
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
@@ -1457,7 +1464,16 @@ WHERE conversations.id = sqlc.arg(conversation_id)
       SELECT 1 FROM conversation_messages
       JOIN conversation_turns AS member ON member.id = conversation_messages.turn_id
       JOIN conversation_turns AS turn ON turn.id = sqlc.arg(turn_id)
-      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids')))
+      WHERE (member.id = turn.id OR member.promoted_to_turn_id = turn.id OR member.id IN (sqlc.slice('follower_ids'))
+             -- Hold an automated turn for a direct chat prompt already waiting
+             -- behind it. Event and relay batches keep their normal delivery.
+             OR (member.conversation_id = turn.conversation_id
+                 AND member.handled_by_session_id = turn.handled_by_session_id
+                 AND member.branch_id = conversations.active_branch_id AND turn.branch_id = member.branch_id
+                 AND member.state = 'queued' AND member.promotion_started_at IS NULL AND member.rolled_back_at IS NULL
+                 AND conversation_messages.origin = 'human' AND conversation_messages.sender_session_id = ''
+                 AND EXISTS (SELECT 1 FROM conversation_messages AS prompt
+                             WHERE prompt.turn_id = turn.id AND prompt.role = 'user')))
         AND conversation_messages.role = 'user'
         AND (conversation_messages.origin = 'human' OR conversation_messages.authored_by_user = 1)
         AND (conversations.scope <> 'project' OR turn.handled_by_session_id = conversations.current_session_id)
@@ -2712,9 +2728,11 @@ GROUP BY t.id
 ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
+-- An orchestrator's conversation belongs to its project: only current_session_id names the session.
 SELECT a.id, a.kind, a.summary FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
-WHERE c.session_id = sqlc.arg(session_id) AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+WHERE (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
 ORDER BY a.sequence;
 
 -- name: SelectFinalAssistantTextsForTurn :many

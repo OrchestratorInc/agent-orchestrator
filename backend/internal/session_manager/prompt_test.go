@@ -156,11 +156,6 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 	if strings.Contains(worker, "ao cloud suggest") {
 		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
 	}
-	// A bot's sessions cannot move to Orchestrator Cloud: its orchestrator
-	// has no advise to ask.
-	if bot := botOrchestratorRole(); strings.Contains(bot, "ao cloud advise") {
-		t.Fatal("bot orchestrator prompt carries the cloud suggestion section")
-	}
 }
 
 func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing.T) {
@@ -507,7 +502,8 @@ func TestOrchestratorV2PromptExplainsWakesWithoutCommandSyntax(t *testing.T) {
 		"These do not wake you.",
 		"## Deciding What to Do After a Wake",
 		"## Following Up With the User",
-		"What you write after your last command is your reply, and Orchestrator sends it to the user as a notification.",
+		"What you write after your last command is your reply, and Orchestrator shows it to the user in your chat.",
+		"always end with the question.",
 		"Otherwise end with no text after your last command.",
 		"Reply only about something the user asked to hear about, something that needs their decision or approval, or a must-act step that failed and you cannot fix yourself.",
 		"Do not report every wake or routine update. Stay silent about finished work the user didn't ask to hear about, review and CI rounds still in progress, and sessions the user is already talking to directly.",

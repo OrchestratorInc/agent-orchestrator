@@ -77,6 +77,7 @@ type Service struct {
 	notify                 func(context.Context, ports.NotificationIntent) error
 	resolveNotification    func(context.Context, ports.NotificationResolution) error
 	repliesNotify          func(context.Context) bool
+	orchestratorReply      func(context.Context, domain.SessionRecord) (string, bool, bool)
 	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	telemetry              chatTelemetry
@@ -184,7 +185,6 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
-	botHomeSync        BotHomeSync
 	mcpOrigins         MCPServerOrigins
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
@@ -297,37 +297,6 @@ func (s *Service) SetReportCoordinator(coordinator *reportsvc.Coordinator) {
 	s.reports = coordinator
 }
 
-// BotHomeSync brings a bot home session's repo copies and REPOS.md up to date
-// before the user's message reaches it, so the bot never plans from an old
-// checkout. It is the same refresh a bot invocation runs.
-type BotHomeSync interface {
-	SyncBotHome(ctx context.Context, id domain.SessionID) error
-}
-
-// SetBotHomeSync installs the bot home refresh after daemon wiring has
-// constructed both services.
-func (s *Service) SetBotHomeSync(hook BotHomeSync) {
-	s.botHomeSync = hook
-}
-
-// needsBotHomeSync reports a message the user wrote to a running bot home
-// session. A home session still starting places its copies itself.
-func (s *Service) needsBotHomeSync(record domain.SessionRecord, msg ports.ChatUserMessage) bool {
-	return s.botHomeSync != nil && record.Kind == domain.KindBot && !record.ProvisionState.IsProvisioning() &&
-		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser)
-}
-
-// syncBotHome refreshes a running bot home session's repo copies before a
-// message the user wrote. A refresh that fails refuses the message before
-// anything is recorded, so the user can retry it once the repo is fixed.
-func (s *Service) syncBotHome(ctx context.Context, record domain.SessionRecord) error {
-	if err := s.botHomeSync.SyncBotHome(ctx, record.ID); err != nil {
-		s.log.Warn("chat: refresh bot repo copies", "session", record.ID, "error", err)
-		return apierr.Conflict("BOT_HOME_SYNC_FAILED", "The bot's repo copies could not be updated, so the message was not sent: "+err.Error(), nil)
-	}
-	return nil
-}
-
 // controllerGate serializes start/stop for one session without making provider
 // I/O for that session block lookups or commands for every other Chat session.
 type controllerGate chan struct{}
@@ -417,6 +386,9 @@ type Options struct {
 	// RepliesNotify reports whether a finished reply may notify: the app's
 	// Notifications revamp preview is on. Nil, or false, sends none.
 	RepliesNotify func(context.Context) bool
+	// OrchestratorReply gives a V2 orchestrator's name and whether its questions
+	// are muted; ok is false for any other session.
+	OrchestratorReply func(ctx context.Context, rec domain.SessionRecord) (name string, muted, ok bool)
 	// TurnsDispatched is told the client message ids of the messages a session
 	// just handed to its agent, for delivery latency telemetry. It must not
 	// block. Nil skips it.
@@ -467,6 +439,7 @@ func New(opts Options) *Service {
 		notify:                 opts.Notify,
 		resolveNotification:    opts.ResolveNotification,
 		repliesNotify:          opts.RepliesNotify,
+		orchestratorReply:      opts.OrchestratorReply,
 		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
@@ -711,9 +684,13 @@ func (s *Service) settleStrandedActivities(ctx context.Context, session domain.S
 // Best-effort by design: a failure here must not stop a session from coming back,
 // because a session the user cannot reopen is worse than a stale row. Both
 // failures are logged rather than swallowed.
-func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string) {
+func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string, sameProviderBranch bool) {
 	now := s.now()
-	if err := s.store.SettleOrphanedTurns(ctx, session, now); err != nil {
+	resumedConversationID := ""
+	if sameProviderBranch {
+		resumedConversationID = conversationID
+	}
+	if err := s.store.SettleOrphanedTurns(ctx, session, resumedConversationID, now); err != nil {
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
 	s.failOrphanedRequests(ctx, session, conversationID, now)
@@ -1130,7 +1107,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// would settle the chat's queued messages as work a dead controller left. The
 	// switch says when they are not that: they are what a failed turn's queue hold
 	// kept waiting (a usage limit), and they go on to the new agent with the chat.
-	// Only the switch decides this, after reading the hold; no other start does.
+	// The switch decides this before starting a new provider branch.
 	switchKeepsQueue := sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue
 	if switchKeepsQueue {
 		preserveUndispatchedQueue = true
@@ -1220,6 +1197,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, errors.Errorf("record initial conversation settings: %w", err)
 		}
 	}
+	branchHandle := cmp.Or(activeBranch.ProviderConversationID, sessionRecord.Metadata.ProviderConversationID)
+	resumingActiveBranch := providerBoundaryID == "" && cfg.Harness == sessionRecord.Harness &&
+		cfg.ProviderConversationID != "" && cfg.ProviderConversationID == branchHandle
 	// Conversation settings are durable user choices. Restore the selected
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
@@ -1253,7 +1233,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			if cfg.ReconnectOnly {
 				// The provider it would reconnect to is gone; the next start launches
 				// one. Close what the stopped provider left open first.
-				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+				s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, resumingActiveBranch)
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 		}
@@ -1518,24 +1498,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
 	}
-	// Whatever the previous controller left in flight is not this controller's, and
-	// it is not evidence that any work finished.
-	//
-	// The graceful path settles this when the event stream ends, but a daemon that
-	// was killed never got there — so on a crash the timeline was left claiming a
-	// turn was still running and a queued message was still waiting to be sent,
-	// behind a controller that no longer existed. Nothing would ever have corrected
-	// it. Settling here covers every way a controller can come up, and is a no-op
-	// for a session that has none of it.
-	//
-	// A session whose first controller this is has no previous controller and so
-	// no orphaned work — only the intake an asynchronous spawn queued ahead of
-	// it. Settling that would fail the user's opening prompt the moment the agent
-	// it was waiting for finally arrived.
+	// Reconcile in-flight work in case the previous controller never cleaned up.
+	// First-start intake and queues owned by a wake or switch survive by design.
+	// On the same provider branch, intake still waiting behind a usage limit also
+	// survives so the replacement can use the normal queue release path.
 	if !liveReconnect && cfg.ProviderHandoff == nil &&
 		owner.Kind != domain.ConversationOwnerReview &&
 		!queuedBeforeFirstController && !preserveUndispatchedQueue {
-		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
+		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, resumingActiveBranch && !freshReplacement)
 	} else if switchKeepsQueue {
 		// The queued messages go on to the new agent, but the approvals and
 		// questions the old one left cannot be answered there. A forced switch
@@ -1548,6 +1518,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	if switchKeepsQueue {
+		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
+	}
 	controller.turnsDispatched = s.turnsDispatched
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
@@ -1670,7 +1643,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 					// Settle the retired owner's work in the publication transaction.
 					// A failed replay must leave it untouched; a successful handoff
 					// must not dispatch its queue into an independent native context.
-					if err := s.store.SettleOrphanedTurns(commitCtx, handoff.PreviousSessionID, s.now()); err != nil {
+					if err := s.store.SettleOrphanedTurns(commitCtx, handoff.PreviousSessionID, "", s.now()); err != nil {
 						return err
 					}
 					if err := s.store.FailPendingApprovals(commitCtx, conversation.ID, s.now()); err != nil {
@@ -1986,18 +1959,6 @@ func (s *Service) Send(
 	msg.ClientPayloadHash, err = clientPayloadHash(msg)
 	if err != nil {
 		return domain.ConversationTurn{}, err
-	}
-	if s.needsBotHomeSync(record, msg) {
-		// A retry of a message already recorded (its response was lost) is
-		// acknowledged as it is, with its payload checked, before a refresh
-		// that could fail and report a delivered message as not sent.
-		// A session with no conversation yet has recorded nothing to retry.
-		if _, found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
-			return domain.ConversationTurn{}, err
-		}
-		if err := s.syncBotHome(ctx, record); err != nil {
-			return domain.ConversationTurn{}, err
-		}
 	}
 	orchestratorNote, heard := s.heardUser(ctx, record, msg)
 	var reports reportsvc.PreparedBatch

@@ -86,8 +86,6 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
-	"ao app":           {},
-	"ao app highlight": {},
 
 	"ao account":                                {},
 	"ao account default":                        {},
@@ -173,12 +171,6 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao device open":                            {},
 	"ao device setup":                           {},
 	"ao device status":                          {},
-	"ao bot":                                    {},
-	"ao bot create":                             {},
-	"ao bot delete":                             {},
-	"ao bot ls":                                 {},
-	"ao bot objective":                          {},
-	"ao bot show":                               {},
 	"ao cloud":                                  {},
 	"ao dev":                                    {},
 	"ao dev import-projects":                    {},

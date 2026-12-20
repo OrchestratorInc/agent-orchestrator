@@ -41,6 +41,7 @@ import {
 	placeLexicalCaret,
 	placeLexicalCaretAtEnd,
 	placeLexicalCaretInLine,
+	selectFirstLineText,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
 	clearLexicalEditor,
@@ -3082,6 +3083,35 @@ describe("attachments", () => {
 		await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
 		expect(field.querySelector('[data-composer-token="image"]')).toBeNull();
 		expect(field.textContent).toBe("");
+	});
+
+	it("attaches clipboard-history image items without dropping their accompanying text", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		const image = png("history.png");
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+				getData: (type: string) => type === "text/plain" ? "inspect this" : "",
+			},
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledWith(
+			[expect.objectContaining({ name: "history.png", mimeType: "image/png" })],
+			expect.anything(),
+		));
+		await waitFor(() => expect(composerWireText(field)).toContain("inspect this"));
+	});
+
+	it("keeps the selected draft text when an image is attached", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		await typeInComposer(field, "keep this draft");
+		await selectFirstLineText(field);
+		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toContain("keep this draft");
 	});
 
 	it("places a pasted image inline at the caret and drops it with its attachment", async () => {

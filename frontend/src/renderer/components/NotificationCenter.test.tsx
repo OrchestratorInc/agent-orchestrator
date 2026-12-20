@@ -312,6 +312,14 @@ describe("NotificationRuntime", () => {
 		expect(renderRuntime()()).toBeUndefined();
 	});
 
+	it("reports nothing while Settings covers the session", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" }, settingsModal: { scope: "global" } as never });
+
+		expect(renderRuntime()()).toBeUndefined();
+		useUiStore.setState({ settingsModal: null });
+	});
+
 	it("reports nothing off a session route", () => {
 		paramsMock.mockReturnValue({});
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });

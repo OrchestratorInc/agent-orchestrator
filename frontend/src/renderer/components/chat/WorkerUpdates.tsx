@@ -996,7 +996,7 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
 	return (
-		<div className="flex min-w-0 flex-1 flex-col items-start gap-1" data-testid="spawned-agents">
+		<div className="flex min-w-0 flex-1 flex-col items-start gap-0.5" data-testid="spawned-agents">
 			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
 		</div>
 	);
