@@ -43,11 +43,11 @@ var (
 
 	// ErrACPSetterUnsupported is returned by applyTurnSettings when the agent
 	// does not implement session/set_mode or session/set_config_option
-	// (JSON-RPC -32601). Start() and Resume() tolerate it because the initial
-	// model and permission mode may have been applied via launch-time flags;
-	// SendTurn propagates it so a runtime change that cannot be applied is
-	// surfaced to the user instead of silently running with the wrong mode.
-	ErrACPSetterUnsupported = errors.New("ACP agent does not support runtime session configuration")
+	// (JSON-RPC -32601), or when a launch-fixed approval or sandbox boundary
+	// requires restarting Chat. Start() and Resume() tolerate it because the
+	// initial model and permission mode may have been applied via launch-time
+	// flags; SendTurn propagates it so the client surfaces the refusal.
+	ErrACPSetterUnsupported = ports.ErrChatRuntimeSettingUnsupported
 )
 
 type preparedTurn struct {
