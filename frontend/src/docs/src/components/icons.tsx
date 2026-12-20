@@ -74,15 +74,6 @@ export const Download = icon(
   MYNA_STROKE,
 );
 
-export const ExternalLink = icon(
-  "external-link",
-  <>
-    <path d="M11.6 3.5H16.5V8.4" />
-    <path d="M9.6 10.4L16.4 3.6" />
-    <path d="M15.2 12.0V14.3C15.2 15.55 14.2 16.55 12.95 16.55H5.7C4.45 16.55 3.45 15.55 3.45 14.3V7.05C3.45 5.8 4.45 4.8 5.7 4.8H8.0" />
-  </>,
-);
-
 export const Info = icon(
   "info",
   <>
@@ -106,14 +97,6 @@ export const ArrowRight = icon(
   <>
     <path d="M4.4 10H15.4" />
     <path d="M10.9 5.5L15.4 10L10.9 14.5" />
-  </>,
-);
-
-export const ArrowUp = icon(
-  "arrow-up",
-  <>
-    <path d="M10 15.6V4.6" />
-    <path d="M5.5 9.1L10 4.6L14.5 9.1" />
   </>,
 );
 

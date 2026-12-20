@@ -6,7 +6,7 @@ description: Add a project, start one worker, and follow it from task to pull re
 This guide walks through a first task in the desktop app: add a repository, start a worker, follow its work, and review the result.
 
 <Callout type="info" title="From a terminal or a coding agent">
-	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. It works with or without the desktop app; for a machine without it, see [Install the CLI only](/installation#install-the-cli-only). Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started, and `ao task wait <task-id> --until done` to wait for its result (`ao task status <task-id>` checks once). See [Use Orchestrator from your coding agent](/agent-setup).
+	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. It works with or without the desktop app; for a machine without it, see [Install the CLI only](/installation#install-the-cli-only). Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started. With a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result. A Terminal UI orchestrator's task can't be waited on that way: `ao task status <task-id>` checks it once, and its terminal shows the rest. See [Use Orchestrator from your coding agent](/agent-setup).
 </Callout>
 
 <Callout type="info" title="Before you start">

@@ -5,7 +5,7 @@ description: How to run the ao CLI, the commands agents and scripts use most, th
 
 The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that daemon for you; on a server or in a terminal-only setup, `ao serve` runs it without the app (`ao setup` starts it when needed). Commands that work on projects and sessions need a running daemon. `ao status` inspects the daemon even when it is stopped, and `ao doctor` checks the local environment without one. Run `ao <command> --help` for the flags of your installed version, or see the [command reference](/cli/commands) for every command.
 
-**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and, for a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once, and works for a Terminal UI orchestrator too). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Run the CLI
 
@@ -418,7 +418,7 @@ Only `read` is a hard limit. A token that can start or message a session can hav
 
 Inside a session, `AO_TOKEN` is not used: the session is the caller, so a token exported in your shell profile does not change the sessions the app starts.
 
-Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit or the token. A wait on a session that was terminated exits `1`. `ao serve --foreground` also exits 75 when another Orchestrator process holds the data directory, and commands that open the database exit 65 when a newer Orchestrator migrated it (update `ao`).
+Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit or the token. `ao setup` also exits `10` when a person must act first (read `next_actions`); the daemon and `ao import` exit `65` for a database a newer Orchestrator already migrated, and the daemon exits `75` when another Orchestrator process holds the data directory lock. A wait on a session that was terminated exits `1`.
 
 The limit covers calls to the daemon. It does not confine a process that runs as your OS user, and an agent's permission mode stays separate.
 
