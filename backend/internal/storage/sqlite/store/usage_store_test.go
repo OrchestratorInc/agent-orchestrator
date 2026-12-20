@@ -412,6 +412,91 @@ func TestFinalizeUsageBindingsForSessionLaunchIsGenerationAndRevisionFenced(t *t
 	}
 }
 
+func TestUpsertUsageBindingForChatGenerationIsGenerationFenced(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	seedProject(t, s, "usage")
+	rec := sampleRecord("usage")
+	rec.Harness = domain.HarnessClaudeCode
+	rec.Mode = domain.SessionModeChat
+	rec.Metadata.ProviderConversationID = "chat-native-1"
+	rec.Metadata.ControllerGeneration = "gen-1"
+	sess, err := s.CreateSession(ctx, rec)
+	mustNoError(t, err)
+
+	base := domain.UsageBindingRecord{
+		SessionID:     sess.ID,
+		Harness:       domain.HarnessClaudeCode,
+		NativeRootID:  "chat-native-1",
+		ProviderHint:  "bedrock",
+		State:         domain.UsageBindingDiscovering,
+		LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+		UpdatedAt:     now,
+	}
+
+	_, existed, applied, err := s.UpsertUsageBindingForChatGeneration(ctx, base, "gen-stale")
+	if err != nil || existed || applied {
+		t.Fatalf("stale generation upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	_, existed, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, base, "gen-1")
+	if err != nil || existed || !applied {
+		t.Fatalf("initial matching upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	_, err = s.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
+		SessionID:      sess.ID,
+		Harness:        domain.HarnessClaudeCode,
+		NativeRootID:   "chat-native-1",
+		InitialModelID: "claude-sonnet-4-5",
+		ProviderHint:   "bedrock",
+		State:          domain.UsageBindingActive,
+		LastErrorCode:  "",
+		UpdatedAt:      now.Add(time.Second),
+	})
+	mustNoError(t, err)
+
+	mustNoError(t, s.ClaimLiveChatControllerGeneration(ctx, sess.ID, "gen-2"))
+
+	staleUpdate := base
+	staleUpdate.ProviderHint = "anthropic"
+	staleUpdate.UpdatedAt = now.Add(2 * time.Second)
+	_, existed, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, staleUpdate, "gen-1")
+	if err != nil || existed || applied {
+		t.Fatalf("post-claim stale upsert: existed=%v applied=%v err=%v", existed, applied, err)
+	}
+
+	wrongNative := base
+	wrongNative.NativeRootID = "other-native"
+	_, _, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, wrongNative, "gen-2")
+	if err != nil || applied {
+		t.Fatalf("mismatched native root upsert: applied=%v err=%v", applied, err)
+	}
+
+	currentUpdate := base
+	currentUpdate.ProviderHint = "zai"
+	currentUpdate.UpdatedAt = now.Add(3 * time.Second)
+	prev, existed, applied, err := s.UpsertUsageBindingForChatGeneration(ctx, currentUpdate, "gen-2")
+	if err != nil || !existed || !applied || prev.ProviderHint != "bedrock" {
+		t.Fatalf("current generation upsert: prev=%+v existed=%v applied=%v err=%v", prev, existed, applied, err)
+	}
+
+	got, ok, err := s.GetUsageBinding(ctx, sess.ID, domain.HarnessClaudeCode, "chat-native-1")
+	if err != nil || !ok || got.ProviderHint != "zai" || got.State != domain.UsageBindingActive || got.InitialModelID != "claude-sonnet-4-5" {
+		t.Fatalf("binding after current upsert = %+v ok=%v err=%v", got, ok, err)
+	}
+
+	sess.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, sess))
+	terminatedUpdate := base
+	terminatedUpdate.ProviderHint = "anthropic"
+	_, _, applied, err = s.UpsertUsageBindingForChatGeneration(ctx, terminatedUpdate, "gen-2")
+	if err != nil || applied {
+		t.Fatalf("terminated session upsert: applied=%v err=%v", applied, err)
+	}
+}
+
 func TestInsertUsageSourceErrorRedactsArtifactPath(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

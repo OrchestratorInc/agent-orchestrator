@@ -314,7 +314,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	var commitErr error
-	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, ws.Path, env)
+	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, ws.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProjectID:               in.record.ProjectID,
@@ -338,7 +338,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
-			routeTracker.update(in.cfg.Harness, launchEnv)
+			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},

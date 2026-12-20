@@ -2580,8 +2580,7 @@ func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) 
 		t.Fatalf("stale generation overwrote binding: %+v", binding)
 	}
 
-	session.Metadata.ControllerGeneration = "gen-2"
-	mustNoError(t, store.UpdateSession(ctx, session))
+	mustNoError(t, store.ClaimLiveChatControllerGeneration(ctx, session.ID, "gen-2"))
 	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-2", "zai"))
 	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-1", "anthropic"))
 	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)

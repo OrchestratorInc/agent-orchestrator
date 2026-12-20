@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -798,17 +799,20 @@ type chatRouteEnvTracker struct {
 	route     string
 }
 
-func newChatRouteEnvTracker(harness domain.AgentHarness, workspace string, env map[string]string) *chatRouteEnvTracker {
+func newChatRouteEnvTracker(ctx context.Context, harness domain.AgentHarness, workspace string, env map[string]string) *chatRouteEnvTracker {
 	t := &chatRouteEnvTracker{workspace: workspace}
-	t.update(harness, env)
+	t.update(ctx, harness, env)
 	return t
 }
 
-func (t *chatRouteEnvTracker) update(harness domain.AgentHarness, env map[string]string) {
-	if harness != domain.HarnessClaudeCode {
+func (t *chatRouteEnvTracker) update(ctx context.Context, harness domain.AgentHarness, env map[string]string) {
+	if harness != domain.HarnessClaudeCode || ctx.Err() != nil {
 		return
 	}
-	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(env, t.workspace))
+	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(ctx, env, t.workspace))
+	if ctx.Err() != nil {
+		return
+	}
 	t.mu.Lock()
 	t.route = route
 	t.mu.Unlock()
@@ -820,8 +824,8 @@ func (t *chatRouteEnvTracker) current() string {
 	return t.route
 }
 
-func effectiveClaudeLaunchEnv(launchEnv map[string]string, workspace string) func(string) string {
-	settingsEnv := readClaudeSettingsEnv(claudeConfigDirForLaunch(launchEnv, workspace), workspace)
+func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) func(string) string {
+	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(launchEnv, workspace), workspace)
 	return func(key string) string {
 		if v, ok := lookupEnvValue(launchEnv, key); ok {
 			return v
@@ -895,7 +899,10 @@ func claudeConfigDirForLaunch(launchEnv map[string]string, workspace string) str
 	return filepath.Clean(dir)
 }
 
-func readClaudeSettingsEnv(configDir, workspace string) map[string]string {
+func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map[string]string {
+	if ctx.Err() != nil {
+		return nil
+	}
 	var wsClaudeDir string
 	if ws := strings.TrimSpace(workspace); ws != "" {
 		wsClaudeDir = filepath.Join(ws, ".claude")
@@ -921,7 +928,10 @@ func readClaudeSettingsEnv(configDir, workspace string) map[string]string {
 	}
 	var merged map[string]string
 	for _, path := range paths {
-		entries := readClaudeSettingsEnvFile(path)
+		if ctx.Err() != nil {
+			return nil
+		}
+		entries := readClaudeSettingsEnvFile(ctx, path)
 		if len(entries) == 0 {
 			continue
 		}
@@ -942,15 +952,21 @@ func readClaudeSettingsEnv(configDir, workspace string) map[string]string {
 	return merged
 }
 
-func readClaudeSettingsEnvFile(path string) map[string]string {
-	file, err := os.Open(path)
+func readClaudeSettingsEnvFile(ctx context.Context, path string) map[string]string {
+	if ctx.Err() != nil {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || len(raw) > limit {
+	if err != nil || len(raw) > limit || ctx.Err() != nil {
 		return nil
 	}
 	var payload struct {

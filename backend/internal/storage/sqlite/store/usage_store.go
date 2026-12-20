@@ -37,6 +37,81 @@ func (s *Store) UpsertUsageBinding(ctx context.Context, rec domain.UsageBindingR
 	return usageBindingFromGen(row), nil
 }
 
+// UpsertUsageBindingForChatGeneration atomically upserts a chat usage binding while the session still matches expectedGeneration.
+func (s *Store) UpsertUsageBindingForChatGeneration(
+	ctx context.Context,
+	rec domain.UsageBindingRecord,
+	expectedGeneration string,
+) (domain.UsageBindingRecord, bool, bool, error) {
+	if !rec.Harness.IsKnown() {
+		return domain.UsageBindingRecord{}, false, false, errors.Errorf("upsert usage binding: unknown harness %q", rec.Harness)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var (
+		previous domain.UsageBindingRecord
+		existed  bool
+		applied  bool
+	)
+	err := s.inTx(ctx, "upsert chat usage binding", func(q *gen.Queries) error {
+		sessionRow, err := q.GetSession(ctx, rec.SessionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		session := getSessionRowToRecord(sessionRow)
+		if session.IsTerminated || session.Harness != rec.Harness || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+			return nil
+		}
+		if strings.TrimSpace(session.Metadata.ControllerGeneration) != strings.TrimSpace(expectedGeneration) {
+			return nil
+		}
+		if native := strings.TrimSpace(session.Metadata.ProviderConversationID); native != "" && native != rec.NativeRootID {
+			return nil
+		}
+		existingRow, err := q.GetUsageBindingBySessionHarnessRoot(ctx, gen.GetUsageBindingBySessionHarnessRootParams{
+			SessionID:    rec.SessionID,
+			Harness:      rec.Harness,
+			NativeRootID: rec.NativeRootID,
+		})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		state := usageBindingStateOrDefault(rec.State)
+		lastErrorCode := rec.LastErrorCode
+		initialModelID := strings.TrimSpace(rec.InitialModelID)
+		if err == nil {
+			previous = usageBindingFromGen(existingRow)
+			existed = true
+			state = previous.State
+			lastErrorCode = previous.LastErrorCode
+			if initialModelID == "" {
+				initialModelID = previous.InitialModelID
+			}
+		}
+		if _, err := q.UpsertUsageBinding(ctx, gen.UpsertUsageBindingParams{
+			SessionID:      rec.SessionID,
+			Harness:        rec.Harness,
+			NativeRootID:   rec.NativeRootID,
+			InitialModelID: initialModelID,
+			ProviderHint:   strings.TrimSpace(rec.ProviderHint),
+			State:          state,
+			LastErrorCode:  lastErrorCode,
+			UpdatedAt:      timeOrNow(rec.UpdatedAt),
+		}); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	if err != nil {
+		return domain.UsageBindingRecord{}, false, false, errors.Errorf("upsert chat usage binding for session %s root %q: %w", rec.SessionID, rec.NativeRootID, err)
+	}
+	return previous, existed, applied, nil
+}
+
 // GetUsageBinding returns one binding, or ok=false when absent.
 func (s *Store) GetUsageBinding(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeRootID string) (domain.UsageBindingRecord, bool, error) {
 	row, err := s.qr.GetUsageBindingBySessionHarnessRoot(ctx, gen.GetUsageBindingBySessionHarnessRootParams{

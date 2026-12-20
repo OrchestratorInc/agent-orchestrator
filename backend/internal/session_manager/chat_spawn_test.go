@@ -2774,3 +2774,24 @@ func TestClaudeChatRouteWriteFencedToLatestLaunch(t *testing.T) {
 		t.Fatalf("recorded chat routes = %+v, want only gen-2 bedrock (stale gen-1 dropped)", got)
 	}
 }
+
+func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "settings.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readClaudeSettingsEnv(context.Background(), dir, "")
+	if got["CLAUDE_CODE_USE_BEDROCK"] != "1" {
+		t.Fatalf("readClaudeSettingsEnv with directory settings.json = %v, want bedrock from settings.local.json", got)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := readClaudeSettingsEnv(cancelled, dir, ""); got != nil {
+		t.Fatalf("readClaudeSettingsEnv(cancelled) = %v, want nil", got)
+	}
+}

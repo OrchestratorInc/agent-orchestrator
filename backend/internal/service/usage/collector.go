@@ -290,6 +290,7 @@ type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
+	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
@@ -782,44 +783,25 @@ func (c *Collector) RecordChatRoute(
 	}
 	defer c.mu.Release(1)
 
-	session, ok, err := c.store.GetSession(ctx, sessionID)
-	if err != nil || !ok || session.IsTerminated || session.Harness != harness {
+	previous, exists, applied, err := c.store.UpsertUsageBindingForChatGeneration(
+		ctx,
+		domain.UsageBindingRecord{
+			SessionID:     sessionID,
+			Harness:       harness,
+			NativeRootID:  nativeSessionID,
+			ProviderHint:  providerHint,
+			State:         domain.UsageBindingDiscovering,
+			LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+			UpdatedAt:     c.now().UTC(),
+		},
+		controllerGeneration,
+	)
+	if err != nil || !applied {
 		return err
-	}
-	if domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
-		return nil
-	}
-	if strings.TrimSpace(session.Metadata.ControllerGeneration) != strings.TrimSpace(controllerGeneration) {
-		return nil
-	}
-	if native := strings.TrimSpace(session.Metadata.ProviderConversationID); native != "" && native != nativeSessionID {
-		return nil
-	}
-	existing, exists, err := c.store.GetUsageBinding(ctx, sessionID, harness, nativeSessionID)
-	if err != nil {
-		return err
-	}
-	state := domain.UsageBindingDiscovering
-	lastErrorCode := domain.UsageErrorSourceDiscoveryPending
-	if exists {
-		state = existing.State
-		lastErrorCode = existing.LastErrorCode
 	}
 	routeResolved := exists &&
-		(existing.ProviderHint == "" || existing.ProviderHint == pricing.UnidentifiedBillingRoute) &&
-		existing.ProviderHint != providerHint
-	if _, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
-		SessionID:      sessionID,
-		Harness:        harness,
-		NativeRootID:   nativeSessionID,
-		InitialModelID: existing.InitialModelID,
-		ProviderHint:   providerHint,
-		State:          state,
-		LastErrorCode:  lastErrorCode,
-		UpdatedAt:      c.now().UTC(),
-	}); err != nil {
-		return err
-	}
+		(previous.ProviderHint == "" || previous.ProviderHint == pricing.UnidentifiedBillingRoute) &&
+		previous.ProviderHint != providerHint
 	if routeResolved {
 		if notify := c.routeResolvedHandler(); notify != nil {
 			notify()

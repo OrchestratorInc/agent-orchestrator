@@ -296,7 +296,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
-	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, in.workspace.Path, env)
+	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, in.workspace.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -328,7 +328,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
-			routeTracker.update(in.cfg.Harness, launchEnv)
+			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -742,7 +742,10 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
 	}
-	routeTracker := newChatRouteEnvTracker(rec.Harness, launchPath, env)
+	routeTracker := &chatRouteEnvTracker{workspace: launchPath}
+	if !reconnectOnly {
+		routeTracker.update(ctx, rec.Harness, env)
+	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		AwakeReconnectTarget:    awakeTarget,
 		ReconnectOnly:           reconnectOnly,
@@ -769,7 +772,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 					return nil, prepareErr
 				}
 				rec = prepared
-				routeTracker.update(rec.Harness, env)
+				routeTracker.update(launchCtx, rec.Harness, env)
 				return maps.Clone(env), nil
 			}
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -782,7 +785,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
 			m.applyImportedConfigEnv(launchCtx, rec, launchEnv)
-			routeTracker.update(rec.Harness, launchEnv)
+			routeTracker.update(launchCtx, rec.Harness, launchEnv)
 
 			rec = prepared
 			return launchEnv, nil
