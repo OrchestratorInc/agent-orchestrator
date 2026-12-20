@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { EventEmitter } from "node:events";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -381,17 +382,29 @@ describe("native WorkOS authentication", () => {
     });
   });
 
-  it("grants a Cloud pane split to only one renderer per session and request", () => {
+  it("hands abandoned pane claims to a waiting renderer and rejects duplicates after opening", async () => {
     const claim = mocks.ipcHandle.mock.calls.find(
       ([channel]) => channel === "cloud:claimPaneSplit",
-    )?.[1] as (event: unknown, sessionId: string, requestId: string) => boolean;
+    )?.[1] as (event: unknown, sessionId: string, requestId: string) => Promise<boolean>;
+    const finish = mocks.ipcHandle.mock.calls.find(
+      ([channel]) => channel === "cloud:finishPaneSplit",
+    )?.[1] as (event: unknown, sessionId: string, requestId: string, opened: boolean) => void;
     const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
-    const first = { sender: { id: 1 } };
-    const second = { sender: { id: 2 } };
-    expect(claim(first, "session-a", requestId)).toBe(true);
-    expect(claim(second, "session-a", requestId)).toBe(false);
-    expect(claim(second, "session-b", requestId)).toBe(true);
-    expect(claim(second, "session-a", "94ee6f94-4d25-4296-9e13-4a54cbbec11f")).toBe(true);
+    const renderer = (id: number) => ({ sender: Object.assign(new EventEmitter(), { id, isDestroyed: () => false }) });
+    const first = renderer(1);
+    const second = renderer(2);
+    expect(await claim(first, "session-a", requestId)).toBe(true);
+    const waiting = claim(second, "session-a", requestId);
+    finish(first, "session-a", requestId, false);
+    expect(await waiting).toBe(true);
+    const duplicate = claim(first, "session-a", requestId);
+    finish(second, "session-a", requestId, true);
+    expect(await duplicate).toBe(false);
+    expect(await claim(second, "session-b", requestId)).toBe(true);
+    const replacement = claim(first, "session-b", requestId);
+    second.sender.emit("destroyed");
+    expect(await replacement).toBe(true);
+    finish(first, "session-b", requestId, true);
   });
 
   it("requires an AO Cloud session before starting provider login", async () => {

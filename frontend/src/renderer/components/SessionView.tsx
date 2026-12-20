@@ -2617,10 +2617,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		onEvent: (event) => {
 			const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
 			if (!split) return;
-			void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then((claimed) => {
-				if (!claimed || document.hidden || cloudSplitTarget.current !== uiSessionId) return;
-				if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
-				splitNewTerminalRef.current(split.side, undefined, split.requestId);
+			void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then(async (claimed) => {
+				if (!claimed) return;
+				let opened = false;
+				try {
+					if (document.hidden || cloudSplitTarget.current !== uiSessionId) return;
+					if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
+					opened = Boolean(splitNewTerminalRef.current(split.side, undefined, split.requestId));
+				} finally {
+					await aoBridge.cloud.finishPaneSplit(sessionId, split.requestId, opened);
+				}
 			}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
 		},
 	});

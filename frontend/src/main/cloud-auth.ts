@@ -1123,14 +1123,41 @@ export function installCloudIPC(
 ): void {
   notifyRenderersFn = notifyRenderers;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
-  const paneClaims = new Set<string>();
-  ipcMain.handle("cloud:claimPaneSplit", (_event, sessionId: unknown, requestId: unknown) => {
+  const paneClaims = new Map<string, { owner: number; result: Promise<boolean>; finish: (opened: boolean) => void }>();
+  ipcMain.handle("cloud:claimPaneSplit", async ({ sender }, sessionId: unknown, requestId: unknown) => {
     if (typeof sessionId !== "string" || !sessionId || typeof requestId !== "string" || requestId.length !== 36) return false;
     const key = JSON.stringify([sessionId, requestId]);
-    if (paneClaims.has(key)) return false;
-    paneClaims.add(key);
-    setTimeout(() => paneClaims.delete(key), 60_000);
+    for (;;) {
+      const current = paneClaims.get(key);
+      if (!current) break;
+      if (await current.result) return false;
+    }
+    if (sender.isDestroyed()) return false;
+    let settled = false;
+    let resolve: (opened: boolean) => void;
+    const result = new Promise<boolean>((done) => { resolve = done; });
+    const abandon = () => finish(false);
+    const finish = (opened: boolean) => {
+      if (settled) return;
+      settled = true;
+      sender.removeListener("destroyed", abandon);
+      if (!opened) {
+        clearTimeout(timeout);
+        paneClaims.delete(key);
+      }
+      resolve(opened);
+    };
+    const timeout = setTimeout(() => {
+      finish(true);
+      paneClaims.delete(key);
+    }, 60_000);
+    sender.once("destroyed", abandon);
+    paneClaims.set(key, { owner: sender.id, result, finish });
     return true;
+  });
+  ipcMain.handle("cloud:finishPaneSplit", ({ sender }, sessionId: string, requestId: string, opened: boolean) => {
+    const claim = paneClaims.get(JSON.stringify([sessionId, requestId]));
+    if (claim?.owner === sender.id) claim.finish(opened);
   });
   ipcMain.handle("cloud:signIn", async () => {
     if (!workos) {
