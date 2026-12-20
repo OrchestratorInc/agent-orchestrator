@@ -2549,6 +2549,7 @@ func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) 
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:          workspace,
 			ProviderConversationID: nativeID,
+			ControllerGeneration:   "gen-1",
 		},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
@@ -2556,13 +2557,40 @@ func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) 
 	mustNoError(t, err)
 
 	claudeProjects := filepath.Join(t.TempDir(), "projects")
-	collector := NewCollector(store, SourceRoots{ClaudeProjects: claudeProjects}, nil)
-	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "bedrock"))
+	var inventoryNotifications []bool
+	collector := NewCollector(store, SourceRoots{ClaudeProjects: claudeProjects}, func(reconcile bool) {
+		inventoryNotifications = append(inventoryNotifications, reconcile)
+	})
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-1", "bedrock"))
+
+	if len(inventoryNotifications) != 1 || !inventoryNotifications[0] {
+		t.Fatalf("inventory notifications = %v, want [true] so existing transcripts are discovered immediately", inventoryNotifications)
+	}
 
 	binding, found, err := store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
 	mustNoError(t, err)
 	if !found || binding.ProviderHint != "bedrock" || binding.State != domain.UsageBindingDiscovering {
 		t.Fatalf("binding after RecordChatRoute = %+v (found=%v), want discovering with ProviderHint=bedrock", binding, found)
+	}
+
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-stale", "anthropic"))
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "bedrock" {
+		t.Fatalf("stale generation overwrote binding: %+v", binding)
+	}
+
+	session.Metadata.ControllerGeneration = "gen-2"
+	mustNoError(t, store.UpdateSession(ctx, session))
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-2", "zai"))
+	mustNoError(t, collector.RecordChatRoute(ctx, session.ID, domain.HarnessClaudeCode, nativeID, "gen-1", "anthropic"))
+	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
+	mustNoError(t, err)
+	if !found || binding.ProviderHint != "zai" {
+		t.Fatalf("binding after generation advance = %+v, want zai preserved over stale gen-1 write", binding)
+	}
+	if len(inventoryNotifications) != 1 {
+		t.Fatalf("inventory notifications after existing binding updates = %v, want single initial notification", inventoryNotifications)
 	}
 
 	resolvedWorkspace := canonicalUsagePath(t, workspace)
@@ -2573,8 +2601,8 @@ func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) 
 
 	binding, found, err = store.GetUsageBinding(ctx, session.ID, domain.HarnessClaudeCode, nativeID)
 	mustNoError(t, err)
-	if !found || binding.ProviderHint != "bedrock" || binding.State != domain.UsageBindingActive {
-		t.Fatalf("binding after reconcile = %+v (found=%v), want active with ProviderHint=bedrock", binding, found)
+	if !found || binding.ProviderHint != "zai" || binding.State != domain.UsageBindingActive {
+		t.Fatalf("binding after reconcile = %+v (found=%v), want active with ProviderHint=zai", binding, found)
 	}
 	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
 	mustNoError(t, err)

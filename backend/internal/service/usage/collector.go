@@ -766,6 +766,7 @@ func (c *Collector) RecordChatRoute(
 	sessionID domain.SessionID,
 	harness domain.AgentHarness,
 	nativeSessionID string,
+	controllerGeneration string,
 	providerHint string,
 ) error {
 	if harness != domain.HarnessClaudeCode {
@@ -784,6 +785,15 @@ func (c *Collector) RecordChatRoute(
 	session, ok, err := c.store.GetSession(ctx, sessionID)
 	if err != nil || !ok || session.IsTerminated || session.Harness != harness {
 		return err
+	}
+	if domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+		return nil
+	}
+	if strings.TrimSpace(session.Metadata.ControllerGeneration) != strings.TrimSpace(controllerGeneration) {
+		return nil
+	}
+	if native := strings.TrimSpace(session.Metadata.ProviderConversationID); native != "" && native != nativeSessionID {
+		return nil
 	}
 	existing, exists, err := c.store.GetUsageBinding(ctx, sessionID, harness, nativeSessionID)
 	if err != nil {
@@ -816,7 +826,7 @@ func (c *Collector) RecordChatRoute(
 		}
 	}
 	if !exists {
-		c.notifySourceInventory(false)
+		c.notifySourceInventory(true)
 	}
 	return nil
 }

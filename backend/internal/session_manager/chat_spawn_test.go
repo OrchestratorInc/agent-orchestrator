@@ -2471,10 +2471,11 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 }
 
 type recordedChatRoute struct {
-	sessionID    domain.SessionID
-	harness      domain.AgentHarness
-	nativeID     string
-	providerHint string
+	sessionID            domain.SessionID
+	harness              domain.AgentHarness
+	nativeID             string
+	controllerGeneration string
+	providerHint         string
 }
 
 type recordingChatRouteUsage struct {
@@ -2482,13 +2483,14 @@ type recordingChatRouteUsage struct {
 	records []recordedChatRoute
 }
 
-func (r *recordingChatRouteUsage) RecordChatRoute(_ context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) error {
+func (r *recordingChatRouteUsage) RecordChatRoute(_ context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, controllerGeneration, providerHint string) error {
 	r.mu.Lock()
 	r.records = append(r.records, recordedChatRoute{
-		sessionID:    sessionID,
-		harness:      harness,
-		nativeID:     nativeSessionID,
-		providerHint: providerHint,
+		sessionID:            sessionID,
+		harness:              harness,
+		nativeID:             nativeSessionID,
+		controllerGeneration: controllerGeneration,
+		providerHint:         providerHint,
 	})
 	r.mu.Unlock()
 	return nil
@@ -2514,6 +2516,7 @@ func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
 			t.Setenv("ANTHROPIC_BASE_URL", "")
 			launcher := &recordingLauncher{providerConversationID: "claude-native-1"}
 			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: t.TempDir()}
 			mgr.runBackground = func(work func()) { work() }
 			routes := &recordingChatRouteUsage{}
 			mgr.SetChatUsageRouteRecorder(routes)
@@ -2533,8 +2536,8 @@ func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
 			routes.mu.Lock()
 			got := append([]recordedChatRoute(nil), routes.records...)
 			routes.mu.Unlock()
-			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].harness != domain.HarnessClaudeCode || got[0].nativeID != "claude-native-1" || got[0].providerHint != tc.want {
-				t.Fatalf("recorded chat routes = %+v, want 1 entry for (%s, claude-code, claude-native-1, %q)", got, rec.ID, tc.want)
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].harness != domain.HarnessClaudeCode || got[0].nativeID != "claude-native-1" || got[0].controllerGeneration != "gen-1" || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry for (%s, claude-code, claude-native-1, gen-1, %q)", got, rec.ID, tc.want)
 			}
 		})
 	}
@@ -2552,12 +2555,17 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 	}
 
 	for _, tc := range []struct {
-		name          string
-		homeSettings  string
-		localSettings string
-		customDirJSON string
-		projectEnv    map[string]string
-		want          string
+		name                   string
+		daemonEnv              map[string]string
+		homeSettings           string
+		localSettings          string
+		workspaceSettings      string
+		workspaceLocalSettings string
+		customDirJSON          string
+		relativeConfigDirJSON  string
+		relativeConfigInDaemon bool
+		projectEnv             map[string]string
+		want                   string
 	}{
 		{
 			name:         "bedrock from default home settings.json",
@@ -2576,13 +2584,28 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			want:          "zai",
 		},
 		{
+			name:              "workspace settings.json overrides home settings.json",
+			homeSettings:      `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:              "zai",
+		},
+		{
+			name:                   "workspace settings.local.json overrides workspace settings and daemon env",
+			daemonEnv:              map[string]string{"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceSettings:      `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0"}}`,
+			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:                   "zai",
+		},
+		{
 			name:         "foundry from settings.json",
 			homeSettings: `{"env":{"CLAUDE_CODE_USE_FOUNDRY":"1"}}`,
 			want:         pricing.UnidentifiedBillingRoute,
 		},
 		{
-			name:         "explicit launch env overrides settings.json",
-			homeSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			name:                   "explicit launch env overrides workspace settings.local.json",
+			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
 			projectEnv: map[string]string{
 				"CLAUDE_CODE_USE_BEDROCK": "0",
 				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
@@ -2595,9 +2618,29 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			customDirJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
 			want:          "zai",
 		},
+		{
+			name:                  "relative launch CLAUDE_CONFIG_DIR resolves against workspace",
+			homeSettings:          `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			relativeConfigDirJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:            map[string]string{"CLAUDE_CONFIG_DIR": "./claude-config"},
+			want:                  "zai",
+		},
+		{
+			name:                   "relative process CLAUDE_CONFIG_DIR resolves against workspace",
+			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			relativeConfigDirJSON:  `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			relativeConfigInDaemon: true,
+			want:                   "zai",
+		},
+		{
+			name:      "daemon env fallback applies when settings omit route",
+			daemonEnv: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"},
+			want:      "bedrock",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeHome := t.TempDir()
+			workspace := t.TempDir()
 			t.Setenv("HOME", fakeHome)
 			t.Setenv("USERPROFILE", fakeHome)
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -2605,6 +2648,9 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
 			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
 			t.Setenv("ANTHROPIC_BASE_URL", "")
+			for k, v := range tc.daemonEnv {
+				t.Setenv(k, v)
+			}
 
 			defaultConfigDir := filepath.Join(fakeHome, ".claude")
 			if tc.homeSettings != "" {
@@ -2612,6 +2658,19 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 			}
 			if tc.localSettings != "" {
 				writeSettings(t, defaultConfigDir, "settings.local.json", tc.localSettings)
+			}
+			workspaceClaudeDir := filepath.Join(workspace, ".claude")
+			if tc.workspaceSettings != "" {
+				writeSettings(t, workspaceClaudeDir, "settings.json", tc.workspaceSettings)
+			}
+			if tc.workspaceLocalSettings != "" {
+				writeSettings(t, workspaceClaudeDir, "settings.local.json", tc.workspaceLocalSettings)
+			}
+			if tc.relativeConfigDirJSON != "" {
+				writeSettings(t, filepath.Join(workspace, "claude-config"), "settings.json", tc.relativeConfigDirJSON)
+			}
+			if tc.relativeConfigInDaemon {
+				t.Setenv("CLAUDE_CONFIG_DIR", "./claude-config")
 			}
 
 			env := make(map[string]string, len(tc.projectEnv)+1)
@@ -2626,6 +2685,7 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 
 			launcher := &recordingLauncher{providerConversationID: "claude-native-settings"}
 			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: workspace}
 			mgr.runBackground = func(work func()) { work() }
 			routes := &recordingChatRouteUsage{}
 			mgr.SetChatUsageRouteRecorder(routes)
@@ -2649,5 +2709,68 @@ func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T
 				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestClaudeChatRouteWriteFencedToLatestLaunch(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+
+	workspace := t.TempDir()
+	launcher := &recordingLauncher{providerConversationID: "claude-native-fence"}
+	mgr, st, _ := newChatManager(t, launcher)
+	mgr.workspace = &fakeWorkspace{path: workspace}
+
+	var queued []func()
+	mgr.runBackground = func(work func()) {
+		queued = append(queued, work)
+	}
+	routes := &recordingChatRouteUsage{}
+	mgr.SetChatUsageRouteRecorder(routes)
+
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID:     chatTestProject,
+		Kind:          domain.KindWorker,
+		Harness:       domain.HarnessClaudeCode,
+		RequestedMode: domain.SessionModeChat,
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if len(queued) != 1 {
+		t.Fatalf("queued background writes after launch 1 = %d, want 1", len(queued))
+	}
+
+	project := st.projects[string(chatTestProject)]
+	project.Config.Env = map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}
+	st.projects[string(chatTestProject)] = project
+
+	if _, err := mgr.resumeChatController(
+		context.Background(),
+		"resume",
+		st.sessions[rec.ID],
+		project,
+		ports.WorkspaceInfo{Path: workspace, Branch: "main"},
+		false,
+		false,
+		"gen-2",
+	); err != nil {
+		t.Fatalf("resumeChatController: %v", err)
+	}
+	if len(queued) != 2 {
+		t.Fatalf("queued background writes after launch 2 = %d, want 2", len(queued))
+	}
+
+	queued[1]()
+	queued[0]()
+
+	routes.mu.Lock()
+	got := append([]recordedChatRoute(nil), routes.records...)
+	routes.mu.Unlock()
+	if len(got) != 1 || got[0].controllerGeneration != "gen-2" || got[0].providerHint != "bedrock" {
+		t.Fatalf("recorded chat routes = %+v, want only gen-2 bedrock (stale gen-1 dropped)", got)
 	}
 }

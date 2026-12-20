@@ -478,6 +478,8 @@ type Manager struct {
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
 	chatUsageRoute      ChatUsageRouteRecorder
+	chatRouteMu         sync.Mutex
+	chatRouteSeq        map[domain.SessionID]uint64
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -782,7 +784,7 @@ func (m *Manager) SetBackgroundTaskUsage(usage BackgroundTaskUsage) {
 
 // ChatUsageRouteRecorder records the resolved billing route for a chat session.
 type ChatUsageRouteRecorder interface {
-	RecordChatRoute(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) error
+	RecordChatRoute(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, controllerGeneration, providerHint string) error
 }
 
 // SetChatUsageRouteRecorder completes daemon wiring before request handling begins.
@@ -791,12 +793,13 @@ func (m *Manager) SetChatUsageRouteRecorder(recorder ChatUsageRouteRecorder) {
 }
 
 type chatRouteEnvTracker struct {
-	mu    sync.Mutex
-	route string
+	mu        sync.Mutex
+	workspace string
+	route     string
 }
 
-func newChatRouteEnvTracker(harness domain.AgentHarness, env map[string]string) *chatRouteEnvTracker {
-	t := &chatRouteEnvTracker{}
+func newChatRouteEnvTracker(harness domain.AgentHarness, workspace string, env map[string]string) *chatRouteEnvTracker {
+	t := &chatRouteEnvTracker{workspace: workspace}
 	t.update(harness, env)
 	return t
 }
@@ -805,7 +808,7 @@ func (t *chatRouteEnvTracker) update(harness domain.AgentHarness, env map[string
 	if harness != domain.HarnessClaudeCode {
 		return
 	}
-	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(env))
+	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(env, t.workspace))
 	t.mu.Lock()
 	t.route = route
 	t.mu.Unlock()
@@ -817,16 +820,16 @@ func (t *chatRouteEnvTracker) current() string {
 	return t.route
 }
 
-func effectiveClaudeLaunchEnv(launchEnv map[string]string) func(string) string {
-	settingsEnv := readClaudeSettingsEnv(claudeConfigDirForLaunch(launchEnv))
+func effectiveClaudeLaunchEnv(launchEnv map[string]string, workspace string) func(string) string {
+	settingsEnv := readClaudeSettingsEnv(claudeConfigDirForLaunch(launchEnv, workspace), workspace)
 	return func(key string) string {
 		if v, ok := lookupEnvValue(launchEnv, key); ok {
 			return v
 		}
-		if v := os.Getenv(key); v != "" {
+		if v, ok := lookupEnvValue(settingsEnv, key); ok {
 			return v
 		}
-		if v, ok := lookupEnvValue(settingsEnv, key); ok {
+		if v := os.Getenv(key); v != "" {
 			return v
 		}
 		return ""
@@ -850,35 +853,75 @@ func lookupEnvValue(env map[string]string, key string) (string, bool) {
 	return "", false
 }
 
-func claudeConfigDirForLaunch(launchEnv map[string]string) string {
+func claudeConfigDirForLaunch(launchEnv map[string]string, workspace string) string {
+	var dir string
 	if v, ok := lookupEnvValue(launchEnv, "CLAUDE_CONFIG_DIR"); ok {
-		if dir := strings.TrimSpace(v); dir != "" {
-			return filepath.Clean(dir)
+		dir = strings.TrimSpace(v)
+	} else {
+		dir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
+	if dir == "" {
+		homeKey := "HOME"
+		if runtime.GOOS == "windows" {
+			homeKey = "USERPROFILE"
 		}
-	} else if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-		return filepath.Clean(dir)
+		var home string
+		if v, ok := lookupEnvValue(launchEnv, homeKey); ok {
+			home = strings.TrimSpace(v)
+		} else {
+			home = strings.TrimSpace(os.Getenv(homeKey))
+		}
+		if home == "" {
+			var err error
+			home, err = os.UserHomeDir()
+			if err != nil {
+				return ""
+			}
+			home = strings.TrimSpace(home)
+		}
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".claude")
 	}
-	homeKey := "HOME"
-	if runtime.GOOS == "windows" {
-		homeKey = "USERPROFILE"
+	if !filepath.IsAbs(dir) {
+		if ws := strings.TrimSpace(workspace); ws != "" {
+			dir = filepath.Join(ws, dir)
+		}
 	}
-	if home, ok := lookupEnvValue(launchEnv, homeKey); ok && strings.TrimSpace(home) != "" {
-		return filepath.Join(strings.TrimSpace(home), ".claude")
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return ""
-	}
-	return filepath.Join(home, ".claude")
+	return filepath.Clean(dir)
 }
 
-func readClaudeSettingsEnv(configDir string) map[string]string {
-	if configDir == "" {
-		return nil
+func readClaudeSettingsEnv(configDir, workspace string) map[string]string {
+	var wsClaudeDir string
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		wsClaudeDir = filepath.Join(ws, ".claude")
+		if abs, err := filepath.Abs(wsClaudeDir); err == nil {
+			wsClaudeDir = abs
+		} else {
+			wsClaudeDir = filepath.Clean(wsClaudeDir)
+		}
+	}
+	sameAsWorkspace := configDir != "" && wsClaudeDir != "" && filepath.Clean(configDir) == wsClaudeDir
+	var paths []string
+	if configDir != "" {
+		paths = append(paths, filepath.Join(configDir, "settings.json"))
+		if !sameAsWorkspace {
+			paths = append(paths, filepath.Join(configDir, "settings.local.json"))
+		}
+	}
+	if wsClaudeDir != "" {
+		if !sameAsWorkspace {
+			paths = append(paths, filepath.Join(wsClaudeDir, "settings.json"))
+		}
+		paths = append(paths, filepath.Join(wsClaudeDir, "settings.local.json"))
 	}
 	var merged map[string]string
-	for _, name := range []string{"settings.json", "settings.local.json"} {
-		entries := readClaudeSettingsEnvFile(filepath.Join(configDir, name))
+	for _, path := range paths {
+		entries := readClaudeSettingsEnvFile(path)
 		if len(entries) == 0 {
 			continue
 		}
@@ -926,7 +969,30 @@ func readClaudeSettingsEnvFile(path string) map[string]string {
 	return out
 }
 
-func (m *Manager) recordChatUsageRoute(id domain.SessionID, harness domain.AgentHarness, nativeSessionID, providerHint string) {
+func (m *Manager) nextChatRouteSeq(id domain.SessionID) uint64 {
+	m.chatRouteMu.Lock()
+	defer m.chatRouteMu.Unlock()
+	if m.chatRouteSeq == nil {
+		m.chatRouteSeq = make(map[domain.SessionID]uint64)
+	}
+	seq := m.chatRouteSeq[id] + 1
+	m.chatRouteSeq[id] = seq
+	return seq
+}
+
+func (m *Manager) isLatestChatRouteSeq(id domain.SessionID, seq uint64) bool {
+	m.chatRouteMu.Lock()
+	defer m.chatRouteMu.Unlock()
+	return m.chatRouteSeq[id] == seq
+}
+
+func (m *Manager) recordChatUsageRoute(
+	id domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	controllerGeneration string,
+	providerHint string,
+) {
 	if harness != domain.HarnessClaudeCode || strings.TrimSpace(nativeSessionID) == "" || providerHint == "" {
 		return
 	}
@@ -937,14 +1003,18 @@ func (m *Manager) recordChatUsageRoute(id domain.SessionID, harness domain.Agent
 	if recorder == nil {
 		return
 	}
+	seq := m.nextChatRouteSeq(id)
 	base := m.backgroundContext
 	if base == nil {
 		base = context.Background()
 	}
 	m.runInBackground(func() {
+		if !m.isLatestChatRouteSeq(id, seq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(base, 15*time.Second)
 		defer cancel()
-		if err := recorder.RecordChatRoute(ctx, id, harness, nativeSessionID, providerHint); err != nil {
+		if err := recorder.RecordChatRoute(ctx, id, harness, nativeSessionID, controllerGeneration, providerHint); err != nil {
 			m.logger.Debug("usage: record chat route failed", "sessionID", id, "error", err)
 		}
 	})

@@ -296,7 +296,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
-	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, env)
+	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, in.workspace.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -364,7 +364,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			completionErr = commitErr
 			controllerCommitted = completionErr == nil
 			if commitErr == nil && !started.LiveReconnect {
-				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, routeTracker.current())
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 			}
 			return ChatControllerCommit{
 				Conversation: committedConversation,
@@ -607,11 +607,10 @@ func (m *Manager) resumeChatController(
 	requireNativeHistory bool,
 	reconnectOnly bool,
 	controllerGeneration string,
-	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
 	return m.resumeChatControllerWithWorkspace(
-		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, historyPolicy, awakeTargets...,
+		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, domain.SessionInterfaceTransitionHistoryStrict, awakeTargets...,
 	)
 }
 
@@ -743,7 +742,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
 	}
-	routeTracker := newChatRouteEnvTracker(rec.Harness, env)
+	routeTracker := newChatRouteEnvTracker(rec.Harness, launchPath, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		AwakeReconnectTarget:    awakeTarget,
 		ReconnectOnly:           reconnectOnly,
@@ -859,7 +858,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				// adopted live one keeps the launch it was recorded with.
 				if !started.LiveReconnect {
 					m.forgetClaudeChatLaunch(rec.ID)
-					m.recordChatUsageRoute(rec.ID, rec.Harness, started.ProviderConversationID, routeTracker.current())
+					m.recordChatUsageRoute(rec.ID, rec.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 				}
 				// Chat retains this callback for controller rebuilds. Consume the
 				// reservation after publication so those rebuilds resume normally.

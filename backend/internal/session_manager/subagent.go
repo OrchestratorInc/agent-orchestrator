@@ -314,7 +314,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	var commitErr error
-	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, env)
+	routeTracker := newChatRouteEnvTracker(in.cfg.Harness, ws.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProjectID:               in.record.ProjectID,
@@ -352,7 +352,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 				started.CommitProviderHistory, nil, started.LiveReconnect)
 			commitErr = err
 			if commitErr == nil && !started.LiveReconnect {
-				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, routeTracker.current())
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 			}
 			return ChatControllerCommit{
 				Conversation: conversation,
@@ -452,7 +452,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 		ws.Branch = ""
 	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
-		generation, domain.SessionInterfaceTransitionHistoryStrict, awake...)
+		generation, awake...)
 }
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {
