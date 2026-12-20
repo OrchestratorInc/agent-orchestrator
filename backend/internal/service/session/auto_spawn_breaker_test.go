@@ -429,7 +429,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Go(func() {
-			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
+			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker, mode: domain.DefaultSessionMode}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
 				admitted.Add(1)
 			}
 		})
@@ -439,7 +439,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 		t.Fatalf("concurrent probes = %d, want 1", admitted.Load())
 	}
 	// A slow probe remains the only probe even beyond another cooldown.
-	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
+	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker, mode: domain.DefaultSessionMode}
 	settings := autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}})
 	if _, pause := svc.autoSpawns.begin(key, settings, true, now.Add(time.Hour)); pause == nil {
 		t.Fatal("an in-flight probe admitted another automatic start")
@@ -677,5 +677,35 @@ func TestOnlyAgentWorkerSpawnsJoinTheAgentPause(t *testing.T) {
 		if agentSpawn(cfg) {
 			t.Fatalf("%s spawn joined the agent pause", name)
 		}
+	}
+}
+
+type hostFailure struct{ err error }
+
+func (e hostFailure) Error() string        { return e.err.Error() }
+func (e hostFailure) Unwrap() error        { return e.err }
+func (e hostFailure) FailureCause() string { return "host_failed" }
+
+func TestAgentSpawnChatDriverPauseKeepsTerminalAndHostFailuresOut(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	chatStart, tuiStart := agentStart, agentStart
+	chatStart.RequestedMode, tuiStart.RequestedMode = domain.SessionModeChat, domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("chat controller: %w", hostFailure{fmt.Errorf("%w: chat host workdir missing", ports.ErrChatDriverUnavailable)})
+	for i := 0; i < autoSpawnFailureLimit+1; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("attempt %d was paused for this session's own chat host failure", i+1)
+		}
+	}
+	fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) != "CHAT_DRIVER_UNAVAILABLE" {
+			t.Fatalf("connector attempt %d = %v, want CHAT_DRIVER_UNAVAILABLE", i+1, err)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("Chat spawn after three connector failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), tuiStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+		t.Fatal("Chat connector failures paused a Terminal spawn")
 	}
 }

@@ -65,6 +65,7 @@ type autoSpawnKey struct {
 	harness       domain.AgentHarness
 	model, effort string
 	kind          domain.SessionKind
+	mode          domain.SessionMode
 	// agent separates agent spawns from intake and schedules: those pause on
 	// any repeated failure, which must not stop an agent's other work.
 	agent bool
@@ -278,7 +279,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
 			byAgent := agentSpawn(cfg)
-			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, agent: byAgent}
+			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg), agent: byAgent}
 			var pause *domain.AutoSpawnPause
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
 			if pause != nil && byAgent {
@@ -327,6 +328,9 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}
+	if code == "CHAT_DRIVER_UNAVAILABLE" && chatHostStartFailure(err) {
+		code = "CHAT_HOST_START_FAILED"
+	}
 	// Every other failure counts, whatever its kind or code: a start that fails
 	// the same way three times in a row is not going to start on the next
 	// tick, and schedules retried RUNTIME_CREATE_FAILED every 15s all day.
@@ -349,6 +353,25 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
 	}
+}
+
+// autoSpawnMode is the mode the start will run in, so a Chat launch that keeps
+// failing never pauses the same agent's Terminal starts.
+func (s *Service) autoSpawnMode(ctx context.Context, cfg ports.SpawnConfig) domain.SessionMode {
+	if resolver, ok := s.manager.(interface {
+		ResolveSessionMode(context.Context, domain.SessionKind, domain.SessionMode) domain.SessionMode
+	}); ok {
+		return resolver.ResolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	}
+	return domain.NormalizeSessionMode(cfg.RequestedMode)
+}
+
+// chatHostStartFailure reports a CHAT_DRIVER_UNAVAILABLE from starting this
+// session's own chat host (its workdir or host process), not from the agent's
+// connector, so it never counts toward an agent's launch-configuration pause.
+func chatHostStartFailure(err error) bool {
+	var cause interface{ FailureCause() string }
+	return errors.As(err, &cause) && cause.FailureCause() == "host_failed"
 }
 
 // agentSpawnPausable lists codes that mean the launch configuration itself
