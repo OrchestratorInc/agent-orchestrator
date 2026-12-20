@@ -5,13 +5,20 @@
  * Anything else a session receives (worker reports, daemon notes, messages
  * other sessions send) is skipped, so the preview never shows a line the
  * chat hides. The rule matches `isBotChatItemVisible`.
+ *
+ * The text is the message as the chat displays it, reduced to one plain
+ * line the way a messaging app previews a chat: no routing marker, no
+ * Markdown, HTML or link targets, only its first sentence.
  */
+import { findBlocks } from "./chat-find";
 
 export type PreviewableMessage = {
 	role: "user" | "assistant";
 	origin: "human" | "automation" | "daemon" | "provider";
 	authoredByUser?: boolean;
 	text: string;
+	/** Attachments the user sent with the message; the daemon leaves its text parts out. */
+	content?: readonly unknown[];
 	createdAt: string;
 	sequence: number;
 };
@@ -20,6 +27,8 @@ export type BotMessagePreview = {
 	text: string;
 	at: string;
 	fromUser: boolean;
+	/** The message has attachments but no words to show; `text` is empty. */
+	attachmentsOnly?: boolean;
 	assistantMessageTimes?: readonly number[];
 	truncated?: boolean;
 };
@@ -34,14 +43,76 @@ function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * The orchestrator starts a reply with this to send it to the user's digest
+ * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
+ */
+const DIGEST_MARKER = "[digest]";
+
+function withoutDigestMarker(text: string): string {
+	const trimmed = text.trimStart();
+	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length) : text;
+}
+
+// A URL ends before trailing punctuation, so "at https://x.dev/." keeps its full stop.
+const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
+// A sentence ends at . ! ? or … (and any closing quote or bracket) before the next one's capital or digit.
+const SENTENCE_END = /[.!?…]["'”’)\]]*(?=\s+["'“‘([]?[\p{Lu}\p{N}])/u;
+const HAS_WORDS = /[\p{L}\p{N}]/u;
+
+/** A web address reads as its host; any other address (ao://, file://) is dropped. */
+function shortUrl(url: string): string {
+	if (!/^https?:/i.test(url)) return "";
+	try {
+		return new URL(url).host.replace(/^www\./i, "");
+	} catch {
+		return "";
+	}
+}
+
+/** One displayed block as plain words: no HTML, no addresses, one line. */
+function plainBlock(block: string): string {
+	return oneLine(
+		block
+			.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+			.replace(/<\/?[a-z][^>]*>/gi, " ")
+			.replace(URL_PATTERN, shortUrl)
+			.replace(/\(\s*\)/g, " "),
+	).replace(/\s+([,.;:!?])/g, "$1");
+}
+
+function firstSentence(text: string): string {
+	const end = SENTENCE_END.exec(text);
+	return end ? text.slice(0, end.index + end[0].length) : text;
+}
+
+/**
+ * A message's preview line: its displayed text (the chat's own Markdown
+ * reading, so a link shows its label and images, emphasis and list marks are
+ * gone) without the digest marker, HTML or addresses, cut to the first
+ * sentence. A lead-in ending in ":" runs on into what follows it.
+ */
+export function messagePreviewText(text: string): string {
+	const blocks = findBlocks(withoutDigestMarker(text), true).map(plainBlock).filter((block) => HAS_WORDS.test(block));
+	if (blocks.length === 0) return "";
+	const first = firstSentence(blocks[0]);
+	return first === blocks[0] && first.endsWith(":") && blocks.length > 1 ? firstSentence(`${first} ${blocks[1]}`) : first;
+}
+
 export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
 	let latest: PreviewableMessage | undefined;
 	for (const message of messages) {
-		if (!shownInBotChat(message) || oneLine(message.text) === "") continue;
+		if (!shownInBotChat(message) || (oneLine(message.text) === "" && !message.content?.length)) continue;
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
-	return { text: oneLine(latest.text), at: latest.createdAt, fromUser: latest.role === "user" };
+	const text = messagePreviewText(latest.text);
+	return {
+		text,
+		at: latest.createdAt,
+		fromUser: latest.role === "user",
+		...(text === "" && latest.content?.length ? { attachmentsOnly: true } : {}),
+	};
 }
 
 export function assistantMessageTimes(messages: readonly PreviewableMessage[]): number[] {

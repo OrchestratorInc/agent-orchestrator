@@ -3279,9 +3279,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			? t("shell.orchestratorNotStarted")
 			: lastMessage?.text
 				? lastMessage.text
-				: indicator
-					? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
-					: null;
+				: lastMessage?.attachmentsOnly
+					? t("chat.unsent.attachmentsOnly")
+					: indicator
+						? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+						: null;
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);

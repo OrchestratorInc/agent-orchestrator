@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { latestBotMessagePreview, type PreviewableMessage } from "./bot-message-preview";
+import { latestBotMessagePreview, messagePreviewText, type PreviewableMessage } from "./bot-message-preview";
 
 function message(overrides: Partial<PreviewableMessage> & Pick<PreviewableMessage, "sequence">): PreviewableMessage {
 	return { role: "assistant", origin: "provider", text: "reply", createdAt: `2026-12-01T10:00:0${overrides.sequence}Z`, ...overrides };
@@ -34,14 +34,64 @@ describe("latestBotMessagePreview", () => {
 		])?.text).toBe("Scheduled ask");
 	});
 
-	it("flattens the text to one line and skips blank messages", () => {
+	it("flattens the first paragraph to one line and skips blank messages", () => {
 		expect(latestBotMessagePreview([
-			message({ sequence: 1, text: "First line\n\n  second   line " }),
+			message({ sequence: 1, text: "First line\n  second   line \n\nNext paragraph" }),
 			message({ sequence: 2, text: " \n " }),
 		])?.text).toBe("First line second line");
 	});
 
+	it("previews the reply as plain text", () => {
+		expect(latestBotMessagePreview([
+			message({ sequence: 1, text: "[digest] [Worker 533](ao://sessions/proj/proj-533) opened PR #12. CI is running." }),
+		])?.text).toBe("Worker 533 opened PR #12.");
+	});
+
+	it("labels a message with attachments and no words", () => {
+		expect(latestBotMessagePreview([
+			message({ sequence: 1, text: "Earlier" }),
+			message({ sequence: 2, role: "user", origin: "human", text: "", content: [{ type: "image" }] }),
+		])).toEqual({ text: "", at: "2026-12-01T10:00:02Z", fromUser: true, attachmentsOnly: true });
+	});
+
 	it("is undefined for an empty chat", () => {
 		expect(latestBotMessagePreview([])).toBeUndefined();
+	});
+});
+
+describe("messagePreviewText", () => {
+	it("drops the digest marker in any case", () => {
+		expect(messagePreviewText("[digest] The preview is ready.")).toBe("The preview is ready.");
+		expect(messagePreviewText("  [Digest]  Done.")).toBe("Done.");
+		expect(messagePreviewText("See [digest] below.")).toBe("See [digest] below.");
+	});
+
+	it("shows a link's label, never its address", () => {
+		expect(messagePreviewText("**[Worker 533](ao://sessions/proj/proj-533)** finished")).toBe("Worker 533 finished");
+		expect(messagePreviewText("Opened [the PR](https://github.com/o/r/pull/12) for review")).toBe("Opened the PR for review");
+	});
+
+	it("shortens a bare web address to its host and drops other addresses", () => {
+		expect(messagePreviewText("The local preview at http://127.0.0.1:5173/settings is ready.")).toBe("The local preview at 127.0.0.1:5173 is ready.");
+		expect(messagePreviewText("Docs are at https://www.example.com/a/b.")).toBe("Docs are at example.com.");
+		expect(messagePreviewText("Opened ao://sessions/proj/proj-1 for you.")).toBe("Opened for you.");
+		expect(messagePreviewText("Moved it (ao://sessions/proj/proj-1) over.")).toBe("Moved it over.");
+	});
+
+	it("drops Markdown marks and runs a lead-in into what follows", () => {
+		expect(messagePreviewText("**Two** PRs are _ready_:\n\n- [#12](https://github.com/o/r/pull/12) merged\n- `#13` waiting")).toBe("Two PRs are ready: #12 merged");
+		expect(messagePreviewText("> Quoted `agent_orchestrator` note")).toBe("Quoted agent_orchestrator note");
+	});
+
+	it("drops HTML and images", () => {
+		expect(messagePreviewText("<!-- ao:meta -->\nAll <b>green</b> now.")).toBe("All green now.");
+		expect(messagePreviewText("![screenshot](shot.png)\n\nHere is the page.")).toBe("Here is the page.");
+		expect(messagePreviewText("![screenshot](shot.png)")).toBe("");
+	});
+
+	it("keeps only the first sentence", () => {
+		expect(messagePreviewText("Fixed it, e.g. the login flow. Next I will check CI.")).toBe("Fixed it, e.g. the login flow.");
+		expect(messagePreviewText("Bumped to v1.2.3 today! 2 tests left.")).toBe("Bumped to v1.2.3 today!");
+		expect(messagePreviewText("Is the build green? I can check")).toBe("Is the build green?");
 	});
 });
