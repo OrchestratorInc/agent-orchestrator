@@ -305,6 +305,7 @@ type Controller struct {
 	// until this controller sends a turn.
 	dispatchedApproval    ports.PermissionMode
 	hasDispatchedApproval bool
+	approvalRev           uint64
 	// dispatchingTurnID is AO's durable turn row while SendTurn is in flight.
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
@@ -2189,9 +2190,13 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previousApproval := c.settings.ApprovalMode
 	c.settings = settings
-	if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok && settings.ApprovalMode != "" {
-		setter.SetApprovalMode(settings.ApprovalMode)
+	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+		c.approvalRev++
+		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
+			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+		}
 	}
 	c.mu.Unlock()
 	return nil
@@ -2347,8 +2352,17 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
-	if c.settings.ApprovalMode != "" {
-		msg.Settings.Approval = c.settings.ApprovalMode
+	if c.settings != (domain.ConversationSettings{}) {
+		msg.Settings = ports.ChatTurnSettings{
+			Model:            c.settings.Model,
+			Effort:           c.settings.ReasoningEffort,
+			Approval:         c.settings.ApprovalMode,
+			Fast:             c.settings.FastMode,
+			Plan:             c.settings.PlanMode,
+			ApprovalRevision: c.approvalRev,
+		}
+	} else {
+		msg.Settings.ApprovalRevision = c.approvalRev
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()

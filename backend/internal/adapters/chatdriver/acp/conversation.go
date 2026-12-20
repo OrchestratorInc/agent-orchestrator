@@ -1013,13 +1013,19 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 	return validateSettings(initialPermission, settings)
 }
 
-func (c *conversation) SetApprovalMode(mode ports.PermissionMode) {
+func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
 	if mode == "" {
 		return
 	}
 	c.mu.Lock()
-	c.permissionMode = ports.NormalizePermissionMode(mode)
-	c.liveApprovalRev++
+	if revision == 0 || revision >= c.liveApprovalRev {
+		c.permissionMode = ports.NormalizePermissionMode(mode)
+		if revision > c.liveApprovalRev {
+			c.liveApprovalRev = revision
+		} else {
+			c.liveApprovalRev++
+		}
+	}
 	c.mu.Unlock()
 }
 
@@ -1220,7 +1226,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if c.liveApprovalRev == approvalRev && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
+	staleApproval := (settings.ApprovalRevision != 0 && settings.ApprovalRevision < c.liveApprovalRev) ||
+		(settings.ApprovalRevision == 0 && c.liveApprovalRev != approvalRev)
+	if !staleApproval && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.autoModeRefusal = refusal
 	}

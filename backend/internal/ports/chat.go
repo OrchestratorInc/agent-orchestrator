@@ -619,6 +619,8 @@ type ChatTurnSettings struct {
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
 	Plan bool
+	// ApprovalRevision orders this snapshot against live SetApprovalMode updates.
+	ApprovalRevision uint64
 }
 
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
@@ -1502,7 +1504,7 @@ type ChatTurnSettingsValidator interface {
 // ChatApprovalModeSetter is optionally implemented by a live conversation so an
 // approval-mode change saved mid-turn takes effect before the next permission request.
 type ChatApprovalModeSetter interface {
-	SetApprovalMode(mode PermissionMode)
+	SetApprovalMode(mode PermissionMode, revision uint64)
 }
 
 // ChatProviderTerminator is optionally implemented when explicit session
