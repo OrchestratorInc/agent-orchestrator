@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -96,7 +97,9 @@ func TestASignatureCarriesAOCloudsTime(t *testing.T) {
 	t.Cleanup(func() { aoCloudSkew.Store(0) })
 	NoteAOCloudDate(time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
 	req := httptest.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", nil)
-	AuthorizeHostRequest(req, nil, "digest", Path(t.TempDir()))
+	if err := AuthorizeHostRequest(req, nil, "digest", Path(t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
 	at, _, _ := strings.Cut(req.Header.Get("X-AO-Host-Signature"), ".")
 	seconds, _ := strconv.ParseInt(at, 10, 64)
 	if ahead := time.Until(time.Unix(seconds, 0)); ahead < 59*time.Minute || ahead > 61*time.Minute {
@@ -104,8 +107,6 @@ func TestASignatureCarriesAOCloudsTime(t *testing.T) {
 	}
 }
 
-// Without a usable host key a request fails closed: no error-free digest-only
-// fallback, and no Authorization header left on the request.
 func TestAMachineWithoutAHostKeyFailsClosed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", nil)
 	if err := AuthorizeHostRequest(req, nil, "digest", ""); err == nil {
@@ -116,25 +117,57 @@ func TestAMachineWithoutAHostKeyFailsClosed(t *testing.T) {
 	}
 }
 
-// An unreadable host.key (here a directory) also fails closed, and the mock
-// transport never sees a request.
-func TestAnUnreadableHostKeySendsNothing(t *testing.T) {
-	statePath := filepath.Join(t.TempDir(), "config.json")
-	if err := os.Mkdir(filepath.Join(filepath.Dir(statePath), "host.key"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sent := 0
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		sent++
-		return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}, nil
-	})}
-	req := httptest.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", nil)
-	req.RequestURI = ""
-	if _, err := DoHostRequest(client, req, nil, "digest", statePath); err == nil {
-		t.Fatal("want an error")
-	}
-	if sent != 0 {
-		t.Fatalf("%d requests reached the transport", sent)
+func TestHostRequestStopsWhenKeyIsUnreadable(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wantCalls int
+	}{
+		{"initial request", 0},
+		{"clock retry", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(func() { aoCloudSkew.Store(0) })
+			aoCloudSkew.Store(0)
+			dir := t.TempDir()
+			keyPath := filepath.Join(dir, "host.key")
+			makeUnreadable := func() {
+				t.Helper()
+				if err := os.Mkdir(keyPath, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.wantCalls == 0 {
+				makeUnreadable()
+			}
+			calls := 0
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				_ = r.Body.Close()
+				calls++
+				if calls > tc.wantCalls || r.Header.Get("X-AO-Host-Signature") == "" {
+					t.Fatal("unexpected or unsigned host request")
+				}
+				if err := os.Remove(keyPath); err != nil {
+					t.Fatal(err)
+				}
+				makeUnreadable()
+				header := http.Header{}
+				header.Set("Date", time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat))
+				return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Header: header}, nil
+			})}
+			body := []byte("{}")
+			req, err := http.NewRequest(http.MethodPost, "https://cp.example/api/cloud/v1/remote-hosts/h_x/tunnel", bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := DoHostRequest(client, req, body, "digest", filepath.Join(dir, "config.json"))
+			var pathErr *os.PathError
+			if !errors.As(err, &pathErr) || pathErr.Path != keyPath || resp != nil || calls != tc.wantCalls {
+				t.Fatalf("got response=%t error=%v calls=%d, want host key error after %d calls", resp != nil, err, calls, tc.wantCalls)
+			}
+			if req.Header.Get("Authorization") != "" || req.Header.Get("X-AO-Host-Signature") != "" {
+				t.Fatal("failed authorization left credentials on the request")
+			}
+		})
 	}
 }
 

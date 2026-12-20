@@ -46,7 +46,7 @@ func HostKey(statePath string) (ed25519.PrivateKey, error) {
 		slog.Warn("the host key file is damaged; making a new host key", "path", path, "bytes", len(seed))
 		_ = os.Rename(path, path+".bad")
 	case !errors.Is(err, fs.ErrNotExist):
-		slog.Warn("could not read the host key; AO Cloud requests are refused", "path", path, "error", err)
+		slog.Warn("could not read the host key", "path", path, "error", err)
 		return nil, err
 	}
 	_, key, err := ed25519.GenerateKey(nil)
@@ -57,7 +57,7 @@ func HostKey(statePath string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	if err := writeFileAtomic(path, key.Seed()); err != nil {
-		slog.Warn("could not save a new host key; AO Cloud requests are refused", "path", path, "error", err)
+		slog.Warn("could not save a new host key", "path", path, "error", err)
 		return nil, err
 	}
 	return key, nil
@@ -114,15 +114,13 @@ func DoHostRequest(client *http.Client, req *http.Request, body []byte, digest, 
 	}
 }
 
-// AuthorizeHostRequest sets what a machine's own request to AO Cloud carries:
-// the account token digest and the host key's signature. It fails closed: when
-// the host key cannot be read or made, it returns an error and the request is
-// not to be sent, rather than falling back to the digest alone.
+// AuthorizeHostRequest sets the digest and signature together or clears both on failure.
 func AuthorizeHostRequest(req *http.Request, body []byte, digest, statePath string) error {
-	req.Header.Del("X-AO-Host-Signature")
 	key, err := HostKey(statePath)
 	if err != nil {
-		return errors.Errorf("the host key is unavailable, so the AO Cloud request is not sent unsigned: %w", err)
+		req.Header.Del("Authorization")
+		req.Header.Del("X-AO-Host-Signature")
+		return errors.Errorf("cannot sign AO Cloud request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+digest)
 	req.Header.Set("Content-Type", "application/json")
