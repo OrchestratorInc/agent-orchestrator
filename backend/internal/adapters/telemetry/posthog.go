@@ -736,12 +736,14 @@ func (s *PostHogSink) Emit(ctx context.Context, ev ports.TelemetryEvent) {
 	if s.suppressed() {
 		return
 	}
+	// Read before taking queueMu, so Close never waits on the store.
+	lifetimeSessions := s.snapshotLifetimeSessions(ctx)
 	s.queueMu.RLock()
 	if s.closed {
 		s.queueMu.RUnlock()
 		return
 	}
-	entry := queuedPostHogEvent{event: ev, lifetimeSessions: s.snapshotLifetimeSessions(ctx)}
+	entry := queuedPostHogEvent{event: ev, lifetimeSessions: lifetimeSessions}
 	queued := false
 	if strings.HasPrefix(ev.Name, "ao.usage.") || ev.Name == "ao.prs.closed" {
 		// Usage summaries have already been reserved in SQLite. Wait for queue

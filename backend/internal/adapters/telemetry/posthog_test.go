@@ -840,21 +840,28 @@ func TestEmitAndCloseDoNotWaitOnABlockedLifetimeSessionsRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPostHogSink: %v", err)
 	}
+	reading := make(chan struct{})
 	sink.SetLifetimeSessions(func(ctx context.Context) (int64, error) {
+		close(reading)
 		<-ctx.Done()
 		return 0, ctx.Err()
 	})
-	done := make(chan struct{})
+	emitted := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(emitted)
 		sink.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawned", OccurredAt: time.Now().UTC(), Level: ports.TelemetryLevelInfo})
-		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = sink.Close(closeCtx)
 	}()
+	<-reading
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := time.Now()
+	_ = sink.Close(closeCtx)
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Fatalf("Close took %v while a lifetime sessions read was blocked", took)
+	}
 	select {
-	case <-done:
-	case <-time.After(lifetimeSessionsReadTimeout + 3*time.Second):
-		t.Fatal("Emit or Close stayed blocked on the lifetime sessions read")
+	case <-emitted:
+	case <-time.After(lifetimeSessionsReadTimeout + time.Second):
+		t.Fatal("Emit stayed blocked on the lifetime sessions read")
 	}
 }
