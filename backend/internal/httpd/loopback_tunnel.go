@@ -37,7 +37,11 @@ func (m *LANManager) serveLoopbackTunnel(w http.ResponseWriter, r *http.Request)
 		refuseLoopback(w, fmt.Sprintf("Port %d is this Orchestrator daemon's own port.", port))
 		return
 	}
-	upstream, err := dialLoopback(r.Context(), port)
+	if m.previewPortAllowed == nil || !m.previewPortAllowed(r.Context(), port) {
+		refuseLoopback(w, "Port is not registered by an active session preview.")
+		return
+	}
+	upstream, err := m.dialLoopback(r.Context(), port)
 	if err != nil {
 		refuseLoopback(w, fmt.Sprintf("Nothing accepted a connection on loopback port %d.", port))
 		return
@@ -67,6 +71,11 @@ func dialLoopback(ctx context.Context, port int) (net.Conn, error) {
 		conn, err = dialer.DialContext(ctx, "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
 	}
 	return conn, err
+}
+
+// SetPreviewPortCheck sets the host preview policy before the listener starts.
+func (m *LANManager) SetPreviewPortCheck(check func(context.Context, int) bool) {
+	m.previewPortAllowed = check
 }
 
 // SetDaemonPort names the daemon's API port, which no tunnel may reach.
