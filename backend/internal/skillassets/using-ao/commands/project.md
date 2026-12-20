@@ -6,6 +6,14 @@ To set Orchestrator up or add the user's first project, read [setup.md](setup.md
 first. To bring in a repository's Conductor settings, read
 [conductor.md](conductor.md) first.
 
+In Orchestrator V2, sessions cannot add, clone, remove or move projects, or add,
+change or remove their repos: the daemon refuses with `PROJECT_ADMIN_USER_ONLY`.
+Ask the user to do it in the app. `set-config` still saves rules, routines and
+other settings, but a change to a permission mode, `--env` or a hook command is
+refused with `ORCHESTRATOR_ACCESS_USER_ONLY`. App-wide permission defaults, the
+orchestrator mode, computer and browser access, and agent tokens are the user's
+too (`SETTINGS_USER_ONLY`).
+
 ## Syntax
 
 ```
@@ -231,7 +239,7 @@ ao project set-config <id> [flags]
 | `--tracker-label string` | Issue label also required for tracker intake eligibility; empty means any label | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
-| `--reviewer stringArray` | Reviewer harness for worker PRs (repeatable) | - |
+| `--reviewer stringArray` | Reviewer harness for worker PRs; only the first one given runs | - |
 | `--paused true\|false` | Orchestrator V2: hold every wake of the project's orchestrator except the user's messages; `false` sends one message with everything held. Takes effect at once, without a restart | `false` |
 | `--worker-agent string` | Harness override for worker sessions | - |
 

@@ -69,6 +69,11 @@ describe("pull request links in chat", () => {
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-status-merged");
 	});
 
+	it("marks a chip, so a bubble can colour it for its own fill", () => {
+		render(<ChatMarkdown text={`See ${PR}`} />);
+		expect(screen.getByRole("link", { name: "#12" })).toHaveAttribute("data-pr-chip");
+	});
+
 	it("keeps a draft's icon in the muted text colour", () => {
 		seed(PR, { state: "draft" });
 		render(<ChatMarkdown text={`See ${PR}`} />);

@@ -554,9 +554,10 @@ func acpAgentForPermissions(permissions ports.PermissionMode) string {
 // remains untouched, preserving its normal global, custom, project, provider,
 // and credential configuration.
 //
-// noFileEdits (a V2 orchestrator) puts an edit ask on every AO agent: agent rules
-// outrank every config layer, so every edit reaches AO, which allows only the
-// session's artifacts folder.
+// noFileEdits (a V2 orchestrator) puts edit and bash asks on every AO agent:
+// agent rules outrank every config layer, so every edit and command reaches AO,
+// which allows only edits of the session's artifacts folder and commands an
+// orchestrator may run.
 func PrepareACPConfigContent(
 	existing, systemPrompt string,
 	permissions ports.PermissionMode,
@@ -589,7 +590,7 @@ func PrepareACPConfigContent(
 			agent.Permission = "allow"
 		}
 		if noFileEdits {
-			agent.Permission = map[string]string{"edit": "ask"}
+			agent.Permission = map[string]string{"edit": "ask", "bash": "ask"}
 		}
 		agents[acpAgentForPermissions(mode)] = agent
 	}

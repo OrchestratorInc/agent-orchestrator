@@ -494,6 +494,9 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 		{"shell write", worker, request(acpsdk.ToolKindExecute, "touch pwned"), "reject"},
 		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, post+"; rm -rf ."), "reject"},
 		{"file edit", worker, request(acpsdk.ToolKindEdit, post), "reject"},
+		{"omitted kind", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", RawInput: map[string]any{"command": post},
+		}}, "reject"},
 		{"no input", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
 			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
 		}}, "reject"},

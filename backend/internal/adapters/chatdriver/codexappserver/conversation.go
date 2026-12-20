@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -547,7 +548,23 @@ const codexFastServiceTier = "priority"
 
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	if strings.TrimSpace(msg.Text) == "" {
+	input := make([]any, 0, 1+len(msg.Content))
+	if strings.TrimSpace(msg.Text) != "" {
+		input = append(input, map[string]any{"type": "text", "text": msg.Text})
+	}
+	for _, item := range msg.Content {
+		if item.Type != "image" {
+			continue
+		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return ports.ChatTurnRef{}, errors.New("image content requires data and image MIME type")
+		}
+		input = append(input, map[string]any{
+			"type": "image",
+			"url":  "data:" + item.MIMEType + ";base64," + item.Data,
+		})
+	}
+	if len(input) == 0 {
 		// There is no keystroke concept here: an empty message is a caller bug,
 		// not a way to nudge the agent.
 		return ports.ChatTurnRef{}, errors.New("chat message text is empty")
@@ -558,7 +575,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	params := map[string]any{
 		"threadId": c.threadID,
-		"input":    []any{map[string]any{"type": "text", "text": msg.Text}},
+		"input":    input,
 	}
 	if msg.ClientMessageID != "" {
 		// The provider's own idempotency handle: a retry carrying the same id
@@ -1109,6 +1126,20 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
+	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
+		// An orchestrator runs only ao and read-only commands, or writes into its
+		// artifacts or a temp folder; anything else is declined, not put to the user.
+		// A request whose command cannot be read is declined like a refused one.
+		var p approvalPayload
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Command == "" {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		return map[string]any{"decision": "accept"}, nil
+	}
 	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
 		// An orchestrator writes only its artifacts: any other patch is declined,
 		// and an artifact patch follows the user's mode.
@@ -1222,7 +1253,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) {
+		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
 			return false
 		}
 	}
@@ -1393,6 +1424,7 @@ func (c *conversation) failPendingApprovals() {
 		delete(c.pendingInputs, id)
 		if !input.resolved {
 			input.result <- inputResult{err: errConversationClosed}
+			input.written <- errConversationClosed
 		}
 	}
 	c.mu.Unlock()
