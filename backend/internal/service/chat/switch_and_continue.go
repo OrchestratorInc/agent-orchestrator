@@ -155,6 +155,18 @@ func (s *Service) switchAgentAndContinue(
 	targetHarness domain.AgentHarness,
 	clientMessageID string,
 ) (SwitchAndContinueResult, error) {
+	if req.PlanMode != nil {
+		return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
+			Kind:   domain.ProviderSwitchRefusalUnsupported,
+			Detail: "planMode cannot be set during a cross-agent switch-and-continue",
+		}
+	}
+	if len(req.ConfigOptions) > 0 {
+		return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
+			Kind:   domain.ProviderSwitchRefusalUnsupported,
+			Detail: "configOptions cannot be set during a cross-agent switch-and-continue",
+		}
+	}
 	switchReq := domain.ProviderSwitchRequest{
 		TargetHarness:     targetHarness,
 		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
@@ -296,9 +308,19 @@ func (s *Service) switchModelAndContinueSameAgent(
 
 	wasRunning := pendingProviderTurnID != "" || len(visibleRunning) > 0
 	var doneCh chan struct{}
+	lockedEndPause := false
 	if wasRunning {
 		doneCh = controller.beginSwitchContinuePause()
-		defer controller.endSwitchContinuePause()
+		defer func() {
+			if lockedEndPause {
+				return
+			}
+			controller.sendMu.Lock()
+			if controller.endSwitchContinuePause() {
+				_ = controller.drainLocked(ctx, true)
+			}
+			controller.sendMu.Unlock()
+		}()
 	}
 	controller.sendMu.Unlock()
 
@@ -307,73 +329,72 @@ func (s *Service) switchModelAndContinueSameAgent(
 			controller.sendMu.Lock()
 			stillPendingBeforeInterrupt := controller.pendingTurnID == pendingProviderTurnID
 			pendingInteraction, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
-			controller.sendMu.Unlock()
 			if pendingErr != nil {
+				controller.sendMu.Unlock()
 				return SwitchAndContinueResult{}, pendingErr
 			}
 			if pendingInteraction {
+				controller.sendMu.Unlock()
 				return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
 					Kind:   domain.ProviderSwitchRefusalPendingInteraction,
 					Detail: "answer the pending approval or question before switching models",
 				}
 			}
+			waitForTurnDone := false
+			waitForDriverIdle := false
 			if stillPendingBeforeInterrupt {
 				if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
 					if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
-						controller.sendMu.Lock()
-						stillPending := controller.pendingTurnID == pendingProviderTurnID
-						if stillPending {
-							latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-							if listErr != nil {
-								controller.sendMu.Unlock()
-								return SwitchAndContinueResult{}, listErr
-							}
-							if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-								controller.sendMu.Unlock()
-								return SwitchAndContinueResult{}, recErr
-							}
+						latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
+						if listErr != nil {
+							controller.sendMu.Unlock()
+							return SwitchAndContinueResult{}, listErr
 						}
-						controller.sendMu.Unlock()
+						if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
+							controller.sendMu.Unlock()
+							return SwitchAndContinueResult{}, recErr
+						}
+						waitForDriverIdle = true
 					} else {
+						controller.sendMu.Unlock()
 						return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
 					}
 				} else if doneCh != nil {
-					select {
-					case <-doneCh:
-					case <-ctx.Done():
-						return SwitchAndContinueResult{}, ctx.Err()
+					waitForTurnDone = true
+				}
+			}
+			controller.sendMu.Unlock()
+			if waitForTurnDone {
+				select {
+				case <-doneCh:
+				case <-ctx.Done():
+					return SwitchAndContinueResult{}, ctx.Err()
+				}
+			}
+			if waitForDriverIdle {
+				if waiter, ok := controller.conv.(ports.ChatTurnIdleWaiter); ok {
+					if err := waiter.WaitTurnIdle(ctx); err != nil {
+						return SwitchAndContinueResult{}, err
 					}
 				}
 			}
 		}
 	} else if len(visibleRunning) > 0 {
-		controller.sendMu.Lock()
-		pendingInteraction, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
-		if pendingErr != nil {
-			controller.sendMu.Unlock()
-			return SwitchAndContinueResult{}, pendingErr
+		return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
+			Kind:   domain.ProviderSwitchRefusalBusy,
+			Detail: "a background child turn is still running; wait for it to finish before switching models",
 		}
-		if pendingInteraction {
-			controller.sendMu.Unlock()
-			return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
-				Kind:   domain.ProviderSwitchRefusalPendingInteraction,
-				Detail: "answer the pending approval or question before switching models",
-			}
-		}
-		if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, "", visibleRunning); recErr != nil {
-			controller.sendMu.Unlock()
-			return SwitchAndContinueResult{}, recErr
-		}
-		controller.sendMu.Unlock()
 	}
 
 	// Re-acquire sendMu while pauseDrainForSwitch holds off any background drain
 	// so new settings take effect cleanly before either continuation or queued turns run.
 	controller.sendMu.Lock()
-	lockedEndPause := false
 	defer func() {
 		if !lockedEndPause {
-			controller.endSwitchContinuePause()
+			if controller.endSwitchContinuePause() {
+				_ = controller.drainLocked(ctx, true)
+			}
+			lockedEndPause = true
 		}
 		controller.sendMu.Unlock()
 	}()

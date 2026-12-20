@@ -337,8 +337,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
-	const chosenSwitchRef = useRef(chosenSwitch);
-	chosenSwitchRef.current = chosenSwitch;
+	const reconciledSwitchRef = useRef<PendingAgentSwitch | undefined>(undefined);
 	const [sentSwitch, setSentSwitch] = useState<{
 		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
 		state?: components["schemas"]["ProviderSwitchState"];
@@ -448,6 +447,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// that waited in the queue lands here, so the pick's Ultracode goes on to the next messages.
 	useEffect(() => {
 		if (!chosenSwitch || chosenSwitch.harness !== currentHarness) return;
+		reconciledSwitchRef.current = chosenSwitch;
 		setUltracodeOn(Boolean(chosenSwitch.ultracode));
 		setChosenSwitch(undefined);
 	}, [chosenSwitch, currentHarness]);
@@ -1016,10 +1016,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				ultracode: submittedSwitch.ultracode,
 				autoCompactWindow: submittedSwitch.autoCompactWindow,
 			}).then(() => {
-				if (chosenSwitchRef.current === submittedSwitch) {
+				// Transfer Ultracode unless snapshot reconciliation already applied this
+				// exact switch (so edits made after reconciliation are never overwritten,
+				// while picking a different agent mid-request still keeps it).
+				if (reconciledSwitchRef.current !== submittedSwitch) {
+					reconciledSwitchRef.current = submittedSwitch;
 					ultracode.onChange(Boolean(submittedSwitch.ultracode));
-					setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
 				}
+				setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
 			}).catch(() => {});
 			return;
 		}

@@ -372,11 +372,12 @@ type Controller struct {
 	// pauseDrainForSwitch stops event-pump drainLocked from releasing queued
 	// messages while SwitchAndContinue interrupts, applies new settings, and
 	// dispatches its continuation turn ahead of the queue.
-	pauseDrainForSwitch bool
-	switchContinueDone  chan struct{}
-	activeTurnModel     string
-	activeTurnEffort    string
-	pendingResume       *switchResume
+	pauseDrainForSwitch    bool
+	deferredDrainForSwitch bool
+	switchContinueDone     chan struct{}
+	activeTurnModel        string
+	activeTurnEffort       string
+	pendingResume          *switchResume
 	// queuedSwitchAsked is set when the last drain asked for the switch the head of
 	// the queue waits for. A child turn that ends later asks again.
 	queuedSwitchAsked bool
@@ -2299,17 +2300,21 @@ func (c *Controller) beginSwitchContinuePause() chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pauseDrainForSwitch = true
+	c.deferredDrainForSwitch = false
 	if c.switchContinueDone == nil {
 		c.switchContinueDone = make(chan struct{})
 	}
 	return c.switchContinueDone
 }
 
-func (c *Controller) endSwitchContinuePause() {
+func (c *Controller) endSwitchContinuePause() bool {
 	c.mu.Lock()
 	c.pauseDrainForSwitch = false
+	replay := c.deferredDrainForSwitch
+	c.deferredDrainForSwitch = false
 	c.signalSwitchContinueDoneLocked()
 	c.mu.Unlock()
+	return replay
 }
 
 func (c *Controller) resolveDispatchedSettings(ctx context.Context, settings ports.ChatTurnSettings) (string, string) {
@@ -2730,6 +2735,8 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if !pauseDrain {
 		cutoff = c.cancelQueuedAt
 		c.cancelQueuedAt = time.Time{}
+	} else if allowDispatch {
+		c.deferredDrainForSwitch = true
 	}
 	handoff := c.handoff
 	c.queuedSwitchAsked = false

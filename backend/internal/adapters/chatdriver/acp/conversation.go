@@ -2244,6 +2244,25 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	return nil
 }
 
+// WaitTurnIdle waits until the active or prepared ACP prompt releases ownership.
+func (c *conversation) WaitTurnIdle(ctx context.Context) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.mu.Lock()
+		idle := c.closed || (c.activeTurn == "" && c.prepared == nil)
+		c.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // turnInterruptedLocked reports whether session/cancel was sent for turnID.
 // The caller must hold c.mu.
 func (c *conversation) turnInterruptedLocked(turnID string) bool {

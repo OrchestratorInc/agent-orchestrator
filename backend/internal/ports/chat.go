@@ -670,6 +670,12 @@ type ChatModelSwitchValidator interface {
 	ValidateModelSwitch(ctx context.Context, model string) error
 }
 
+// ChatTurnIdleWaiter is implemented by drivers whose active turn may still be
+// unwinding briefly after Interrupt returns ErrChatNoActiveTurn.
+type ChatTurnIdleWaiter interface {
+	WaitTurnIdle(ctx context.Context) error
+}
+
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
 // ACP currently standardizes selects and is incubating booleans; keeping both in
 // AO's vocabulary prevents protocol DTOs from leaking out of the adapter.
