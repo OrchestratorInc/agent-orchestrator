@@ -1814,6 +1814,7 @@ func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
 	}{
 		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
 		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "marker evicted from diagnostics", version: "0.30.6", output: relink + strings.Repeat("Removing: /opt/homebrew/Cellar/qwen-code/0.26.4/libexec/x.js\n", 200), latest: "0.30.6", wantStatus: StatusSucceeded},
 		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
 		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
 		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},

@@ -347,6 +347,10 @@ const defaultPersistenceTimeout = 2 * time.Second
 
 var devinInstalledLine = regexp.MustCompile(`Installed devin v\S+ to [^\r\n]+/devin\.`)
 
+// homebrewFormulaBuiltLine is Homebrew's warning after only its post-install
+// relinking failed.
+var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you may encounter issues using it`)
+
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
 	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
@@ -1432,10 +1436,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
-	var devinOutput *devinInstallOutput
+	var devinOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
-		devinOutput = &devinInstallOutput{dst: out, maxPending: maxOutputBytes}
+		devinOutput = &markedOutput{dst: out, marker: devinInstalledLine, maxPending: maxOutputBytes}
 		outputWriter = devinOutput
+	}
+	if operation == AgentOperationUpdate && plan.Method == "homebrew" {
+		homebrewOutput = &markedOutput{dst: out, marker: homebrewFormulaBuiltLine, maxPending: maxOutputBytes}
+		outputWriter = homebrewOutput
 	}
 	env := []string{
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
@@ -1520,8 +1528,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	// Homebrew exits 1 when only its post-install relinking of a bundled
 	// dylib fails, after the formula is built and linked.
-	homebrewBuilt := runErr != nil && !cleanupFailed && operation == AgentOperationUpdate && plan.Method == "homebrew" &&
-		strings.Contains(out.String(), "The formula built, but you may encounter issues using it")
+	homebrewBuilt := runErr != nil && !cleanupFailed && homebrewOutput != nil && homebrewOutput.Confirmed()
 	if homebrewBuilt {
 		if baseline != nil {
 			baseline.commandFailed = true
@@ -1852,17 +1859,19 @@ func (c *capturedOutput) String() string {
 	return c.buf.String()
 }
 
-// devinInstallOutput remembers whether Devin reported a completed binary
-// install, even after the bounded destination evicts that line from diagnostics.
-type devinInstallOutput struct {
+// markedOutput remembers whether a command printed marker, such as Devin's
+// completed binary install, even after the bounded destination evicts that
+// line from diagnostics.
+type markedOutput struct {
 	mu         sync.Mutex
 	dst        io.Writer
+	marker     *regexp.Regexp
 	pending    []byte
 	maxPending int
 	confirmed  bool
 }
 
-func (w *devinInstallOutput) Write(p []byte) (int, error) {
+func (w *markedOutput) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1871,7 +1880,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 		return n, err
 	}
 	w.pending = append(w.pending, p...)
-	if devinInstalledLine.Match(w.pending) {
+	if w.marker.Match(w.pending) {
 		w.confirmed = true
 		w.pending = nil
 		return n, err
@@ -1885,7 +1894,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *devinInstallOutput) Confirmed() bool {
+func (w *markedOutput) Confirmed() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.confirmed
