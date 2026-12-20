@@ -70,6 +70,7 @@ func (c *Codex) LaunchEnv(home string) map[string]string {
 	return env
 }
 
+// CodexSQLiteHome returns CODEX_SQLITE_HOME when set and falls back to the device home.
 func CodexSQLiteHome(deviceHome string) string {
 	if home := os.Getenv("CODEX_SQLITE_HOME"); home != "" {
 		return home
