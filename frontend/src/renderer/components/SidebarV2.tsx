@@ -1912,28 +1912,47 @@ const ProjectItem = memo(function ProjectItem({
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
 	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	const hasSessions = sessions.length > 0;
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
 		const scroller = header?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!activeProjectMatches || !expanded || !header || !content || !scroller) return;
+		if (!activeProjectMatches || !expanded || !hasSessions || !header || !content || !scroller) return;
 		// Keep the sticky header clear while preventing session rows from painting
 		// through it. Scroll/resize only changes the clip, not the list's layout.
+		const wrapper = scroller.parentElement;
+		let lastFadeOffset: number | null = null;
+		const setFadeOffset = (next: number | null) => {
+			if (next === lastFadeOffset) return;
+			lastFadeOffset = next;
+			if (next === null) {
+				wrapper?.style.removeProperty("--edge-fade-start-offset");
+				scroller.removeAttribute("data-fade-start-offset");
+			} else {
+				wrapper?.style.setProperty("--edge-fade-start-offset", `${next}px`);
+				scroller.setAttribute("data-fade-start-offset", "");
+			}
+		};
 		const updateClip = () => {
-			const covered = Math.max(0, header.getBoundingClientRect().bottom - content.getBoundingClientRect().top);
+			const headerRect = header.getBoundingClientRect();
+			const scrollerRect = scroller.getBoundingClientRect();
+			const covered = Math.max(0, headerRect.bottom - content.getBoundingClientRect().top);
 			content.style.clipPath = `inset(${covered}px 0 0 0)`;
+			setFadeOffset(covered > 0 && headerRect.top >= scrollerRect.top - 1 ? Math.round(headerRect.bottom - scrollerRect.top) : null);
 		};
 		updateClip();
 		scroller.addEventListener("scroll", updateClip, { passive: true });
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateClip);
 		observer?.observe(header);
 		observer?.observe(content);
+		if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
 		return () => {
 			scroller.removeEventListener("scroll", updateClip);
 			observer?.disconnect();
 			content.style.removeProperty("clip-path");
+			setFadeOffset(null);
 		};
-	}, [activeProjectMatches, expanded, showAllSessions]);
+	}, [activeProjectMatches, expanded, hasSessions, showAllSessions]);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	const commitSessionOrder = useCallback(
