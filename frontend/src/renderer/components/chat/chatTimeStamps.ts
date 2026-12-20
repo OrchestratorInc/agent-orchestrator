@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { ConversationItem } from "../../types/conversation";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 
 /**
  * A time the chat already shows above its first message, such as a new
@@ -20,7 +21,8 @@ export function timeStampedMessageIds(items: readonly ConversationItem[], since?
 	const start = since ? Date.parse(since) : Number.NaN;
 	let last: number | undefined = Number.isNaN(start) ? undefined : start;
 	for (const item of items) {
-		if (item.kind !== "message") continue;
+		// The hidden note that asks a new orchestrator to greet is not a message on screen.
+		if (item.kind !== "message" || isOrchestratorGreetingNote(item)) continue;
 		const at = Date.parse(item.createdAt);
 		if (Number.isNaN(at)) continue;
 		if (item.role === "user" && (last === undefined || at - last >= QUIET)) stamped.add(item.id);

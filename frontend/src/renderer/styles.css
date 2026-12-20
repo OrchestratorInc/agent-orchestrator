@@ -1811,7 +1811,8 @@ textarea,
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
-		[data-sidebar="menu-sub-button"]
+		[data-sidebar="menu-sub-button"],
+		a.chat-agent-card[href]
 	) {
 		cursor: default;
 	}
@@ -1839,12 +1840,15 @@ textarea,
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"],
-		[data-pointer-control]
+		[data-pointer-control],
+		a.chat-agent-card[href]
 	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
 		cursor: pointer;
 	}
 
-	a[href]:not([aria-disabled="true"]) {
+	/* Links in text always point; a link drawn as a control (a worker's card in a
+	   bot's chat) follows the pointer setting above, like a button. */
+	a[href]:not([aria-disabled="true"], .chat-agent-card) {
 		cursor: pointer;
 	}
 }

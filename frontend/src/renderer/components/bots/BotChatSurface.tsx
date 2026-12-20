@@ -74,7 +74,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	// session's own last-sent time ends that at once when the first message goes,
 	// so the row is back for it without waiting for the last-message poll. A read
 	// still out or failed says nothing, so a restarting bot still shows its start.
-	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
+	// One made in the New orchestrator pop-up on this computer writes its own hello, so
+	// nothing stands in for the row: it shows the start until that hello arrives.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !home?.cloud);
+	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {
@@ -126,8 +129,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 									// as the chat opens; afterwards its answers stay there.
 									timelineStart={setupActive && setupRecord ? (
 										<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+									) : setupRecord?.done && setupRecord.page && !home.cloud ? (
+										// Made in the New orchestrator pop-up on this computer: the orchestrator opens its
+										// chat itself (the daemon asks it to), so nothing is written for it here.
+										undefined
 									) : setupRecord?.done && setupRecord.page ? (
-										// Asked in the onboarding's pop-up: the chat opens on a plain hello, no record of the answer.
+										// A Cloud one made in the pop-up opens on a plain hello, no record of the answer.
 										<BotSetupStack>
 											<BotSetupGreeting bot={bot} plain />
 											<BotSetupReady bot={bot} />

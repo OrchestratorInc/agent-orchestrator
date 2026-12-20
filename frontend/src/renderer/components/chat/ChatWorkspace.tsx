@@ -198,6 +198,7 @@ import {
 } from "./ChatTimelineItems";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
+import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -8439,6 +8440,8 @@ const TimelineItem = memo(function TimelineItem({
 				</CommentTarget>
 			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only.
+		if (isOrchestratorGreetingNote(item)) return null;
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
 		// The row is the message's focus target, so a search hit or a link to the
