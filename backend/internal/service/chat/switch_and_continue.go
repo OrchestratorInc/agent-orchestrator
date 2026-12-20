@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -317,7 +318,9 @@ func (s *Service) switchModelAndContinueSameAgent(
 			}
 			controller.sendMu.Lock()
 			if controller.endSwitchContinuePause() {
-				_ = controller.drainLocked(ctx, true)
+				if drainErr := controller.drainLocked(context.WithoutCancel(ctx), true); drainErr != nil {
+					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
+				}
 			}
 			controller.sendMu.Unlock()
 		}()
@@ -342,25 +345,31 @@ func (s *Service) switchModelAndContinueSameAgent(
 			}
 			waitForTurnDone := false
 			waitForDriverIdle := false
+			reconcileAfterIdle := false
 			if stillPendingBeforeInterrupt {
 				if interruptErr := controller.conv.Interrupt(ctx, pendingProviderTurnID); interruptErr != nil {
 					if errors.Is(interruptErr, ports.ErrChatNoActiveTurn) {
-						latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
-						if listErr != nil {
-							controller.sendMu.Unlock()
-							return SwitchAndContinueResult{}, listErr
+						if _, hasWaiter := controller.conv.(ports.ChatTurnIdleWaiter); hasWaiter {
+							waitForDriverIdle = true
+							reconcileAfterIdle = true
+						} else {
+							latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
+							if listErr != nil {
+								controller.sendMu.Unlock()
+								return SwitchAndContinueResult{}, listErr
+							}
+							if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
+								controller.sendMu.Unlock()
+								return SwitchAndContinueResult{}, recErr
+							}
 						}
-						if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
-							controller.sendMu.Unlock()
-							return SwitchAndContinueResult{}, recErr
-						}
-						waitForDriverIdle = true
 					} else {
 						controller.sendMu.Unlock()
 						return SwitchAndContinueResult{}, errors.Errorf("interrupt running turn before model switch: %w", interruptErr)
 					}
 				} else if doneCh != nil {
 					waitForTurnDone = true
+					waitForDriverIdle = true
 				}
 			}
 			controller.sendMu.Unlock()
@@ -378,6 +387,29 @@ func (s *Service) switchModelAndContinueSameAgent(
 					}
 				}
 			}
+			if reconcileAfterIdle {
+				if doneCh != nil {
+					select {
+					case <-doneCh:
+					case <-ctx.Done():
+						return SwitchAndContinueResult{}, ctx.Err()
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				controller.sendMu.Lock()
+				if controller.pendingTurnID == pendingProviderTurnID {
+					latestVisible, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
+					if listErr != nil {
+						controller.sendMu.Unlock()
+						return SwitchAndContinueResult{}, listErr
+					}
+					if recErr := controller.reconcileInterruptedTurnsPreservingQueueLocked(ctx, pendingProviderTurnID, latestVisible); recErr != nil {
+						controller.sendMu.Unlock()
+						return SwitchAndContinueResult{}, recErr
+					}
+				}
+				controller.sendMu.Unlock()
+			}
 		}
 	} else if len(visibleRunning) > 0 {
 		return SwitchAndContinueResult{}, &domain.ProviderSwitchError{
@@ -392,7 +424,9 @@ func (s *Service) switchModelAndContinueSameAgent(
 	defer func() {
 		if !lockedEndPause {
 			if controller.endSwitchContinuePause() {
-				_ = controller.drainLocked(ctx, true)
+				if drainErr := controller.drainLocked(context.WithoutCancel(ctx), true); drainErr != nil {
+					controller.log.Warn("failed to replay deferred drain after switch-and-continue", "session", id, "error", drainErr)
+				}
 			}
 			lockedEndPause = true
 		}
