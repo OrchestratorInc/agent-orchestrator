@@ -49,6 +49,8 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 	Login("codex", "sk-abc def", "failed", false)
 	Check(domain.HarnessClaudeCode, "auth", domain.AgentReadinessReasonAuthCheckTimeout)
 	Models(domain.HarnessCodex, "", context.DeadlineExceeded, true, false)
+	DefaultAccount(domain.HarnessClaudeCode, "account user@example.com", false)
+	DefaultAccount(domain.HarnessClaudeCode, "another_login", true)
 
 	want := []struct {
 		name    string
@@ -59,6 +61,7 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 		{LoginFailed, map[string]any{"harness": "codex", "method": "other", "outcome": "failed", "account": false}},
 		{CheckFailed, map[string]any{"harness": "claude-code", "check": "auth", "error_code": domain.AgentReadinessReasonAuthCheckTimeout}},
 		{ModelsFailed, map[string]any{"harness": "codex", "error_code": "timeout", "stale_fallback": true, "explicit_refresh": false}},
+		{DefaultAccountUnusable, map[string]any{"harness": "claude-code", "reason": "another_login", "fallback": true}},
 	}
 	if len(sink.events) != len(want) {
 		t.Fatalf("got %d events, want %d", len(sink.events), len(want))

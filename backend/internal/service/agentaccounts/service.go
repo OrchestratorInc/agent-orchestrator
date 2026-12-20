@@ -26,6 +26,8 @@ import (
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
@@ -1125,6 +1127,7 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 			return account, nil
 		}
 	}
+	unusable := r
 	accounts, err := s.accounts(ctx)
 	if err != nil {
 		return domain.AgentAccount{}, err
@@ -1139,10 +1142,28 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 			r = s.read(ctx, other)
 		}
 		if r != nil && r.identity.SignedIn {
+			s.reportDefaultUnusable(ctx, p, unusable, true)
 			return other, nil
 		}
 	}
+	s.reportDefaultUnusable(ctx, p, unusable, false)
 	return domain.AgentAccount{}, ports.ErrAgentAccountDefaultUnusable
+}
+
+// reportDefaultUnusable counts a default account a new session could not use,
+// and sends it to Sentry at the same deduplicated rate: a default that stops
+// working for many people may be AO losing their sign-in, not each of them
+// signing out.
+func (s *Service) reportDefaultUnusable(ctx context.Context, p domain.AgentAccountProvider, r *reading, fallback bool) {
+	reason := "signed_out"
+	if r != nil && r.mismatch {
+		reason = "another_login"
+	}
+	harness, _ := domain.AgentHarnessFor(p)
+	if failuretelemetry.DefaultAccount(harness, reason, fallback) {
+		sentryobs.CaptureBackground(ctx, ports.ErrAgentAccountDefaultUnusable, "agent_accounts", "default_account",
+			map[string]string{"agent": string(harness), "reason": reason})
+	}
 }
 
 func (s *Service) cachedReading(id string) *reading {

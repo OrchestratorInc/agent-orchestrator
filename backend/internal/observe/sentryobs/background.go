@@ -31,6 +31,7 @@ var backgroundComponents = map[string]struct{}{
 	"chat_host":       {},
 	"mcp":             {},
 	"review":          {},
+	"agent_accounts":  {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -52,6 +53,7 @@ var backgroundOperationLabels = map[string]string{
 	"helper_exit":          "Helper process exited with an error",
 	"helper_panic":         "Helper process panicked",
 	"review_trigger":       "Automatic review start failed",
+	"default_account":      "Default agent account unusable",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,
@@ -154,6 +156,8 @@ func captureAsync(ctx context.Context, err error, tags map[string]string, finger
 // failures that have no error type of their own (a tripped breaker, a
 // quarantine, a provider-reported error event).
 var backgroundReasons = map[string]struct{}{
+	"signed_out":         {},
+	"another_login":      {},
 	"mass_death":         {},
 	"durable_completion": {},
 	"state_record":       {},

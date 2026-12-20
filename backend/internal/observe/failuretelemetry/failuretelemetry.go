@@ -29,15 +29,19 @@ const (
 	LoginFailed    = "ao.agents.login_failed"
 	CheckFailed    = "ao.agents.check_failed"
 	ModelsFailed   = "ao.models.failed"
+	// DefaultAccountUnusable: a new session found its agent's default account
+	// signed out or holding another login.
+	DefaultAccountUnusable = "ao.agents.default_account_unusable"
 )
 
 // Keys lists the properties each event may export.
 var Keys = map[string][]string{
-	ChatTurnFailed: {"harness", "operation", "reason", "error_code"},
-	ACPFailed:      {"harness", "stage", "error_code", "rpc_code"},
-	LoginFailed:    {"harness", "method", "outcome", "account"},
-	CheckFailed:    {"harness", "check", "error_code"},
-	ModelsFailed:   {"harness", "error_code", "stale_fallback", "explicit_refresh"},
+	ChatTurnFailed:         {"harness", "operation", "reason", "error_code"},
+	ACPFailed:              {"harness", "stage", "error_code", "rpc_code"},
+	LoginFailed:            {"harness", "method", "outcome", "account"},
+	CheckFailed:            {"harness", "check", "error_code"},
+	ModelsFailed:           {"harness", "error_code", "stale_fallback", "explicit_refresh"},
+	DefaultAccountUnusable: {"harness", "reason", "fallback"},
 }
 
 const (
@@ -57,7 +61,8 @@ var (
 	checkCodes    = set(domain.AgentReadinessReasonInstallCheckTimeout, domain.AgentReadinessReasonInstallCheckFailed,
 		domain.AgentReadinessReasonAuthCheckInconclusive, domain.AgentReadinessReasonAuthCheckTimeout,
 		domain.AgentReadinessReasonAuthCheckFailed, "native_login_rejected")
-	modelCodes = set(ports.ModelCatalogWarningAuthExpired, ports.ModelCatalogWarningAuthRequired)
+	modelCodes     = set(ports.ModelCatalogWarningAuthExpired, ports.ModelCatalogWarningAuthRequired)
+	accountReasons = set("signed_out", "another_login")
 )
 
 const maxMethodLength = 40
@@ -167,6 +172,22 @@ func Models(harness domain.AgentHarness, warningCode string, err error, staleFal
 	})
 }
 
+// DefaultAccount records a default account a new session could not use.
+// reason is signed_out or another_login; fallback is whether another signed-in
+// account took its place. It reports whether the event was sent (not a repeat
+// within the dedupe window), so a caller can report the same state elsewhere
+// at the same rate.
+func DefaultAccount(harness domain.AgentHarness, reason string, fallback bool) bool {
+	if _, ok := accountReasons[reason]; !ok {
+		return false
+	}
+	return emit(context.Background(), DefaultAccountUnusable, map[string]any{
+		"harness":  harnessValue(harness),
+		"reason":   reason,
+		"fallback": fallback,
+	})
+}
+
 // ErrorCode names why err happened from a closed vocabulary: a Chat condition,
 // an API error code, or the error's diagnostic type.
 func ErrorCode(err error) string {
@@ -192,10 +213,10 @@ func ErrorCode(err error) string {
 	return telemetrymeta.ErrorType(err)
 }
 
-func emit(ctx context.Context, name string, payload map[string]any) {
+func emit(ctx context.Context, name string, payload map[string]any) bool {
 	r := current.Load()
 	if r == nil || (!r.suppressed() && r.duplicate(name, payload)) {
-		return
+		return false
 	}
 	emitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), emitTimeout)
 	defer cancel()
@@ -206,6 +227,7 @@ func emit(ctx context.Context, name string, payload map[string]any) {
 		Level:      ports.TelemetryLevelWarn,
 		Payload:    payload,
 	})
+	return true
 }
 
 func (r *recorder) duplicate(name string, payload map[string]any) bool {

@@ -1053,6 +1053,7 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
 | `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
 | `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
 | `ao.models.failed` | An agent's model list could not be loaded | `harness`, `error_code`, `stale_fallback`, `explicit_refresh` |
+| `ao.agents.default_account_unusable` | A new session found its agent's default account signed out or signed in as another login | `harness`, `reason`, `fallback` |
 
 - `harness` is a supported agent ID, `other` for an agent AO does not ship, or
   `unknown` when the failure happened before an agent was known.
@@ -1073,10 +1074,16 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
   `device_code`, `api_key`), or `other`. `outcome` is `failed` or `timed_out`.
   `account` is true for a sign-in into a separate agent account folder.
 - `check` is `install` or `auth`.
+- `reason` is `signed_out` or `another_login` (the account's folder now holds a
+  different login than the one it was saved with); `fallback` is true when
+  another signed-in account of the same agent started the session instead.
 - `stale_fallback` is true when AO kept showing the last model list it loaded;
   `explicit_refresh` is true when the user asked for the refresh.
 
-Only `ao.chat.turn_failed` has a matching Sentry event: the same failure, with
+`ao.agents.default_account_unusable` is also sent to Sentry, at the same
+deduplicated rate, with `agent` and `reason` tags, since a default that stops
+working for many people may be AO losing their sign-in. Apart from it, only
+`ao.chat.turn_failed` has a matching Sentry event: the same failure, with
 the same `agent` and `operation` tags and the error's `error_type`, so a spike
 can be opened in Sentry for the stack. An ACP failure reaches Sentry only when
 it also fails a Chat turn or a session start. Sign-in, check and model list
