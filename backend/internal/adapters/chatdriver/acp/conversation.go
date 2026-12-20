@@ -1527,7 +1527,7 @@ func (c *conversation) finishPrompt(
 			}})
 		}
 	}
-	if state == domain.TurnStateFailed {
+	if state == domain.TurnStateFailed && failureCode != domain.ConversationFailureProviderKeyMissing {
 		recordACPFailure(c.harness, "session_prompt", turnErr)
 	}
 	c.mu.Lock()
