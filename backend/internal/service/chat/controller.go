@@ -1915,9 +1915,11 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	providerMessage := msg
+	var providerMessage ports.ChatUserMessage
 	if providerOverride != nil {
 		providerMessage = *providerOverride
+	} else {
+		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
@@ -2061,6 +2063,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	}
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
+	}
+	if err := c.restoreOverflow(ctx, prompt.Text+"\n"+prompt.DeliveryContentJSON); err != nil {
+		return domain.ConversationTurn{}, err
 	}
 
 	now := c.now()
