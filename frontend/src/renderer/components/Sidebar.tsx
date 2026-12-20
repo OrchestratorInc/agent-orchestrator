@@ -2088,19 +2088,19 @@ const ProjectItem = memo(function ProjectItem({
 	// The shell's archive modal opens over the current page, scoped to this
 	// project; nothing navigates. A store action, so the row takes no new prop.
 	// Closing it returns focus to the ⋮ trigger or the right-clicked row.
-	const openArchive = () => useUiStore.getState().openArchive({
+	const openArchive = (returnFocus = menuFocusReturnTarget()) => useUiStore.getState().openArchive({
 		projectId: workspace.id,
 		hostId: workspace.hostId,
-		returnFocus: menuFocusReturnTarget(),
+		returnFocus,
 	});
 	// The ⋮ button and right-click show these same rows. Built only while a menu
 	// is open, so the archive count costs a closed row nothing.
 	const buildMenuEntries = (): MenuEntry[] => {
 		// The project's archived sessions: every project row has the entry, the
-		// Scratchpad's is its own section's row. A noun, not "Archive", so it never
+		// local Scratchpad's is its own section's row. A noun, not "Archive", so it never
 		// reads as archiving the project. Hidden while empty, as the board's button
 		// and the Cmd+K command are.
-		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
+		const archivedCount = isStandalone && !workspace.hostId ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
 		return [
 			// A new task in someone else's agent is a dead end: it takes no session but its own.
 			...(!isAgent && !workspace.shared
@@ -2143,7 +2143,7 @@ const ProjectItem = memo(function ProjectItem({
 					label: t("shell.archivedSessions"),
 					count: archivedCount,
 					ariaLabel: t("shell.archivedSessionsAria", { count: archivedCount }),
-					onSelect: openArchive,
+					onSelect: () => openArchive(),
 				}]
 				: []),
 			{ kind: "separator", id: "path-sep" },
@@ -2227,6 +2227,7 @@ const ProjectItem = memo(function ProjectItem({
 	};
 
 	const showPinAction = isPinned;
+	const showArchiveAction = isStandalone && Boolean(workspace.hostId) && workspace.sessions.some(scratchpadArchivesSession);
 	const showNewAgentAction = isStandalone;
 	// A guest may open a shared orchestrator but never start one, and the
 	// project's own actions belong to its organization.
@@ -2236,6 +2237,7 @@ const ProjectItem = memo(function ProjectItem({
 	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
 	const actionCount =
 		Number(showPinAction) +
+		Number(showArchiveAction) +
 		Number(showNewAgentAction) +
 		Number(showOrchestratorAction) +
 		Number(showMenuAction);
@@ -2431,6 +2433,26 @@ const ProjectItem = memo(function ProjectItem({
 												</Button>
 											</TooltipTrigger>
 											<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
+										</Tooltip>
+									) : null}
+									{showArchiveAction ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className="inline-flex">
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.archived_sessions"
+														aria-label={t("shell.archivedSessions")}
+														className={HOVER_ACTION_CLASS}
+														onClick={(event) => openArchive(event.currentTarget)}
+														type="button"
+													>
+														<Archive aria-hidden="true" />
+													</Button>
+												</span>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.archivedSessions")}</TooltipContent>
 										</Tooltip>
 									) : null}
 									{showNewAgentAction ? (
