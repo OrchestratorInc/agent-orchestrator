@@ -123,6 +123,42 @@ describe("AgentSwitchCoachmark", () => {
 		}
 	});
 
+	it("stays paused while focused even after the pointer leaves", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			render(<Composer />);
+			await waitFor(() => expect(coachmark()).not.toBeNull());
+			fireEvent.focus(screen.getByText("Show me"));
+			fireEvent.pointerEnter(coachmark()!);
+			fireEvent.pointerLeave(coachmark()!);
+			act(() => vi.advanceTimersByTime(8_000));
+			expect(coachmark()).not.toBeNull();
+			fireEvent.blur(screen.getByText("Show me"));
+			act(() => vi.advanceTimersByTime(5_500));
+			await waitFor(() => expect(coachmark()).toBeNull());
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("a hover held when the tip hid does not keep it up once it shows again", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const { rerender } = render(<Composer />);
+			await waitFor(() => expect(coachmark()).not.toBeNull());
+			fireEvent.pointerEnter(coachmark()!);
+			rerender(<Composer busy />);
+			await waitFor(() => expect(coachmark()).toBeNull());
+			rerender(<Composer />);
+			await waitFor(() => expect(coachmark()).not.toBeNull());
+			act(() => vi.advanceTimersByTime(5_500));
+			await waitFor(() => expect(coachmark()).toBeNull());
+			expect(useAgentSwitchCoachmarkStore.getState().done).toBe("dismissed");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("Show me ends the tip and plays the demo over the selector until Escape", async () => {
 		render(<Composer />);
 		await waitFor(() => expect(coachmark()).not.toBeNull());

@@ -94,10 +94,18 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 		return () => observer.disconnect();
 	}, [claimed, trigger]);
 	// It goes away after COACHMARK_SHOW_MS on screen; time hovered or focused, or hidden, does not count.
-	const [held, setHeld] = useState(false);
+	// Hover and focus pause it independently; a hidden tip gets neither leave nor blur, so hiding clears both.
+	const [hovered, setHovered] = useState(false);
+	const [focused, setFocused] = useState(false);
+	const held = hovered || focused;
 	const remaining = useRef(COACHMARK_SHOW_MS);
 	useEffect(() => {
-		if (!open || held) return;
+		if (!open) {
+			setHovered(false);
+			setFocused(false);
+			return;
+		}
+		if (held) return;
 		const started = Date.now();
 		const timer = window.setTimeout(() => dismissCoachmark("timeout"), remaining.current);
 		return () => {
@@ -133,10 +141,11 @@ export function AgentSwitchCoachmark({ sessionId, busy }: { sessionId: string; b
 						onCloseAutoFocus={(event) => event.preventDefault()}
 						onInteractOutside={(event) => event.preventDefault()}
 						onEscapeKeyDown={(event) => event.preventDefault()}
-						onPointerEnter={() => setHeld(true)}
-						onPointerLeave={() => setHeld(false)}
-						onFocus={() => setHeld(true)}
-						onBlur={() => setHeld(false)}
+						onPointerEnter={() => setHovered(true)}
+						onPointerLeave={() => setHovered(false)}
+						onFocus={() => setFocused(true)}
+						// Focus moving between its own controls is still focus inside it.
+						onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}
 					>
 						<div className="min-w-0 flex-1">
 							<p className="text-control font-medium text-foreground">{t("agentSwitchCoachmark.title")}</p>
