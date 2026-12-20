@@ -271,6 +271,19 @@ it("uses the native helper only when native macOS is selected", async () => {
 	expect(microphone).not.toHaveBeenCalled();
 });
 
+it("routes a selected TinyASR pack through the native helper with its model path", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenCalledWith(expect.any(Number), { tinyAsrModelPath: "/models/tinyasr/en-ru-uk" });
+	expect(Socket.instances).toHaveLength(0);
+	expect(microphone).not.toHaveBeenCalled();
+});
+
 it("releases permission granted after stop without switching back to listening", async () => {
 	let granted!: (value: unknown) => void;
 	microphone.mockReturnValue(
