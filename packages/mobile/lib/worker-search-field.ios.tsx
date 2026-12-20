@@ -12,6 +12,7 @@ import {
 	textInputAutocapitalization,
 	tint,
 } from "@expo/ui/swift-ui/modifiers";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { glassField } from "./glass";
 import { NativeHeaderButton } from "./native-header-button";
@@ -34,6 +35,10 @@ export function OpenSearchField({ search, style }: OpenSearchFieldProps) {
 	const text = useNativeState(search.query);
 	const change = useNativeTextInput<string>(search.query, text, search.setQuery);
 	const hasText = search.query.length > 0;
+	// SwiftUI applies autoFocus on every appear, so coming back from a worker
+	// opened from the results raised the keyboard again. Only the first appear
+	// takes the keys.
+	const [autoFocus, setAutoFocus] = useState(true);
 	return (
 		<View style={[styles.bar, style]} testID="worker-search">
 			<InlineHost style={styles.field} colorScheme={scheme}>
@@ -49,9 +54,10 @@ export function OpenSearchField({ search, style }: OpenSearchFieldProps) {
 					<TextField
 						ref={(node) => { search.field.current = node; }}
 						text={text}
-						autoFocus
+						autoFocus={autoFocus}
 						placeholder="Search workers"
 						onTextChange={(next) => change(next)}
+						onFocusChange={(focused) => { if (focused) setAutoFocus(false); }}
 						modifiers={[
 							textFieldStyle("plain"),
 							frame({ maxWidth: 2000, minHeight: WORKER_SEARCH_FIELD_HEIGHT, maxHeight: WORKER_SEARCH_FIELD_HEIGHT }),
