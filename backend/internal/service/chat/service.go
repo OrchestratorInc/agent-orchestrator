@@ -128,7 +128,7 @@ type Service struct {
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
 	wakeRuns           map[domain.SessionID]*wakeRun
-	backgroundWakes    map[domain.SessionID]bool
+	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
 	autoResumeRetryAt  map[string]time.Time
 	autoResumeInFlight map[string]bool
@@ -459,7 +459,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
-		backgroundWakes:        make(map[domain.SessionID]bool),
+		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)

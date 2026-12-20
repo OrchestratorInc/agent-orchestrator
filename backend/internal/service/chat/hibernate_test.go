@@ -2058,3 +2058,304 @@ func TestStaleEndpointRefreshDefersWhileBackgroundWorkRemains(t *testing.T) {
 		t.Fatalf("stale host Hibernate calls = %d, want 1", staleConv.calls.Load())
 	}
 }
+
+func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
+	setup := func(t *testing.T, bgRunning bool, onWake func(context.Context)) (*harness, *staleEndpointConversation, *fakeConversation, *atomic.Int32) {
+		t.Helper()
+		ctx := context.Background()
+		st := openStore(t)
+		now := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
+		h := &harness{st: st, activity: &recordingActivity{}, clock: now}
+
+		staleConv := &staleEndpointConversation{
+			hibernationConversation: &hibernationConversation{fakeConversation: newFakeConversation()},
+			reconnected:             true,
+		}
+		staleConv.needsRefresh.Store(true)
+		staleConv.bgRunning.Store(bgRunning)
+
+		freshConv := newFakeConversation()
+		freshConv.turnSeq = 1
+		var resumeCalls atomic.Int32
+		driver := reconnectingFakeDriver{fakeDriver: fakeDriver{
+			resume: func(ports.ChatResumeConfig) (ports.ChatConversation, error) {
+				if resumeCalls.Add(1) == 1 {
+					return staleConv, nil
+				}
+				return freshConv, nil
+			},
+		}}
+		var nextID atomic.Int32
+		h.svc = chatsvc.New(chatsvc.Options{
+			Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+			Drivers:  fakeRegistry{driver: driver},
+			Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
+			NewID: func() string { return fmt.Sprintf("stale-hold-%d", nextID.Add(1)) },
+		})
+		t.Cleanup(func() { _ = h.svc.Stop(context.Background(), testSession) })
+
+		convRecord, err := st.CreateConversation(ctx, "conv-stale-hold", domain.ConversationScopeSession, testProject, testSession, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AppendUserMessage(ctx, convRecord.ID, testSession, "old-gen", domain.ConversationMessage{
+			ID: "msg-1", Text: "first turn", Origin: domain.MessageOriginHuman, ClientMessageID: "hold-1",
+		}, "turn-1", now); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.BindTurnToProvider(ctx, "turn-1", "provider-turn-1", now); err != nil {
+			t.Fatal(err)
+		}
+		rec, found, err := st.GetSession(ctx, testSession)
+		if err != nil || !found {
+			t.Fatalf("get session = %v, %v", found, err)
+		}
+		rec.Kind = domain.KindWorker
+		rec.Harness = domain.HarnessCodex
+		rec.Metadata.ProviderConversationID = staleConv.ProviderConversationID()
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: now}
+		if err := st.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+
+		workDir := t.TempDir()
+		var wakeCalls atomic.Int32
+		h.svc.SetWakeCallback(func(wakeCtx context.Context, id domain.SessionID) error {
+			wakeCalls.Add(1)
+			if onWake != nil {
+				onWake(wakeCtx)
+			}
+			current, found, err := st.GetSession(wakeCtx, id)
+			if err != nil || !found {
+				return fmt.Errorf("read session: found=%v err=%w", found, err)
+			}
+			if current.HibernatedAt != nil {
+				if cleared, err := st.SetSessionHibernated(wakeCtx, id, current.Revision, nil); err != nil || !cleared {
+					return fmt.Errorf("clear hibernation: applied=%v err=%w", cleared, err)
+				}
+			}
+			_, err = h.svc.Start(wakeCtx, chatsvc.StartConfig{
+				SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex,
+				WorkspacePath: workDir, ProviderConversationID: staleConv.ProviderConversationID(),
+			})
+			return err
+		})
+
+		ctrl, err := h.svc.Start(ctx, chatsvc.StartConfig{
+			SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: workDir, ProviderConversationID: staleConv.ProviderConversationID(),
+			ReconnectOnly: true,
+		})
+		if err != nil {
+			t.Fatalf("Start live reconnect: %v", err)
+		}
+		h.ctrl = ctrl
+
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "queued follow-up", ClientMessageID: "hold-2", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil || queued.State != domain.TurnStateQueued {
+			t.Fatalf("queued Send = %+v, %v; want queued", queued, err)
+		}
+		return h, staleConv, freshConv, &wakeCalls
+	}
+
+	awaitRefreshed := func(t *testing.T, h *harness, staleCtrl *chatsvc.Controller, staleConv *staleEndpointConversation, wakeCalls *atomic.Int32) {
+		t.Helper()
+		ctx := context.Background()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if staleConv.calls.Load() == 1 && wakeCalls.Load() == 1 {
+				if current, err := h.svc.Controller(testSession); err == nil && current != staleCtrl {
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := h.svc.WaitForWake(ctx, testSession); err != nil {
+			t.Fatalf("WaitForWake: %v", err)
+		}
+		current, err := h.svc.Controller(testSession)
+		if err != nil || current == staleCtrl {
+			t.Fatalf("controller after refresh = %v, %v; want fresh controller (hibernates=%d, wakes=%d)",
+				current, err, staleConv.calls.Load(), wakeCalls.Load())
+		}
+		if staleConv.sendCallCount() != 0 {
+			t.Fatalf("stale provider received %d SendTurn calls, want 0", staleConv.sendCallCount())
+		}
+	}
+
+	t.Run("failure_holds_queue_across_refresh_until_retry", func(t *testing.T) {
+		ctx := context.Background()
+		h, staleConv, freshConv, wakeCalls := setup(t, false, nil)
+		staleCtrl := h.ctrl
+
+		staleConv.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+			Err:            errors.New("provider unavailable"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateFailed
+		})
+
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		assertTurnStaysQueued(t, h, "queued follow-up")
+		if got := freshConv.sentTexts(); len(got) != 0 {
+			t.Fatalf("freshConv sentTexts = %v, want empty while queue is held", got)
+		}
+
+		retried, err := h.svc.RetryTurn(ctx, testSession, "turn-1")
+		if err != nil {
+			t.Fatalf("RetryTurn: %v", err)
+		}
+		if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "first turn" {
+			t.Fatalf("freshConv sentTexts after RetryTurn = %v, want [first turn]", got)
+		}
+		assertTurnStaysQueued(t, h, "queued follow-up")
+
+		freshConv.emit(
+			ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: retried.ProviderTurnID},
+			ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retried.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+		)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(freshConv.sentTexts()) < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := freshConv.sentTexts(); len(got) != 2 || got[1] != "queued follow-up" {
+			t.Fatalf("freshConv sentTexts after retry completion = %v, want [first turn, queued follow-up]", got)
+		}
+	})
+
+	t.Run("failure_holds_queue_across_refresh_until_send", func(t *testing.T) {
+		ctx := context.Background()
+		h, staleConv, freshConv, wakeCalls := setup(t, false, nil)
+		staleCtrl := h.ctrl
+
+		staleConv.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+			Err:            errors.New("provider unavailable"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateFailed
+		})
+
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		assertTurnStaysQueued(t, h, "queued follow-up")
+		if got := freshConv.sentTexts(); len(got) != 0 {
+			t.Fatalf("freshConv sentTexts = %v, want empty while queue is held", got)
+		}
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "after outage", ClientMessageID: "hold-3", Origin: domain.MessageOriginHuman,
+		}); err != nil {
+			t.Fatalf("Send after refresh: %v", err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for len(freshConv.sentTexts()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := freshConv.sentTexts(); len(got) != 1 {
+			t.Fatalf("freshConv sentTexts = %v, want 1 dispatched batch", got)
+		}
+		items := parseDeliveredBatch(t, freshConv.sentTexts()[0])
+		if len(items) != 2 || items[0].Text != "queued follow-up" || items[1].Text != "after outage" {
+			t.Fatalf("delivered batch = %+v, want [queued follow-up, after outage]", items)
+		}
+	})
+
+	t.Run("send_during_non_dispatch_wake_drains_on_fresh_provider", func(t *testing.T) {
+		ctx := context.Background()
+		wakeStarted := make(chan struct{})
+		releaseWake := make(chan struct{})
+		h, staleConv, freshConv, wakeCalls := setup(t, false, func(wakeCtx context.Context) {
+			close(wakeStarted)
+			select {
+			case <-releaseWake:
+			case <-wakeCtx.Done():
+			}
+		})
+		staleCtrl := h.ctrl
+
+		staleConv.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+			Err:            errors.New("provider unavailable"),
+		})
+		select {
+		case <-wakeStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("background wake did not start")
+		}
+
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "send during wake", ClientMessageID: "hold-during-wake", Origin: domain.MessageOriginHuman,
+		})
+		if err != nil || queued.State != domain.TurnStateQueued {
+			t.Fatalf("Send during wake = %+v, %v; want queued", queued, err)
+		}
+		close(releaseWake)
+
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(freshConv.sentTexts()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := freshConv.sentTexts(); len(got) != 1 {
+			t.Fatalf("freshConv sentTexts = %v, want 1 dispatched batch", got)
+		}
+		items := parseDeliveredBatch(t, freshConv.sentTexts()[0])
+		if len(items) != 2 || items[0].Text != "queued follow-up" || items[1].Text != "send during wake" {
+			t.Fatalf("delivered batch = %+v, want [queued follow-up, send during wake]", items)
+		}
+	})
+
+	t.Run("periodic_sweep_preserves_held_queue_after_earlier_failure", func(t *testing.T) {
+		ctx := context.Background()
+		h, staleConv, freshConv, wakeCalls := setup(t, true, nil)
+		staleCtrl := h.ctrl
+
+		staleConv.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+			Err:            errors.New("provider unavailable"),
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateFailed
+		})
+		deadline := time.Now().Add(2 * time.Second)
+		for staleConv.backgroundChecks.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		assertTurnStaysQueued(t, h, "queued follow-up")
+		if staleConv.calls.Load() != 0 || staleConv.sendCallCount() != 0 {
+			t.Fatalf("stale host hibernates=%d sends=%d while background work ran, want 0/0",
+				staleConv.calls.Load(), staleConv.sendCallCount())
+		}
+
+		staleConv.bgRunning.Store(false)
+		h.svc.RefreshStaleEndpoints(ctx)
+
+		awaitRefreshed(t, h, staleCtrl, staleConv, wakeCalls)
+		assertTurnStaysQueued(t, h, "queued follow-up")
+		if got := freshConv.sentTexts(); len(got) != 0 {
+			t.Fatalf("freshConv sentTexts = %v, want empty after periodic sweep", got)
+		}
+
+		if err := h.svc.ReleaseQueued(ctx, testSession); err != nil {
+			t.Fatalf("ReleaseQueued: %v", err)
+		}
+		deadline = time.Now().Add(5 * time.Second)
+		for len(freshConv.sentTexts()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := freshConv.sentTexts(); len(got) != 1 || got[0] != "queued follow-up" {
+			t.Fatalf("freshConv sentTexts after ReleaseQueued = %v, want [queued follow-up]", got)
+		}
+	})
+}

@@ -29,6 +29,10 @@ type wakeRun struct {
 	started time.Time
 }
 
+type backgroundWake struct {
+	drain bool
+}
+
 // wakeCallers names the call chain that started a wake, nearest first. Wakes
 // are rare, so walking the stack costs nothing that matters.
 func wakeCallers() string {
@@ -352,14 +356,14 @@ func (s *Service) refreshStaleEndpoint(ctx context.Context, id domain.SessionID,
 		source.finishEndpointRefresh(ctx)
 		return
 	}
-	source.clearEndpointRefreshInFlight()
+	drain := source.clearEndpointRefreshInFlight()
 	s.wakeMu.Lock()
 	if s.launchStops == nil {
 		s.launchStops = make(map[domain.SessionID]bool)
 	}
 	s.launchStops[id] = true
 	s.wakeMu.Unlock()
-	s.startBackgroundWake(id)
+	s.startBackgroundWakeWithDrain(id, drain)
 }
 
 // RefreshStaleEndpoints triggers endpoint refresh on live main and side providers holding a stale daemon URL.
@@ -962,17 +966,30 @@ func agentAnswered(err error) bool {
 // durable queue is the acknowledgement boundary; wake and drain happen after
 // the HTTP request returns so the composer never exposes startup latency.
 func (s *Service) startBackgroundWake(id domain.SessionID) {
+	s.startBackgroundWakeWithDrain(id, true)
+}
+
+func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain bool) {
 	s.wakeMu.Lock()
-	if s.backgroundWakes[id] {
+	if existing := s.backgroundWakes[id]; existing != nil {
+		if allowDrain {
+			existing.drain = true
+		}
 		s.wakeMu.Unlock()
 		return
 	}
-	s.backgroundWakes[id] = true
+	wake := &backgroundWake{drain: allowDrain}
+	if s.backgroundWakes == nil {
+		s.backgroundWakes = make(map[domain.SessionID]*backgroundWake)
+	}
+	s.backgroundWakes[id] = wake
 	s.wakeMu.Unlock()
 	go func() {
 		defer func() {
 			s.wakeMu.Lock()
-			delete(s.backgroundWakes, id)
+			if s.backgroundWakes[id] == wake {
+				delete(s.backgroundWakes, id)
+			}
 			s.wakeMu.Unlock()
 		}()
 		ctx := context.Background()
@@ -1003,11 +1020,25 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
-		// A woken session sends everything that waited as one turn.
-		if err := s.drainAll(ctx, id); err != nil {
-			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
-			captureChatFault(ctx, err, "", "chat_wake", "drain")
-			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))
+		for {
+			s.wakeMu.Lock()
+			drain := wake.drain
+			if !drain {
+				if s.backgroundWakes[id] == wake {
+					delete(s.backgroundWakes, id)
+				}
+				s.wakeMu.Unlock()
+				return
+			}
+			wake.drain = false
+			s.wakeMu.Unlock()
+			// A woken session sends everything that waited as one turn.
+			if err := s.drainAll(ctx, id); err != nil {
+				s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
+				captureChatFault(ctx, err, "", "chat_wake", "drain")
+				s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))
+				return
+			}
 		}
 	}()
 }

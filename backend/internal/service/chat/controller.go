@@ -512,11 +512,13 @@ func (c *Controller) tryTriggerEndpointRefresh() {
 	c.requestEndpointRefreshLocked(false)
 }
 
-func (c *Controller) clearEndpointRefreshInFlight() {
+func (c *Controller) clearEndpointRefreshInFlight() bool {
 	c.mu.Lock()
+	drain := c.endpointRefreshDrain
 	c.endpointRefreshInFlight = false
 	c.endpointRefreshDrain = false
 	c.mu.Unlock()
+	return drain
 }
 
 func (c *Controller) finishEndpointRefresh(ctx context.Context) {
