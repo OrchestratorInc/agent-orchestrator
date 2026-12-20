@@ -3,7 +3,6 @@
 package sessionmanager
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -38,7 +37,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -810,7 +808,7 @@ func (t *chatRouteEnvTracker) update(ctx context.Context, harness domain.AgentHa
 	if harness != domain.HarnessClaudeCode || ctx.Err() != nil {
 		return
 	}
-	route := pricing.ClaudeRouteFromEnv(effectiveClaudeLaunchEnv(ctx, env, t.workspace))
+	route := resolveClaudeChatBillingRoute(ctx, env, t.workspace)
 	if ctx.Err() != nil {
 		return
 	}
@@ -825,26 +823,14 @@ func (t *chatRouteEnvTracker) current() string {
 	return t.route
 }
 
-var claudeManagedSettingsDir = func() string {
-	return claudeManagedSettingsDirForOS(runtime.GOOS)
-}
-
-func claudeManagedSettingsDirForOS(goos string) string {
-	switch goos {
-	case "darwin":
-		return "/Library/Application Support/ClaudeCode"
-	case "windows":
-		return `C:\Program Files\ClaudeCode`
-	default:
-		return "/etc/claude-code"
+func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) (func(string) string, bool) {
+	managed := resolveClaudeManagedPolicy(ctx)
+	if managed.indeterminate {
+		return nil, false
 	}
-}
-
-func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) func(string) string {
-	managedEnv := readClaudeManagedSettingsEnv(ctx)
-	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(managedEnv, launchEnv, workspace), workspace)
+	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(managed.env, launchEnv, workspace), workspace)
 	return func(key string) string {
-		if v, ok := lookupEnvValue(managedEnv, key); ok {
+		if v, ok := lookupEnvValue(managed.env, key); ok {
 			return v
 		}
 		if v, ok := lookupEnvValue(launchEnv, key); ok {
@@ -857,7 +843,7 @@ func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, 
 			return v
 		}
 		return ""
-	}
+	}, true
 }
 
 func lookupEnvValue(env map[string]string, key string) (string, bool) {
@@ -923,33 +909,6 @@ func claudeConfigDirForLaunch(managedEnv, launchEnv map[string]string, workspace
 		return abs
 	}
 	return filepath.Clean(dir)
-}
-
-func readClaudeManagedSettingsEnv(ctx context.Context) map[string]string {
-	if ctx.Err() != nil {
-		return nil
-	}
-	dir := strings.TrimSpace(claudeManagedSettingsDir())
-	if dir == "" {
-		return nil
-	}
-	paths := []string{filepath.Join(dir, "managed-settings.json")}
-	dropInDir := filepath.Join(dir, "managed-settings.d")
-	if info, err := os.Stat(dropInDir); err == nil && info.IsDir() {
-		if entries, err := os.ReadDir(dropInDir); err == nil {
-			for _, entry := range entries {
-				if ctx.Err() != nil {
-					return nil
-				}
-				name := entry.Name()
-				if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") || entry.IsDir() {
-					continue
-				}
-				paths = append(paths, filepath.Join(dropInDir, name))
-			}
-		}
-	}
-	return mergeClaudeSettingsEnvFiles(ctx, paths)
 }
 
 func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map[string]string {
@@ -1021,26 +980,19 @@ func readClaudeSettingsEnvFile(ctx context.Context, path string) map[string]stri
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
-	const limit = 1 << 20
-	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil || len(raw) > limit || ctx.Err() != nil {
+	raw, err := io.ReadAll(io.LimitReader(file, claudeManagedPolicyMaxBytes+1))
+	if err != nil || len(raw) > claudeManagedPolicyMaxBytes || ctx.Err() != nil {
 		return nil
 	}
 	var payload struct {
-		Env map[string]json.RawMessage `json:"env"`
+		Env json.RawMessage `json:"env"`
 	}
 	if json.Unmarshal(raw, &payload) != nil || len(payload.Env) == 0 {
 		return nil
 	}
-	out := make(map[string]string, len(payload.Env))
-	for k, rawVal := range payload.Env {
-		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
-			continue
-		}
-		var value string
-		if json.Unmarshal(rawVal, &value) == nil {
-			out[k] = value
-		}
+	out, ok := parseClaudeEnvMap(payload.Env, false)
+	if !ok {
+		return nil
 	}
 	return out
 }
