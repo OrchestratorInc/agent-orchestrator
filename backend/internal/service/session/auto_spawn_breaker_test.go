@@ -739,6 +739,16 @@ func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
 	if _, _, _, err := svc.Spawn(t.Context(), explicitChat); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("explicit Chat start after the fallback = %v, want still paused", err)
 	}
+	// Admitted past the Chat pause, a default-mode start still counts.
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), defaultStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("default-mode attempt %d was paused before its own limit", i+1)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), defaultStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("default-mode start after three missing-agent failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
 }
 
 func TestChatOnlyHarnessPauseEndsOnAManualChatSuccess(t *testing.T) {
