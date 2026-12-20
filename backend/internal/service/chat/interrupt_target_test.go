@@ -238,3 +238,37 @@ func TestExplicitStopStillCancelsQueuedHumanFollowUp(t *testing.T) {
 		t.Fatalf("dispatched turns = %d, want 1", got)
 	}
 }
+
+func TestInterruptPreservingQueueHoldsQueueOnFailedTurn(t *testing.T) {
+	conv := newInterruptRecorder()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	startRecordedTurn(t, h, conv, "active work", "provider-turn-1")
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "human follow-up", ClientMessageID: "client-human-followup", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue human follow-up: turn=%+v err=%v", queued, err)
+	}
+
+	if err := h.svc.InterruptPreservingQueue(ctx, testSession); err != nil {
+		t.Fatalf("InterruptPreservingQueue: %v", err)
+	}
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: "provider-turn-1",
+		TurnState:      domain.TurnStateFailed,
+		Err:            errors.New("provider failure"),
+	})
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["active work"] == domain.TurnStateFailed
+	})
+	if got := turnStateByText(t, snapshot)["human follow-up"]; got != domain.TurnStateQueued {
+		t.Fatalf("human follow-up state = %q, want queued", got)
+	}
+	if got := conv.sendCallCount(); got != 1 {
+		t.Fatalf("dispatched turns = %d, want 1", got)
+	}
+}
