@@ -2683,6 +2683,15 @@ func TestSessionPreviewTunnelRegistration(t *testing.T) {
 	if allows("127.0.0.1", managed.status.Port) {
 		t.Fatal("stopped preview still allowed")
 	}
+	managed.status.State = previewserver.StateReady
+	update(ctx, "ao-1", http.MethodPost, "", fmt.Sprintf(`{"url":%q}`, managed.status.URL))
+	if !allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("explicit selection lost the ready managed preview")
+	}
+	managed.status.State = previewserver.StateFailed
+	if allows("127.0.0.1", managed.status.Port) {
+		t.Fatal("explicit selection outlived the failed managed preview")
+	}
 	update(ctx, "ao-1", http.MethodPost, "", local)
 	managed.status = previewserver.Status{
 		State: previewserver.StateReady, TargetKind: previewserver.TargetAPI,
