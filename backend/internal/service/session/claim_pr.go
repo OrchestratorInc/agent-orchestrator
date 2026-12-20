@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -253,7 +254,7 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 		return
 	}
 	_, err := s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
-	for _, wait := range createdPRClaimRetryDelays {
+	for i, wait := range createdPRClaimRetryDelays {
 		if !errors.Is(err, ErrSCMUnavailable) && !errors.Is(err, ErrPRNotFound) {
 			break
 		}
@@ -264,6 +265,10 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 		if ctx.Err() != nil {
 			break
 		}
+		if s.logger != nil {
+			s.logger.Warn("retrying provider lookup for created PR", "session", id, "retry", i+1, "delay", wait, "err", err)
+		}
+		sentryobs.CaptureBackground(ctx, err, "scm", "created_pr_retry", nil)
 		_, err = s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
 	}
 	if s.logger == nil {

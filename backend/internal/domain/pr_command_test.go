@@ -14,6 +14,7 @@ func TestCommandMayChangePR(t *testing.T) {
 		"gh pr reopen 4":                                  true,
 		"/opt/homebrew/bin/gh pr ready":                   true,
 		"bash -lc 'gh pr review --approve'":               true,
+		"gh -Racme/repo pr create":                        true,
 		"gh pr create --fill":                             true,
 		"gh pr edit 3 --title x":                          true,
 		"gh api -X PUT repos/acme/repo/pulls/10655/merge -f merge_method=squash": true,
@@ -48,6 +49,10 @@ func TestCreatedPRURLs(t *testing.T) {
 		name, command, output string
 		want                  []string
 	}{
+		{"short repo", "gh -R acme/repo pr create", pr7, []string{pr7}},
+		{"attached repo", "gh -Racme/repo pr create", pr7, []string{pr7}},
+		{"long repo", "gh --repo=acme/repo pr create", pr7, []string{pr7}},
+		{"repo mention", "echo gh -R acme/repo pr create", pr7, nil},
 		{"gh prints the url last", "gh pr create --draft --fill", "Creating pull request for perf/a into main in acme/repo\n\n" + pr7 + "\n", []string{pr7}},
 		{"after other commands", "git push -u origin HEAD && gh pr create --fill", "branch set up\n" + pr7, []string{pr7}},
 		{"env, path and alias", "GH_TOKEN=\"a b\" /opt/homebrew/bin/gh pr new --fill", pr7, []string{pr7}},
