@@ -88,7 +88,11 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	if account.Managed {
 		args = []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}
 	}
-	proc, err := f.spawn(ctx, bin, account.Home, envSlice(map[string]string{"CODEX_HOME": account.Home}), args)
+	env := map[string]string{"CODEX_HOME": account.Home}
+	if account.SQLiteHome != "" {
+		env["CODEX_SQLITE_HOME"] = account.SQLiteHome
+	}
+	proc, err := f.spawn(ctx, bin, account.Home, envSlice(env), args)
 	if err != nil {
 		return nil, errors.Errorf("launch Codex account client: %w", err)
 	}

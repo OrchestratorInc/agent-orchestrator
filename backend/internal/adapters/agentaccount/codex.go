@@ -36,7 +36,7 @@ var codexPrivate = map[string]bool{
 
 // codexReplaceable are runtime locks Codex creates itself when it starts in a
 // fresh home; they guard shared state, so a local copy gives way to the link.
-var codexReplaceable = map[string]bool{"mcp-oauth-locks": true, ".sqlite-maintenance.lock": true}
+var codexReplaceable = map[string]bool{"mcp-oauth-locks": true}
 
 // codexCredentialEnv are variables that make Codex use something other than
 // the home's own login.
@@ -58,13 +58,23 @@ var _ ports.AgentAccountCheckedCombinedReader = (*Codex)(nil)
 func (*Codex) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderCodex }
 
 // LaunchEnv points Codex at home.
-func (*Codex) LaunchEnv(home string) map[string]string {
+func (c *Codex) LaunchEnv(home string) map[string]string {
 	if home == "" {
 		return nil
 	}
 	env := map[string]string{"CODEX_HOME": home}
+	if sqliteHome := c.sqliteHome(); sqliteHome != "" {
+		env["CODEX_SQLITE_HOME"] = sqliteHome
+	}
 	neutralize(env, codexCredentialEnv...)
 	return env
+}
+
+func (c *Codex) sqliteHome() string {
+	if home := os.Getenv("CODEX_SQLITE_HOME"); home != "" {
+		return home
+	}
+	return c.DeviceHome
 }
 
 // LoginArgv is Codex's own sign-in with a device code, so the user picks the
@@ -81,7 +91,7 @@ func (c *Codex) open(ctx context.Context, home string) (ports.CodexAccountClient
 	if home == "" {
 		home = c.DeviceHome
 	}
-	return c.Accounts.Open(ctx, ports.CodexAccountContext{Home: home})
+	return c.Accounts.Open(ctx, ports.CodexAccountContext{Home: home, SQLiteHome: c.sqliteHome()})
 }
 
 // Logout asks Codex to sign home out, revocation included.
@@ -283,7 +293,9 @@ func (c *Codex) Prepare(home string) error {
 	pruneDangling(home, c.DeviceHome, names)
 	var errs []error
 	for name, file := range names {
-		if codexPrivate[name] {
+		_, suffix, hasSQLiteExt := strings.Cut(name, ".sqlite")
+		sqliteFile := hasSQLiteExt && (suffix == "" || strings.HasPrefix(suffix, "-") || strings.HasPrefix(suffix, "."))
+		if codexPrivate[name] || sqliteFile {
 			continue
 		}
 		errs = append(errs, linkShared(home, c.DeviceHome, name, file, codexReplaceable[name]))

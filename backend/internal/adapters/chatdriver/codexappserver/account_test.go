@@ -40,7 +40,8 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	protectManagedHomeForTest(t, home)
-	client, err := factory.Open(context.Background(), ports.CodexAccountContext{Home: home, Managed: true})
+	sqliteHome := t.TempDir()
+	client, err := factory.Open(context.Background(), ports.CodexAccountContext{Home: home, SQLiteHome: sqliteHome, Managed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,9 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 		return len(value) > len("CODEX_HOME=") && value[:len("CODEX_HOME=")] == "CODEX_HOME="
 	}) {
 		t.Fatalf("env does not contain CODEX_HOME: %#v", gotEnv)
+	}
+	if !slices.Contains(gotEnv, "CODEX_SQLITE_HOME="+sqliteHome) {
+		t.Fatalf("env does not contain shared CODEX_SQLITE_HOME: %#v", gotEnv)
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)
