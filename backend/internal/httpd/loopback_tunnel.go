@@ -28,7 +28,8 @@ func (m *LANManager) serveLoopbackTunnel(w http.ResponseWriter, r *http.Request)
 		writeGrantRefused(w, r, &access.Refusal{Reason: access.ReasonCatalog, Message: "an agent token cannot open a tunnel to this machine's local ports: it is not a catalog action"})
 		return
 	}
-	port, err := strconv.Atoi(r.URL.Query().Get("port"))
+	query := r.URL.Query()
+	port, err := strconv.Atoi(query.Get("port"))
 	if err != nil || port < 1 || port > 65535 || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		http.Error(w, "a WebSocket upgrade with port 1-65535 is required", http.StatusBadRequest)
 		return
@@ -37,11 +38,9 @@ func (m *LANManager) serveLoopbackTunnel(w http.ResponseWriter, r *http.Request)
 		refuseLoopback(w, fmt.Sprintf("Port %d is this Orchestrator daemon's own port.", port))
 		return
 	}
-	var host string
-	if m.previewHost != nil {
-		host = m.previewHost(r.Context(), port)
-	}
-	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+	host := strings.ToLower(query.Get("host"))
+	if (host != "localhost" && host != "127.0.0.1" && host != "::1") ||
+		m.previewAllowed == nil || !m.previewAllowed(r.Context(), host, port) {
 		refuseLoopback(w, "Port is not registered by an active session preview.")
 		return
 	}
@@ -80,9 +79,9 @@ func dialLoopback(ctx context.Context, host string, port int) (net.Conn, error) 
 	return conn, err
 }
 
-// SetPreviewHostResolver sets the host preview policy before the listener starts.
-func (m *LANManager) SetPreviewHostResolver(resolve func(context.Context, int) string) {
-	m.previewHost = resolve
+// SetPreviewTunnelPolicy sets the host preview policy before the listener starts.
+func (m *LANManager) SetPreviewTunnelPolicy(allows func(context.Context, string, int) bool) {
+	m.previewAllowed = allows
 }
 
 // SetDaemonPort names the daemon's API port, which no tunnel may reach.
