@@ -275,6 +275,95 @@ func closedByHost(conn net.Conn) bool {
 	return errors.Is(err, io.EOF)
 }
 
+func TestDeviceRevocationEnrollmentPolicy(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("requireDeviceCredentials=%t", strict), func(t *testing.T) {
+			dir := t.TempDir()
+			devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			phone, _, err := devices.Issue("Phone", "ios", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			laptop, _, err := devices.Issue("Laptop", "linux", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := mobilebridge.State{Enabled: true, Password: "old-test", RequireDeviceCredentials: strict, AccountTokenHash: "account", NoPublicTunnel: true}
+			codes := mobilebridge.NewPairingCodes(nil)
+			code, _, err := codes.Issue()
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := &controllers.BridgeService{ConfigPath: mobilebridge.Path(dir), Devices: devices, Codes: codes}
+			lan := NewLANManager(http.HandlerFunc((&controllers.MobileController{Bridge: b}).PairDevice), &authState{}, 0, nil, nil)
+			b.LAN = lan
+			lan.UseDeviceCredentials(devices, codes)
+			oldHash := mobilebridge.HashPassword(st.Password)
+			lan.SetPasswordHash(oldHash)
+			lan.SetPasswordLoginDisabled(strict)
+			lan.SetAccountTokenHash(st.AccountTokenHash)
+			if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+				t.Fatal(err)
+			}
+
+			lan.ln = &lanListener{conns: make(map[*lanConn]struct{})}
+			for _, hash := range []string{phone.TokenHash, laptop.TokenHash, oldHash, st.AccountTokenHash} {
+				client, server := net.Pipe()
+				t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+				lan.ln.conns[&lanConn{Conn: server, owner: lan.ln, tokenHash: hash}] = struct{}{}
+			}
+			if _, found, err := b.RevokeDevice("unknown"); err != nil || found || lan.PasswordHash() != oldHash {
+				t.Fatalf("unknown device changed access: found=%t err=%v", found, err)
+			}
+			if _, found, err := b.RevokeDevice(phone.ID); err != nil || !found {
+				t.Fatalf("revoke: found=%t err=%v", found, err)
+			}
+			connected := lan.ConnectedCredentials()
+			if len(connected) != 2 || !connected[laptop.TokenHash] || !connected[st.AccountTokenHash] {
+				t.Error("expected only the laptop and account connections to remain")
+			}
+			after, err := mobilebridge.Load(b.ConfigPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Password == "" || after.Password == st.Password || !mobilebridge.PasswordMatches(lan.PasswordHash(), after.Password) {
+				t.Error("expected a fresh password in storage and on the listener")
+			}
+			st.Password, st.RetiredPasswordHash = after.Password, oldHash
+			if after != st || lan.AccountTokenHash() != st.AccountTokenHash {
+				t.Error("expected only the previous password to be retired")
+			}
+			if remaining := devices.List(); len(remaining) != 1 || remaining[0].ID != laptop.ID {
+				t.Fatal("expected only the laptop to remain")
+			}
+			enroll := func(secret string) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodPost, devicePairPath, nil)
+				req.Header.Set("Authorization", "Bearer "+secret)
+				rec := httptest.NewRecorder()
+				lan.handler.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("authorized enrollment returned %d", rec.Code)
+				}
+			}
+			enroll(code)
+			if codes.Valid(code) {
+				t.Fatal("enrollment did not consume the code")
+			}
+			if strict {
+				if !lan.state.passwordOff.Load() {
+					t.Fatal("password login was enabled")
+				}
+			} else {
+				enroll(after.Password)
+			}
+		})
+	}
+}
+
 func TestRemovingADeviceRevokesItAlone(t *testing.T) {
 	h := newPairingHost(t)
 	phoneID, phone := h.pair(h.code(), "Phone")
@@ -326,7 +415,10 @@ func TestRemovingADeviceRevokesItAlone(t *testing.T) {
 	if closedByHost(laptopConn) {
 		t.Fatal("removing one device closed another's connection")
 	}
-	if h.sessions(laptop) != http.StatusOK || h.sessions("secret12") != http.StatusOK || h.sessions(account) != http.StatusOK {
+	if !h.lan.state.retiredPasswordMatches("secret12") {
+		t.Fatal("removing a device did not retire the shared password")
+	}
+	if h.sessions(laptop) != http.StatusOK || h.sessions(account) != http.StatusOK {
 		t.Fatal("removing one device cut off another credential")
 	}
 	for _, device := range h.registry.List() {
