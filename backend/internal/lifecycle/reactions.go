@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -156,8 +157,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// A genuinely dead session — terminated, or its pane already exited to a
 	// shell — has nowhere to deliver any nudge, merge-conflict included, so
-	// return once the non-delivery re-arm above has run.
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	// return once the non-delivery re-arm above has run. Review feedback is the
+	// exception: it may restart an exited Chat agent.
+	exited := rec.Activity.State == domain.ActivityExited
+	if rec.IsTerminated || (exited && !m.reviewMayWake(rec)) {
 		return rearmErr
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
@@ -346,6 +349,10 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if needsInput {
 		m.recordInputHolds(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
+	if exited {
+		nudges = slices.DeleteFunc(nudges, func(n pendingNudge) bool { return !isReviewFeedback(n.key) })
+		ciPolicyErr, blockedCheckErr = nil, nil
+	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
 	// signature; rearmErr is surfaced at the end of this function alongside the
@@ -357,6 +364,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// The session's flush sends these with its other PRs' feedback and any
 	// "review done" notice, which goes after the comments it reports on.
+	if exited && len(nudges) > 0 {
+		m.allowAgentWake(id)
+	}
 	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -443,5 +444,142 @@ func TestBatchLeavesOutReviewFeedbackWhileAutoInjectIsOff(t *testing.T) {
 	got := msg.sent()
 	if len(got) != 1 || !strings.Contains(got[0], "boom") || strings.Contains(got[0], "fix this") {
 		t.Fatalf("want the CI failure alone, got %q", got)
+	}
+}
+
+func exitedChat(id domain.SessionID) domain.SessionRecord {
+	rec := working(id)
+	rec.Mode = domain.SessionModeChat
+	rec.Activity.State = domain.ActivityExited
+	return rec
+}
+
+func wakeWith(st *fakeStore, calls *int, err error) func(context.Context, domain.SessionID) error {
+	return func(_ context.Context, id domain.SessionID) error {
+		*calls++
+		if err != nil {
+			return err
+		}
+		rec := st.sessions[id]
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions[id] = rec
+		return nil
+	}
+}
+
+func TestReviewFeedbackWakesAnExitedChatAgent(t *testing.T) {
+	failing := []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}
+	requested := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+	summaryOnly := func(st *fakeStore) {
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "rework this", AutoInjectReview: true}}
+	}
+	cases := []struct {
+		name  string
+		setup func(*fakeStore)
+		rec   func(*domain.SessionRecord)
+		obs   ports.PRObservation
+		want  string
+	}{
+		{name: "inline thread", obs: requested, want: "fix this",
+			setup: func(st *fakeStore) { st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")} }},
+		{name: "thread started by the PR author's account", obs: requested, want: "fix this",
+			setup: func(st *fakeStore) {
+				st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Author: "alice"}}
+				st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+			}},
+		{name: "summary without threads", obs: requested, want: "rework this", setup: summaryOnly},
+		{name: "failing CI and a conflict only",
+			obs: ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: failing, Mergeability: domain.MergeConflicting}},
+		{name: "auto-inject off", obs: requested, setup: summaryOnly, rec: func(r *domain.SessionRecord) { r.AutoInjectReview = false }},
+		{name: "terminated", obs: requested, setup: summaryOnly, rec: func(r *domain.SessionRecord) { r.IsTerminated = true }},
+		{name: "terminal session", obs: requested, setup: summaryOnly, rec: func(r *domain.SessionRecord) { r.Mode = domain.SessionModeTUI }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, msg := newManager()
+			rec := exitedChat("mer-1")
+			if tc.rec != nil {
+				tc.rec(&rec)
+			}
+			st.sessions["mer-1"] = rec
+			if tc.setup != nil {
+				tc.setup(st)
+			}
+			wakes := 0
+			m.SetAgentWaker(wakeWith(st, &wakes, nil))
+			for range 2 {
+				if err := m.ApplyPRObservation(ctx, "mer-1", tc.obs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := strings.Join(msg.sent(), "\n")
+			if tc.want == "" {
+				if wakes != 0 || got != "" {
+					t.Fatalf("wakes = %d, sent %q; want the agent left alone", wakes, got)
+				}
+				return
+			}
+			if wakes != 1 || strings.Count(got, tc.want) != 1 {
+				t.Fatalf("wakes = %d, sent %q; want one wake and the review once", wakes, got)
+			}
+		})
+	}
+}
+
+func TestFailedWakeKeepsTheReviewAndStopsRetrying(t *testing.T) {
+	m, st, msg := newManager()
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = exitedChat("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	wakes := 0
+	m.SetAgentWaker(wakeWith(st, &wakes, errors.New("usage limited")))
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err == nil {
+		t.Fatal("a failed wake should surface")
+	}
+	_ = m.flushFeedback(ctx, "mer-1")
+	if wakes != 1 {
+		t.Fatalf("wakes = %d, want no retry before the pause ends", wakes)
+	}
+	for range 2 * maxAgentWakes {
+		now = now.Add(agentWakeRetryDelay)
+		_ = m.flushFeedback(ctx, "mer-1")
+	}
+	if wakes != maxAgentWakes || len(msg.sent()) != 0 {
+		t.Fatalf("wakes = %d, sent %q; want %d wakes and nothing sent", wakes, msg.sent(), maxAgentWakes)
+	}
+
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
+		t.Fatalf("resumed by hand: want the kept review, got %q", got)
+	}
+}
+
+func TestStoppingAResumedAgentDoesNotWakeItForHeldReview(t *testing.T) {
+	m, st, _ := newManager()
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = exitedChat("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	wakes := 0
+	m.SetAgentWaker(wakeWith(st, &wakes, errors.New("usage limited")))
+	_ = m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+
+	for _, state := range []domain.ActivityState{domain.ActivityWaitingInput, domain.ActivityExited} {
+		rec := st.sessions["mer-1"]
+		rec.Activity.State = state
+		st.sessions["mer-1"] = rec
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if wakes != 1 {
+		t.Fatalf("wakes = %d, want none after the user stopped the agent", wakes)
 	}
 }

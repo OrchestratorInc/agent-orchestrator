@@ -944,13 +944,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if wake, ok := sessMgr.(interface {
 		WakeHibernatedChat(context.Context, domain.SessionID) error
 	}); ok {
-		chatSvc.SetWakeCallback(func(requestCtx context.Context, id domain.SessionID) error {
+		wakeChat := func(requestCtx context.Context, id domain.SessionID) error {
 			wakeCtx, cancel := context.WithCancel(requestCtx)
 			stopOnShutdown := context.AfterFunc(ctx, cancel)
 			defer stopOnShutdown()
 			defer cancel()
 			return wake.WakeHibernatedChat(wakeCtx, id)
-		})
+		}
+		chatSvc.SetWakeCallback(wakeChat)
+		lcStack.LCM.SetAgentWaker(wakeChat)
 	}
 	if check, ok := sessMgr.(interface {
 		ImportedChatWrittenElsewhere(context.Context, domain.SessionRecord, time.Time) (bool, bool)
