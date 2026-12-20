@@ -546,8 +546,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 /** The part of an open request that is sent again on retry. */
 function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
 	if (!input) return {};
-	const { projectId, sessionId, shell, cloud } = input;
-	return { projectId, sessionId, shell, cloud };
+	const { projectId, sessionId, shell, cloud, paneRequestId } = input;
+	return { projectId, sessionId, shell, cloud, paneRequestId };
 }
 
 /** Closes a shell and destroys its PTY. */

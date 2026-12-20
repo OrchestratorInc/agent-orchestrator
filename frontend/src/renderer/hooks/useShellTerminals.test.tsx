@@ -833,7 +833,12 @@ describe("a shell tab whose create request fails", () => {
 		const { result } = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
 
 		let pending!: ShellTerminal;
-		act(() => { pending = result.current.open(cloudInput); });
+		const paneRequestId = "26558454-8abe-41df-9363-b661eeafce23";
+		takeCloudPaneSplit({
+			type: "pane.split", sequence: 2, sessionId: cloudInput.sessionId, createdAt: new Date().toISOString(),
+			payload: { requestId: paneRequestId, side: "right" },
+		}, cloudInput.sessionId);
+		act(() => { pending = result.current.open({ ...cloudInput, paneRequestId }); });
 		await waitFor(() => expect(listed(queryClient)).toEqual([{ ...pending, openError: refusal }]));
 
 		// A list refetch (another tab opening or closing) keeps the failed tab.
@@ -846,6 +851,7 @@ describe("a shell tab whose create request fails", () => {
 		await waitFor(() => expect(listed(queryClient)?.[0]?.handleId).toMatch(/^cloud-shell-/));
 		expect(listed(queryClient)).toHaveLength(1);
 		expect(adoptedShellHandle(pending.handleId)).toBe(listed(queryClient)?.[0]?.handleId);
+		expect(cloudPaneRequestId(listed(queryClient)?.[0]?.handleId ?? "")).toBe(paneRequestId);
 		expect(cloudResumeMock).toHaveBeenCalledTimes(2);
 
 		window.localStorage.removeItem("ao.cloudShellTerminals");

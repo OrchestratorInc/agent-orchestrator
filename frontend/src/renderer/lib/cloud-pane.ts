@@ -3,11 +3,13 @@ import type { SplitSide } from "./pane-split";
 
 const pending = new Map<string, string>();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const opened = new Set<string>();
+const opened = new Map<string, number>();
 
 export function registerCloudPane(handle: string, requestId: string): void {
+	const remaining = (opened.get(requestId) ?? 0) - Date.now();
+	if (remaining <= 0) return;
 	pending.set(handle, requestId);
-	setTimeout(() => pending.delete(handle), 30_000);
+	setTimeout(() => pending.delete(handle), remaining);
 }
 
 export function cloudPaneRequestId(handle: string): string | undefined {
@@ -21,7 +23,7 @@ export function takeCloudPaneSplit(event: CloudCpClientEvent, sessionId: string)
 	const { requestId, side } = (event.payload ?? {}) as { requestId?: unknown; side?: unknown };
 	if (typeof requestId !== "string" || !uuid.test(requestId) || opened.has(requestId)) return;
 	if (side !== "left" && side !== "right" && side !== "top" && side !== "bottom") return;
-	opened.add(requestId);
+	opened.set(requestId, Date.now() + 30_000 - Math.max(0, age));
 	setTimeout(() => opened.delete(requestId), 60_000);
 	return { side, requestId };
 }

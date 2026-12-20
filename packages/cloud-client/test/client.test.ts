@@ -11,6 +11,16 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("redeems a workspace ticket with the same pane request ID", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    const terminalId = "26558454-8abe-41df-9363-b661eeafce23";
+    const { ticket } = await client.createTerminalTicket("org", "session", "workspace", { terminalId });
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ kind: "workspace", terminalId }));
+    const ordinary = "wss://cloud.test/api/cloud/v1/terminal?ticket=issued&after=0&kind=workspace";
+    expect(client.terminalUrl(ticket)).toBe(ordinary);
+    expect(client.terminalUrl(ticket, { terminalId })).toBe(ordinary + "&terminalId=" + terminalId);
+  });
   it("loads normalized project settings and preserves PATCH omissions", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" } }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });

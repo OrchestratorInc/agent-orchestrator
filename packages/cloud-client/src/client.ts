@@ -1202,13 +1202,14 @@ export class CloudClient {
 
   terminalUrl(
     ticket: string,
-    options: { after?: number; kind?: TerminalKind } = {},
+    options: { after?: number; kind?: TerminalKind; terminalId?: string } = {},
   ): string {
     const url = new URL(`${this.baseUrl}/api/cloud/v1/terminal`);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     url.searchParams.set("after", String(options.after ?? 0));
     url.searchParams.set("kind", options.kind ?? "workspace");
+    if (options.terminalId) url.searchParams.set("terminalId", options.terminalId);
     return url.toString();
   }
 
