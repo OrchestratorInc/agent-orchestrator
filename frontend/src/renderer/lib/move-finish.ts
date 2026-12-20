@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { appI18n } from "../i18n";
+import { useLocaleStore } from "../stores/locale-store";
 import { useUiStore } from "../stores/ui-store";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
@@ -188,6 +189,7 @@ export function useFinishUnfinishedMoves() {
 					} else if (outcome === "done") {
 						store().remove(move);
 						if (move.kind === "complete" && move.imagesOmitted && (move.addedAt ?? 0) < appStartedAt) {
+							await useLocaleStore.getState().load().catch(() => undefined);
 							useUiStore.getState().showGlobalToast(appI18n.t("move.warnImages"), undefined, { tone: "info" });
 						}
 					} else if (outcome !== "retry") {
