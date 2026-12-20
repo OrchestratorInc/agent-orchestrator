@@ -14,6 +14,8 @@ vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type=
 
 const mocks = vi.hoisted(() => ({
 	automations: [] as Array<Record<string, unknown>>,
+	remoteAutomations: [] as Array<{ hostId: string; data?: Array<Record<string, unknown>>; error: Error | null; isLoading: boolean }>,
+	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	create: vi.fn(),
 	update: vi.fn(),
 	runLocal: vi.fn(),
@@ -73,7 +75,11 @@ const ampSnapshot = { ...codexSnapshot, id: "amp", label: "Amp" };
 const cursorSnapshot = { id: "cursor", label: "Cursor", installation: { state: "not_installed", freshness: "fresh" }, authentication: { state: "unknown", freshness: "stale" }, effectiveReadiness: "not_ready", usageCount: 0, lastUsedAt: null };
 vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [mocks.fallbackAmp ? { ...codexSnapshot, effectiveReadiness: "not_ready" } : codexSnapshot, cursorSnapshot, ampSnapshot] } }) }));
 vi.mock("../hooks/useProjectDefaultWorker", () => ({ useProjectWorkerDefaults: (projectId: string) => (mocks.lookupProjects.push(projectId), { loaded: mocks.defaultsLoaded, harness: mocks.defaultWorker, agentConfig: mocks.baseTuning, worker: { agent: mocks.defaultWorker, agentConfig: mocks.workerTuning } }) }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useCloudProjectsQuery: () => ({ data: mocks.cloudProjects ?? (mocks.cloudProjectsLoaded ? [] : undefined) }) }));
+vi.mock("../lib/host-clients", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/host-clients")>(),
+	labelForHost: (hostId: string) => hostId === "https://nuc.example" ? "NUC" : undefined,
+}));
+vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces }), useCloudProjectsQuery: () => ({ data: mocks.cloudProjects ?? (mocks.cloudProjectsLoaded ? [] : undefined) }) }));
 vi.mock("../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryKey: (agentId: string, projectId: string) => ["agent-models", agentId, projectId],
 	agentModelsQueryOptions: (agentId: string, projectId: string) => (mocks.lookupProjects.push(projectId), {
@@ -94,6 +100,7 @@ vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) }
 vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useAutomations")>(),
 	useAutomations: () => ({ data: mocks.automations, isLoading: false, error: null }),
+	useRemoteAutomations: () => mocks.remoteAutomations,
 	useCreateAutomation: () => ({ mutateAsync: mocks.create, isPending: false, error: null }),
 	useUpdateAutomation: () => ({ mutateAsync: mocks.update, isPending: false, error: null }),
 	useDeleteAutomation: () => ({ mutate: vi.fn(), isPending: false, error: null }),
@@ -138,6 +145,7 @@ beforeEach(() => {
 	mocks.cloudChatHarnesses = ["claude-code", "codex", "cursor"];
 	mocks.cloudAvailable = false; mocks.cloudCalls = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.cloudAccountId = "account-1"; mocks.cloudOrgId = "org-1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
+	mocks.remoteAutomations = []; mocks.remoteWorkspaces = [];
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocal, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
 
@@ -252,6 +260,22 @@ describe("AutomationsView", () => {
 		expect(screen.queryByRole("heading", { name: "Start with a template" })).not.toBeInTheDocument();
 		expect(screen.getByRole("group", { name: "Status" })).toBeInTheDocument();
 		expect(screen.queryByText("No automations yet")).not.toBeInTheDocument();
+	});
+
+	it("lists a remote machine's automation under that machine and pauses it there", async () => {
+		const user = userEvent.setup();
+		mocks.remoteAutomations = [{ hostId: "https://nuc.example", isLoading: false, error: null, data: [{ id: "nightly", projectId: "my-home", displayName: "Nightly on the NUC", prompt: "Run the nightly", kind: "worker", rrule: "FREQ=DAILY;BYHOUR=3;BYMINUTE=0;BYSECOND=0", timezone: "UTC", enabled: true }] }];
+		mocks.remoteWorkspaces = [{ id: "my-home", name: "My home", hostId: "https://nuc.example" }];
+		renderView();
+
+		expect(screen.queryByText("No automations yet")).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Nightly on the NUC NUC" })).toBeInTheDocument();
+		expect(automationRow("Nightly on the NUC")).toHaveTextContent("My home");
+		await openDetails(user, "Nightly on the NUC");
+		expect(screen.queryByRole("button", { name: "Edit Nightly on the NUC" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("switch", { name: "Disable Nightly on the NUC" }));
+
+		expect(mocks.update).toHaveBeenCalledWith({ id: "nightly", hostId: "https://nuc.example", body: { enabled: false } });
 	});
 
 	it("preselects the project's resolved default worker like New Task", async () => {
@@ -1216,7 +1240,7 @@ describe("AutomationsView", () => {
 		expect(within(details).getAllByText("Run now")).toHaveLength(2);
 		const runNow = within(details).getByRole("button", { name: "Run Morning triage now" });
 		await user.click(runNow);
-		expect(mocks.runLocal).toHaveBeenCalledWith("a1");
+		expect(mocks.runLocal).toHaveBeenCalledWith({ id: "a1" });
 		expect(screen.getByRole("alert")).toHaveTextContent("This automation already has a run in progress (r3)");
 		await user.click(runNow);
 		expect(mocks.runLocal).toHaveBeenCalledTimes(2);
