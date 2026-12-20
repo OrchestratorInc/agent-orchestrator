@@ -844,7 +844,9 @@ func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started
 	outcome := "ok"
 	if err != nil {
 		outcome = "error"
-		recordACPFailure(d.cfg.Harness, stage, err)
+		if !toleratedStartStageError(stage, err) {
+			recordACPFailure(d.cfg.Harness, stage, err)
+		}
 	}
 	d.log.Info("chat: ACP start stage",
 		"sessionID", sessionID,
@@ -1970,6 +1972,12 @@ func isACPRequestCancelled(err error) bool {
 		return strings.Contains(reason, "context canceled")
 	}
 	return false
+}
+
+// toleratedStartStageError reports a start stage error the caller accepts:
+// an agent without the runtime setters still opens a session (openNewSession).
+func toleratedStartStageError(stage string, err error) bool {
+	return stage == "initial_settings" && errors.Is(err, ErrACPSetterUnsupported)
 }
 
 // recordACPFailure counts an ACP failure for alerting. Signed-out agents,
