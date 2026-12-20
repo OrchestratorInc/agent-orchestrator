@@ -61,24 +61,29 @@ func launchAppHeadless(appPath: String) {
 
 func appendLifecycleEvent(stateDir: URL, event: String, version: String, detail: String? = nil) {
     let logURL = stateDir.appendingPathComponent("logs/desktop-lifecycle.jsonl")
-    guard FileManager.default.fileExists(atPath: logURL.path) else { return }
+    let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     var payload: [String: Any] = [
         "ts": formatter.string(from: Date()),
         "pid": Int(getpid()),
-        "version": version,
+        "version": scrubLifecycleText(version, homeDir: homeDir, limit: 64),
         "event": event,
     ]
-    if let detail { payload["detail"] = String(detail.prefix(260)) }
+    if let detail { payload["detail"] = scrubLifecycleText(detail, homeDir: homeDir, limit: 200) }
     guard let json = try? JSONSerialization.data(withJSONObject: payload),
           var line = String(data: json, encoding: .utf8) else { return }
     line.append("\n")
-    guard let data = line.data(using: .utf8),
-          let handle = try? FileHandle(forWritingTo: logURL) else { return }
-    defer { try? handle.close() }
-    _ = try? handle.seekToEnd()
-    try? handle.write(contentsOf: data)
+    guard let data = line.data(using: .utf8) else { return }
+    let fd = open(logURL.path, O_WRONLY | O_APPEND | O_NOFOLLOW)
+    guard fd >= 0 else { return }
+    defer { close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return }
+    data.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        _ = Darwin.write(fd, base, raw.count)
+    }
 }
 
 let shipItPollIntervalMs: Double = 1_500
@@ -275,8 +280,10 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         let now = Date().timeIntervalSince1970 * 1000
         let parentAlive = processAlive(request.parentPID)
         if !parentAlive {
-            state.noteParentExited(now: now)
             refreshShipItProbe(now: now)
+            state.noteShipItActive(cachedProcessSnapshot.shipItActive, now: now)
+        } else {
+            state.noteShipItActive(false, now: now)
         }
         let completion = readJSON(UpdateCompletion.self, at: attempt.appendingPathComponent("complete.json"))
         let failure = readJSON(UpdateFailure.self, at: attempt.appendingPathComponent("error.json"))
@@ -293,6 +300,7 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         )
         if !parentAlive, lastShipItProbeAt != now, stage.requiresFreshShipItProbe {
             refreshShipItProbe(now: now, force: true)
+            state.noteShipItActive(cachedProcessSnapshot.shipItActive, now: now)
             return evaluateStage(
                 now: now,
                 parentAlive: parentAlive,

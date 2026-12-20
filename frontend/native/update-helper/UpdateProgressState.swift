@@ -70,6 +70,26 @@ func isTargetAppExecutablePath(_ procPath: String, appPath: String) -> Bool {
     return procPath.hasPrefix("\(base)/Contents/MacOS/")
 }
 
+private let lifecycleScrubRules: [(NSRegularExpression, String)] = [
+    ("[a-z][a-z0-9+.-]*://[^\\s<>\"'`)]+", "[url]"),
+    ("\\b(?:bearer|basic)\\s+[^\\s\"']+", "[credential]"),
+    ("\\b([A-Za-z_]*(?:token|secret|password|passwd|apikey|api_key|api-key|authorization|cookie|credential)[A-Za-z_]*)([\"']?\\s*[:=]\\s*)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"',;]+)", "$1$2[redacted]"),
+    ("([\"'`])[^\"'`\\n]{40,}\\1", "$1[text]$1"),
+    ("[A-Za-z0-9+_=-]{32,}", "[opaque]"),
+].compactMap { pattern, replacement in
+    (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])).map { ($0, replacement) }
+}
+
+func scrubLifecycleText(_ value: String, homeDir: String, limit: Int = 200) -> String {
+    var out = homeDir.count > 1 ? value.replacingOccurrences(of: homeDir, with: "~") : value
+    for (regex, replacement) in lifecycleScrubRules {
+        let range = NSRange(out.startIndex..<out.endIndex, in: out)
+        out = regex.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: replacement)
+    }
+    guard out.count > limit else { return out }
+    return String(out.prefix(limit)) + "…"
+}
+
 func canReopenManually(parentAlive: Bool, shipItActive: Bool) -> Bool {
     !parentAlive && !shipItActive
 }
@@ -235,7 +255,7 @@ struct UpdateProgressState {
     private(set) var waitingSince: Double
     // When a failure was first seen while AO was still running.
     private(set) var failureSeenAt: Double?
-    private(set) var parentExitedAt: Double?
+    private(set) var shipItActiveSince: Double?
     private(set) var relaunchAttemptedAt: Double?
 
     init(request: UpdateRequest, now: Double) {
@@ -245,10 +265,16 @@ struct UpdateProgressState {
 
     mutating func keepWaiting(now: Double) {
         waitingSince = now
-        if parentExitedAt != nil { parentExitedAt = now }
+        if shipItActiveSince != nil { shipItActiveSince = now }
     }
     mutating func noteFailure(now: Double) { if failureSeenAt == nil { failureSeenAt = now } }
-    mutating func noteParentExited(now: Double) { if parentExitedAt == nil { parentExitedAt = now } }
+    mutating func noteShipItActive(_ active: Bool, now: Double) {
+        if active {
+            if shipItActiveSince == nil { shipItActiveSince = now }
+        } else {
+            shipItActiveSince = nil
+        }
+    }
     mutating func noteRelaunchAttempt(now: Double) { if relaunchAttemptedAt == nil { relaunchAttemptedAt = now } }
 
     func stage(
@@ -294,7 +320,7 @@ struct UpdateProgressState {
         }
         if now - waitingSince < stallBudgetMs {
             if !parentAlive, shipItActive,
-               let exitedAt = parentExitedAt, now - exitedAt >= slowInstallNoticeMs {
+               let activeSince = shipItActiveSince, now - activeSince >= slowInstallNoticeMs {
                 return .slowInstalling
             }
             return parentAlive ? .closing : .installing

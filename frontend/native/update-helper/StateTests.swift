@@ -117,6 +117,20 @@ struct StateTests {
         assert(isTargetAppExecutablePath("\(aoApp)/Contents/Frameworks/Agent Orchestrator Helper.app/Contents/MacOS/Agent Orchestrator Helper", appPath: aoApp) == false)
         assert(isTargetAppExecutablePath("/Applications/Other.app/Contents/MacOS/Other", appPath: aoApp) == false)
 
+        // Lifecycle log scrubber matches lifecycle-log.ts rules (home dir, URLs, credentials, secrets, long quotes, opaque tokens).
+        let scrubbed = scrubLifecycleText(
+            "Failed at /Users/alice/app from https://example.com/dl?k=1 Bearer secret123 token=\"my secret\" \"12345678901234567890123456789012345678901\" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            homeDir: "/Users/alice"
+        )
+        assert(scrubbed.contains("~/app"))
+        assert(!scrubbed.contains("/Users/alice"))
+        assert(scrubbed.contains("[url]") && !scrubbed.contains("example.com"))
+        assert(scrubbed.contains("[credential]") && !scrubbed.contains("secret123"))
+        assert(scrubbed.contains("token=[redacted]") && !scrubbed.contains("my secret"))
+        assert(scrubbed.contains("\"[text]\"") && !scrubbed.contains("12345678901234567890"))
+        assert(scrubbed.contains("[opaque]") && !scrubbed.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+        assert(scrubLifecycleText("0.16.3-nightly.202612191743", homeDir: "/Users/alice", limit: 64) == "0.16.3-nightly.202612191743")
+
         // Manual reopen is allowed only once both parent and ShipIt have exited.
         assert(canReopenManually(parentAlive: false, shipItActive: false) == true)
         assert(canReopenManually(parentAlive: true, shipItActive: false) == false)
@@ -132,13 +146,18 @@ struct StateTests {
         assert(state.stage(now: 1001, parentAlive: true, completion: nil, failure: nil, superseded: true) == .abandoned)
         assert(state.stage(now: 1001, parentAlive: false, completion: nil, failure: nil, superseded: true) == .abandoned)
 
-        // Slow healthy ShipIt copy stays silent under 15s and surfaces slowInstalling at 15s while orphaned.
+        // Slow healthy ShipIt copy stays silent under 15s of ShipIt activity and resets across delayed starts/retries.
         var slow = UpdateProgressState(request: request, now: 1000)
-        slow.noteParentExited(now: 2000)
-        assert(slow.stage(now: 16_999, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .installing)
-        assert(slow.stage(now: 17_000, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .slowInstalling)
-        assert(slow.stage(now: 17_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false) == .installing)
-        assert(slow.stage(now: 17_000, parentAlive: true, completion: nil, failure: nil, shipItActive: true) == .closing)
+        slow.noteShipItActive(false, now: 20_000)
+        slow.noteShipItActive(true, now: 20_000)
+        assert(slow.stage(now: 34_999, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .installing)
+        assert(slow.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .slowInstalling)
+        assert(slow.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false) == .installing)
+        assert(slow.stage(now: 35_000, parentAlive: true, completion: nil, failure: nil, shipItActive: true) == .closing)
+        slow.noteShipItActive(false, now: 36_000)
+        slow.noteShipItActive(true, now: 40_000)
+        assert(slow.stage(now: 54_999, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .installing)
+        assert(slow.stage(now: 55_000, parentAlive: false, completion: nil, failure: nil, shipItActive: true) == .slowInstalling)
 
         // ShipIt log parser ignores older entries, classifies failures cleanly, and clears on retry/success.
         let utc = TimeZone(secondsFromGMT: 0)!
@@ -165,7 +184,6 @@ struct StateTests {
 
         // Terminal ShipIt failure waits 10s grace for retries, surfaces shipItFailed, and does not override an on-disk swap.
         var shipFail = UpdateProgressState(request: request, now: 1000)
-        shipFail.noteParentExited(now: 2000)
         assert(shipFail.stage(now: 14_999, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .cancelledAppRunning(atMs: 5000), diskBundleVersion: "1.2.2") == .installing)
         assert(shipFail.stage(now: 15_000, parentAlive: false, completion: nil, failure: nil, shipItActive: true, shipItEvent: .cancelledAppRunning(atMs: 5000), diskBundleVersion: "1.2.2") == .installing)
         if case .shipItFailed(let msg) = shipFail.stage(now: 15_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .cancelledAppRunning(atMs: 5000), diskBundleVersion: "1.2.2") {
@@ -179,7 +197,7 @@ struct StateTests {
 
         // Relaunch requires a .completed log event + 10s, no ShipIt, no running app, and fires at most once.
         var relaunch = UpdateProgressState(request: request, now: 1000)
-        relaunch.noteParentExited(now: 2000)
+        relaunch.noteShipItActive(true, now: 2000)
         assert(relaunch.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .none, diskBundleVersion: request.version) == .installing)
         assert(relaunch.stage(now: 35_000, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .installing(atMs: 5000), diskBundleVersion: request.version) == .installing)
         assert(relaunch.stage(now: 19_999, parentAlive: false, completion: nil, failure: nil, shipItActive: false, shipItEvent: .completed(atMs: 10_000), diskBundleVersion: request.version) == .installing)
