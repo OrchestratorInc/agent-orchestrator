@@ -7546,7 +7546,7 @@ func TestProviderStartedTurnIsAdoptedSoItsItemsCorrelate(t *testing.T) {
 	)
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Activities) == 2
+		return len(s.Turns) > 0 && len(s.Activities) == 2
 	})
 
 	if len(snapshot.Turns) != 1 {
@@ -7556,8 +7556,8 @@ func TestProviderStartedTurnIsAdoptedSoItsItemsCorrelate(t *testing.T) {
 		t.Errorf("adopted turn provider id = %q", got)
 	}
 	for _, activity := range snapshot.Activities {
-		if activity.TurnID == "" {
-			t.Errorf("activity %q has no turn id; the timeline cannot group it", activity.Summary)
+		if activity.TurnID != snapshot.Turns[0].ID {
+			t.Errorf("activity %q has turn id %q, want %q", activity.Summary, activity.TurnID, snapshot.Turns[0].ID)
 		}
 	}
 }
