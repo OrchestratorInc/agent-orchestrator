@@ -16,9 +16,8 @@
  *   project, its orchestrator chat and the first message (FirstTaskFunnel;
  *   named for the guided tour that used to walk through them)
  * - finish: the guided tour's closing note (not sent since the tour was removed)
- * - work_defaults: what new projects start with (their agent, and how agents
- *   finish their work), the last page
- *   (appended, so its index comes after the steps that follow it in the flow)
+ * - work_defaults: what new projects start with (not sent since the page was
+ *   removed; the default agent is picked on tools)
  * - intro_chat: the chat-first onboarding test's chat, between the last page
  *   and the first project (docs/onboarding.md; appended, index 11)
  */

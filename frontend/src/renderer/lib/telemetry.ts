@@ -36,6 +36,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
+import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -53,6 +54,8 @@ const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
 // without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
 const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
 const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
+const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
+export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -1111,7 +1114,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 
 // Values the cloud funnel events may carry. Anything outside a vocabulary is
 // reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
+const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "boat", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
 const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
@@ -1314,7 +1317,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1416,6 +1419,7 @@ export async function sanitizeRendererProperties(
 			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
 				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
 			}
+			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1437,6 +1441,12 @@ export async function sanitizeRendererProperties(
 				safe.opens_orchestrator = properties.opens_orchestrator;
 			}
 			const source = oneOf(properties?.source, PROJECT_CLICK_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.sessions.archive_on_merge_changed": {
+			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
+			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
 			if (source) safe.source = source;
 			break;
 		}
@@ -1800,15 +1810,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. before_send adds the clicked control's existing
-		// data-telemetry-id as control_id; there is no second label system.
-		autocapture: {
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		},
+		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,
-		rageclick: true,
+		rageclick: false,
 		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
@@ -2015,6 +2020,7 @@ export async function initTelemetry(): Promise<boolean> {
 							await sanitizeRendererProperties("ao.app.active", {
 								channel: "renderer",
 								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								archive_on_merge: archiveOnMergeSnapshot(),
 								...(await heartbeatSessionStates()),
 							}),
 						),
@@ -2176,6 +2182,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

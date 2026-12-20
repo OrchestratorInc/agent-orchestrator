@@ -87,6 +87,12 @@
 	--color-brand-logo-text: #66a4de;
 	--color-text-markdown-code: var(--color-brand-logo-text);
 	--color-text-markdown-link: var(--color-brand-logo-text); /* underline distinguishes links */
+	/* The user's bubble in a chat drawn as bubbles: the text colour, inverted. */
+	--color-chat-user-bubble: #dddcdb;
+	--color-chat-user-bubble-foreground: #1c1b1a;
+	/* A theme may put the agent's bubble on its card colour, inside a hairline. */
+	--color-chat-reply-bubble: initial;
+	--color-chat-reply-bubble-line: transparent;
 	--color-text-markdown-link-hover: #88b8e5;
 	/* A workspace file named in chat: the accent as a faint wash, with a pale
 	 * shade of it as text. Both mix from the accent, so a named theme recolours them. */
@@ -296,6 +302,8 @@
 	/* Buttons, inputs and select triggers. */
 	--radius-control: var(--radius-md);
 	--radius-panel: calc(var(--radius) * 1.4);
+	/* A chat message's bubble and the cards beside it (a bot's question, its setup). A question card's rows are --radius-md and sit 6px in from its edge, so the card is that plus the 6px. */
+	--radius-chat-bubble: calc(var(--radius-md) + 6px);
 	--radius-full: 999px; /* pills, avatars, status dots */
 	--radius-swatch: 2px; /* board lane squares: square-reading, not a dot */
 
@@ -797,6 +805,8 @@
 	--color-brand-logo-text: #2f6da4;
 	--color-text-markdown-code: var(--color-brand-logo-text);
 	--color-text-markdown-link: var(--color-brand-logo-text);
+	--color-chat-user-bubble: #292727;
+	--color-chat-user-bubble-foreground: #fbfaf9;
 	--color-text-markdown-link-hover: #295984;
 	--color-chat-file-bg: color-mix(in srgb, var(--color-brand-logo) 12%, transparent);
 	--color-chat-file-bg-hover: color-mix(in srgb, var(--color-brand-logo) 18%, transparent);

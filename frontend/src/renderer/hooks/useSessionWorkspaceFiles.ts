@@ -2,7 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
@@ -1084,9 +1084,23 @@ export function isChangedWorkspaceFile(file: WorkspaceFileSummary): boolean {
 }
 
 const REVIEW_PREFETCH_QUIET_MS = 350;
+const REVIEW_CLEANUP_INTERVAL_MS = 2_000;
+
+function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: string, target: ReviewTarget, hostId?: string) {
+	const owner = hostId ? [hostId, sessionId] : [sessionId];
+	for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
+		const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
+		queryClient.removeQueries({
+			queryKey,
+			fetchStatus: "idle",
+			predicate: (query) => query.queryKey.length === queryKey.length + fields && query.state.isInvalidated && query.getObserversCount() === 0,
+		});
+	}
+}
 
 export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
 	const queryClient = useQueryClient();
+	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId ?? "", "Unable to load workspace files", hostId),
 		enabled: Boolean(sessionId),
@@ -1097,17 +1111,32 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 	});
 	useEffect(() => {
 		if (!sessionId) return;
-		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		const unsubscribe = subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
+		return () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			unsubscribe();
+		};
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
 		if (!sessionId || query.data === undefined) return;
 		const key = sessionUiKey(sessionId, hostId);
-		const warm = () => {
+		const currentWorkspace = () => {
 			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
-			const data = queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
+			return queryClient.getQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(sessionId, hostId));
+		};
+		const warm = () => {
+			clearTimeout(cleanupTimer.current);
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
 			if (data) void prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, data, hostId).catch(() => {});
 		};
 		if (!prefetchedReviews.get(queryClient)?.has(key) || query.data === 0) return warm();
+		cleanupTimer.current ??= setTimeout(() => {
+			cleanupTimer.current = undefined;
+			const data = currentWorkspace();
+			if (data?.sections) removeInvalidatedReviewQueries(queryClient, sessionId, defaultWorkspaceReviewTarget(data), hostId);
+		}, REVIEW_CLEANUP_INTERVAL_MS);
 		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
 		return () => clearTimeout(timer);
 	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
@@ -1119,7 +1148,21 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
+const MAX_PREFETCHED_REVIEW_TARGETS = 4;
+const REVIEW_PREFETCH_GC_MS = 5 * 60 * 1000;
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string; sessionId: string; hostId?: string }>>();
+
+function evictInactivePrefetchedReviewQueries(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	queryClient.removeQueries({
+		predicate: (query) => {
+			if (query.getObserversCount() > 0) return false;
+			const key = query.queryKey;
+			if (!Array.isArray(key) || key.length < 2) return false;
+			if (key[0] !== "session-workspace-diffs" && key[0] !== "files-review-end-of-file") return false;
+			return hostId ? key[1] === hostId && key[2] === sessionId : key[1] === sessionId;
+		},
+	});
+}
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -1171,8 +1214,16 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	}
 	if (files.length === 0 && !reviews.has(cacheKey)) return;
 	const previous = reviews.get(cacheKey);
-	let request = previous?.token === token ? previous : { token };
+	let request = previous?.token === token ? previous : { token, sessionId, hostId };
+	reviews.delete(cacheKey);
 	reviews.set(cacheKey, request);
+	if (reviews.size > MAX_PREFETCHED_REVIEW_TARGETS) {
+		const oldest = reviews.entries().next().value;
+		if (oldest !== undefined) {
+			reviews.delete(oldest[0]);
+			evictInactivePrefetchedReviewQueries(queryClient, oldest[1].sessionId, oldest[1].hostId);
+		}
+	}
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
@@ -1186,17 +1237,9 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		request = { token };
+		request = { token, sessionId, hostId };
 		reviews.set(cacheKey, request);
-		const owner = hostId ? [hostId, sessionId] : [sessionId];
-		for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
-			const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
-			queryClient.removeQueries({
-				queryKey,
-				fetchStatus: "idle",
-				predicate: (query) => query.queryKey.length === queryKey.length + fields && query.state.isInvalidated && query.getObserversCount() === 0,
-			});
-		}
+		removeInvalidatedReviewQueries(queryClient, sessionId, target, hostId);
 		// A speculative read takes one connection at a time. The renderer has
 		// few to the daemon (its event streams hold most), and the view the user
 		// opens next must not queue behind a guess.
@@ -1217,7 +1260,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				// A prefetch never retries, as fetchQuery's own default.
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			}));
 			if (reviews.get(cacheKey) !== request) return;
 		}
@@ -1261,7 +1304,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				},
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			});
 		}
 	} catch {

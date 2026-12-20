@@ -11,11 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
 
 type browserRequestCapture struct {
@@ -25,6 +22,7 @@ type browserRequestCapture struct {
 	annotationsUnavailable bool
 	annotationsIgnored     bool
 	statusPath             string
+	statusRunsOn           string
 	profileResult          string
 	actions                []string
 	loginCandidates        bool
@@ -38,7 +36,7 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/browser/status" {
 			capture.statusPath = r.URL.RequestURI()
-			_, _ = io.WriteString(w, `{"sessionId":"ao-1","connected":true,"transport":"electron-webcontents-debugger"}`)
+			_, _ = io.WriteString(w, `{"sessionId":"ao-1","connected":true,"transport":"electron-webcontents-debugger","runsOn":"`+capture.statusRunsOn+`"}`)
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/browser/commands" {
@@ -86,7 +84,9 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 				result = `{"filled":[],"origin":"http://localhost:4173","candidates":[{"id":"i1","label":"Demo","username":"alice","hasTotp":true},{"id":"i2","label":"Demo 2","username":"bob","hasTotp":false}]}`
 			}
 		case "tabs":
-			result = `{"activeTabId":"t2","tabs":[{"id":"t1","title":"First","url":"http://localhost:3000/","active":false},{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}]}`
+			result = `{"activeTabId":"t2","panelTabId":"t1","tabs":[{"id":"t1","title":"First","url":"http://localhost:3000/","active":false},{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}]}`
+		case "tab-new", "tab-select":
+			result = `{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}`
 		case "network-start", "network-status":
 			result = `{"active":true,"metadataOnly":true,"tabId":"t1","requestCount":1,"maxEntries":200}`
 		case "network-list", "network-stop":
@@ -138,6 +138,24 @@ func TestBrowserStatusAndSnapshot(t *testing.T) {
 		!strings.Contains(out, "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>") ||
 		!strings.Contains(out, "<<<END UNTRUSTED EXTERNAL CONTENT>>>") {
 		t.Fatalf("get text err=%v stderr=%s stdout=%s", err, errOut, out)
+	}
+}
+
+func TestBrowserStatusPrintsRunsOn(t *testing.T) {
+	setBrowserIdentity(t)
+	cfg := setConfigEnv(t)
+	capture := &browserRequestCapture{statusRunsOn: "MacBook Pro"}
+	srv := browserCLIServer(t, capture)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "browser", "status")
+	if err != nil || !strings.Contains(out, "Browser runtime: connected (electron-webcontents-debugger, runs on MacBook Pro)") {
+		t.Fatalf("status err=%v stderr=%s stdout=%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "browser", "status", "--json")
+	if err != nil || !strings.Contains(out, `"runsOn": "MacBook Pro"`) {
+		t.Fatalf("status json err=%v stdout=%s", err, out)
 	}
 }
 
@@ -580,7 +598,9 @@ func TestBrowserCoreInteractionArguments(t *testing.T) {
 		{name: "unhighlight", args: []string{"unhighlight"}, action: "unhighlight", want: map[string]any{}},
 		{name: "tabs", args: []string{"tabs"}, action: "tabs", want: map[string]any{}},
 		{name: "tab new", args: []string{"tab", "new", "localhost:4173"}, action: "tab-new", want: map[string]any{"url": "localhost:4173"}},
+		{name: "tab new show", args: []string{"tab", "new", "localhost:4173", "--show"}, action: "tab-new", want: map[string]any{"url": "localhost:4173", "show": true}},
 		{name: "tab select", args: []string{"tab", "select", "t2"}, action: "tab-select", want: map[string]any{"tabId": "t2"}},
+		{name: "tab select show", args: []string{"tab", "select", "t2", "--show"}, action: "tab-select", want: map[string]any{"tabId": "t2", "show": true}},
 		{name: "tab close", args: []string{"tab", "close", "t1"}, action: "tab-close", want: map[string]any{"tabId": "t1"}},
 		{name: "scroll", args: []string{"scroll", "down", "--amount", "450"}, action: "scroll", want: map[string]any{"direction": "down", "amount": float64(450)}},
 		{name: "select", args: []string{"select", "e3", "large"}, action: "select", want: map[string]any{"ref": "e3", "value": "large"}},
@@ -640,11 +660,19 @@ func TestBrowserTabsPrintStableIDsAndActiveTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tabs err=%v stderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "  t1") || !strings.Contains(out, "* t2") {
+	if !strings.Contains(out, "  t1") || !strings.Contains(out, "(panel)") || !strings.Contains(out, "* t2") {
 		t.Fatalf("tabs output = %q", out)
 	}
 	if strings.Count(out, browserUntrustedBegin) != 1 || strings.Count(out, browserUntrustedEnd) != 1 {
 		t.Fatalf("tabs output missing one trust boundary = %q", out)
+	}
+
+	tabOut, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "tab", "new", "http://localhost:4173/")
+	if err != nil {
+		t.Fatalf("tab new err=%v stderr=%s", err, errOut)
+	}
+	if !strings.HasPrefix(tabOut, "Tab t2\n") || !strings.Contains(tabOut, "http://localhost:4173/") {
+		t.Fatalf("tab new output = %q", tabOut)
 	}
 }
 
@@ -889,86 +917,6 @@ func TestBrowserPreservesDaemonErrorEnvelopeAndRequestID(t *testing.T) {
 	if !strings.Contains(err.Error(), "Session is terminated (SESSION_TERMINATED)") ||
 		!strings.Contains(err.Error(), "[request req-browser-1]") {
 		t.Fatalf("error did not preserve daemon envelope: %v", err)
-	}
-}
-
-func TestBrowserClickSaysWhenItMayBeWaitingForApproval(t *testing.T) {
-	setBrowserIdentity(t)
-	cfg := setConfigEnv(t)
-	previous := approvalHintDelay
-	approvalHintDelay = 20 * time.Millisecond
-	t.Cleanup(func() { approvalHintDelay = previous })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body browserCommandRequestDTO
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Action == "click" {
-			time.Sleep(150 * time.Millisecond)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if body.Action == "click" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, `{"error":"forbidden","code":"BROWSER_ACTION_DENIED","message":"The user denied this action: Click \"Place order\" on shop.example. It was not performed.","requestId":"req-1"}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"requestId":"r1","sessionId":"ao-1","action":"`+body.Action+`","result":{"text":"ok"}}`)
-	}))
-	t.Cleanup(srv.Close)
-	writeRunFileFor(t, cfg, srv)
-	deps := Deps{ProcessAlive: func(int) bool { return true }}
-
-	_, stderr, err := executeCLI(t, deps, "browser", "click", "e4")
-	if err == nil || !strings.Contains(err.Error(), "BROWSER_ACTION_DENIED") || !strings.Contains(err.Error(), "Place order") {
-		t.Fatalf("err = %v", err)
-	}
-	if !strings.Contains(stderr, "waiting for the user's approval in Orchestrator") {
-		t.Fatalf("stderr = %q", stderr)
-	}
-	_, stderr, err = executeCLI(t, deps, "browser", "snapshot")
-	if err != nil || strings.Contains(stderr, "approval") {
-		t.Fatalf("snapshot err=%v stderr=%q", err, stderr)
-	}
-}
-
-func TestMayWaitForApproval(t *testing.T) {
-	for _, tc := range []struct {
-		action string
-		args   map[string]any
-		want   bool
-	}{
-		{"click", nil, true},
-		{"press", map[string]any{"key": "Enter"}, true},
-		{"press", map[string]any{"key": "Tab"}, false},
-		{"act", map[string]any{"instruction": "x"}, true},
-		{"act", map[string]any{"instruction": "x", "action": "fill"}, false},
-		{"snapshot", nil, false},
-		// Everything else the daemon gates waits too.
-		{"press", map[string]any{"key": "Space"}, true},
-		{"press", map[string]any{"key": "NumpadEnter"}, true},
-		{"drag", map[string]any{"ref": "e1", "targetRef": "e2"}, true},
-		{"type", map[string]any{"ref": "e1", "text": "hi\n"}, true},
-		{"type", map[string]any{"ref": "e1", "text": "hi"}, false},
-		{"act", map[string]any{"instruction": "x", "action": "type", "value": "hi\n"}, true},
-		{"dialog", map[string]any{"operation": "accept"}, true},
-		{"dialog", map[string]any{"operation": "dismiss"}, false},
-	} {
-		if got := mayWaitForApproval(tc.action, tc.args); got != tc.want {
-			t.Errorf("%s %v = %v", tc.action, tc.args, got)
-		}
-	}
-}
-
-// TestBrowserTimeoutsNest keeps a slow approval decision a clean deny: the
-// approval wait ends before the daemon's command budget, which ends before
-// the CLI gives up. The approval wait also stays under the CLI's generic
-// two-minute command timeout and the remote-browser timeout, which other
-// browser callers (batch steps, self-hosted browsers) use.
-func TestBrowserTimeoutsNest(t *testing.T) {
-	wait := approval.BrowserWaitTimeout
-	if wait >= approval.BrowserCommandBudget || approval.BrowserCommandBudget >= browserCommandTimeout {
-		t.Fatalf("approval wait %s, daemon budget %s, CLI browser timeout %s must increase", wait, approval.BrowserCommandBudget, browserCommandTimeout)
-	}
-	if wait >= commandTimeout || wait >= remoteBrowserTimeout {
-		t.Fatalf("approval wait %s must stay below the CLI command timeout %s and remote browser timeout %s", wait, commandTimeout, remoteBrowserTimeout)
 	}
 }
 

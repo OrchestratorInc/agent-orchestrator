@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, CircleCheck, LoaderCircle } from "@/components/app-icons";
+import { ArrowRight, ChevronDown, CircleCheck } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -82,6 +82,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
 	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
+	const archiveOnMergeNoticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen);
 	// AO Cloud is one more place a harness runs: its update joins that
 	// harness's entry, for someone who may change it, never a card of its own.
 	const cloud = useCloudHarnessVersions(enabled);
@@ -196,7 +197,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 
 	// Settings and the one-time project-click notice are modals that block
 	// pointer and focus outside them; keep this notice hidden underneath.
-	if (settingsOpen || projectClickNoticeOpen || !readinessComplete || readiness.isError) return null;
+	if (settingsOpen || projectClickNoticeOpen || archiveOnMergeNoticeOpen || !readinessComplete || readiness.isError) return null;
 	// Only advertise updates AO can run without a login or manual maintenance.
 	// Wait for these checks so ineligible harnesses never flash in the stack. A
 	// failed background refetch keeps the cached data, so an update in flight
@@ -315,12 +316,9 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const jobFor = (agentId: AgentId) => jobs.data?.find((candidate) => candidate.target === agentId);
 	// While updates start the button stays solid: it reports progress, not an
 	// unavailable action.
-	const updateAllButton = <Button type="button" size="sm" className={cn("min-w-20 shrink-0", startingAll && "disabled:opacity-100")}
-		aria-busy={startingAll || undefined}
-		disabled={startingAll || (updateAllTargets.length === 0 && cloudUpdateAllTargets.length === 0)} onClick={() => void startAllUpdates()}>
-		{startingAll ? <LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" /> : null}
-		<span>{startingAll ? t("settings.harness.startingAllUpdates")
-			: t("settings.harness.updateAll")}</span>
+	const updateAllButton = <Button loading={startingAll} loadingLabel={t("settings.harness.startingAllUpdates")} type="button" size="sm" className={cn("min-w-20 shrink-0", startingAll && "disabled:opacity-100")}
+		disabled={updateAllTargets.length === 0 && cloudUpdateAllTargets.length === 0} onClick={() => void startAllUpdates()}>
+		<span>{t("settings.harness.updateAll")}</span>
 	</Button>;
 	const help = t("settings.harness.updateNoticeHelp");
 	const updateItem = ({ agentId, advisory, key, keys, cloud: cloudDetails }: (typeof updates)[number], variant: "card" | "row") => {
@@ -365,7 +363,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			<div className="mt-2 flex items-center gap-2">
 				{versions}
 				{/* One width for every label, so Updating… never pushes the versions around. */}
-				{busy ? <Button size="sm" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled><LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" />{t("settings.harness.updating")}</Button>
+				{busy ? <Button size="sm" variant="secondary" className="min-w-20 disabled:opacity-100" loading>{t("settings.harness.updating")}</Button>
 				: (ready || !advisory) && ((needsLogin && authPlan?.available) || (!needsLogin && canUpdate)) ? <Button size="sm" className="min-w-20" disabled={startingAll} onClick={requestAction}>{needsLogin ? t(authPlan?.action === "setup" ? "settings.harness.setup" : "settings.harness.login")
 					: t(error ? "settings.harness.retryUpdate" : "settings.harness.update")}</Button>
 				: ready && advisory && !needsLogin && plan?.documentationUrl ? <Tooltip>

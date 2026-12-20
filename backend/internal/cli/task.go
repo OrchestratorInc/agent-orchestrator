@@ -58,6 +58,10 @@ const (
 
 const defaultTaskTimeout = 120 * time.Second
 
+const defaultTaskDoneTimeout = 30 * time.Minute
+
+var taskDonePollInterval = 5 * time.Second
+
 // taskGuidanceTimeout bounds the optional sign-in guidance lookup.
 var taskGuidanceTimeout = 5 * time.Second
 
@@ -94,6 +98,7 @@ type taskResult struct {
 	Agent      *taskPick `json:"agent,omitempty"`
 	Model      *taskPick `json:"model,omitempty"`
 	Effort     *taskPick `json:"effort,omitempty"`
+	Reply      string    `json:"reply,omitempty"`
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
@@ -102,9 +107,11 @@ type taskResult struct {
 	// waitInterrupted marks a wait its caller stopped (not printed).
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
-	unread bool
-	sess   *taskSession
-	cause  error
+	unread  bool
+	reply   string
+	refused error
+	sess    *taskSession
+	cause   error
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
@@ -131,6 +138,7 @@ type taskStartOptions struct {
 
 type taskWaitOptions struct {
 	timeout time.Duration
+	until   string
 	json    bool
 }
 
@@ -147,7 +155,8 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again,\n" +
 			"5 refused by the caller's grant or agent token (level too low, project outside its limit, action not in the catalog,\n" +
 			"or an invalid token); do not retry.\n" +
-			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
+			"--wait and `ao task wait` confirm the task started; `ao task wait --until done` waits until the task and its\n" +
+			"workers finished, including worker reports still on their way to the orchestrator, and prints its final reply.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input. Once start has read the session, it also prints\n" +
 			"agent, model and effort, each {value, source}; an empty value's source is \"agent default\" or \"pending\".",
@@ -203,7 +212,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				res = ctx.waitTask(runCtx, res, opts.timeout)
+				res = ctx.waitTask(runCtx, res, opts.timeout, false)
 			}
 			if res.sess != nil {
 				agent, model, effort := taskPicks(*res.sess, cfg, opts)
@@ -234,6 +243,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			id.strict = true
 			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
@@ -245,7 +255,7 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 	opts := taskWaitOptions{timeout: defaultTaskTimeout}
 	cmd := &cobra.Command{
 		Use:   "wait <task-id>",
-		Short: "Wait until a task has started, failed, or needs the user",
+		Short: "Wait until a task has started (or with --until done, finished), failed, or needs the user",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseTaskID(args[0])
@@ -255,13 +265,37 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			if opts.timeout <= 0 {
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			}
+			untilDone := false
+			switch opts.until {
+			case "started":
+			case "done":
+				untilDone = true
+				if !cmd.Flags().Changed("timeout") {
+					opts.timeout = defaultTaskDoneTimeout
+				}
+				if ctx.onCloud() {
+					return usageError{errors.New("--until done is not available on Orchestrator Cloud yet; poll `ao task status` instead")}
+				}
+				if _, terminal := id.terminalSince(); terminal {
+					return usageError{fmt.Errorf("--until done needs a chat session; task %s runs in a terminal session", id)}
+				}
+			default:
+				return usageError{fmt.Errorf("invalid --until %q: use \"started\" or \"done\"", opts.until)}
+			}
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout)
+			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout, untilDone)
+			if res.refused != nil {
+				return res.refused
+			}
+			if untilDone && res.Status == taskStatusDone {
+				res.Reply = sanitizeText(res.reply)
+			}
 			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
-	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
+	cmd.Flags().StringVar(&opts.until, "until", "started", "\"started\" returns once the task has started; \"done\" waits until it and its workers finished and prints the orchestrator's final reply")
+	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing (30m with --until done)")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -276,6 +310,7 @@ type taskID struct {
 	// Used for the workers an orchestrator task started (never printed): an
 	// orchestrator can send a worker follow-up work after its first turn.
 	latest bool
+	strict bool
 }
 
 // terminalTaskTurnPrefix marks a task sent to a terminal (TUI) session, which
@@ -460,6 +495,11 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 		}
 		if res.Fix != "" {
 			if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
+				return err
+			}
+		}
+		if res.Reply != "" {
+			if _, err := fmt.Fprintf(out, "\n%s\n", res.Reply); err != nil {
 				return err
 			}
 		}
@@ -871,6 +911,7 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 // taskSession is the part of GET /sessions/{id} a task status needs.
 type taskSession struct {
 	ID             string    `json:"id"`
+	ProjectID      string    `json:"projectId"`
 	URL            string    `json:"url"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
@@ -903,6 +944,16 @@ type taskActivity struct {
 	Detail       map[string]any `json:"detail"`
 }
 
+type taskMessage struct {
+	ID       string `json:"id"`
+	TurnID   string `json:"turnId"`
+	Sequence int64  `json:"sequence"`
+	Role     string `json:"role"`
+	Text     string `json:"text"`
+
+	ClientMessageID string `json:"clientMessageId"`
+}
+
 type taskBatchedDelivery struct {
 	TurnID              string `json:"turnId"`
 	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
@@ -915,6 +966,7 @@ type taskConversation struct {
 	OldestSequence    int64                 `json:"oldestSequence"`
 	BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
 	Turns             []taskTurn            `json:"turns"`
+	Messages          []taskMessage         `json:"messages"`
 	Activities        []taskActivity        `json:"activities"`
 }
 
@@ -1021,6 +1073,17 @@ func (conv *taskConversation) prepend(older taskConversation) {
 		}
 	}
 	conv.Activities = append(acts, conv.Activities...)
+	seenMsgs := map[string]bool{}
+	for _, msg := range conv.Messages {
+		seenMsgs[msg.ID] = true
+	}
+	msgs := make([]taskMessage, 0, len(older.Messages)+len(conv.Messages))
+	for _, msg := range older.Messages {
+		if !seenMsgs[msg.ID] {
+			msgs = append(msgs, msg)
+		}
+	}
+	conv.Messages = append(msgs, conv.Messages...)
 	conv.BatchedDeliveries = append(older.BatchedDeliveries, conv.BatchedDeliveries...)
 	conv.HasMoreBefore = older.HasMoreBefore
 	conv.OldestSequence = older.OldestSequence
@@ -1042,7 +1105,8 @@ type taskObservation struct {
 	// ownFix: the evaluation itself named the recovery (for example a
 	// terminal turn that stopped without a reply), so result.Fix is not the
 	// default "answer the pending request".
-	ownFix bool
+	ownFix      bool
+	unsupported error
 }
 
 // isTransientReadErr reports whether a status read failed for a reason that a
@@ -1080,6 +1144,11 @@ func (c *commandContext) taskStatus(ctx context.Context, id taskID) taskResult {
 }
 
 func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskObservation) {
+	if _, terminal := id.terminalSince(); id.strict && !terminal && c.local == nil && !c.noTaskRoute && !c.onCloud() {
+		if obs, ok := c.observeTaskRoute(ctx, id); ok {
+			return obs
+		}
+	}
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
@@ -1140,6 +1209,29 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	} else {
 		eval = evaluateTaskTurn(sess, conv, id.turn, id.latest)
 	}
+	strict := id.strict && conv != nil && !terminalTask && !c.onCloud()
+	var unsupported error
+	if sess.Mode == "tui" {
+		unsupported = usageError{fmt.Errorf("--until done needs a chat session; %s is a terminal session", id.session)}
+	}
+	var reply, pending string
+	if strict && (eval.status == taskStatusRunning || eval.status == taskStatusDone) {
+		followed, followedReply, followedPending, recorded, err := c.followReports(ctx, sess, conv, eval)
+		switch {
+		case err != nil:
+			return taskObservation{
+				result:     failedTask(id.String(), sessions, fmt.Sprintf("read reports of project %s: %s", sess.ProjectID, err.Error()), "").withCause(err),
+				harness:    sess.Harness,
+				readFailed: true,
+				transient:  isTransientReadErr(err),
+			}
+		case !recorded:
+			strict = false
+			unsupported = errors.New("this Orchestrator host does not record which turn a worker report was delivered into; update it to use --until done")
+		default:
+			eval, reply, pending = followed, followedReply, followedPending
+		}
+	}
 	res := taskResult{
 		Status:     eval.status,
 		TaskID:     id.String(),
@@ -1160,8 +1252,144 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
 	}
+	if res.Status == taskStatusDone && pending != "" {
+		res.Status, res.Reason = taskStatusRunning, pending
+	}
+	if strict && res.Status == taskStatusDone {
+		busy, err := c.busyBackgroundTask(ctx, append([]string{id.session}, eval.spawned...))
+		if err != nil {
+			return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), harness: sess.Harness, readFailed: true, transient: isTransientReadErr(err)}
+		}
+		if busy != "" {
+			res.Status, res.Reason = taskStatusRunning, busy
+		}
+	}
 	res.phase = eval.phase
-	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != ""}
+	res.reply = reply
+	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", unsupported: unsupported}
+}
+
+type taskReport struct {
+	SessionID       string `json:"sessionId"`
+	DeliveryState   string `json:"deliveryState"`
+	DeliveredTurnID string `json:"deliveredTurnId"`
+}
+
+func (c *commandContext) followReports(ctx context.Context, sess taskSession, conv *taskConversation, eval taskEvaluation) (followed taskEvaluation, reply, pending string, recorded bool, err error) {
+	task := map[string]bool{eval.turnID: true}
+	var answers []taskEvaluation
+	var reports []taskReport
+	for known := 0; known < len(eval.spawned); {
+		known = len(eval.spawned)
+		var got struct {
+			Reports              []taskReport `json:"reports"`
+			RecordsDeliveredTurn bool         `json:"recordsDeliveredTurn"`
+		}
+		query := url.Values{"projectId": {sess.ProjectID}, "sessionId": eval.spawned}
+		if err := c.getJSON(ctx, "reports?"+query.Encode(), &got); err != nil {
+			var apiErr apiResponseError
+			if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
+				return eval, "", "", false, nil
+			}
+			return eval, "", "", true, err
+		}
+		if !got.RecordsDeliveredTurn {
+			return eval, "", "", false, nil
+		}
+		reports = got.Reports
+		for _, r := range reports {
+			if r.DeliveryState != "acknowledged" || r.DeliveredTurnID == "" {
+				continue
+			}
+			i := conv.findTurn(r.DeliveredTurnID)
+			if i < 0 {
+				pending = cmp.Or(pending, fmt.Sprintf("the orchestrator turn that received worker %s's report is not visible yet", r.SessionID))
+				continue
+			}
+			if task[conv.Turns[i].ID] {
+				continue
+			}
+			answer := evaluateLiveTurn(sess, conv, r.DeliveredTurnID, false)
+			task[conv.Turns[i].ID], task[answer.turnID] = true, true
+			answers = append(answers, answer)
+			for _, worker := range answer.spawned {
+				if !slices.Contains(eval.spawned, worker) {
+					eval.spawned = append(eval.spawned, worker)
+					eval.spawnedNow = append(eval.spawnedNow, worker)
+				}
+			}
+		}
+	}
+
+	last := eval
+	for _, answer := range answers {
+		switch answer.status {
+		case taskStatusNeedsInput:
+			answer.spawned, answer.spawnedNow = eval.spawned, eval.spawnedNow
+			return answer, "", "", true, nil
+		case taskStatusDone, taskStatusFailed:
+		default:
+			pending = cmp.Or(pending, "the orchestrator is answering its workers' reports")
+		}
+		if conv.findTurn(answer.turnID) > conv.findTurn(last.turnID) {
+			last = answer
+		}
+	}
+	for _, r := range reports {
+		if r.DeliveryState == "pending" || r.DeliveryState == "claimed" {
+			pending = cmp.Or(pending, fmt.Sprintf("a report from worker %s has not reached the orchestrator yet", r.SessionID))
+		}
+	}
+	if pending != "" {
+		return eval, "", pending, true, nil
+	}
+	if eval.status == taskStatusDone && last.status == taskStatusFailed {
+		last.spawned, last.spawnedNow = eval.spawned, eval.spawnedNow
+		return last, "", "", true, nil
+	}
+	if eval.status == taskStatusDone {
+		for i := len(conv.Turns) - 1; i >= 0; i-- {
+			if turn := conv.Turns[i]; task[turn.ID] && (turn.State == "completed" || turn.State == "recovered") {
+				reply = conv.finalReply(turn.ID)
+				break
+			}
+		}
+	}
+	return eval, reply, "", true, nil
+}
+
+func (conv *taskConversation) finalReply(turnID string) string {
+	reply, seq := "", int64(-1)
+	for _, msg := range conv.Messages {
+		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence > seq {
+			reply, seq = msg.Text, msg.Sequence
+		}
+	}
+	return reply
+}
+
+func (c *commandContext) busyBackgroundTask(ctx context.Context, sessions []string) (string, error) {
+	for _, session := range sessions {
+		var got struct {
+			Tasks []struct {
+				Description string `json:"description"`
+				State       string `json:"state"`
+			} `json:"tasks"`
+		}
+		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
+			var apiErr apiResponseError
+			if refusedByGrant(err) || errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
+				continue
+			}
+			return "", fmt.Errorf("read background tasks of %s: %w", session, err)
+		}
+		for _, task := range got.Tasks {
+			if task.State == "running" || task.State == "paused" {
+				return fmt.Sprintf("session %s still has a background task running: %s", session, task.Description), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // waitingWorkersResult describes the workers that need a person: those with
@@ -1823,13 +2051,14 @@ func interruptedTask(id taskID, last taskResult) taskResult {
 // waitTask polls until the task has started, failed, or needs the user. A
 // running turn must stay running for taskRunningSettle, counted from when that
 // same turn was first seen running, and must settle before the deadline.
-func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration) (waited taskResult) {
+func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout time.Duration, untilDone bool) (waited taskResult) {
 	newest := res.sess
 	defer func() { waited.sess = cmp.Or(newest, waited.sess) }()
 	id, err := parseTaskID(res.TaskID)
 	if err != nil {
 		return res
 	}
+	id.strict = untilDone
 	deadline := c.deps.Now().Add(timeout)
 	last := res
 	// A reading the start already made (such as an agent back at its prompt
@@ -1841,6 +2070,10 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 	anyRead := res.Status != "" && !res.unread
 	var runningTurn string
 	var runningSince time.Time
+	poll := taskPollInterval
+	if untilDone {
+		poll = taskDonePollInterval
+	}
 	for {
 		// A cancel during the last sleep is an interruption, not a timeout.
 		if err := ctx.Err(); err != nil {
@@ -1874,7 +2107,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 			if remaining = deadline.Sub(c.deps.Now()); remaining <= 0 {
 				break
 			}
-			c.deps.Sleep(min(taskPollInterval, remaining))
+			c.deps.Sleep(min(poll, remaining))
 			continue
 		}
 		if obs.harness != "" {
@@ -1882,6 +2115,10 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		}
 		last, phase = obs.result, obs.phase
 		anyRead = true
+		if untilDone && obs.unsupported != nil {
+			last.refused = obs.unsupported
+			return last
+		}
 		now := c.deps.Now()
 		if obs.phase == taskPhaseTerminalActive {
 			sawTerminalWork = true
@@ -1899,6 +2136,9 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		case taskStatusFailed, taskStatusNeedsInput, taskStatusDone:
 			return last
 		case taskStatusRunning:
+			if untilDone {
+				break
+			}
 			if runningSince.IsZero() || obs.turnID != runningTurn {
 				// Start the clock when the running turn was first seen, at the
 				// end of that read; readAt still bounds it by the deadline.
@@ -1914,7 +2154,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		if remaining <= 0 {
 			break
 		}
-		c.deps.Sleep(min(taskPollInterval, remaining))
+		c.deps.Sleep(min(poll, remaining))
 	}
 
 	// Nothing settled in time. A queued task is accepted and will still run,
@@ -1979,6 +2219,9 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 	case last.Status == taskStatusQueued:
 		out.Reason = fmt.Sprintf("timed out after %s while still queued behind the agent's current turn; the task is accepted and will run, so do not start it again", timeout)
 		out.Fix = fmt.Sprintf("wait longer with `ao task wait %s`, or check %s", id, check)
+	case untilDone && last.Status == taskStatusRunning:
+		out.Reason = fmt.Sprintf("timed out after %s while the task was still running; %s", timeout, notAgain)
+		out.Fix = follow + " --until done, or check " + check
 	case last.Status == taskStatusRunning:
 		out.Reason = fmt.Sprintf("timed out after %s: the agent had only just started the task; %s", timeout, notAgain)
 		out.Fix = follow + ", or check " + check

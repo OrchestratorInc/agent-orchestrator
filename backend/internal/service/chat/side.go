@@ -463,7 +463,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -551,7 +551,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 			cfg.MCPServers[i].Env["AO_SIDE_CONVERSATION_ID"] = idNew
 		}
 	}
-	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
+	frozenConfig, err := json.Marshal(frozenSideConfig{DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers})
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -571,14 +571,6 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 		side.ContextMode = "reconstructed"
 	}
 	return side, nil
-}
-
-func (s *Service) resolveSideAnchor(ctx context.Context, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
-	rows, err := s.reader.LoadConversationSnapshot(ctx, source.conversation.ID)
-	if err != nil {
-		return "", "", "", err
-	}
-	return resolveSideAnchor(rows, source, ref)
 }
 
 func resolveSideAnchor(rows ConversationRows, source *Controller, ref *ports.ChatExcerptReference) (string, string, string, error) {
@@ -666,13 +658,12 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 }
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
-	if len(excerpts) > maxExcerptReferences {
-		return nil, errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	if len(excerpts) == 0 {
 		return nil, nil
 	}
 	var source *Controller
+	var rows ConversationRows
+	var transcript *excerptTranscript
 	var err error
 	result := make([]domain.SideReference, 0, len(excerpts))
 	total, rawTotal, contextBytes := 0, 0, 0
@@ -702,15 +693,20 @@ func (s *Service) validateSideReferences(ctx context.Context, session domain.Ses
 		switch ref.ConversationID {
 		case side.MainConversationID:
 			if source == nil {
-				source, err = s.Controller(session)
-				if err != nil {
+				if source, err = s.Controller(session); err != nil {
+					return nil, err
+				}
+				if rows, err = s.reader.LoadConversationSnapshot(ctx, source.conversation.ID); err != nil {
+					return nil, err
+				}
+				if transcript, err = loadExcerptTranscript(ctx, source); err != nil {
 					return nil, err
 				}
 			}
-			if _, _, _, err = s.resolveSideAnchor(ctx, source, &ref); err != nil {
+			if _, _, _, err = resolveSideAnchor(rows, source, &ref); err != nil {
 				return nil, err
 			}
-			frozen.Context, err = s.sideReferenceContext(ctx, source, ref)
+			frozen.Context, err = sideReferenceContext(ctx, transcript, ref)
 			if err != nil {
 				return nil, err
 			}
@@ -797,7 +793,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 			forkConfig := ports.ChatStartConfig{
 				SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, DataDir: cfg.DataDir,
 				WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: side.Model, Effort: side.Effort,
-				Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+				Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 				ProviderScopeID: side.ID, ProviderIDsScoped: true, RecordFork: recordFork,
 				AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 			}
@@ -841,7 +837,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 			SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: providerID,
 			DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 			Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
-			ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+			ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 			AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 			ProviderScopeID: side.ID, ProviderIDsScoped: true,
 		})
@@ -849,7 +845,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
 			SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, DataDir: cfg.DataDir,
 			WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: side.Model, Effort: side.Effort,
-			Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly,
+			Permissions: cfg.Permissions, ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits,
 			SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt), ProviderScopeID: side.ID, ProviderIDsScoped: true,
 			AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		})
@@ -1001,7 +997,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: side.ProviderForkID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 		Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
-		ReadOnly: cfg.ReadOnly, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
+		ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		ProviderScopeID: side.ID, ProviderIDsScoped: true,
 	})
@@ -1761,6 +1757,9 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 	if (strings.TrimSpace(text) == "" && len(msg.Content) == 0 && len(msg.Excerpts) == 0) || len(text) > 128*1024 || strings.TrimSpace(msg.ClientMessageID) == "" {
 		return domain.SideTurn{}, ErrSideQuestionInvalid
 	}
+	if err := s.store.RecordSessionEngaged(ctx, session, s.now()); err != nil {
+		return domain.SideTurn{}, err
+	}
 	if strings.TrimSpace(text) == "" && len(msg.Excerpts) > 0 {
 		text = fmt.Sprintf("Use the attached %d chat excerpt(s) as context", len(msg.Excerpts))
 	} else if strings.TrimSpace(text) == "" {
@@ -2322,6 +2321,7 @@ type frozenSideConfig struct {
 	Env                   map[string]string
 	Permissions           domain.PermissionMode
 	ReadOnly              bool
+	NoFileEdits           bool `json:",omitempty"`
 	SystemPrompt          string
 	AdditionalDirectories []string
 	MCPServers            []ports.ChatMCPServerConfig
@@ -2333,7 +2333,7 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
 	driver, err := s.drivers.Driver(side.Harness)
-	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
+	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
 }
 
 // RenameSideChat updates a user-owned title without changing its context.

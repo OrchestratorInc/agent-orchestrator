@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,7 +22,10 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if m.isBotSession(rec) {
 		return m.checkBotSessionHealth(ctx, rec)
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	if rec.BorrowsWorkspace() {
+		return m.checkSubagentHealth(ctx, rec)
+	}
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -41,7 +45,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		if m.chat.HasLiveChatController(rec.ID) {
 			return nil
@@ -51,12 +55,57 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
 			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+		if rec.Kind == domain.KindOrchestrator &&
+			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
+			return m.relaunchChangedOrchestrator(ctx, rec)
+		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)
 		}
 		return err
 	}
 	return m.checkTerminalHealth(ctx, rec)
+}
+
+// relaunchChangedOrchestrator replaces an orchestrator whose provider was
+// launched for a configuration AO no longer gives it (Orchestrator V2's fixed
+// permissions and artifacts-only edits). Such a host can never be adopted, so
+// rather than leave the orchestrator stopped until the user resumes it, the old
+// host is stopped and the orchestrator starts again once this check ends.
+func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.SessionRecord) error {
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
+		return errors.Errorf("stop orchestrator %s launched with an old configuration: %w", rec.ID, err)
+	}
+	if err := m.recordAgentExited(ctx, rec); err != nil {
+		return err
+	}
+	if m.backgroundContext == nil {
+		// Nothing owns a background resume: the user resumes it.
+		return nil
+	}
+	m.logger.Info("reconcile: relaunching orchestrator whose launch changed", "sessionID", rec.ID)
+	go m.resumeAfterReconcile(m.backgroundContext, rec.ID)
+	return nil
+}
+
+// resumeAfterReconcile resumes a session once the startup check that holds it
+// lets go, giving up after a bounded wait.
+func (m *Manager) resumeAfterReconcile(ctx context.Context, id domain.SessionID) {
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		_, err := m.ResumeAgentWithMode(ctx, id)
+		if !errors.Is(err, ErrResumeInProgress) || time.Now().After(deadline) {
+			if err != nil {
+				m.logger.Warn("reconcile: orchestrator relaunch failed", "sessionID", id, "error", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // checkTerminalHealth observes a Terminal UI session's runtime at startup,

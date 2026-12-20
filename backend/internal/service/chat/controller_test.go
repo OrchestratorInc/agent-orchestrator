@@ -36,10 +36,23 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
-func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Store {
+func openStore(t testing.TB, imports ...*domain.SessionImportSource) *sqlite.Store {
 	t.Helper()
-	dir := t.TempDir()
-	st := sqlitetest.MustOpenAt(t, dir)
+	st := openStoreAt(t, t.TempDir(), imports...)
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close SQLite test store: %v", err)
+		}
+	})
+	return st
+}
+
+func openStoreAt(t testing.TB, dir string, imports ...*domain.SessionImportSource) *sqlite.Store {
+	t.Helper()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatalf("open SQLite test store: %v", err)
+	}
 
 	ctx := context.Background()
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{
@@ -47,6 +60,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		Path:         dir,
 		RegisteredAt: time.Now().UTC().Truncate(time.Second),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed project: %v", err)
 	}
 	var source *domain.SessionImportSource
@@ -63,6 +77,7 @@ func openStore(t *testing.T, imports ...*domain.SessionImportSource) *sqlite.Sto
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
 	}); err != nil {
+		_ = st.Close()
 		t.Fatalf("seed session: %v", err)
 	}
 	return st
@@ -1437,6 +1452,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 		},
 	}
 
+	var resumed ports.ChatResumeConfig
 	var idMu sync.Mutex
 	nextID := 0
 	svc := chatsvc.New(chatsvc.Options{
@@ -1453,7 +1469,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 				Activities:   rows.Activities,
 			}, nil
 		}),
-		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID: func() string {
 			idMu.Lock()
@@ -1470,6 +1486,9 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Start resume: %v", err)
+	}
+	if !resumed.RequireHistory {
+		t.Fatal("a history-checked resume did not ask the provider for its full history")
 	}
 	snapshot, err := st.LoadConversationSnapshot(context.Background(), ctrl.ConversationID())
 	if err != nil {
@@ -3108,7 +3127,7 @@ func TestFreshProjectControllerRecordsNativeContextBoundary(t *testing.T) {
 	}
 }
 
-func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing.T) {
+func TestFreshProjectControllerStartFailureKeepsTheResetBoundary(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
@@ -3171,9 +3190,11 @@ func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
+	// The earlier orchestrator's history stays above the reset divider; its
+	// open turn is not the replacement's.
+	if len(page.Messages) != 1 || page.Messages[0].ID != "old-message" || len(page.Activities) != 1 || len(page.Turns) != 0 {
+		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v, want the history and the reset divider",
+			page.Messages, page.Activities, page.Turns)
 	}
 }
 
@@ -3283,6 +3304,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if sampler, ok := conv.(*samplingConversation); ok {
 		base = sampler.fakeConversation
+	} else if recorder, ok := conv.(*messageRollbackRecorder); ok {
+		base = recorder.fakeConversation
 	}
 	h := &harness{
 		st:       st,
@@ -4003,11 +4026,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 &&
 			s.Activities[0].Status == domain.ActivityStatusPending &&
-			s.Activities[1].Status == domain.ActivityStatusPending
+			s.Activities[1].Status == domain.ActivityStatusPending &&
+			countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.approval.requested") == 2
 	})
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve first: %v", err)
+	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the answer recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 0 {
 		t.Fatalf("active resolution signals after first approval = %d, want 0 while another approval is pending", got)
@@ -4015,6 +4042,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-2", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve second: %v", err)
+	}
+	var requests []string
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityWaitingInput {
+			requests = append(requests, signal.ChatRequestID)
+		}
+	}
+	if !slices.Equal(requests, []string{"approval-1", "approval-2"}) {
+		t.Fatalf("waiting requests = %v", requests)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
@@ -4804,7 +4840,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }
@@ -6037,7 +6074,7 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	cfg := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale"},
+		WorkspacePath: t.TempDir(), Env: map[string]string{"AO_BROWSER_CAPABILITY": "stale", "AO_COMPUTER_USE_TARGET": "host-mac"},
 		PrepareControllerEnv: prepare,
 	}
 	type startResult struct {
@@ -6074,6 +6111,9 @@ func TestConcurrentReconcileAndResumeShareOneCredentialedControllerLaunch(t *tes
 	}
 	if got := providerStarts.Load(); got != 1 {
 		t.Fatalf("provider starts = %d, want 1", got)
+	}
+	if got := launchedEnv["AO_COMPUTER_USE_TARGET"]; got != "host-mac" {
+		t.Fatalf("CLI computer target = %q, want the same host-mac as MCP", got)
 	}
 	if got := launchedEnv["AO_BROWSER_CAPABILITY"]; got != "token-1" {
 		t.Fatalf("provider capability = %q, want token-1", got)

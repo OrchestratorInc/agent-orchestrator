@@ -13,7 +13,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpProject } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { BOAT_PROVIDER, CODER_PROVIDER, FREESTYLE_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES, DEFAULT_SETUP_STEP_TIMEOUT_MINUTES, MAX_SCRIPT_STEP_TIMEOUT_MINUTES, MIN_SCRIPT_STEP_TIMEOUT_MINUTES, gitHubFullName, parseLocalScriptStep,
 	parseScriptSteps, projectAdditionalRepos, repoDirName, scriptStepTimeoutMinutes, serializeLocalScriptStep, serializeScriptSteps, type ScriptStepDraft,
@@ -31,7 +31,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/t
 type Project = components["schemas"]["Project"];
 type ScriptKind = "setup" | "cleanup";
 
-export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+export function ProjectScriptsSettings({ projectId, onSaveState, asOrchestrator = false }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void; asOrchestrator?: boolean }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const query = useQuery({
@@ -39,12 +39,12 @@ export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: 
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
+	if (query.isLoading) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
+	if (query.isError || !query.data) return <p role="alert" className="px-(--settings-row-inset) text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p>;
 	const project = query.data;
 	const scratch = project.kind === "scratch";
 	const save = async (steps: ScriptSteps) => {
@@ -56,7 +56,7 @@ export function ProjectScriptsSettings({ projectId, onSaveState }: { projectId: 
 		};
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
 		if (current.error) throw apiErrorException(current.error);
-		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
+		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const latest = current.data.project as Project;
 		const { error } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: project.id } },
@@ -117,7 +117,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 }
 
 /** The cloud providers that run a project's Cleanup before deleting a session's workspace. */
-const CLEANUP_PROVIDERS = new Set([CODER_PROVIDER, FREESTYLE_PROVIDER, "docker"]);
+const CLEANUP_PROVIDERS = new Set([CODER_PROVIDER, FREESTYLE_PROVIDER, BOAT_PROVIDER, "docker"]);
 
 /** Whether Cleanup runs on provider; an unresolved provider ("") is not said not to. */
 function cleanupRunsOn(provider: string): boolean {

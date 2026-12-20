@@ -39,6 +39,9 @@ type connectorDTO struct {
 		Error string `json:"error"`
 	} `json:"statusDetail,omitempty"`
 	Tools []string `json:"tools"`
+
+	ProjectIDs         []string `json:"projectIds,omitempty"`
+	ExcludedProjectIDs []string `json:"excludedProjectIds,omitempty"`
 }
 
 type connectorEnvelopeDTO struct {
@@ -90,6 +93,9 @@ type connectorRequestDTO struct {
 	Auth      string            `json:"auth,omitempty"`
 	ProjectID *string           `json:"projectId,omitempty"`
 	Enabled   *bool             `json:"enabled,omitempty"`
+
+	ProjectIDs         []string `json:"projectIds,omitempty"`
+	ExcludedProjectIDs []string `json:"excludedProjectIds,omitempty"`
 }
 
 func newConnectorCommand(ctx *commandContext) *cobra.Command {
@@ -115,7 +121,8 @@ func newConnectorCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newConnectorAddCommand(ctx *commandContext) *cobra.Command {
-	var serverURL, name, auth, project string
+	var serverURL, name, auth string
+	var projects, excluded []string
 	var headers, env []string
 	var jsonOutput bool
 	cmd := &cobra.Command{
@@ -151,12 +158,25 @@ func newConnectorAddCommand(ctx *commandContext) *cobra.Command {
 					body.Auth = "header"
 				}
 			}
-			if strings.TrimSpace(project) != "" {
+			if len(projects) > 0 && len(excluded) > 0 {
+				return usageError{errors.New("choose either --project or --exclude-project")}
+			}
+			for _, project := range append(projects, excluded...) {
+				if strings.TrimSpace(project) == "" {
+					return usageError{errors.New("project cannot be empty")}
+				}
 				resolved, err := ctx.resolveSpawnProject(cmd.Context(), project)
 				if err != nil {
 					return err
 				}
-				body.ProjectID = &resolved.ID
+				switch {
+				case len(excluded) > 0:
+					body.ExcludedProjectIDs = append(body.ExcludedProjectIDs, resolved.ID)
+				case len(projects) == 1:
+					body.ProjectID = &resolved.ID
+				default:
+					body.ProjectIDs = append(body.ProjectIDs, resolved.ID)
+				}
 			}
 			var response connectorEnvelopeDTO
 			if err := ctx.postJSON(cmd.Context(), "connectors", body, &response); err != nil {
@@ -174,7 +194,8 @@ func newConnectorAddCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&auth, "auth", "", "Sign-in of a server URL: oauth, header or none (default: header with --header, else oauth)")
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "Request header as Name=value; repeat for more")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "Environment value of the command as NAME=value; repeat for more")
-	cmd.Flags().StringVarP(&project, "project", "p", "", "Only this project gets the connector (default: all projects)")
+	cmd.Flags().StringArrayVarP(&projects, "project", "p", nil, "Only these projects get the connector (repeat for more)")
+	cmd.Flags().StringArrayVar(&excluded, "exclude-project", nil, "All projects except these get the connector (repeat for more)")
 	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
@@ -202,8 +223,13 @@ func newConnectorListCommand(ctx *commandContext) *cobra.Command {
 				if !c.Enabled {
 					status = "off"
 				}
-				if c.ProjectID != nil {
+				switch {
+				case c.ProjectID != nil:
 					project = *c.ProjectID
+				case len(c.ProjectIDs) > 0:
+					project = strings.Join(c.ProjectIDs, ", ")
+				case len(c.ExcludedProjectIDs) > 0:
+					project = "all except " + strings.Join(c.ExcludedProjectIDs, ", ")
 				}
 				_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", c.Key, status, project, connectorTarget(c))
 			}

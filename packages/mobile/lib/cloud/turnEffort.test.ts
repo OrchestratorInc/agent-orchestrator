@@ -75,3 +75,16 @@ describe("a cloud chat turn's model and effort", () => {
 		expect(cloudTurnSettings([], { model: "", currentModel: "" }, {})).toEqual({});
 	});
 });
+
+describe("a cloud chat turn's Fast mode", () => {
+	const fast: CloudChatModel[] = [
+		{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
+		{ id: "haiku", displayName: "Haiku", default: false },
+	];
+	const session = { model: "opus", currentModel: "opus" };
+
+	it("is carried only on a model that has it", () => {
+		expect(cloudTurnSettings(fast, session, { fastMode: true })).toEqual({ model: "opus", fastMode: true });
+		expect(cloudTurnSettings(fast, session, { model: "haiku", fastMode: true })).toEqual({ model: "haiku" });
+	});
+});

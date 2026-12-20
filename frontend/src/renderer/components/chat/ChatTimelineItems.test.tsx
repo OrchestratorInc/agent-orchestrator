@@ -5,10 +5,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	ActivityRow,
 	AdaptiveStreamPacingContext,
+	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
 	HumanMessage,
+	BubbleReplies,
 	LiveResponseStatus,
+	SteerMessage,
 	liveTaskLabel,
 	markdownPreview,
 	ProviderSwitchMarker,
@@ -88,6 +91,46 @@ function drain(from = 0, limitMs = 5000) {
 	while (frames.size && now - from < limitMs) runFrame((now += 16));
 	return now - from;
 }
+
+describe("A bot's reply while it streams", () => {
+	it("marks only the bubble still being written, so it wraps plainly until it lands", () => {
+		const text = "Run this first.\n\n```sh\nnpm test\n```\n\nThen tell me what fails";
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const bubbles = (ui: ReactNode) => <QueryClientProvider client={client}><BubbleReplies.Provider value>{ui}</BubbleReplies.Provider></QueryClientProvider>;
+		const view = render(bubbles(<AssistantMessage message={message({ text, streaming: false })} />));
+		expect(document.querySelector("[data-bubble-streaming]")).toBeNull();
+		view.rerender(bubbles(<AssistantMessage message={message({ text, streaming: true, revision: 2 })} />));
+		const parts = [...document.querySelectorAll("[data-bubble-part]")];
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.map((part) => part.hasAttribute("data-bubble-streaming"))).toEqual([...parts.slice(1).map(() => false), true]);
+	});
+});
+
+describe("SteerMessage in a bubbles chat", () => {
+	const steer = (createdAt: string) => ({
+		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,
+		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
+	});
+
+	it("shows no Steered mark and no Delivered or Read, just sent or not", () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		expect(screen.getByText("go left")).toBeInTheDocument();
+		expect(screen.queryByText("Steered")).toBeNull();
+		expect(screen.queryByText("Delivered")).toBeNull();
+		expect(screen.queryByText("Read")).toBeNull();
+	});
+
+	it("offers Copy on right-click, as the other bubbles do", async () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		fireEvent.contextMenu(screen.getByText("go left"));
+		expect(await screen.findByRole("menuitem", { name: "Copy" })).toBeInTheDocument();
+	});
+
+	it("keeps Steered in any other chat", () => {
+		render(<SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} />);
+		expect(screen.getByText("Steered")).toBeInTheDocument();
+	});
+});
 
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
@@ -222,13 +265,13 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
-	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
+	it.each([["Working", { pending: true }], ["Resume", { disabled: true }]] as const)("keeps limited-prompt retry errors visible while recovery is unavailable: %s", (name, control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name }));
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
@@ -1213,5 +1256,37 @@ describe("markdownPreview", () => {
 		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
 		expect(head).toHaveLength(240);
 		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
+	});
+});
+
+describe("ApprovalCard outside the composer", () => {
+	it("shows a plan exit's plan, not the request's title as a command", () => {
+		render(
+			<ApprovalCard
+				activity={{
+					kind: "activity",
+					id: "approval-plan",
+					turnId: "turn-1",
+					sequence: 1,
+					revision: 0,
+					activityKind: "approval",
+					status: "pending",
+					summary: "Ready to code?",
+					requestId: "plan-request",
+					decisions: [
+						{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
+						{ id: "plan", label: "No, keep planning", kind: "reject_once" },
+					],
+					detail: { toolKind: "switch_mode", input: { plan: "1. Update the approval card" } },
+					createdAt: "2026-08-08T00:00:00Z",
+				}}
+			/>,
+		);
+		expect(screen.getByText("Ready to code?")).toBeInTheDocument();
+		expect(screen.getByText("Plan")).toBeInTheDocument();
+		expect(screen.getByText("Update the approval card")).toBeInTheDocument();
+		expect(screen.queryByText("Command")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
 	});
 });

@@ -45,6 +45,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -77,6 +78,10 @@ const (
 	// it takes while bytes keep arriving.
 	uploadIdleTimeout = 2 * time.Minute
 )
+
+// MaxSpawnBodyBytes is the largest session-start body the controller accepts;
+// middleware that peeks at that body reads no less.
+const MaxSpawnBodyBytes = maxSpawnBodyBytes
 
 // blockedAttachmentMimes contains MIME types that are explicitly rejected for
 // security reasons. SVG is excluded because it is XML that can carry active
@@ -237,10 +242,22 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
-	HostID    string
+	// ShareLinks nil leaves the share-links routes unimplemented.
+	ShareLinks *sessionartifacts.ShareLinks
+	HostID     string
 	// LatestMessages fills each listed chat session's latestMessage; nil
 	// leaves chats with only what their metadata holds.
 	LatestMessages SessionLatestMessageReader
+	// ReadStates holds how far each session has been read; nil leaves sessions
+	// without read state and the read route unimplemented.
+	ReadStates SessionReadStateStore
+}
+
+// SessionReadStateStore reads and moves sessions' read positions.
+type SessionReadStateStore interface {
+	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
+	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
+	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
 }
 
 // SessionLatestMessageReader reads chat sessions' newest transcript text in
@@ -271,6 +288,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
 	c.registerArtifactSnapshotRoutes(r)
+	c.registerShareLinkRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -308,6 +326,22 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/transfer", c.transferState)
+	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
+	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
+	r.Put("/sessions/transfer/{transferId}/archive", c.putTransferArchive)
+	r.Post("/sessions/transfer/{transferId}/cancel", c.cancelReceive)
+	r.Post("/sessions/transfer/receive", c.receiveTransfer)
+	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
+	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)
+	r.Post("/sessions/{sessionId}/move", c.startHostMove)
+	r.Get("/sessions/{sessionId}/move", c.getHostMove)
+	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
+	r.Post("/sessions/{sessionId}/move-request", c.requestMove)
+	r.Get("/sessions/{sessionId}/move-request", c.getMoveRequest)
+	r.Delete("/sessions/{sessionId}/move-request", c.clearMoveRequest)
+	r.Post("/projects/{id}/move", c.startProjectMove)
+	r.Get("/projects/{id}/move", c.getProjectMove)
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
@@ -329,8 +363,10 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/activity/codewhale", c.codewhaleActivity)
 	r.Post("/sessions/{sessionId}/pin", c.pin)
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
+	r.Post("/sessions/{sessionId}/read", c.markRead)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
+	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
@@ -361,8 +397,14 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
-		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	// Every client polls this list; one that has not changed costs a 304.
+	writeJSONWithETag(w, r, ListSessionsResponse{
+		Sessions:   views,
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -420,7 +462,11 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if text, token := relayed(r, in.Prompt); token {
-		in.Prompt, in.ParentSessionID = text, ""
+		in.Prompt, in.SenderSessionID = text, ""
+		// A subagent works for the session it names; any other session would start as its child.
+		if in.Kind != domain.KindSubagent {
+			in.ParentSessionID = ""
+		}
 	}
 	// displayName is optional at the API (the desktop new-task dialog omits it
 	// and the read model falls back to the session id). `ao spawn` makes it
@@ -433,6 +479,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if in.Isolation != "" && (in.Kind != domain.KindSubagent || in.Isolation != "shared" && in.Isolation != "worktree") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
+		return
 	}
 	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
@@ -452,7 +502,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -642,7 +692,11 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	views := c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)})
+	views, err := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
@@ -2465,6 +2519,42 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
+func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil || c.ReadStates == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/read")
+		return
+	}
+	var in MarkSessionReadRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		return
+	}
+	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if in.Unread {
+		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
+	} else {
+		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	views, err := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
+}
+
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
@@ -3124,6 +3214,29 @@ func capActivityText(v string, maxLen int) string {
 	return strings.ToValidUTF8(string([]byte(v)[:head])+marker+string([]byte(v)[len(v)-tail:]), "?")
 }
 
+// OrchestratorChatEnsurer makes sure a project's orchestrator runs in Chat.
+// It is separate from SessionService so services that predate V2 need not
+// implement it.
+type OrchestratorChatEnsurer interface {
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+}
+
+// ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
+// It is idempotent: a second call while a switch runs joins it.
+func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorChatEnsurer)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
 func (c *SessionsController) spawnOrchestrator(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/orchestrators")
@@ -3226,10 +3339,10 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	}
 	switch kind := domain.SessionKind(q.Get("kind")); kind {
 	case "":
-	case domain.KindWorker, domain.KindOrchestrator:
+	case domain.KindWorker, domain.KindOrchestrator, domain.KindSubagent:
 		filter.Kind = kind
 	default:
-		return sessionsvc.ListFilter{}, errors.New("kind must be worker or orchestrator")
+		return sessionsvc.ListFilter{}, errors.New("kind must be worker, orchestrator or subagent")
 	}
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
@@ -3550,6 +3663,31 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 		}
 	}
 	return views
+}
+
+// withReadStates fills each listed session's reply and read positions.
+func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) ([]SessionView, error) {
+	if c.ReadStates == nil || len(views) == 0 {
+		return views, nil
+	}
+	ids := make([]domain.SessionID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	states, err := c.ReadStates.SessionReadStates(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range views {
+		state, ok := states[views[i].ID]
+		if !ok {
+			continue
+		}
+		views[i].ReplyAt = optionalTime(state.ReplyAt)
+		views[i].ReadAt = optionalTime(state.ReadAt)
+		views[i].Unread = state.Unread()
+	}
+	return views, nil
 }
 
 // metadataLatestMessage is a terminal session's newest turn text as its agent's

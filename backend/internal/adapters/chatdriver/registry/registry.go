@@ -11,17 +11,25 @@ import (
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/amp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/auggie"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/autohand"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codewhale"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	commandcodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/continueagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/crush"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/devin"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fx"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/goose"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
@@ -29,16 +37,27 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mimocode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openhands"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/stakpak"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/autohandacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
@@ -46,8 +65,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/cursoracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/devinacp"
 	dockeragentacp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/droidacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/fxacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/geminiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/gooseacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/grokacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/hermesacp"
@@ -55,11 +77,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimchiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kiroacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/mimocodeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/minimaxcodeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/museacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/ompacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openhandsacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openinterpreteracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/primeagentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/stakpakacp"
 	unrealchat "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/vibeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -164,6 +193,44 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(dockeragentacp.New(dockerAgentPlugin, log), dockerAgentPlugin)
 	hermesPlugin := hermes.New()
 	add(hermesacp.New(hermesPlugin, log), hermesPlugin)
+	// First-party ACP servers, each verified to advertise session/load.
+	geminiPlugin := gemini.New()
+	add(geminiacp.New(geminiPlugin, log), geminiPlugin)
+	minimaxcodePlugin := minimaxcode.New()
+	add(minimaxcodeacp.New(minimaxcodePlugin, log), minimaxcodePlugin)
+	mimocodePlugin := mimocode.New()
+	add(mimocodeacp.New(mimocodePlugin, log), mimocodePlugin)
+	devinPlugin := devin.New()
+	add(devinacp.New(devinPlugin, log), devinPlugin)
+	musePlugin := muse.New()
+	add(museacp.New(musePlugin, log), musePlugin)
+	fxPlugin := fx.New()
+	add(fxacp.New(fxPlugin, log), fxPlugin)
+	openinterpreterPlugin := openinterpreter.New()
+	add(openinterpreteracp.New(openinterpreterPlugin, log), openinterpreterPlugin)
+	stakpakPlugin := stakpak.New()
+	add(stakpakacp.New(stakpakPlugin, log), stakpakPlugin)
+	primeagentPlugin := primeagent.New()
+	add(primeagentacp.New(primeagentPlugin, log), primeagentPlugin)
+	openhandsPlugin := openhands.New()
+	add(openhandsacp.New(openhandsPlugin, log), openhandsPlugin)
+	// Headless CLIs with no ACP server run behind `ao chat-bridge`.
+	aiderPlugin := aider.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessAider), aiderPlugin, log), aiderPlugin)
+	ampPlugin := amp.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessAmp), ampPlugin, log), ampPlugin)
+	crushPlugin := crush.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessCrush), crushPlugin, log), crushPlugin)
+	continueagentPlugin := continueagent.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessContinue), continueagentPlugin, log), continueagentPlugin)
+	memcodePlugin := memcode.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessMemcode), memcodePlugin, log), memcodePlugin)
+	codewhalePlugin := codewhale.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessCodewhale), codewhalePlugin, log), codewhalePlugin)
+	mastracodePlugin := mastracode.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessMastraCode), mastracodePlugin, log), mastracodePlugin)
+	tauPlugin := tau.New()
+	add(bridgeacp.New(bridgeRecipe(domain.HarnessTau), tauPlugin, log), tauPlugin)
 	return r
 }
 
@@ -200,4 +267,13 @@ func (r *Registry) Harnesses() []domain.AgentHarness {
 		out = append(out, harness)
 	}
 	return out
+}
+
+// bridgeRecipe panics on a missing recipe, which is a build defect.
+func bridgeRecipe(harness domain.AgentHarness) bridgeacp.Recipe {
+	recipe, err := bridgeacp.RecipeFor(harness)
+	if err != nil {
+		panic(err)
+	}
+	return recipe
 }

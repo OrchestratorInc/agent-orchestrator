@@ -123,7 +123,15 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 				return acpdriver.Launch{}, err
 			}
 			if target.cli {
-				return acpdriver.Launch{Command: target.path, Args: cliLaunchArgs(env, resolve.getenv), Env: env}, nil
+				logPath := rollbackLogPath(cfg)
+				if err := prepareRollbackLog(logPath); err != nil {
+					// Only rollback reads this log; the session still starts without it.
+					if log != nil {
+						log.Warn("agy: rollback log unavailable; rollback will be refused", "error", err)
+					}
+					logPath = ""
+				}
+				return acpdriver.Launch{Command: target.path, Args: cliLaunchArgs(env, resolve.getenv, logPath), Env: env}, nil
 			}
 			if env[harnessPathEnvVar] == "" {
 				if harness := resolve.harnessPath(target.path); harness != "" {
@@ -142,9 +150,10 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 			}
 			return agy.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
 		},
-		SessionOptions:    sessionOptions,
-		SplitModelVariant: splitModelVariant,
-		SessionPreamble:   sessionPreamble,
+		SessionOptions:     sessionOptions,
+		SplitModelVariant:  splitModelVariant,
+		SessionPreamble:    sessionPreamble,
+		PromptErrorFailure: promptErrorFailure,
 		// Every request Antigravity raises is answered by the user, except under
 		// `agy acp` in AO's auto modes (see permissionPolicy). AO never selects
 		// allow_always, which would let a cached grant survive a later switch to
@@ -153,11 +162,14 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
 		// Subagents run as agy sessions of their own; see subagents.go.
 		ChildSessions: childSessions(agy.GeminiHome),
+		// Rollback reaches agy's own rewind; ACP has no method for it.
+		Rollback: newRewinder().rollback(),
 		// run_command hands a command to the background once its
 		// WaitMsBeforeAsync passes, and the turn can end while it runs.
 		// Antigravity reports its exit later, then answers it in a cycle of its
 		// own, so the command is a background task, not a failed tool.
-		ToolsOutliveTurn: true,
+		ToolsOutliveTurn:        true,
+		PendingQuestionFallback: true,
 	}
 }
 
@@ -167,8 +179,14 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 // ignores the GEMINI_HOME variable and stores under its --gemini-dir, so a
 // GEMINI_HOME set for the session or inherited by the daemon is passed as that
 // flag, the same precedence agy.GeminiHome uses.
-func cliLaunchArgs(env map[string]string, getenv func(string) string) []string {
+//
+// logPath, when set, moves agy's log to a file AO reads back for the port of the
+// server rollback uses; see rollback.go.
+func cliLaunchArgs(env map[string]string, getenv func(string) string, logPath string) []string {
 	args := []string{"acp", "--app-data-dir", agy.ACPStorageDir}
+	if logPath != "" {
+		args = append(args, "--log-file", logPath)
+	}
 	home := strings.TrimSpace(env[agy.GeminiHomeEnv])
 	if home == "" {
 		home = strings.TrimSpace(getenv(agy.GeminiHomeEnv))
@@ -296,4 +314,12 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 		return nil
 	}
 	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
+}
+
+func promptErrorFailure(err error, _ bool) error {
+	sentence := acpdriver.RequestErrorUsageLimit(err)
+	if sentence == "" {
+		return nil
+	}
+	return ports.NewChatProviderFailure(sentence, "", err)
 }
