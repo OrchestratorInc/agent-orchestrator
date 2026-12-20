@@ -1376,9 +1376,14 @@ const EditorBridge = forwardRef<
 				});
 			},
 			insertToken: (trigger, value) => {
+				flushPendingRef.current();
 				editor.update(() => {
-					$insertComposerToken(trigger, value);
-				}, { discrete: true });
+					const liveTrigger = editorSnapshot().trigger;
+					const resolved = liveTrigger && liveTrigger.key === trigger.key && liveTrigger.kind === trigger.kind
+						? liveTrigger
+						: trigger;
+					$insertComposerToken(resolved, value);
+				}, { discrete: true, tag: IMMEDIATE_SNAPSHOT_TAG });
 				flushPendingRef.current();
 			},
 			appendText: (text) => {
@@ -1390,9 +1395,14 @@ const EditorBridge = forwardRef<
 				flushPendingRef.current();
 			},
 			removeTrigger: (trigger) => {
+				flushPendingRef.current();
 				editor.update(() => {
-					$removeComposerTrigger(trigger);
-				}, { discrete: true });
+					const liveTrigger = editorSnapshot().trigger;
+					const resolved = liveTrigger && liveTrigger.key === trigger.key && liveTrigger.kind === trigger.kind
+						? liveTrigger
+						: trigger;
+					$removeComposerTrigger(resolved);
+				}, { discrete: true, tag: IMMEDIATE_SNAPSHOT_TAG });
 				flushPendingRef.current();
 			},
 			dictate: (text) => {

@@ -215,4 +215,22 @@ describe("comment mention completion", () => {
 		await waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
 		expect(onReply).toHaveBeenCalledWith("@zzz", [], false);
 	});
+
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { pane, onReply } = renderPane({ mentionSource: mentionSource() });
+		const field = within(pane).getByRole("combobox");
+		await typeInLexicalEditor(field, "@");
+		const bobOption = screen.getByRole("option", { name: /^Bob$/ });
+
+		await insertWithoutPostPaintFlush(field, "B");
+		fireEvent.mouseDown(bobOption);
+		fireEvent.click(bobOption);
+
+		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Bob");
+		expect(lexicalEditorText(field)).toBe("@Bob ");
+
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onReply).toHaveBeenCalledTimes(1));
+		expect(onReply).toHaveBeenCalledWith("@Bob", [{ kind: "person", id: "u-bob", name: "Bob" }], false);
+	});
 });

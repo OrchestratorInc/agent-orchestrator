@@ -5029,6 +5029,189 @@ describe("debounced draft persistence", () => {
 			view.unmount();
 		}
 	});
+
+	it("preserves a failed draft save across a real unmount before the debounce expires and recovers it on remount", async () => {
+		const sessionId = "debounce-real-unmount-quota";
+		writeChatComposerText(sessionId, "old saved draft");
+		const unsaved = "old saved draft + unsaved";
+		const storage = window.localStorage;
+		const write = storage.setItem.bind(storage);
+		let failWrite = true;
+		const setItem = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+			if (failWrite && JSON.parse(value).composer?.text === unsaved) {
+				throw new DOMException("full", "QuotaExceededError");
+			}
+			write(key, value);
+		});
+		const composerRef = createRef<ChatComposerHandle>();
+		let mounted: ReturnType<typeof render> | undefined;
+		try {
+			mounted = render(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionId} />);
+			const firstField = screen.getByLabelText("Message the agent");
+			await typeInComposer(firstField, " + unsaved");
+			expect(composerWireText(firstField)).toBe(unsaved);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("old saved draft");
+
+			mounted.unmount();
+			mounted = undefined;
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("old saved draft");
+
+			mounted = render(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionId} />);
+			const remountedField = screen.getByLabelText("Message the agent");
+			await waitFor(() => expect(composerWireText(remountedField)).toBe(unsaved));
+			expect(screen.getByRole("alert")).toBeInTheDocument();
+			expect(composerRef.current?.hasUnsavedText?.()).toBe(true);
+			expect(readChatSessionDraft(sessionId).composer.text).toBe("old saved draft");
+
+			mounted.unmount();
+			mounted = undefined;
+			failWrite = false;
+
+			mounted = render(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionId} />);
+			const recoveredField = screen.getByLabelText("Message the agent");
+			await waitFor(() => expect(composerWireText(recoveredField)).toBe(unsaved));
+			expect(readChatSessionDraft(sessionId).composer.text).toBe(unsaved);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			expect(composerRef.current?.hasUnsavedText?.()).toBe(false);
+		} finally {
+			setItem.mockRestore();
+			mounted?.unmount();
+		}
+	});
+
+	it("keeps a failed inactive draft in unsaved recovery when retry hits a revision mismatch", async () => {
+		const sessionA = "debounce-mismatch-recovery-a";
+		const sessionB = "debounce-mismatch-recovery-b";
+		writeChatComposerText(sessionA, "stored draft A");
+		writeChatComposerText(sessionB, "stored draft B");
+		const unsavedA = "stored draft A + unsaved";
+		const storage = window.localStorage;
+		const read = storage.getItem.bind(storage);
+		let failReadA = false;
+		const getItem = vi.spyOn(storage, "getItem").mockImplementation((key) => {
+			if (failReadA && key.includes(sessionA)) {
+				throw new DOMException("blocked", "SecurityError");
+			}
+			return read(key);
+		});
+		const composerRef = createRef<ChatComposerHandle>();
+		const view = render(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionA} />);
+		const field = screen.getByLabelText("Message the agent");
+		try {
+			await typeInComposer(field, " + unsaved");
+			expect(composerWireText(field)).toBe(unsavedA);
+			failReadA = true;
+
+			view.rerender(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionB} />);
+			await waitFor(() => expect(composerWireText(field)).toBe("stored draft B"));
+
+			failReadA = false;
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("stored draft A");
+
+			view.rerender(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionA} />);
+			await waitFor(() => expect(composerWireText(field)).toBe(unsavedA));
+			expect(screen.getByRole("alert")).toBeInTheDocument();
+			expect(composerRef.current?.hasUnsavedText?.()).toBe(true);
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("stored draft A");
+
+			view.rerender(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionB} />);
+			await waitFor(() => expect(composerWireText(field)).toBe("stored draft B"));
+			view.rerender(<ChatComposer focusRef={composerRef} onSend={vi.fn()} draftSessionId={sessionA} />);
+			await waitFor(() => expect(composerWireText(field)).toBe(unsavedA));
+			expect(screen.getByRole("alert")).toBeInTheDocument();
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("stored draft A");
+		} finally {
+			getItem.mockRestore();
+			view.unmount();
+		}
+	});
+
+	it("clears a retained failed inactive write when clearAcceptedDraft resets the stored draft", async () => {
+		const sessionA = "debounce-clear-accepted-resets-failed-a";
+		const sessionB = "debounce-clear-accepted-resets-failed-b";
+		const firstSend = deferred<void>();
+		const onSend = vi.fn().mockReturnValueOnce(firstSend.promise).mockResolvedValue(undefined);
+		const storage = window.localStorage;
+		const read = storage.getItem.bind(storage);
+		let failReadA = false;
+		const getItem = vi.spyOn(storage, "getItem").mockImplementation((key) => {
+			if (failReadA && key.includes(sessionA)) {
+				throw new DOMException("blocked", "SecurityError");
+			}
+			return read(key);
+		});
+		const view = render(<ChatComposer onSend={onSend} draftSessionId={sessionA} />);
+		const field = screen.getByLabelText("Message the agent");
+		try {
+			await typeInComposer(field, "first request");
+			fireEvent.keyDown(field, { key: "Enter" });
+			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+			await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+
+			await typeInComposer(field, "stale failed draft");
+			failReadA = true;
+			view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionB} />);
+			await waitFor(() => expect(composerWireText(field)).toBe(""));
+
+			failReadA = false;
+			await act(async () => {
+				firstSend.resolve();
+				await firstSend.promise;
+			});
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("");
+			expect(readChatSessionDraft(sessionA).composer.revision).toBe(0);
+
+			view.rerender(<ChatComposer onSend={onSend} draftSessionId={sessionA} />);
+			await waitFor(() => expect(composerWireText(field)).toBe(""));
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("");
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		} finally {
+			getItem.mockRestore();
+			view.unmount();
+		}
+	});
+
+	it("keeps modifier tracking across steering eligibility changes without re-rendering while steering is unavailable", async () => {
+		useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn().mockResolvedValue(undefined);
+		const onRender = vi.fn();
+		const view = render(
+			<Profiler id="composer-modifier-tracking" onRender={onRender}>
+				<ChatComposer onSend={onSend} onSteer={onSteer} willQueue canSteer={false} />
+			</Profiler>,
+		);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "steer when running");
+		expect(screen.getByRole("button", { name: "Queue message" })).toBeEnabled();
+
+		onRender.mockClear();
+		act(() => {
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
+		});
+		expect(onRender).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+
+		view.rerender(
+			<Profiler id="composer-modifier-tracking" onRender={onRender}>
+				<ChatComposer onSend={onSend} onSteer={onSteer} willQueue canSteer />
+			</Profiler>,
+		);
+		expect(screen.getByRole("button", { name: "Steer message" })).toBeEnabled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Steer message" }));
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		expect(onSteer.mock.calls[0]?.[0]).toBe("steer when running");
+		expect(onSend).not.toHaveBeenCalled();
+
+		act(() => {
+			window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta", metaKey: false }));
+		});
+		await typeInComposer(field, "next queued");
+		expect(screen.getByRole("button", { name: "Queue message" })).toBeEnabled();
+		view.unmount();
+	});
 });
 
 describe("post-paint snapshot deferral", () => {

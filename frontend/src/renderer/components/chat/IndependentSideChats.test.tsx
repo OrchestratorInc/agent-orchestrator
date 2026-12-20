@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
 import { lexicalEditorText, placeLexicalCaretAtEnd, typeAndPressInLexicalEditor, typeInLexicalEditor } from "../../test/lexical";
@@ -19,7 +20,7 @@ const side = {
 
 function renderSideComposer(
 	draft = emptySideChatDraft(),
-	flags: { sending?: boolean; ready?: boolean; deliveryPending?: boolean } = {},
+	flags: { sending?: boolean; ready?: boolean; deliveryPending?: boolean; filePaths?: readonly string[] } = {},
 	canCreate = true,
 	skills = [{ name: "review", displayName: "review", source: "repo" }],
 ) {
@@ -126,6 +127,22 @@ describe("side composer slash menu", () => {
 
 		await typeAndPressInLexicalEditor(field, "b", "Tab");
 		expect(lexicalEditorText(field)).toBe("/btw ");
+	});
+
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), { filePaths: ["src/alpha.ts", "src/bob.ts"] });
+		await typeInLexicalEditor(field, "@");
+		const bobOption = screen.getByRole("option", { name: /bob\.ts/ });
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "b");
+		});
+		fireEvent.mouseDown(bobOption);
+		fireEvent.click(bobOption);
+		expect(field.querySelector('[data-composer-token="file"]')).toHaveTextContent("bob.ts");
+		expect(lexicalEditorText(field)).toBe("src/bob.ts ");
 	});
 
 	it("shows ordered references in a removable compact summary", async () => {

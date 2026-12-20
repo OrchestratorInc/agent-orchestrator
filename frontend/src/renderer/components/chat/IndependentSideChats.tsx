@@ -156,7 +156,9 @@ export function SideComposer({
 		: next?.kind === "file" && filePaths ? rankFiles(filePaths, next.query) : [];
 	const suggestions = trigger && trigger.key !== dismissed ? rank(trigger) : [];
 	const choose = (value: string) => {
-		if (trigger) editor.current?.insertToken(trigger, value);
+		editor.current?.flushPendingSnapshot();
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		if (liveTrigger && liveTrigger.key !== dismissed) editor.current?.insertToken(liveTrigger, value);
 	};
 	useEffect(() => {
 		if (editor.current?.getSnapshot().text === draft.text) return;

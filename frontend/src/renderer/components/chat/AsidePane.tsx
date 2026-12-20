@@ -584,11 +584,18 @@ function AsideReplyBox({
 	}, []);
 
 	const pick = useCallback((value: string) => {
-		const mention = suggestions.find((suggestion) => suggestion.value === value)?.mention;
-		if (!trigger || !mention) return;
-		editor.current?.insertToken(trigger, mention);
+		editor.current?.flushPendingSnapshot();
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		if (!liveTrigger) return;
+		const mention =
+			suggestionsFor(liveTrigger, dismissedKeyRef.current).find((suggestion) => suggestion.value === value)?.mention ??
+			(trigger && trigger.key === liveTrigger.key && trigger.kind === liveTrigger.kind
+				? suggestions.find((suggestion) => suggestion.value === value)?.mention
+				: undefined);
+		if (!mention) return;
+		editor.current?.insertToken(liveTrigger, mention);
 		editor.current?.focus();
-	}, [suggestions, trigger]);
+	}, [suggestions, suggestionsFor, trigger]);
 
 	// Sends the box's draft through `send` (onSend, or a fallback the error offers).
 	const submitWith = useCallback(async (

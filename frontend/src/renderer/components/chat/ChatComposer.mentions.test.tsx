@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendTextToChat } from "../../lib/chat-context-bus";
@@ -217,6 +218,27 @@ describe("mention chips", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe("@Platform heads up");
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "team", id: "t-platform", name: "Platform" }]);
+	});
+
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { field, onSend } = renderComposer({ mentions: mentions() });
+		await typeInLexicalEditor(field, "@");
+		fireEvent.click(within(screen.getByRole("listbox")).getByText("People"));
+		const benRow = within(screen.getByRole("listbox")).getByText("Ben Ortiz");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "B");
+		});
+		fireEvent.mouseDown(benRow);
+		fireEvent.click(benRow);
+		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Ben Ortiz");
+		expect(lexicalEditorText(field)).toBe("@Ben Ortiz ");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe("@Ben Ortiz");
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
 	});
 
 	it("sends a message without chips as before, with no tokens", async () => {
