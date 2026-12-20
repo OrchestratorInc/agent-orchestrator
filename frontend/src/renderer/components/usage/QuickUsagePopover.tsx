@@ -76,19 +76,31 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 	const now = useNow(30_000);
 	const [refreshing, setRefreshing] = useState(false);
 	const [refreshError, setRefreshError] = useState<string | null>(null);
+	const [refreshErrorAt, setRefreshErrorAt] = useState<number | null>(null);
 	const providers = useMemo(() => groupAccounts(accounts.data ?? []), [accounts.data]);
 
 	useEffect(() => {
-		if (accounts.data && !accounts.error) setRefreshError(null);
-	}, [accounts.data, accounts.error, accounts.dataUpdatedAt]);
+		if (!refreshError || !accounts.data) return;
+		const recovered = accounts.data.some((account) => {
+			const fetchedAt = account.limits?.fetchedAt;
+			return fetchedAt !== undefined && (refreshErrorAt === null || Date.parse(fetchedAt) > refreshErrorAt);
+		});
+		if (recovered) {
+			setRefreshError(null);
+			setRefreshErrorAt(null);
+		}
+	}, [accounts.data, accounts.dataUpdatedAt, refreshError, refreshErrorAt]);
 
 	const refresh = async () => {
+		const startedAt = Date.now();
 		setRefreshing(true);
 		setRefreshError(null);
+		setRefreshErrorAt(null);
 		try {
 			await actions.refresh();
 		} catch (error) {
 			setRefreshError(error instanceof Error ? error.message : String(error));
+			setRefreshErrorAt(startedAt);
 		} finally {
 			setRefreshing(false);
 		}
