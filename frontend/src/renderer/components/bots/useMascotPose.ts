@@ -9,6 +9,7 @@ const blink: Frame[] = [
 	[100, { eyes: "blink" }],
 	[50, { eyes: "half" }],
 ];
+const previewBlink: Frame[] = [[1800, rest], ...blink, [1800, rest]];
 const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
 const activeFrames: Frame[] = [...play, ...blink, ...play, [240, { eyes: "smile" }]];
 const sequence: Frame[] = [
@@ -90,7 +91,7 @@ function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	return { turn: yaw < 0 ? 13 : yaw > 0 ? 12 : 0, pitch, dx: Math.round(x / scale), dy: pitch ? 0 : Math.round(y / scale) };
 }
 
-export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean) {
+export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean, blinking: boolean) {
 	const ref = useRef<SVGSVGElement>(null);
 	const working = useContext(WorkingMascot);
 	const [pose, setPose] = useState<Pose>(rest);
@@ -115,7 +116,7 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean)
 			if (working === "paused") return;
 			let gaze = rest;
 			let current = rest;
-			const frames = busy ? activeFrames : sequence;
+			const frames = busy ? activeFrames : blinking ? previewBlink : sequence;
 			const idle = () => {
 				let index = 0;
 				const next = () => {
@@ -134,13 +135,13 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean)
 			setPose(rest);
 			if (!sidebar && el.getBoundingClientRect().height < 32) return;
 			const animate = !sidebar && !!el.closest("[data-bot-panel]");
-			if (animate || busy) idle();
+			if (animate || busy || blinking) idle();
 
 			unsubscribe = subscribe((point) => {
 				const frame = follow(el, sidebar, point);
 				if (frame.turn === gaze.turn && frame.pitch === gaze.pitch && frame.dx === gaze.dx && frame.dy === gaze.dy) return;
 				gaze = frame;
-				if (busy) {
+				if (busy || blinking) {
 					setPose({ ...current, ...gaze });
 					return;
 				}
@@ -172,6 +173,6 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean)
 			reduced.removeEventListener("change", start);
 			document.removeEventListener("visibilitychange", start);
 		};
-	}, [sidebar, preview, working, busy]);
+	}, [sidebar, preview, working, busy, blinking]);
 	return { ref, pose };
 }

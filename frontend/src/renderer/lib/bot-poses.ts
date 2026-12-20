@@ -44,7 +44,7 @@ export function mascotRuns(character: BotCharacter, instrument: boolean, frame: 
 	const c = instrument ? character : "plain";
 	const lowered = gazeY > 0 && (c === "trumpeter" || c === "singer");
 	const dy = lowered ? 0 : gazeY;
-	const expression = lowered ? "half" : eyes;
+	const expression = lowered && eyes !== "blink" ? "half" : eyes;
 	const grid = botGrid(character, instrument);
 	const tool: Pixel[] = [],
 		arm: Pixel[] = [],

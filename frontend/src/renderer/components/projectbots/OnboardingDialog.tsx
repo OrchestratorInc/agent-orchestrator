@@ -112,7 +112,7 @@ export function OnboardingBack({ onClick, disabled }: { onClick: () => void; dis
 export function PreviewMascot({ look }: { look: string }) {
 	return (
 		<span aria-hidden="true" className="flex h-28 w-32 items-end justify-center">
-			<BotMascot color={look} className="mb-1.5 h-24 w-28" />
+			<BotMascot blinking color={look} className="mb-1.5 h-24 w-28" />
 		</span>
 	);
 }

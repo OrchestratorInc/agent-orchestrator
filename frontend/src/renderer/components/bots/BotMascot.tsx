@@ -24,6 +24,7 @@ export interface BotMascotProps {
 	size?: BotMascotSize;
 	sidebar?: boolean;
 	working?: boolean;
+	blinking?: boolean;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -41,6 +42,7 @@ export function BotMascot({
 	baton = true,
 	sidebar = false,
 	working = false,
+	blinking = false,
 	size = "md",
 	className,
 	label,
@@ -55,7 +57,7 @@ export function BotMascot({
 		H: `color-mix(in oklch, ${base} 65%, white)`,
 		D: `color-mix(in oklch, ${base} 68%, black)`,
 	};
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working);
+	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
 	const runs = mascotRuns(who, baton, pose);
 	return (
 		<svg
