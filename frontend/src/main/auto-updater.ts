@@ -5,7 +5,7 @@ import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
 import { CancellationToken } from "builder-util-runtime";
 import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
-import { startMacUpdateProgress } from "./mac-update-progress";
+import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
@@ -697,6 +697,7 @@ const AUTOMATIC_UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const AUTOMATIC_UPDATE_RETRY_CAP_MS = 4 * 60 * 60 * 1000;
 let automaticRetryFailures = 0;
 let automaticUpdateTimer: ReturnType<typeof setInterval> | undefined;
+let deferredStartupCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let automaticUpdateTimerIntervalMs: number | undefined;
 type UpdaterOperation =
   | "automatic-check"
@@ -2871,6 +2872,10 @@ function schedulePeriodicAutomaticUpdateCheck(
 }
 
 function stopPeriodicAutomaticUpdateCheck(): void {
+  if (deferredStartupCheckTimer !== undefined) {
+    clearTimeout(deferredStartupCheckTimer);
+    deferredStartupCheckTimer = undefined;
+  }
   if (automaticUpdateTimer === undefined) return;
   clearInterval(automaticUpdateTimer);
   automaticUpdateTimer = undefined;
@@ -2906,14 +2911,42 @@ async function requestAutomaticUpdateCheck(
 // Channel controls discovery; enabled controls whether a discovered build is
 // downloaded automatically. Both preferences come from update-settings.
 // Caller guards on app.isPackaged.
+const SHIPIT_ACTIVE_RECHECK_DELAY_MS = 15_000;
+
+async function isMacShipItRestartInFlight(stateDir: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  const bundle = path.resolve(process.execPath, "..", "..", "..");
+  const shipItDir = macShipItDir();
+  return hasInFlightMacUpdateRestart({
+    stateDir,
+    appPath: bundle,
+    version: app.getVersion(),
+    shipItLogPath: shipItDir ? path.join(shipItDir, "ShipIt_stderr.log") : undefined,
+  });
+}
+
+async function runStartupAutomaticCheck(stateDir: string): Promise<void> {
+  if (process.platform === "darwin" && (await isMacShipItRestartInFlight(stateDir))) {
+    recordUpdateDiagnostic("startup-check-deferred-shipit-active", { stagedVersion });
+    if (deferredStartupCheckTimer !== undefined) clearTimeout(deferredStartupCheckTimer);
+    deferredStartupCheckTimer = setTimeout(() => {
+      deferredStartupCheckTimer = undefined;
+      void runStartupAutomaticCheck(stateDir);
+    }, SHIPIT_ACTIVE_RECHECK_DELAY_MS);
+    deferredStartupCheckTimer.unref?.();
+    return;
+  }
+  const intervalMs = await requestAutomaticUpdateCheck(stateDir);
+  if (intervalMs !== undefined)
+    schedulePeriodicAutomaticUpdateCheck(stateDir, intervalMs);
+}
+
 export async function startAutoUpdates(stateDir: string): Promise<void> {
   escalationStateDir = stateDir;
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });
   startRetirementPollTimer(stateDir);
-  const intervalMs = await requestAutomaticUpdateCheck(stateDir);
-  if (intervalMs !== undefined)
-    schedulePeriodicAutomaticUpdateCheck(stateDir, intervalMs);
+  await runStartupAutomaticCheck(stateDir);
 }
 
 // The mirror belongs to Developer Mode IPC. A stale settings form must not
