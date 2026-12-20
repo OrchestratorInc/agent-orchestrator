@@ -1,3 +1,4 @@
+import harnessRows from "../../.generated/agent-harnesses.json";
 import { COMPANY } from "./constants";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
 import { STATUS_LABEL, type PlatformStatus } from "./platform-status";
@@ -53,6 +54,35 @@ function cardMarkdown(tag: string): string {
   const { title = "", href, description } = attributes(tag);
   const label = href ? `[${title}](${docsHref(href)})` : title;
   return `- ${label}${description ? `: ${description}` : ""}`;
+}
+
+const HARNESSES = new Map(harnessRows.map((row) => [row.id, row]));
+
+/** The overview's agent columns as a support table, from the same harness data. */
+function agentColumnsMarkdown(tag: string): string | null {
+  const agents = [...decodeEntities(tag).matchAll(/\{\s*id:\s*"([^"]+)",\s*name:\s*"([^"]+)",\s*href:\s*"([^"]+)"\s*\}/g)];
+  if (agents.length === 0) return null;
+  const support = (value: boolean | undefined) => (value === undefined ? "Unknown" : value ? "Supported" : "Not supported");
+  return [
+    "| Agent | Terminal UI | Chat | Reviewer |",
+    "| --- | --- | --- | --- |",
+    ...agents.map(([, id, name, href]) => {
+      const row = HARNESSES.get(id!);
+      return `| [${name}](${docsHref(href!)}) (\`${id}\`) | ${support(row?.terminal)} | ${support(row?.chat)} | ${support(row?.reviewer)} |`;
+    }),
+  ].join("\n");
+}
+
+/** A terminal illustration inside a card, kept as its commands. */
+function terminalArtMarkdown(tag: string): string | null {
+  const list = /lines=\{(\[[^]*\])\}/.exec(tag)?.[1];
+  if (!list) return null;
+  try {
+    const lines = (JSON.parse(list) as string[]).map((line) => line.replace(/^\$ /, ""));
+    return ["", "  ```sh", ...lines.map((line) => `  ${line}`), "  ```"].join("\n");
+  } catch {
+    return null;
+  }
 }
 
 /** List-item and block-quote markers that can come before a code fence, e.g. "* ```mdx". */
@@ -200,6 +230,8 @@ function convertTag(name: string, tag: string): string | null {
       return imageMarkdown(attrs);
     case "SectionHeader":
       return attrs.title ? `## ${attrs.title}` : null;
+    case "AgentColumns":
+      return agentColumnsMarkdown(tag);
     case "Flow": {
       const list = /steps=["{]?\[([^]*)\][}"]?/.exec(decodeEntities(tag))?.[1] ?? "";
       const steps = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
@@ -233,6 +265,10 @@ export function expandComponents(markdown: string): string {
     else if (!fence && CONTAINER_CLOSE.test(trimmed)) containers.pop();
     if (skipUntil) {
       if (trimmed === skipUntil) skipUntil = undefined;
+      else if (trimmed.startsWith("<TerminalArt")) {
+        const commands = terminalArtMarkdown(trimmed);
+        if (commands) out.push(commands);
+      }
       continue;
     }
     if (fence) {
@@ -282,7 +318,7 @@ export function expandComponents(markdown: string): string {
       if (tagComplete(tag) || openingComplete(tag)) {
         const converted = convertTag(tagName, tag);
         if (converted !== null) out.push(converted);
-        // A card with an illustration inside: the illustration has no text worth keeping.
+        // A card with an illustration inside: only a terminal's commands are kept.
         if (!tagComplete(tag)) skipUntil = `</${tagName}>`;
         index = end;
         continue;

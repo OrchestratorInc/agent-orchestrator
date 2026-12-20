@@ -10,7 +10,7 @@ import { Annotated, Mark } from "./annotated";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
-import { Actions, AgentColumns, FeatureCard, FeatureGrid, Flow, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, SectionLead, Showcase, ShowcaseItem, TerminalArt } from "./landing";
+import { Actions, AgentColumns, FeatureCard, FeatureGrid, Flow, Hero, InDepth, LogoArt, Pill, Screenshot, SectionHeader, Showcase, ShowcaseItem, TerminalArt } from "./landing";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -331,7 +331,6 @@ export function getMDXComponents(components?: MDXComponents) {
     Pill,
     Screenshot,
     SectionHeader,
-    SectionLead,
     Showcase,
     ShowcaseItem,
     TerminalArt,
