@@ -95,8 +95,12 @@ describe("Report a problem", () => {
 		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
 		const url = "https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md";
 		expect(policy).toHaveAttribute("href", url);
+		open.mockRejectedValueOnce(new Error("blocked"));
 		fireEvent.click(policy);
-		await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(url));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the link. Try again.");
+		fireEvent.click(policy);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(open.mock.calls).toEqual([[url], [url]]);
 		expect(useUiStore.getState().newTaskRequest).toBeNull();
 		expect(captureRendererEvent).toHaveBeenCalledExactlyOnceWith("ao.support.opened");
 	});
