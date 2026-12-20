@@ -178,7 +178,7 @@ final class TinyASRDictation {
 	private var listening = false
 	private let queueLock = NSLock()
 	private var queuedSamples = 0
-	private var pushedSamples = 0
+	private var capturedSamples = 0
 
 	init(packDir: String) {
 		self.packDir = packDir
@@ -246,9 +246,15 @@ final class TinyASRDictation {
 			guard convertError == nil, let channel = out.floatChannelData?.pointee, out.frameLength > 0 else { return }
 			let samples = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
 			self.queueLock.lock()
+			self.capturedSamples += samples.count
+			let reachedLimit = self.capturedSamples >= 4_800_000 && !self.stopping
 			let backlog = self.queuedSamples
 			if backlog <= 160_000 { self.queuedSamples += samples.count }
 			self.queueLock.unlock()
+			if reachedLimit {
+				DispatchQueue.main.async { self.stop() }
+				return
+			}
 			guard backlog <= 160_000 else { return }
 			self.decodeQueue.async { [weak self] in
 				guard let self else { return }
@@ -258,13 +264,6 @@ final class TinyASRDictation {
 				guard let session = self.session else { return }
 				if let json = tinyasr_session_push(session, samples, samples.count) {
 					self.apply(eventsJSON: String(cString: json))
-				}
-				self.queueLock.lock()
-				self.pushedSamples += samples.count
-				let reachedLimit = self.pushedSamples >= 4_800_000 && !self.stopping
-				self.queueLock.unlock()
-				if reachedLimit {
-					DispatchQueue.main.async { self.stop() }
 				}
 			}
 		}

@@ -311,10 +311,34 @@ it("falls back to Apple dictation when the TinyASR helper errors before listenin
 	await dictationClient.start();
 	const run = mocks.nativeStart.mock.calls[0][0] as number;
 	for (const listener of [...mocks.nativeListeners]) (listener as (event: unknown) => void)({ type: "error", run, message: "model failed to load" });
+	for (const listener of [...mocks.nativeListeners]) (listener as (event: unknown) => void)({ type: "exit", run });
 	await vi.waitFor(() => expect(mocks.nativeStart).toHaveBeenCalledTimes(2));
 	expect(mocks.nativeStart).toHaveBeenNthCalledWith(2, run, { onDeviceOnly: true });
 	expect(events).toEqual([]);
 	off();
+});
+
+it("does not start the helper when stop was requested while authorization was pending", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	const { aoBridge } = await import("./bridge");
+	const authorize = vi.spyOn(aoBridge.dictation, "authorize");
+	let release!: (value: { granted: boolean }) => void;
+	authorize.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+	try {
+		const started = dictationClient.start();
+		await vi.waitFor(() => expect(authorize).toHaveBeenCalled());
+		await dictationClient.stop();
+		release({ granted: true });
+		await started;
+		expect(mocks.nativeStart).not.toHaveBeenCalled();
+	} finally {
+		authorize.mockRestore();
+	}
 });
 
 it("releases permission granted after stop without switching back to listening", async () => {
