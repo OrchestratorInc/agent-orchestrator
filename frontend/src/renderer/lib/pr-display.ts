@@ -1317,8 +1317,14 @@ export function prQuickStatus(
 		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
-	if (ci === "passing" && total > 0 && passed === total) {
-		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+	if (ci === "passing") {
+		if (total > 0 && passed === total) {
+			return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total, breakdown: prChecksBreakdown(listed) } };
+		}
+		if (total === 0) return { label: appI18n.t("pr.card.checksPassing"), className: "text-success" };
+	}
+	if (pr.review === "review_required") {
+		return { label: appI18n.t("pr.card.reviewRequired"), className: "text-muted-foreground" };
 	}
 	// Just opened or pushed to: the provider has not listed a check yet. Saying so
 	// beats a bare "Open", which reads as if nothing were happening.

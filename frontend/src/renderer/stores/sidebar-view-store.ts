@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { isOrchestratorSession, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
+import { sessionUiKey } from "../lib/hosts";
+import { isOrchestratorSession, newestActiveOrchestrator, sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 /** How the Sessions list groups its rows. */
 export type SidebarGroupBy = "none" | "projects";
@@ -15,6 +16,7 @@ export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
 export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
 export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
+export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
 
 const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
@@ -44,8 +46,31 @@ function readStringSet(key: string): string[] {
 	return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
 }
 
+function readNumberRecord(key: string): Record<string, number> {
+	const saved = read(key);
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	const out: Record<string, number> = {};
+	for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+		if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v;
+	}
+	return out;
+}
+
 /** How far behind the latest orchestrator message a project still counts as in use. */
 const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
+
+export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt?: number): number {
+	const orchestrator = newestActiveOrchestrator(project.sessions);
+	const serverAt = orchestrator
+		? Math.max(
+			Date.parse(orchestrator.lastInteractionAt ?? "") || 0,
+			Date.parse(orchestrator.lastUserMessageAt ?? "") || 0,
+			Date.parse(orchestrator.updatedAt ?? "") || 0,
+			Date.parse(orchestrator.createdAt ?? "") || 0,
+		)
+		: 0;
+	return Math.max(serverAt, optimisticAt ?? 0);
+}
 
 /**
  * The projects whose orchestrator the person was using: messaged within four
@@ -53,16 +78,21 @@ const RECENT_ORCHESTRATOR_MS = 28 * 24 * 60 * 60 * 1000;
  * list. Cloud sessions carry no message time, so a live Cloud orchestrator
  * counts from its last update.
  */
-export function recentOrchestratorProjectIds(projects: readonly WorkspaceSummary[]): string[] {
+export function recentOrchestratorProjectIds(
+	projects: readonly WorkspaceSummary[],
+	activityAt?: Readonly<Record<string, number>>,
+): string[] {
 	const used = projects.flatMap((project) => {
 		// A shared project's orchestrator belongs to someone else.
 		if (project.shared) return [];
+		const key = sessionUiKey(project.id, project.hostId);
 		const orchestrators = project.sessions.filter(isOrchestratorSession);
 		const messaged = Math.max(0, ...orchestrators.map((session) => Date.parse(session.lastUserMessageAt ?? "") || 0));
 		const cloudUpdated = Math.max(0, ...orchestrators.map((session) =>
 			session.cloud && sessionIsActive(session) ? Date.parse(session.updatedAt) || 0 : 0));
-		const at = messaged || cloudUpdated;
-		return at > 0 ? [{ id: project.id, messaged, at }] : [];
+		const optimistic = activityAt?.[key] ?? 0;
+		const at = Math.max(messaged, cloudUpdated, optimistic);
+		return at > 0 ? [{ id: key, messaged: Math.max(messaged, optimistic), at }] : [];
 	});
 	// An update is not a message: it places the window only when nothing was messaged.
 	const latest = Math.max(0, ...used.map((entry) => entry.messaged)) || Math.max(0, ...used.map((entry) => entry.at));
@@ -80,6 +110,7 @@ type SidebarViewState = {
 	orchestratorOrder: string[];
 	orchestratorDensity: SidebarDensity;
 	orchestratorSort: SidebarOrchestratorSort;
+	orchestratorActivityAt: Record<string, number>;
 	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
@@ -87,6 +118,8 @@ type SidebarViewState = {
 	setDensity: (density: SidebarDensity) => void;
 	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
 	addOrchestrator: (projectId: string, shown: readonly string[]) => void;
+	/** Records optimistic activity so the orchestrator moves to the top immediately. */
+	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
 	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
 };
@@ -103,6 +136,7 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
 	orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
+	orchestratorActivityAt: readNumberRecord(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY),
 	setOrchestratorDensity: (orchestratorDensity) => {
 		write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
 		set({ orchestratorDensity });
@@ -132,16 +166,51 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
 		set({ orchestratorProjectIds: next });
 	},
+	touchOrchestrator: (projectId, at = Date.now(), options) => {
+		const state = get();
+		const prev = state.orchestratorActivityAt[projectId] ?? 0;
+		const nextAt = Math.max(prev, at);
+		const activityChanged = nextAt !== prev;
+		const nextActivity = activityChanged
+			? { ...state.orchestratorActivityAt, [projectId]: nextAt }
+			: state.orchestratorActivityAt;
+		let nextIds = state.orchestratorProjectIds;
+		let idsChanged = false;
+		if (options?.ensureListed && nextIds !== null && !nextIds.includes(projectId)) {
+			nextIds = [...nextIds, projectId];
+			idsChanged = true;
+		}
+		let nextOrder = state.orchestratorOrder;
+		let orderChanged = false;
+		if (options?.ensureListed && state.orchestratorSort === "manual" && !nextOrder.includes(projectId)) {
+			nextOrder = [projectId, ...nextOrder];
+			orderChanged = true;
+		}
+		if (!activityChanged && !idsChanged && !orderChanged) return;
+		if (activityChanged) write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
+		if (idsChanged) write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, nextIds);
+		if (orderChanged) write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
+		set({
+			orchestratorActivityAt: nextActivity,
+			orchestratorProjectIds: nextIds,
+			orchestratorOrder: nextOrder,
+		});
+	},
 	removeOrchestrator: (projectId, shown) => {
 		const next = (get().orchestratorProjectIds ?? shown).filter((id) => id !== projectId);
 		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
 		const currentOrder = get().orchestratorOrder;
-		if (currentOrder.includes(projectId)) {
-			const nextOrder = currentOrder.filter((id) => id !== projectId);
-			write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
-			set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder });
-			return;
+		const hasOrder = currentOrder.includes(projectId);
+		const nextOrder = hasOrder ? currentOrder.filter((id) => id !== projectId) : currentOrder;
+		if (hasOrder) write(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY, nextOrder);
+		const currentActivity = get().orchestratorActivityAt;
+		const hasActivity = projectId in currentActivity;
+		let nextActivity = currentActivity;
+		if (hasActivity) {
+			const { [projectId]: _, ...rest } = currentActivity;
+			nextActivity = rest;
+			write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
 		}
-		set({ orchestratorProjectIds: next });
+		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity });
 	},
 }));
