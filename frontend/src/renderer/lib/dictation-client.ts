@@ -79,6 +79,18 @@ export const dictationClient = {
 			};
 			const accepted = await aoBridge.dictation.start(started, tinyAsrModel ? { tinyAsrModelPath: tinyAsrModel.path } : { onDeviceOnly: true, ...(language ? { language } : {}) });
 			if (started !== generation) return;
+			if (!accepted && tinyAsrModel) {
+				// Apple dictation stays the fallback when the TinyASR helper refuses to start.
+				const nativeAccess = await aoBridge.dictation.authorize();
+				if (started !== generation) return;
+				if (!nativeAccess.granted) throw new AoError("DICTATION_ACCESS_DENIED", nativeAccess.message ?? "Dictation is not available.");
+				const nativeAccepted = await aoBridge.dictation.start(started, { onDeviceOnly: true });
+				if (started !== generation) return;
+				if (nativeAccepted) {
+					if (finishRequested) await active?.stop();
+					return;
+				}
+			}
 			if (!accepted) {
 				active = undefined;
 				throw new AoError("DICTATION_START_FAILED", "Dictation is not available.");

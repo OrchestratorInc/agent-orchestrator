@@ -235,6 +235,9 @@ func (s *Service) downloaded(m modelSpec) bool {
 	return fileExists(filepath.Join(s.modelPath(m), "config.json")) && fileExists(filepath.Join(s.modelPath(m), "packed_manifest.json"))
 }
 func (s *Service) installed(m modelSpec) bool {
+	if m.tinyasrPack() {
+		return s.host.goos == "darwin" && s.downloaded(m) && fileExists(s.tinyasrVadPath())
+	}
 	py := s.python()
 	lock, _ := fermionLockFor(s.host)
 	if m.gguf() {
@@ -285,6 +288,11 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	if id != "native-macos" || runtime.GOOS != "darwin" {
 		if !ok {
 			return InvalidError("unknown model")
+		}
+		if m.tinyasrPack() {
+			if available, reason := modelAvailability(m, s.host); !available {
+				return ConflictError(reason)
+			}
 		}
 		if !s.installed(m) {
 			return ConflictError("install this model before selecting it")
