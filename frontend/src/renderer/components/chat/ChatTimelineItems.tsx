@@ -2499,19 +2499,17 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
-	// What a bot's working row says in a bubbles chat. With nothing under way (its reply
-	// is being written above, or it waits on the reader or on something else) the face
-	// rests; the row itself stays, one line tall, for the whole turn.
+	// What a bot's working row says in a bubbles chat. It always has words ("Working on
+	// it" with nothing more specific, as while its reply is written above) and stays one
+	// line tall for the whole turn; while it only waits, the face rests.
 	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
 	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	// A wait (a `sleep`, a poll) is nothing under way to name: the face rests and the line stays empty.
-	const resting = !said && (phrase === undefined || phrase === "waiting");
 	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
 			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				<BotWorkingBubble face={markOverride} label={said} phrase={resting ? undefined : phrase} resting={resting} />
+				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "waiting"} />
 			</div>
 		);
 	}

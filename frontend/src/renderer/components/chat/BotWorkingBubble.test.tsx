@@ -36,7 +36,7 @@ describe("BotWorkingBubble", () => {
 	});
 
 	it("keeps the same face when the words change", () => {
-		const { rerender } = render(<BotWorkingBubble face={<i />} />);
+		const { rerender } = render(<BotWorkingBubble face={<i />} phrase="checking" />);
 		const face = screen.getByTestId("bot-working-face");
 		rerender(<BotWorkingBubble face={<i />} phrase="thinking" />);
 		rerender(<BotWorkingBubble face={<i />} phrase="reading" />);
@@ -54,11 +54,11 @@ describe("BotWorkingBubble", () => {
 		expect(container.querySelector(".chat-live-label, .bot-typing-enter")).toBeNull();
 	});
 
-	it("shows only the face, with a name for screen readers, when there is nothing to say", () => {
+	it("always has words: with nothing more specific it says it is working", () => {
 		render(<BotWorkingBubble face={null} />);
 		const row = screen.getByRole("status");
-		expect(row).toHaveAttribute("data-working", "quiet");
+		expect(row).toHaveAttribute("data-working", "working");
 		expect(row).toHaveAccessibleName("Working on it");
-		expect(row).toHaveTextContent("");
+		expect(row).toHaveTextContent("Working on it");
 	});
 });

@@ -44,26 +44,25 @@ describe("a bot's working row", () => {
 		expect(first).toHaveTextContent("Thinking");
 	});
 
-	it("keeps its line while the reply is written, with the face resting", () => {
+	it("says it is working while the reply is written, never showing the face alone", () => {
 		const view = render(live({ task: "Thinking" }));
 		const first = row(view.container);
-		expect(face(view.container)).toBe("working");
 		// Nothing under way to name: the reply is being written above.
 		view.rerender(live({}));
 		expect(row(view.container)).toBe(first);
-		expect(first.querySelector(".bot-working-label")).not.toBeNull();
-		expect(face(view.container)).toBe("paused");
-		view.rerender(live({ task: "Thinking" }));
+		expect(first).toHaveTextContent("Working on it");
 		expect(face(view.container)).toBe("working");
+		view.rerender(live({ task: "Thinking" }));
+		expect(first).toHaveTextContent("Thinking");
 	});
 
-	it("rests with an empty line while the bot only waits", () => {
+	it("says it is waiting, with the face resting, while the bot only waits", () => {
 		const view = render(live({ task: "Thinking" }));
 		const first = row(view.container);
 		view.rerender(live({ task: "Waiting 10s", step: step("w", "Waiting 10s", "sleep 10") }));
 		expect(row(view.container)).toBe(first);
-		expect(first).toHaveAttribute("data-working", "quiet");
-		expect(first.querySelector(".bot-working-label")).toHaveTextContent("");
+		expect(first).toHaveAttribute("data-working", "waiting");
+		expect(first).toHaveTextContent("Waiting for the session");
 		expect(face(view.container)).toBe("paused");
 	});
 });
