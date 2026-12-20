@@ -2765,6 +2765,38 @@ function idleThresholdFollowUpDelayMs(
 	return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 }
 
+function findMatchingReviewState(
+	pr: SessionPRSummary,
+	reviews: readonly PRReviewState[],
+): PRReviewState | undefined {
+	const byUrl = reviews.find(
+		(review) =>
+			samePRUrl(review.prUrl, pr.url) ||
+			samePRUrl(review.prUrl, pr.htmlUrl) ||
+			samePRUrl(review.prUrl, pr.mergeability?.prUrl),
+	);
+	if (byUrl) return byUrl;
+	const prRepo = prRepositoryFromUrl(pr.htmlUrl || pr.url);
+	const byNumber = reviews.filter((review) => {
+		if (review.prNumber !== pr.number) return false;
+		const reviewRepo = prRepositoryFromUrl(review.prUrl);
+		return !prRepo || !reviewRepo || prRepo.toLowerCase() === reviewRepo.toLowerCase();
+	});
+	return byNumber.length === 1 ? byNumber[0] : undefined;
+}
+
+function reviewsMismatchScmHeads(
+	reviews: readonly PRReviewState[],
+	scmPrs: readonly SessionPRSummary[],
+): boolean {
+	return scmPrs.some((pr) => {
+		if (!pr.headSha) return false;
+		const matched = findMatchingReviewState(pr, reviews);
+		if (matched) return matched.targetSha !== pr.headSha;
+		return pr.state === "open" || pr.state === "draft";
+	});
+}
+
 function ReviewsSection({
 	session,
 	hostId,
@@ -2986,7 +3018,7 @@ function LocalReviewsSection({
 	const scmPrHeads = scmSummary.data
 		? scmSummary.data.prs
 				.filter((pr) => pr.headSha)
-				.map((pr) => `${pr.url}@${pr.headSha}`)
+				.map((pr) => `${pr.url || pr.htmlUrl || pr.number}@${pr.headSha}`)
 				.sort()
 				.join("\n")
 		: undefined;
@@ -2996,24 +3028,56 @@ function LocalReviewsSection({
 		sessionKey: sessionReviewKey,
 		scmPrHeads,
 	});
+	const reconciledReviewHeads = useRef("");
 	const refetchReviews = reviewsQuery.refetch;
 	useEffect(() => {
 		const prev = reviewRefreshBaseline.current;
-		const nextScmPrHeads = prev.ownerKey === reviewerOwnerKey ? (scmPrHeads ?? prev.scmPrHeads) : scmPrHeads;
+		const ownerChanged = prev.ownerKey !== reviewerOwnerKey;
+		const nextScmPrHeads = ownerChanged ? scmPrHeads : (scmPrHeads ?? prev.scmPrHeads);
 		reviewRefreshBaseline.current = {
 			ownerKey: reviewerOwnerKey,
 			enabled: reviewsEnabled,
 			sessionKey: sessionReviewKey,
 			scmPrHeads: nextScmPrHeads,
 		};
-		if (prev.ownerKey !== reviewerOwnerKey || !prev.enabled || !reviewsEnabled) return;
-		const sessionChanged = prev.sessionKey !== sessionReviewKey;
+		if (ownerChanged) reconciledReviewHeads.current = "";
+		if (!reviewsEnabled) return;
+		const sessionChanged = !ownerChanged && prev.enabled && prev.sessionKey !== sessionReviewKey;
 		const scmHeadsChanged =
+			!ownerChanged &&
+			prev.enabled &&
 			scmPrHeads !== undefined &&
 			prev.scmPrHeads !== undefined &&
 			prev.scmPrHeads !== scmPrHeads;
-		if (sessionChanged || scmHeadsChanged) void refetchReviews();
-	}, [refetchReviews, reviewerOwnerKey, reviewsEnabled, scmPrHeads, sessionReviewKey]);
+		const reconcileKey = scmPrHeads ? `${reviewerOwnerKey}\n${scmPrHeads}` : "";
+		if (sessionChanged || scmHeadsChanged) {
+			if (reconcileKey) reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+			return;
+		}
+		if (
+			!reconcileKey ||
+			reconciledReviewHeads.current === reconcileKey ||
+			reviewsQuery.isFetching ||
+			!reviewsQuery.data ||
+			!scmSummary.data
+		) {
+			return;
+		}
+		if (reviewsMismatchScmHeads(reviewsQuery.data.reviews ?? [], scmSummary.data.prs)) {
+			reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+		}
+	}, [
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.data,
+		reviewsQuery.isFetching,
+		scmPrHeads,
+		scmSummary.data,
+		sessionReviewKey,
+	]);
 	const autoReviewDecisionCode = reviewsQuery.data?.autoReviewDecision?.code;
 	const autoReviewDecisionEvaluatedAt = reviewsQuery.data?.autoReviewDecision?.evaluatedAt ?? "";
 	const lastActivityAt = session.activity?.lastActivityAt ?? "";
