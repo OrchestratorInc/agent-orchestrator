@@ -233,6 +233,7 @@ import {
 	inspectorMaxWidthCss,
 } from "../lib/inspector-width";
 import { cloudPoll, cloudReadsPaused } from "../lib/cloud-poll";
+import { noteFollowedReadStart, useFollowOrgSessions } from "../hooks/useFollowOrgSessions";
 
 type CenterFileOpenRequest = { path?: string; source?: FileOpenOptions["source"]; annotationRange?: FileOpenOptions["annotationRange"]; previousPath?: string; commitSha?: string; editing: boolean; key: number; line?: number; mode: FileViewMode; scope?: FileOpenOptions["scope"] };
 const EMPTY_AUXILIARY_TAB_ORDER: string[] = [];
@@ -1265,19 +1266,28 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudReviewerQuery = useQuery({
 		queryKey: ["cloud-session-reviews", cloudCpBaseUrl, session?.cloud?.orgId, sessionId],
 		enabled: Boolean(session?.cloud && cloudCpReady && sessionIsActive(session)),
-		queryFn: () => {
+		queryFn: ({ queryKey }) => {
 			if (!session?.cloud) throw new Error("Cloud session is unavailable");
+			noteFollowedReadStart(queryKey);
 			return cloudCpClient.getSessionReviewState(session.cloud.orgId, sessionId);
 		},
 		retry: 1,
 		// The agent (`ao review trigger`) and automatic review start reviews too, so
 		// keep watching while the session has a PR; a running review polls faster.
-		// There is no review stream yet.
+		// A review's writes move the organization's session list version, so
+		// meanwhile it is also read as soon as the list is (useFollowOrgSessions).
 		refetchInterval: (query) => cloudPoll(query,
 			query.state.data?.reviews.some((review) => review.status === "running")
 				? 30_000
 				: session?.prs.length ? 60_000 : false),
 	});
+	useFollowOrgSessions(
+		cloudCpBaseUrl,
+		session?.cloud?.orgId,
+		["cloud-session-reviews", cloudCpBaseUrl, session?.cloud?.orgId, sessionId],
+		Boolean(session?.cloud && cloudCpReady && sessionIsActive(session)) &&
+			(cloudReviewerQuery.data?.reviews.some((review) => review.status === "running") === true || Boolean(session?.prs.length)),
+	);
 	const availableReviewerTerminal = session?.cloud
 		? cloudReviewerQuery.data?.reviewerHandleId?.trim()
 			? {

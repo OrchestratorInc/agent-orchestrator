@@ -15,6 +15,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
 import { cloudPoll } from "../lib/cloud-poll";
+import { useRefetchOnWindowFocus } from "./useRefetchOnWindowFocus";
 
 export type CloudAutomationRun = CloudCpAutomationRun;
 /**
@@ -134,6 +135,8 @@ export function useCloudAutomations() {
 		},
 		refetchInterval: (current) => cloudPoll(current, cloudAutomationPollInterval(current.state.data)),
 	});
+	// A run in flight is also read when someone comes back to the window.
+	useRefetchOnWindowFocus(queryKey, available && cloudAutomationPollInterval(query.data) === IN_FLIGHT_POLL_MS);
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
 	return withQueryFields(query, { available, calls, orgId, userId, accountId });
 }
@@ -230,12 +233,15 @@ export function useSubscribeCloudAutomation() {
 
 export function useCloudAutomationRuns(id: string | null) {
 	const { client, orgId, available, queryKey } = useCloudAutomationsScope();
-	return useQuery({
+	const runs = useQuery({
 		queryKey: [...queryKey, id, "runs"],
 		enabled: available && Boolean(id),
 		queryFn: async ({ signal }) => (id ? (await client.listAutomationRuns(orgId, id, { limit: 100 }, { signal })).items : []),
 		refetchInterval: (current) => cloudPoll(current, cloudRunsPollInterval(current.state.data)),
 	});
+	// A run in flight is also read when someone comes back to the window.
+	useRefetchOnWindowFocus([...queryKey, id, "runs"], available && Boolean(id) && cloudRunsPollInterval(runs.data) === IN_FLIGHT_POLL_MS);
+	return runs;
 }
 
 const ERROR_CODES = [

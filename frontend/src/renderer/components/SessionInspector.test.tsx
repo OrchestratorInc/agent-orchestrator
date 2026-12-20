@@ -122,6 +122,33 @@ vi.mock("../hooks/useCloudCp", async (importOriginal) => {
   };
 });
 
+// What each view follows on the organization's session stream; it still follows.
+const followedQueries = vi.hoisted(() => [] as Array<{ orgId: string | undefined; queryKey: readonly unknown[]; following: boolean }>);
+vi.mock("../hooks/useFollowOrgSessions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useFollowOrgSessions")>();
+  return {
+    ...actual,
+    useFollowOrgSessions: (...args: Parameters<typeof actual.useFollowOrgSessions>) => {
+      const [, orgId, queryKey, following] = args;
+      followedQueries.push({ orgId, queryKey, following });
+      actual.useFollowOrgSessions(...args);
+    },
+  };
+});
+
+// Which sessions' change totals each view keeps current from the session's events; it still listens.
+const summaryListeners = vi.hoisted(() => [] as Array<{ orgId: string | undefined; sessionId: string; enabled: boolean }>);
+vi.mock("../hooks/useCloudWorkspaceReview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../hooks/useCloudWorkspaceReview")>();
+  return {
+    ...actual,
+    useCloudWorkspaceSummaryEvents: (args: Parameters<typeof actual.useCloudWorkspaceSummaryEvents>[0]) => {
+      summaryListeners.push({ orgId: args.orgId, sessionId: args.sessionId, enabled: args.enabled });
+      actual.useCloudWorkspaceSummaryEvents(args);
+    },
+  };
+});
+
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
   clientForSessionHost: (hostId?: string) => ({
@@ -7659,6 +7686,73 @@ describe("SessionInspector Cloud reviews", () => {
     } finally {
       cloudCpMock.getWorkspaceReview.mockReset().mockImplementation(() => new Promise(() => {}));
     }
+  });
+  describe("following the session list", () => {
+    const lastFollow = (head: string) => [...followedQueries].reverse().find((call) => call.queryKey[0] === head);
+    const reviewState = (status?: string) => ({
+      sessionId: "sess-1",
+      reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code"],
+      reviews: status ? [{ pullRequestUrl: "https://github.com/acme/app/pull/7", pullRequestNumber: 7, title: "PR 7", targetSha: "abc123", status }] : [],
+      runs: [],
+    });
+    beforeEach(() => {
+      followedQueries.length = 0;
+      cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    });
+
+    it("reads a session's reviews again with the list while a review runs", async () => {
+      cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("running"));
+      renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await waitFor(() => expect(lastFollow("cloud-session-reviews")?.following).toBe(true));
+      expect(lastFollow("cloud-session-reviews")).toEqual({
+        orgId: "org-1",
+        queryKey: ["cloud-session-reviews", "https://cloud.example.test", "org-1", "sess-1"],
+        following: true,
+      });
+    });
+
+    it("reads a session's reviews again with the list while it has a pull request", async () => {
+      const readyPR = prSummary(7, "open", { headSha: "abc123" });
+      cloudCpMock.listSessionPullRequests.mockResolvedValue({
+        sessionId: "sess-1",
+        pullRequests: [{ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      });
+      cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("needs_review"));
+      renderWithQuery(<SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "org-1" } })} />, undefined, (client) => {
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "org-1", "sess-1"], { prs: [readyPR], linkedPrs: [] });
+      });
+      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalled());
+      await waitFor(() => expect(lastFollow("cloud-session-reviews")?.following).toBe(true));
+    });
+
+    it("leaves the reviews of a session with no pull request and no review running to their timer", async () => {
+      cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("needs_review"));
+      renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalled());
+      // Its answer, a review waiting on nobody, has landed.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(lastFollow("cloud-session-reviews")?.orgId).toBe("org-1");
+      expect(followedQueries.some((call) => call.queryKey[0] === "cloud-session-reviews" && call.following)).toBe(false);
+    });
+
+    it("reads the files count again on the session's events once the worker's workspace is ready", async () => {
+      summaryListeners.length = 0;
+      const waking = session([], { id: "sess-files", cloud: { orgId: "org-1" }, runtimeConnected: false });
+      const view = renderWithQuery(<SessionInspector session={waking} />);
+      await waitFor(() => expect(cloudCpMock.listChatEvents).toHaveBeenCalled());
+      expect(summaryListeners.some((call) => call.enabled)).toBe(false);
+      view.rerender(
+        <QueryClientProvider client={view.queryClient}>
+          <TooltipProvider><SessionInspector session={{ ...waking, runtimeConnected: true }} /></TooltipProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(summaryListeners.at(-1)).toEqual({ orgId: "org-1", sessionId: "sess-files", enabled: true }));
+      view.unmount();
+    });
   });
 });
 

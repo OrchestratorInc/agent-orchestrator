@@ -33,6 +33,8 @@ import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import { cloudPoll } from "../lib/cloud-poll";
+import { useWindowFocused } from "../lib/window-focus";
+import { useRefetchOnWindowFocus } from "../hooks/useRefetchOnWindowFocus";
 
 // sleepWithAbort resolves after `ms`, or rejects with an AbortError the moment
 // the signal aborts, so a polling loop can stop immediately on unmount/cancel.
@@ -198,6 +200,8 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 	const connectAbortRef = useRef<AbortController | null>(null);
 	useEffect(() => () => connectAbortRef.current?.abort(), []);
 
+	// The person is in this short setup and waits on it while its window has focus.
+	const focused = useWindowFocused();
 	const installationsQuery = useQuery({
 		queryKey: ["cloud-github-installations", baseUrl, org?.id],
 		enabled: enabled && org !== undefined,
@@ -215,10 +219,14 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void, enabled 
 			);
 			// The person just connected GitHub and waits for its repositories.
 			if (syncing) return cloudPoll(query, 2500, { userDriven: true });
-			// GitHub may have removed an installation while this step stays open.
-			return cloudPoll(query, installations.some((installation) => installation.status === "active") ? 30_000 : false);
+			// GitHub may have removed an installation while this step stays open:
+			// every 15 s while the person is at this window, 30 s otherwise.
+			if (!installations.some((installation) => installation.status === "active")) return cloudPoll(query, false);
+			return focused ? cloudPoll(query, 15_000, { userDriven: true }) : cloudPoll(query, 30_000);
 		},
 	});
+	// Someone who installed or removed the app on GitHub comes back to this window.
+	useRefetchOnWindowFocus(["cloud-github-installations", baseUrl, org?.id], enabled && org !== undefined, 0);
 	const activeInstallations = installationsQuery.data?.filter((installation) => installation.status === "active") ?? [];
 	const installationNeedingSync =
 		activeInstallations.find((installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed") ??

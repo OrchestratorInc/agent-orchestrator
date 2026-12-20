@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CloudCpError, type CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { cloudPoll } from "../lib/cloud-poll";
+import { useRefetchOnWindowFocus } from "./useRefetchOnWindowFocus";
 
 export const sharedArtifactsQueryKey = ["shared-artifacts"] as const;
 
@@ -14,13 +15,14 @@ const NOT_OFFERED: CloudCpSharedArtifact[] = [];
 
 /**
  * The links other people shared with the signed-in person, by their email or
- * a team they are in. Read again every 15 seconds while the app is open, as
- * shared sessions are, so a newly shared link appears without opening it.
- * Empty while signed out of Cloud, or where the control plane has no share links.
+ * a team they are in. Read again every 30 seconds while the app is shown, as
+ * shared sessions are, and when someone comes back to its window, so a newly
+ * shared link appears without opening it. Empty while signed out of Cloud, or
+ * where the control plane has no share links.
  */
 export function useSharedArtifacts(enabled = true) {
 	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
-	return useQuery<CloudCpSharedArtifact[]>({
+	const query = useQuery<CloudCpSharedArtifact[]>({
 		// Per account, so one account's list never shows for another signed in after it.
 		queryKey: [...sharedArtifactsQueryKey, baseUrl, userId],
 		enabled: enabled && ready,
@@ -37,6 +39,8 @@ export function useSharedArtifacts(enabled = true) {
 		},
 		refetchInterval: (query) => cloudPoll(query, query.state.data === NOT_OFFERED ? false : SHARED_ARTIFACTS_REFRESH_MS),
 	});
+	useRefetchOnWindowFocus([...sharedArtifactsQueryKey, baseUrl, userId], enabled && ready && query.data !== NOT_OFFERED);
+	return query;
 }
 
 function notOffered(error: unknown): boolean {

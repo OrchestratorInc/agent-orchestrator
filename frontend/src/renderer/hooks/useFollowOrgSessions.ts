@@ -1,32 +1,54 @@
-import { type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { followOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
+import { beginOrgSessionsRead, followOrgSessions } from "../lib/cloud-cp/org-sessions-hub";
+
+/** By query hash: the hub clock tick at which a followed query's newest read began. */
+const readStarts = new Map<string, number>();
+/** By query hash: how many mounted views follow it. */
+const followed = new Map<string, number>();
+
+/**
+ * Call as a followed query's read begins (first thing in its queryFn), so a
+ * change the stream announced before then does not read it again.
+ */
+export function noteFollowedReadStart(queryKey: QueryKey): void {
+	const hash = hashKey(queryKey);
+	if (followed.has(hash)) readStarts.set(hash, beginOrgSessionsRead());
+}
 
 /**
  * While `following`, reads the query under `queryKey` again after each read
  * of the organization's session list, when its stream announced a change since
  * the query's newest read began (followOrgSessions), so data those changes
- * reach is as current as the list. `readStartedAt` holds when that read
- * began, as a hub clock tick (set it to beginOrgSessionsRead() as the read
- * begins): it is kept when it began after the change, and replaced when it
- * began before.
+ * reach is as current as the list. A read that began after the change is kept
+ * and one that began before is replaced; several views following one query
+ * read it once.
  */
-export function useFollowOrgSessions(
-	baseUrl: string,
-	orgId: string | undefined,
-	queryKey: QueryKey,
-	following: boolean,
-	readStartedAt: { readonly current: number },
-): void {
+export function useFollowOrgSessions(baseUrl: string, orgId: string | undefined, queryKey: QueryKey, following: boolean): void {
 	const queryClient = useQueryClient();
 	const key = useRef(queryKey);
 	key.current = queryKey;
+	const hash = hashKey(queryKey);
 	useEffect(() => {
 		if (!following || orgId === undefined) return;
-		return followOrgSessions({ baseUrl, orgId }, {
-			read: (changedBy) => readStartedAt.current > changedBy
-				? Promise.resolve()
-				: queryClient.refetchQueries({ queryKey: key.current, exact: true }),
+		followed.set(hash, (followed.get(hash) ?? 0) + 1);
+		const unfollow = followOrgSessions({ baseUrl, orgId }, {
+			read: (changedBy) => {
+				if ((readStarts.get(hash) ?? 0) > changedBy) return Promise.resolve();
+				// Marked before the read starts, so another view following this query keeps it.
+				readStarts.set(hash, beginOrgSessionsRead());
+				return queryClient.refetchQueries({ queryKey: key.current, exact: true });
+			},
 		});
-	}, [following, baseUrl, orgId, queryClient, readStartedAt]);
+		return () => {
+			unfollow();
+			const count = (followed.get(hash) ?? 1) - 1;
+			if (count > 0) {
+				followed.set(hash, count);
+			} else {
+				followed.delete(hash);
+				readStarts.delete(hash);
+			}
+		};
+	}, [following, baseUrl, orgId, hash, queryClient]);
 }

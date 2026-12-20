@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
 import type { CloudCpSessionChild, CloudCpSessionPullRequest } from "../lib/cloud-cp";
 import { mockOrchestratorChildren } from "../lib/mock-data";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -17,8 +16,7 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 import { cloudPoll } from "../lib/cloud-poll";
-import { beginOrgSessionsRead } from "../lib/cloud-cp/org-sessions-hub";
-import { useFollowOrgSessions } from "./useFollowOrgSessions";
+import { noteFollowedReadStart, useFollowOrgSessions } from "./useFollowOrgSessions";
 
 export const orchestratorChildrenQueryKey = ["cloud-session-children"] as const;
 
@@ -92,21 +90,20 @@ export function useOrchestratorChildren(session: WorkspaceSession) {
 	const orgId = session.cloud?.orgId ?? org?.id;
 	const preview = usesPreviewWorkspaceData && session.kind === "orchestrator";
 	const enabled = preview || (ready && session.kind === "orchestrator" && session.cloud !== undefined && orgId !== undefined);
-	const followStartedAt = useRef(0);
 	// The children are sessions of the organization, so its list's stream
 	// announces a change to their fields, board lane and phrase: they are read
 	// again as soon as the list is, and the timer below is the fallback.
-	useFollowOrgSessions(baseUrl, orgId, [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id], enabled && !preview, followStartedAt);
+	useFollowOrgSessions(baseUrl, orgId, [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id], enabled && !preview);
 	return useQuery({
 		queryKey: [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id],
 		enabled,
 		retry: 1,
-		queryFn: async (): Promise<OrchestratorChildView[]> => {
+		queryFn: async ({ queryKey }): Promise<OrchestratorChildView[]> => {
 			if (preview) {
 				return sortChildViews((mockOrchestratorChildren[session.id] ?? []).map(toOrchestratorChildView));
 			}
 			if (orgId === undefined) return [];
-			followStartedAt.current = beginOrgSessionsRead();
+			noteFollowedReadStart(queryKey);
 			// First page only (control-plane max page size), matching the cloud
 			// session list's pagination stance.
 			const response = await client.listSessionChildren(orgId, session.id, { limit: 100 });

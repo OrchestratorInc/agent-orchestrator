@@ -6,6 +6,7 @@ import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
 import type { PresenceLevel } from "../lib/app-presence";
 import { aoBridge } from "../lib/bridge";
 import { resetOrgSessionsHubsForTests, sessionListPollMs } from "../lib/cloud-cp/org-sessions-hub";
+import { useBotLastMessage } from "./useBotLastMessage";
 import { useOrchestratorChildren } from "./useOrchestratorChildren";
 import { useCloudSessionQuery, useCloudSessionsQuery } from "./useWorkspaceQuery";
 import type { WorkspaceSession } from "../types/workspace";
@@ -28,16 +29,25 @@ const cp = vi.hoisted(() => ({
 	readAt: [] as number[],
 	lookupAt: [] as number[],
 	childrenAt: [] as number[],
+	/** When each read of a session's chat events began, and what they answer. */
+	chatAt: [] as number[],
+	chatEvents: [] as Record<string, unknown>[],
 }));
 
 vi.mock("./useCloudCp", async () => {
 	const { createCloudCpClient } = await import("../lib/cloud-cp/client");
 	const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 	// Answers from the list as it is when the request arrives, 100 ms later.
-	// One session's read and an orchestrator's children are answered too;
-	// anything else (projects) is an empty page.
+	// One session's read, an orchestrator's children and a session's chat
+	// events are answered too; anything else (projects) is an empty page.
 	const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+		if (path.endsWith("/chat-events")) {
+			cp.chatAt.push(Date.now());
+			const events = [...cp.chatEvents];
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			return json({ events, hasMore: false, nextAfter: events.length });
+		}
 		const one = /\/sessions\/([^/]+)(\/children)?$/.exec(path);
 		if (one) {
 			(one[2] ? cp.childrenAt : cp.lookupAt).push(Date.now());
@@ -154,6 +164,8 @@ beforeEach(() => {
 	cp.readAt = [];
 	cp.lookupAt = [];
 	cp.childrenAt = [];
+	cp.chatAt = [];
+	cp.chatEvents = [];
 	stream.mode = "up";
 	stream.retryAfterSeconds = 300;
 	stream.connectDelayMs = 0;
@@ -689,6 +701,42 @@ describe("reads that follow the list", () => {
 		send("v2");
 		await advance(SECOND);
 		expect(counts(at)).toEqual([1, 0, 1]);
+	});
+
+	it("reads a session once per change, however many views show it", async () => {
+		renderHook(() => ({
+			list: useCloudSessionsQuery(),
+			first: useCloudSessionQuery(cp.orgId, "s-9", true, true),
+			second: useCloudSessionQuery(cp.orgId, "s-9", true, true),
+		}), { wrapper });
+		await advance(10 * SECOND);
+		for (const version of [2, 3]) {
+			const at = Date.now();
+			cp.version = version;
+			send(`v${version}`);
+			await advance(4 * SECOND);
+			expect([since(cp.readAt, at), since(cp.lookupAt, at)]).toEqual([1, 1]);
+		}
+	});
+
+	it("reads a Cloud orchestrator's chat with the list until someone writes to it", async () => {
+		renderHook(() => ({ list: useCloudSessionsQuery(), lastMessage: useBotLastMessage("o-1", undefined, cp.orgId) }), { wrapper });
+		await advance(10 * SECOND);
+		const change = async (version: number) => {
+			const at = Date.now();
+			cp.version = version;
+			send(`v${version}`);
+			await advance(SECOND);
+			return [since(cp.readAt, at), since(cp.chatAt, at)];
+		};
+		expect(await change(2)).toEqual([1, 1]);
+		// Someone writes; the read after the next change sees it.
+		cp.chatEvents = [{ sessionId: "o-1", sequence: 1, type: "chat.user_message", createdAt: new Date(Date.now()).toISOString(), payload: {} }];
+		await advance(3 * SECOND);
+		expect(await change(3)).toEqual([1, 1]);
+		// From then on the page is left to its timer.
+		await advance(3 * SECOND);
+		expect(await change(4)).toEqual([1, 0]);
 	});
 
 	it("opens no stream of its own without a view of the list", async () => {

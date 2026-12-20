@@ -27,7 +27,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { REVIEW_SUMMARY_POLL_MS } from "../hooks/useCloudWorkspaceReview";
+import { REVIEW_SUMMARY_POLL_MS, useCloudWorkspaceSummaryEvents } from "../hooks/useCloudWorkspaceReview";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -163,12 +163,15 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 	});
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
 	const cloudOrgId = session.cloud?.orgId;
+	const cloudEnabled = !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true;
 	const cloudQuery = useQuery({
 		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
+		enabled: cloudEnabled,
 		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
 		refetchInterval: (query) => cloudPoll(query, REVIEW_SUMMARY_POLL_MS),
 	});
+	// The session's event stream says when the totals may have changed; the poll is the fallback.
+	useCloudWorkspaceSummaryEvents({ baseUrl: cloudBaseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: cloudEnabled });
 
 	if (session.cloud) {
 		const summary = cloudQuery.data?.summary;

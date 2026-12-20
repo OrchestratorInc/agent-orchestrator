@@ -31,7 +31,7 @@ const ROOT = path.resolve(process.cwd(), "src/renderer");
  * (userDriven) or on its own time (lease).
  */
 const ALLOWED: Record<string, string> = {
-	"components/CloudProjectSetup.tsx#cloud-github-installations": "Every 2.5 s only while a GitHub installation the person just connected syncs; 30 s otherwise.",
+	"components/CloudProjectSetup.tsx#cloud-github-installations": "Every 2.5 s only while a GitHub installation the person just connected syncs, and 15 s while the person is in the setup with its window focused; 30 s otherwise.",
 	"components/chat/CloudSessionChatSurface.tsx#cloud-chat-events": "Every second only while the chat's stream is down: the poll stands in for the push in a chat someone has open.",
 	"components/chat/useCloudChatControls.ts#cloud-chat-branches": "Retries every 5 s only after a failed read the chat waits on; otherwise it does not poll.",
 	"hooks/useCloudArtifacts.ts#cloudArtifactAccessQueryKey": "Lease: renews artifact access shortly before it expires, about once per access lifetime.",

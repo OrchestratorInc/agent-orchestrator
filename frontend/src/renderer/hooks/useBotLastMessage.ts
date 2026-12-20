@@ -3,6 +3,7 @@ import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-mess
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { cloudPoll } from "../lib/cloud-poll";
+import { noteFollowedReadStart, useFollowOrgSessions } from "./useFollowOrgSessions";
 
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
 /** A Cloud orchestrator's chat is read on the control plane's pace (lib/cloud-poll). */
@@ -34,11 +35,12 @@ export const botLastMessageQueryOptions = (homeSessionId: string, hostId?: strin
  * {@link latestBotMessagePreview}. Null while the chat has nothing to show.
  */
 export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string) {
-	const { client: cloud } = useCloudCp(Boolean(cloudOrgId));
-	return useQuery({
+	const { client: cloud, baseUrl } = useCloudCp(Boolean(cloudOrgId));
+	const lastMessage = useQuery({
 		queryKey: botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId),
-		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
+		queryFn: async ({ signal, queryKey }): Promise<BotMessagePreview | null> => {
 			if (cloudOrgId) {
+				noteFollowedReadStart(queryKey);
 				// A Cloud orchestrator's chat: whether someone wrote to it yet, which
 				// is what its page asks (a new orchestrator opens on its setup). An
 				// older control plane ignores the type filter, so it is applied here
@@ -55,4 +57,8 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 			return homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false;
 		},
 	});
+	// A message in a Cloud chat moves the organization's session list version,
+	// so until someone writes, it is read again as soon as the list is.
+	useFollowOrgSessions(baseUrl, cloudOrgId, botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), Boolean(cloudOrgId && homeSessionId) && lastMessage.data === null);
+	return lastMessage;
 }

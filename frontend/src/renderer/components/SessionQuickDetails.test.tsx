@@ -67,9 +67,24 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 	clientForSessionHost: () => ({ GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args) }),
 }));
 
+// Not signed in to Cloud unless a test says otherwise.
+const cloudCp = vi.hoisted(() => ({ value: { client: {} as Record<string, unknown>, ready: false, baseUrl: "" } }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
+	useCloudCp: () => cloudCp.value,
 }));
+
+// Which sessions' change totals each view keeps current from the session's events; it still listens.
+const summaryListeners = vi.hoisted(() => [] as Array<{ orgId: string | undefined; sessionId: string; enabled: boolean }>);
+vi.mock("../hooks/useCloudWorkspaceReview", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudWorkspaceReview")>();
+	return {
+		...actual,
+		useCloudWorkspaceSummaryEvents: (args: Parameters<typeof actual.useCloudWorkspaceSummaryEvents>[0]) => {
+			summaryListeners.push({ orgId: args.orgId, sessionId: args.sessionId, enabled: args.enabled });
+			actual.useCloudWorkspaceSummaryEvents(args);
+		},
+	};
+});
 
 // The move menu's availability hooks reach Cloud; each test says what they offer.
 const moves = vi.hoisted(() => ({
@@ -1349,6 +1364,37 @@ describe("SessionQuickDetailsPanel", () => {
 
 		expect(screen.getByTestId("mock-artifact-snapshot")).toHaveAttribute("data-size", "16:10");
 		expect(screen.queryByTestId("mock-artifact-thumb")).not.toBeInTheDocument();
+	});
+});
+
+describe("SessionQuickDetailsPanel change totals", () => {
+	it("reads a Cloud worker's change totals again on the session's events", async () => {
+		const getWorkspaceReview = vi.fn(async () => ({ files: [], summary: { files: 2, additions: 3, deletions: 1 } }));
+		cloudCp.value = { client: { getWorkspaceReview }, ready: true, baseUrl: "https://cloud.example.test" };
+		summaryListeners.length = 0;
+		try {
+			const view = renderWithProviders(
+				<SessionQuickDetailsPanel
+					onOpenInspectorView={vi.fn()}
+					orchestrator={false}
+					session={makeSession({ cloud: { orgId: "org-1" } as WorkspaceSession["cloud"], runtimeConnected: true })}
+					subagentsAvailable
+				/>,
+			);
+			await waitFor(() => expect(getWorkspaceReview).toHaveBeenCalledWith("org-1", "sess-1"));
+			expect(summaryListeners.at(-1)).toEqual({ orgId: "org-1", sessionId: "sess-1", enabled: true });
+			view.unmount();
+		} finally {
+			cloudCp.value = { client: {}, ready: false, baseUrl: "" };
+		}
+	});
+
+	it("leaves an orchestrator's panel, which shows no totals, off the session's events", () => {
+		summaryListeners.length = 0;
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ cloud: { orgId: "org-1" } as WorkspaceSession["cloud"], runtimeConnected: true })} subagentsAvailable />,
+		);
+		expect(summaryListeners.some((call) => call.enabled)).toBe(false);
 	});
 });
 

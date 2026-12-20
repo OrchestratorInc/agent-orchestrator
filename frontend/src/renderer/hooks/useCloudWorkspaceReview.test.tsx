@@ -19,6 +19,7 @@ import {
 	cloudWorkspaceReviewSummaryQueryOptions,
 	cloudWorkspaceReviewSummaryRetry,
 	invalidateCloudWorkspaceReviewEvent,
+	refreshCloudWorkspaceSummaryEvent,
 	REVIEW_SUMMARY_MAX_FAILED_POLLS,
 	REVIEW_SUMMARY_MAX_POLL_MS,
 	REVIEW_SUMMARY_POLL_MS,
@@ -458,6 +459,56 @@ describe("Cloud workspace review summary polling", () => {
 		expect(find().state.errorUpdateCount).toBe(1);
 		expect(reviewSummaryFailedPolls(find())).toBe(1);
 		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(60_000);
+		queryClient.clear();
+	});
+});
+
+describe("Cloud workspace change totals after the session's events", () => {
+	const key = cloudWorkspaceReviewQueryKey("https://cloud.example", "org-1", "session-1");
+	const event = (type: string, sequence: number) => ({ sessionId: "session-1", sequence, type, payload: {}, createdAt: "2026-12-20T00:00:00Z" });
+
+	/** An active query under `queryKey`, counting its reads. */
+	async function watch(queryClient: QueryClient, queryKey: readonly unknown[]) {
+		const read = vi.fn(async () => ({}));
+		const observer = new QueryObserver(queryClient, { queryKey, queryFn: read, staleTime: Infinity });
+		observer.subscribe(() => undefined);
+		await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+		return read;
+	}
+
+	it("reads the totals once per workspace change or ended turn, however many views hear it", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		const files = await watch(queryClient, [...key, "files"]);
+		const changed = event("workspace.changed", 2);
+		// Quick Details and the inspector each hear the same event.
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		expect(summary).toHaveBeenCalledTimes(2);
+		expect(files).toHaveBeenCalledOnce();
+		let reads = 2;
+		for (const [sequence, type] of [[3, "chat.turn_completed"], [4, "chat.turn_interrupted"], [5, "chat.turn_aborted"]] as const) {
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event(type, sequence));
+			expect(summary).toHaveBeenCalledTimes(++reads);
+		}
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.message", 6));
+		expect(summary).toHaveBeenCalledTimes(reads);
+		queryClient.clear();
+	});
+
+	it("does not read the totals twice when the files explorer hears the same change", async () => {
+		const queryClient = new QueryClient();
+		const summary = await watch(queryClient, [...key, "summary"]);
+		const files = await watch(queryClient, [...key, "files"]);
+		const changed = event("workspace.changed", 2);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, changed);
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, changed);
+		expect([summary.mock.calls.length, files.mock.calls.length]).toEqual([2, 2]);
+		// The other way round, too.
+		const next = event("workspace.changed", 3);
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, next);
+		await refreshCloudWorkspaceSummaryEvent(queryClient, key, next);
+		expect([summary.mock.calls.length, files.mock.calls.length]).toEqual([3, 3]);
 		queryClient.clear();
 	});
 });

@@ -10,6 +10,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudPoll } from "../lib/cloud-poll";
+import { useRefetchOnWindowFocus } from "./useRefetchOnWindowFocus";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -215,11 +216,15 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
 	const queryEnabled = active && (connections.data !== undefined || connections.isError);
+	const options = cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection: agentConnection(connections.data, agent) });
 	const query = useQuery({
-		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection: agentConnection(connections.data, agent) }),
+		...options,
 		// Asked once the connections are known, so their arrival does not ask twice.
 		enabled: queryEnabled,
 	});
+	// The release list is read again when someone comes back to the window
+	// (TanStack's own focus is only the page becoming visible).
+	useRefetchOnWindowFocus(options.queryKey, queryEnabled && query.data?.source === "release", 0);
 	const { refetch } = query;
 	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
 	useEffect(() => {

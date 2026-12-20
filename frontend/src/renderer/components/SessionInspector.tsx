@@ -102,7 +102,7 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
+import { cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceSummaryEvents } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
@@ -164,6 +164,7 @@ import {
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { pullRequestDragProps } from "../lib/reference-drag";
 import { cloudPoll } from "../lib/cloud-poll";
+import { noteFollowedReadStart, useFollowOrgSessions } from "../hooks/useFollowOrgSessions";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -421,15 +422,18 @@ export const SessionInspector = memo(function SessionInspector({
 	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
+	const cloudReviewEnabled = cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady;
 	const cloudReview = useQuery({
 		...cloudWorkspaceReviewSummaryQueryOptions({
 			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session?.id ?? "",
 			// Only a worker with its workspace ready answers for its files, as in
 			// the Files panel: a waking or starting session's count is not polled
 			// until it is, and the count read before stays on the tab meanwhile.
-			enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady,
+			enabled: cloudReviewEnabled,
 		}),
 	});
+	// The session's event stream says when the count may have changed; the poll is the fallback.
+	useCloudWorkspaceSummaryEvents({ baseUrl: cloudBaseUrl, orgId: cloudOrgId, sessionId: session?.id ?? "", enabled: cloudReviewEnabled });
 	const cloudFilesChangedCount = cloudReview.data?.summary.files;
 	const filesChangedCount = session?.cloud ? (cloudFilesChangedCount ? cloudFilesChangedCount : undefined) : localFilesChangedCount;
 	const hasWorkspaceInventory = session?.cloud ? Boolean(cloudReview.data?.files.length) : Boolean(localWorkspaceData?.files?.length);
@@ -3065,13 +3069,23 @@ function CloudReviewsSection({
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
-		queryFn: () => client.getSessionReviewState(orgId, session.id),
+		queryFn: ({ queryKey }) => {
+			noteFollowedReadStart(queryKey);
+			return client.getSessionReviewState(orgId, session.id);
+		},
 		retry: 1,
-		// While a review runs; there is no review stream yet. A reviewer whose
-		// terminal closes reads it at once (TerminalPane).
+		// While a review runs. A reviewer whose terminal closes reads it at once
+		// (TerminalPane), and a review's writes move the organization's session
+		// list version, so it is also read as soon as the list is.
 		refetchInterval: (query) =>
 			cloudPoll(query, query.state.data?.reviews.some((review) => review.status === "running") ? 30_000 : false),
 	});
+	useFollowOrgSessions(
+		baseUrl,
+		orgId,
+		["cloud-session-reviews", baseUrl, orgId, session.id],
+		ready && (reviewsQuery.data?.reviews.some((review) => review.status === "running") === true || session.prs.length > 0),
+	);
 	const harnessesQuery = useQuery({
 		queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
 		enabled: ready && session.runtimeConnected !== false,

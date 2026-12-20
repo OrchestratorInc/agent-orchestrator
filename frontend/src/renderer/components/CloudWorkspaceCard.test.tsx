@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
+import { resetWindowFocusForTests } from "../lib/window-focus";
 import { useUiStore } from "../stores/ui-store";
+import { useCloudGitHubAppConnection } from "./CloudProjectSetup";
 import { CloudWorkspaceCard } from "./CloudWorkspaceCard";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -24,12 +26,23 @@ const mocks = vi.hoisted(() => ({
 	startGitHubInstallation: vi.fn(),
 	createGitHubRepository: vi.fn(),
 	createGitHubProject: vi.fn(),
+	/** What the main process calls when the window gains or loses the OS focus. */
+	focus: { listener: undefined as ((focused: boolean) => void) | undefined },
 }));
 
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		app: { chooseDirectory: mocks.chooseDirectory, scanImportFolder: mocks.scanImportFolder, getRepositoryBranch: mocks.getRepositoryBranch, openExternal: mocks.openExternal },
 		cloud: { pushFolderToRepository: mocks.pushFolderToRepository, previewFolderUpload: mocks.previewFolderUpload },
+		window: {
+			isFocused: async () => true,
+			onFocused: (listener: (focused: boolean) => void) => {
+				mocks.focus.listener = listener;
+				return () => {
+					mocks.focus.listener = undefined;
+				};
+			},
+		},
 	},
 }));
 
@@ -574,5 +587,63 @@ describe("CloudWorkspaceCard", () => {
 
 		expect((await screen.findAllByText("GitHub could not be reached.")).length).toBeGreaterThan(0);
 		expect(screen.queryByText(/still empty/)).not.toBeInTheDocument();
+	});
+});
+
+describe("GitHub installations while the setup is open", () => {
+	let queryClient: QueryClient;
+
+	function wrapper({ children }: { children: ReactNode }) {
+		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+	}
+
+	async function openSetup(): Promise<void> {
+		renderHook(() => useCloudGitHubAppConnection(() => undefined), { wrapper });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledOnce();
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	});
+
+	afterEach(() => {
+		queryClient.clear();
+		resetWindowFocusForTests();
+		vi.useRealTimers();
+	});
+
+	it("reads every 12 to 18 seconds while its window has focus", async () => {
+		await openSetup();
+		await vi.advanceTimersByTimeAsync(11_900);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(6_100);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledTimes(2);
+	});
+
+	it("reads every 30 to 36 seconds while another window has focus, and at once on coming back", async () => {
+		await openSetup();
+		mocks.focus.listener?.(false);
+		await vi.advanceTimersByTimeAsync(29_900);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(6_100);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledTimes(2);
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		mocks.focus.listener?.(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledTimes(3);
+	});
+
+	it("reads on coming back, not on a timer, while no installation is active", async () => {
+		mocks.listGitHubInstallations.mockResolvedValue({ installations: [] });
+		await openSetup();
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledOnce();
+		mocks.focus.listener?.(false);
+		mocks.focus.listener?.(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(mocks.listGitHubInstallations).toHaveBeenCalledTimes(2);
 	});
 });

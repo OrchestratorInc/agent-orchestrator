@@ -553,6 +553,11 @@ export function cloudWorkspaceReviewRetry(failureCount: number, error: Error): b
 	return failureCount < 2;
 }
 
+/** Events a session's change totals were read again for; every view hears the same event object (session-events-hub). */
+const summaryEventsRead = new WeakSet<CloudCpClientEvent>();
+/** What changes a session's change totals: its workspace changed, or a turn ended (the agent's edits are in). */
+const SUMMARY_EVENTS = new Set(["workspace.changed", "chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
+
 export async function invalidateCloudWorkspaceReviewEvent(
 	queryClient: QueryClient,
 	queryKey: ReturnType<typeof cloudWorkspaceReviewQueryKey>,
@@ -576,7 +581,43 @@ export async function invalidateCloudWorkspaceReviewEvent(
 		return;
 	}
 	if (event.type !== "workspace.changed") return;
-	await queryClient.invalidateQueries({ queryKey });
+	// The change totals are read once per event (refreshCloudWorkspaceSummaryEvent).
+	const summaryRead = summaryEventsRead.has(event);
+	summaryEventsRead.add(event);
+	await queryClient.invalidateQueries(summaryRead ? { queryKey, predicate: (query) => query.queryKey.at(-1) !== "summary" } : { queryKey });
+}
+
+/**
+ * Reads a session's change totals (the summary queries under `queryKey`) again
+ * when its event stream says they may have changed, once per event however
+ * many views listen. The session list's stream does not carry these: a
+ * workspace change moves the organization's list version at most once a minute.
+ */
+export async function refreshCloudWorkspaceSummaryEvent(
+	queryClient: QueryClient,
+	queryKey: ReturnType<typeof cloudWorkspaceReviewQueryKey>,
+	event: CloudCpClientEvent,
+): Promise<void> {
+	if (!SUMMARY_EVENTS.has(event.type) || summaryEventsRead.has(event)) return;
+	summaryEventsRead.add(event);
+	await queryClient.invalidateQueries({ queryKey, predicate: (query) => query.queryKey.at(-1) === "summary" });
+}
+
+/**
+ * Keeps a session's change totals current from its shared event stream
+ * (refreshCloudWorkspaceSummaryEvent); their poll is the fallback.
+ */
+export function useCloudWorkspaceSummaryEvents(args: { baseUrl: string; orgId?: string; sessionId: string; enabled: boolean }): void {
+	const queryClient = useQueryClient();
+	useCloudSessionEventListener({
+		baseUrl: args.baseUrl,
+		orgId: args.orgId,
+		sessionId: args.sessionId,
+		enabled: args.enabled,
+		onEvent: (event) => {
+			if (args.orgId) void refreshCloudWorkspaceSummaryEvent(queryClient, cloudWorkspaceReviewQueryKey(args.baseUrl, args.orgId, args.sessionId), event);
+		},
+	});
 }
 
 /**
