@@ -913,7 +913,7 @@ func requestedThreadIDs(review ports.SCMReviewObservation, commentIDs []string) 
 			out = append(out, threadID)
 			continue
 		}
-		return nil, errors.Errorf("%w: review thread or comment %q is not part of pull request", ErrPRPreconditions, id)
+		return nil, errors.Errorf("%w: review thread or comment %q is not part of pull request", ErrThreadNotFound, id)
 	}
 	return normalizeThreadIDs(out), nil
 }

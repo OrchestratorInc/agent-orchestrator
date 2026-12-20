@@ -536,8 +536,8 @@ func TestActionServiceResolveComments_MapsCommentIDsAndRejectsUnknownIDs(t *test
 
 	scm.resolveRequests = nil
 	_, err = svc.ResolveComments(context.Background(), "42", []string{"foreign-comment"})
-	if !errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
-		t.Fatalf("unknown id err=%v resolveCalls=%d, want precondition without provider mutation", err, scm.resolveCalls)
+	if !errors.Is(err, ErrThreadNotFound) || errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
+		t.Fatalf("unknown id err=%v resolveCalls=%d, want thread not found without provider mutation", err, scm.resolveCalls)
 	}
 }
 
@@ -569,8 +569,8 @@ func TestActionServiceResolveComments_AllowsKnownExplicitIDFromPartialListing(t 
 	}
 
 	_, err = svc.ResolveComments(context.Background(), "42", []string{"unknown-thread"})
-	if !errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
-		t.Fatalf("unknown id err=%v resolves=%d, want precondition without mutation", err, scm.resolveCalls)
+	if !errors.Is(err, ErrThreadNotFound) || errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
+		t.Fatalf("unknown id err=%v resolves=%d, want thread not found without mutation", err, scm.resolveCalls)
 	}
 }
 
