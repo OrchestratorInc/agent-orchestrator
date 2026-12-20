@@ -1090,15 +1090,19 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	align-content: start;
 }
 
-/* The divider: a zero-height row whose 9px hit strip and hover grip sit in the
- * middle of the Orchestrators section's bottom margin (mb-2). The grip matches
- * .pane-split-divider's horizontal one; it shows at once on hover, focus or
- * drag, with no fade, and nothing is painted at rest. */
+/* The divider: a 9px hit strip with negative margins, so it takes no room,
+ * centred on the Orchestrators section's bottom margin (mb-2). Its hairline
+ * (::before) shows while the pointer is anywhere over the sidebar; over the
+ * strip itself, the cursor turns to row-resize and the pane split grip
+ * (::after) shows. Everything shows at once, with no fade. */
 .sidebar-section-divider {
 	position: relative;
 	z-index: 1;
-	height: 0;
+	height: 9px;
+	margin-top: calc(var(--space-2) / -2 - 4.5px);
+	margin-bottom: calc(var(--space-2) / 2 - 4.5px);
 	flex: none;
+	cursor: row-resize;
 	touch-action: none;
 }
 
@@ -1112,22 +1116,25 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	position: absolute;
 	left: 0;
 	right: 0;
+	pointer-events: none;
+	opacity: 0;
 }
 
 .sidebar-section-divider::before {
-	top: calc(var(--space-2) / -2 - 4.5px);
-	height: 9px;
-	cursor: row-resize;
+	top: 4px;
+	height: 1px;
+	background: var(--color-border);
 }
 
 .sidebar-section-divider::after {
-	top: calc(var(--space-2) / -2 - 1px);
+	top: 3.5px;
 	height: 2px;
-	pointer-events: none;
-	opacity: 0;
 	background: linear-gradient(to right, transparent, color-mix(in oklch, var(--foreground) 30%, transparent), transparent);
 }
 
+[data-slot="sidebar-container"]:hover .sidebar-section-divider::before,
+.sidebar-section-divider:focus-visible::before,
+.sidebar-section-divider[data-dragging]::before,
 .sidebar-section-divider:hover::after,
 .sidebar-section-divider:focus-visible::after,
 .sidebar-section-divider[data-dragging]::after {
