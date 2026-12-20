@@ -2,10 +2,11 @@ import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
 import { Filter } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
@@ -37,11 +38,11 @@ import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
-/** Spend and Limits in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
-type UsageTab = "spend" | "limits" | "aoCloud";
-const LOCAL_VIEWS: UsageTab[] = ["spend", "limits"];
+/** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
+export type UsageTab = "limits" | "spend" | "aoCloud";
+const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
-type UsageScope = "local" | "cloud";
+export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
@@ -51,19 +52,10 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-function useNow(intervalMs: number): Date {
-	const [now, setNow] = useState(() => new Date());
-	useEffect(() => {
-		const id = window.setInterval(() => setNow(new Date()), intervalMs);
-		return () => window.clearInterval(id);
-	}, [intervalMs]);
-	return now;
-}
-
-export function UsageView() {
+export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<UsageTab>("spend");
-	const [selectedScope, setScope] = useState<UsageScope>("local");
+	const [tab, setTab] = useState<UsageTab>(initialView);
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
@@ -82,10 +74,10 @@ export function UsageView() {
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
 	const views: UsageTab[] = isCloud
-		? [...(tokenUsageAvailable ? (["spend", "limits"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
+		? [...(tokenUsageAvailable ? (["limits", "spend"] as const) : []), ...(planUsageAvailable ? (["aoCloud"] as const) : [])]
 		: LOCAL_VIEWS;
 	// A view the other scope lacks (AO Cloud, in Local) falls back to its first.
-	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "spend";
+	const view: UsageTab = views.includes(tab) ? tab : views[0] ?? "limits";
 	const cloudSpend = isCloud && view === "spend";
 	const cloudLimitsView = isCloud && view === "limits";
 	const cloudPlan = isCloud && view === "aoCloud";
@@ -101,7 +93,8 @@ export function UsageView() {
 		[projects, t],
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
-	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
+	const localSpend = !isCloud && view === "spend";
+	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
 	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";
@@ -232,8 +225,8 @@ export function UsageView() {
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={refreshing} onClick={() => void refresh()}>
-										<RefreshCw aria-hidden="true" className={cn("size-icon-sm", refreshing && "animate-spin motion-reduce:animate-none")} />
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>

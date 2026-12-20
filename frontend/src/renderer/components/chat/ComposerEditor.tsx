@@ -59,17 +59,16 @@ import {
 	type JSX,
 	type KeyboardEvent,
 } from "react";
-import { Box, Folder, Image as ImageIcon } from "@/components/app-icons";
+import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
-import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
-import { composerFileIcon } from "./composerFileIcon";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -79,6 +78,7 @@ import {
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
 } from "./composerLinks";
+import { FEATURE_CHIP_PREFIX, type ComposerFeature } from "./composerFeatures";
 import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
@@ -136,6 +136,8 @@ export type ComposerEditorHandle = {
 	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
+	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
+	insertChip(reference: ComposerReference): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -221,7 +223,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
 			>
 				<PullRequestChipContent href={href} number={pullRequest.number} />
 			</AppLink>
@@ -246,7 +248,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 
 type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
 
-export type ComposerTokenValue = string | ComposerMention | ComposerReference;
+export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -261,26 +263,15 @@ type SerializedComposerTokenNode = Spread<
 	SerializedLexicalNode
 >;
 
-/** How long a dictated letter takes to fade in (the `stream-char` animation in styles.css). */
-const DICTATION_FADE_MS = 300;
-/** Letters that arrive together fade in this far apart, left to right. */
-const DICTATION_LETTER_STAGGER_MS = 14;
-
-/** The draft's text sits this far inside the composer's padding on both sides. */
-const COMPOSER_TEXT_INSET = "px-[7px]";
+const COMPOSER_TEXT = "px-[7px] py-1 text-body! leading-6";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
 /**
- * One letter of a dictation in progress. A letter fades in once, when it first
- * appears (the streamed-prose `stream-char` fade), after a delay that staggers
- * the letters of a word. Revisions change the letter in place, and copies
- * Lexical makes later (clone, split) never fade, so nothing flashes. The run
- * becomes plain text once the last fade has finished.
+ * One letter of a dictation in progress, kept apart from the draft's own text
+ * until recording ends, when the run becomes plain text.
  */
 class DictationLetterNode extends TextNode {
-	__fadeDelay: number | undefined;
-
 	static getType(): string {
 		return "dictation-letter";
 	}
@@ -291,22 +282,6 @@ class DictationLetterNode extends TextNode {
 
 	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
 		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
-	}
-
-	constructor(text: string, key?: NodeKey, fadeDelay?: number) {
-		super(text, key);
-		this.__fadeDelay = fadeDelay;
-	}
-
-	createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
-		const dom = super.createDOM(config, editor);
-		if (this.__fadeDelay !== undefined) {
-			dom.classList.add("stream-char");
-			// Hidden until its turn, then fades in like the rest.
-			dom.style.animationDelay = `${this.__fadeDelay}ms`;
-			dom.style.animationFillMode = "backwards";
-		}
-		return dom;
 	}
 }
 
@@ -385,7 +360,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
-					className="align-middle select-none"
+					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
 					data-value={this.__value}
@@ -394,28 +369,21 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				/>
 			);
 		}
-		const provider = this.__kind === "session" ? sessionChipProvider(this.__value) : undefined;
-		const Icon = this.__kind === "skill"
-			? Box
-			: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
+		const session = this.__kind === "session" ? sessionChipValue(this.__value) : undefined;
+		// The same chip a sent message draws, with the same hover card.
 		return (
-			<span
-				data-composer-token={this.__kind}
-				data-value={this.__value}
-				contentEditable={false}
-				className={cn(
-					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
-					this.__kind === "skill"
-						? "text-logo-accent-text"
-						: "text-foreground",
-					this.__kind === "session" && "max-w-64",
-				)}
-			>
-				{this.__kind === "session"
-					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
-					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
-				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
-			</span>
+			<ComposerChipPreview kind={this.__kind} value={this.__value} label={this.__display} href={session?.href}>
+				<ComposerChip
+					data-composer-token={this.__kind}
+					data-value={this.__value}
+					contentEditable={false}
+					className="select-none"
+					kind={this.__kind}
+					value={this.__value}
+					label={this.__display}
+					provider={session?.provider}
+				/>
+			</ComposerChipPreview>
 		);
 	}
 }
@@ -446,12 +414,15 @@ function $createSessionNode({ href, title, provider }: Extract<ComposerReference
 	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
 }
 
-function sessionChipProvider(value: string): string | undefined {
+function sessionChipValue(value: string): { href?: string; provider?: string } {
 	try {
-		const provider = (JSON.parse(value) as { provider?: unknown }).provider;
-		return typeof provider === "string" && provider ? provider : undefined;
+		const { href, provider } = JSON.parse(value) as { href?: unknown; provider?: unknown };
+		return {
+			href: typeof href === "string" && href ? href : undefined,
+			provider: typeof provider === "string" && provider ? provider : undefined,
+		};
 	} catch {
-		return undefined;
+		return {};
 	}
 }
 
@@ -459,6 +430,8 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
 	if (value.kind === "session") return $createSessionNode(value);
+	// Reads as the feature's name and sends the agent its instruction.
+	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
 	return $createMentionNode(value);
 }
 
@@ -518,6 +491,21 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
 }
 
+function $insertComposerChip(reference: ComposerReference): void {
+	let selection = $getSelection();
+	if (!$isRangeSelection(selection)) {
+		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return;
+	// A chip reads as its name only on its own, so it is kept off the word before it.
+	const { anchor } = selection;
+	const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
+	const nodes: LexicalNode[] = [$createTokenNode("file", reference), $createTextNode(" ")];
+	if (before && !/\s$/.test(before)) nodes.unshift($createTextNode(" "));
+	selection.insertNodes(nodes);
+}
+
 function $serializeComposer(): string {
 	return $getRoot()
 		.getChildren()
@@ -542,6 +530,12 @@ function $composerTokens(): ComposerSentToken[] {
  * chip, such as AO's `/model`: the typed trigger is removed and nothing inserted.
  */
 export const CONSUME_TRIGGER = Symbol("consume-trigger");
+
+/**
+ * What onComplete returns when the key acted inside the menu, such as opening a
+ * folder or going back a level: the typed trigger stays and nothing is inserted.
+ */
+export const KEEP_TRIGGER = Symbol("keep-trigger");
 
 function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
 	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
@@ -798,6 +792,14 @@ function $reserveImages(): string | undefined {
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
+	if (!selection.isCollapsed()) {
+		const { focus } = selection;
+		const node = focus.getNode();
+		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
+		else $getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return undefined;
 	if ($joinsPreviousWord(selection)) nodes.unshift($createTextNode(" "));
 	selection.insertNodes(nodes);
 	return reservation.getKey();
@@ -978,13 +980,13 @@ const EditorBridge = forwardRef<
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
-	/** The dictated letters, after an empty anchor node, and when the last fade ends. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; settled: number } | null>(null);
+	/** The dictated letters, after an empty anchor node. */
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 
@@ -1304,6 +1306,7 @@ const EditorBridge = forwardRef<
 			},
 			dictate: (text) => {
 				const continuing = dictation.current !== null;
+				const original = editor.getEditorState();
 				editor.update(() => {
 					let run = dictation.current;
 					if (!run) {
@@ -1319,7 +1322,7 @@ const EditorBridge = forwardRef<
 						// Holds the run's place; it stays empty.
 						const anchorNode = new DictationLetterNode("");
 						selection.insertNodes([anchorNode]);
-						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", settled: 0 };
+						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
 						dictation.current = run;
 					}
 					const letters = Array.from(run.prefix + text);
@@ -1327,17 +1330,13 @@ const EditorBridge = forwardRef<
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
 					if (!last) return;
 					const keys: NodeKey[] = [];
-					let arriving = 0;
 					letters.forEach((letter, index) => {
 						let node = nodes[index];
 						if (node) {
-							// A revised letter changes in place, so it does not flash.
 							if (node.getTextContent() !== letter) node.setTextContent(letter);
 						} else {
-							const delay = arriving++ * DICTATION_LETTER_STAGGER_MS;
-							node = new DictationLetterNode(letter, undefined, delay);
+							node = new DictationLetterNode(letter);
 							last!.insertAfter(node);
-							run!.settled = Math.max(run!.settled, performance.now() + delay + DICTATION_FADE_MS);
 						}
 						last = node;
 						keys.push(node.getKey());
@@ -1351,7 +1350,11 @@ const EditorBridge = forwardRef<
 				const run = dictation.current;
 				dictation.current = null;
 				if (!run) return;
-				const finish = () => editor.update(() => {
+				const editable = editor.isEditable();
+				// Reconcile the DOM caret too; read-only updates leave its old position behind.
+				editor.setEditable(true);
+				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); return; }
+				editor.update(() => {
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
@@ -1362,13 +1365,16 @@ const EditorBridge = forwardRef<
 					}
 					for (const node of [anchor, ...letters]) node?.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
-				// Kept letters become plain text after their fades, so none is cut short.
-				if (keep) window.setTimeout(finish, Math.max(run.settled - performance.now(), 0));
-				else finish();
+				editor.setEditable(editable);
 			},
 			insertReference: (path, display, wire) => {
 				editor.update(() => {
 					$insertComposerReference(path, display, wire);
+				}, { discrete: true });
+			},
+			insertChip: (reference) => {
+				editor.update(() => {
+					$insertComposerChip(reference);
 				}, { discrete: true });
 			},
 			insertText: (text) => {
@@ -1442,6 +1448,13 @@ const EditorBridge = forwardRef<
 				return true;
 			}
 			const value = onComplete(snapshot, key);
+			if (snapshot.trigger && value === KEEP_TRIGGER) {
+				if (event) {
+					completionHandledEvents.add(event);
+					event.preventDefault();
+				}
+				return true;
+			}
 			if (snapshot.trigger && value === CONSUME_TRIGGER) {
 				if (!$removeComposerTrigger(snapshot.trigger)) return false;
 				if (event) {
@@ -1567,6 +1580,7 @@ function FadingPlaceholder({ text }: { text: string }) {
 	}, [text, shown]);
 	return (
 		<span
+			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
@@ -1584,8 +1598,10 @@ export const ComposerEditor = forwardRef<
 		enterSends: boolean;
 		/** Hides the text while a send is in flight; the draft is still held for recovery. */
 		concealed?: boolean;
-		/** While dictating, the words arrive on their own: no caret, placeholder or suggestion. */
+		/** While dictating, the words arrive on their own: no caret or suggestion, and a placeholder says what is happening. */
 		dictating?: boolean;
+		/** Dictation has stopped listening and the final words are still being worked out. */
+		finishing?: boolean;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -1598,7 +1614,7 @@ export const ComposerEditor = forwardRef<
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
 		compact?: boolean;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 		onCompositionChange: (isComposing: boolean) => void;
 		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -1611,6 +1627,7 @@ export const ComposerEditor = forwardRef<
 		enterSends,
 		concealed,
 		dictating,
+		finishing,
 		label,
 		placeholder,
 		promptSuggestion,
@@ -1662,31 +1679,27 @@ export const ComposerEditor = forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
+	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				"py-1 leading-relaxed text-muted-foreground",
-				compact ? "text-sm!" : "text-base!",
-				COMPOSER_TEXT_INSET,
+				COMPOSER_TEXT,
+				"text-muted-foreground",
 				suggestion
-					? "min-h-[4.5rem] whitespace-pre-wrap break-words"
+					? cn("whitespace-pre-wrap break-words", restingHeight)
 					// Same gutter as the field below, so the first typed character lands where the placeholder began.
 					: cn("pointer-events-none absolute inset-x-0 top-0 overflow-hidden", COMPOSER_SCROLL_GUTTER),
 			)}>
-				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
-					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
-					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
-						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
-							<FadingPlaceholder text={placeholder} />
-						</span>
-						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
-							{t("chat.dictation.placeholder")}
-						</span>
-					</span>
+				{suggestion ? (
+					<span data-testid="prompt-suggestion">{suggestion.text}</span>
+				) : dictating ? (
+					<span>{t(finishing ? "chat.dictation.transcribing" : "chat.dictation.placeholder")}</span>
+				) : (
+					<FadingPlaceholder text={placeholder} />
 				)}
 			</div>
 		),
-		[compact, dictating, placeholder, suggestion, t],
+		[dictating, finishing, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -1719,9 +1732,9 @@ export const ComposerEditor = forwardRef<
 								if (event.defaultPrevented) event.stopPropagation();
 							}}
 							className={cn(
-								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent py-1 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
-								compact ? "min-h-9 text-sm!" : "min-h-[4.5rem]",
-								COMPOSER_TEXT_INSET,
+								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
+								restingHeight,
+								COMPOSER_TEXT,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								dictating && "caret-transparent",

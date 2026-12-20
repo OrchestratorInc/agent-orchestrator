@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -102,11 +103,11 @@ func (s *Service) isManagedPath(path string) bool {
 	if s.managedRoot == "" || path == "" {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(s.managedRoot)
+	root, err := fspath.Resolved(s.managedRoot)
 	if err != nil {
 		return false
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return false
 	}

@@ -3,16 +3,14 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-	applyBotRepoSetup,
-	type Bot,
-	type BotRepoCheck,
-	type BotRepoPlan,
-	type BotRepoSetupProgress,
-	type BotRepoSetupResult,
-	botRepoInputs,
-	checkBotRepo,
-	useBotRepoPlan,
-} from "../../hooks/useBots";
+	applyRepoSetup as applyBotRepoSetup,
+	checkRepo as checkBotRepo,
+	type RepoCheck as BotRepoCheck,
+	type RepoPlan as BotRepoPlan,
+	type RepoSetupProgress as BotRepoSetupProgress,
+	type RepoSetupResult as BotRepoSetupResult,
+	useRepoPlan as useBotRepoPlan,
+} from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -24,6 +22,7 @@ import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
+import type { BotView } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
 export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
@@ -40,10 +39,10 @@ type Visibility = "private" | "public";
 /**
  * Adding one folder to a bot that already exists (side panel, composer tray):
  * a ready folder is saved at once; one that isn't gets a setup card
- * (`element`) and is saved once it's set up. `setRepos` saves the bot's
- * whole repo list.
+ * (`element`) and is saved once it's set up. `saveRepos` saves the bot's
+ * whole repo list, by folder.
  */
-export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botRepoInputs>) => Promise<unknown>): {
+export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Promise<unknown>): {
 	add: (path: string) => Promise<void>;
 	settingUp: boolean;
 	element: ReactNode;
@@ -52,7 +51,7 @@ export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botR
 	const add = async (path: string) => {
 		setToSetUp(undefined);
 		const check = await checkBotRepo(path);
-		if (check.ready) await setRepos([...botRepoInputs(bot.repos), { path }]);
+		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
 		else setToSetUp([{ path, check }]);
 	};
 	const element = toSetUp ? (
@@ -61,7 +60,7 @@ export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botR
 			onReady={() => {
 				const [item] = toSetUp;
 				setToSetUp(undefined);
-				if (item) void setRepos([...botRepoInputs(bot.repos), { path: item.path }]).catch(() => undefined);
+				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(() => undefined);
 			}}
 			onPickOther={() => setToSetUp(undefined)}
 		/>
@@ -335,8 +334,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				error={run.failed}
 				footer={
 					<>
-						<Button variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
-						<Button variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
+						<Button type="button" variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
+						<Button type="button" variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
 					</>
 				}
 			/>
@@ -496,8 +495,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			<div className="flex justify-end gap-2 px-1">
-				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button
+				<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
+				<Button type="button"
 					variant="primary"
 					size="sm"
 					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}

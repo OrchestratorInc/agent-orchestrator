@@ -1,6 +1,8 @@
 import { beforeEach, expect } from "vitest";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
+import { setLoadingDelayForTest } from "../lib/loading-delay";
+import { forgetQuestionDraftsForTest } from "../components/chat/questionDrafts";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
@@ -9,6 +11,11 @@ beforeEach(() => resetAgentLoginLifecycle());
 // The Add Project Cloud tile's copy is a per-install experiment drawn at random:
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
+
+beforeEach(() => setLoadingDelayForTest(0));
+
+// A question's unfinished answers are kept module-wide by request id, which tests reuse.
+beforeEach(() => forgetQuestionDraftsForTest());
 
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,
 // i18n catalogs, and DOM stubs unless a window exists.
@@ -180,10 +187,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default. Existing tests expect the classic UI unless
-	// they opt in, so start with it off; a test that wants it sets
-	// `newDesktopUi: true` on the store (or clears localStorage before booting).
-	localStorageStub.setItem("ao.newDesktopUi", "false");
+	// Modular sidebar is on by default in Developer mode. Existing tests expect the
+	// classic right sidebar unless they set `modularSidebar: true` on the store.
+	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -208,11 +214,13 @@ if (typeof window !== "undefined") {
 			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
+			authorize: async () => ({ granted: true }),
 			onEvent: () => () => undefined,
 		},
 		app: {
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,
+			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
 			showPrivacyGuide: async () => undefined,
@@ -279,6 +287,9 @@ if (typeof window !== "undefined") {
 			onFullScreen: () => () => undefined,
 			isFocused: async () => true,
 			onFocused: () => () => undefined,
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -286,7 +297,6 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -388,6 +398,7 @@ if (typeof window !== "undefined") {
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
@@ -481,6 +492,7 @@ if (typeof window !== "undefined") {
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			detachAgentTabs: async (viewId: string) => ({ viewId, activeTabId: "", tabs: [] }),
 			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
@@ -541,6 +553,7 @@ if (typeof window !== "undefined") {
 			usage: async () => ({ sessions: [] }),
 			delete: async () => ({}),
 			setDefault: async () => undefined,
+			hasSiteData: async () => true,
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
@@ -563,6 +576,7 @@ if (typeof window !== "undefined") {
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -627,8 +641,11 @@ if (typeof window !== "undefined") {
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
-			setComputerUseTarget: async () => ({}),
+			setLend: async () => undefined,
+			startMove: async () => ({ ok: false, status: 501, body: {} }),
+			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
@@ -649,6 +666,9 @@ if (typeof window !== "undefined") {
 				throw new Error("not available in tests");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,

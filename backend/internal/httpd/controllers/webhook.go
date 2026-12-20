@@ -118,6 +118,25 @@ func httpsWhenRemote(w http.ResponseWriter, r *http.Request, raw string) bool {
 	return true
 }
 
+func validateSessionOwner(w http.ResponseWriter, r *http.Request, req *PutSessionOwnerRequest) bool {
+	id, name := strings.TrimSpace(req.ID), []rune(strings.Join(strings.Fields(domain.SanitizeControlChars(req.Name)), " "))
+	if id == "" || len(id) > 128 || len(name) == 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_OWNER", "An owner needs an id of at most 128 characters and a name", nil)
+		return false
+	}
+	if req.WebhookURL != "" {
+		if !httpsWhenRemote(w, r, req.WebhookURL) {
+			return false
+		}
+		if _, err := webhook.Validate(webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WEBHOOK", err.Error(), nil)
+			return false
+		}
+	}
+	req.ID, req.Name = id, string(name[:min(len(name), 60)])
+	return true
+}
+
 func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 	if !c.allowed(w, r, "PUT", "/api/v1/sessions/{sessionId}/owner") {
 		return
@@ -127,25 +146,15 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	id, name := strings.TrimSpace(req.ID), []rune(strings.Join(strings.Fields(domain.SanitizeControlChars(req.Name)), " "))
-	if id == "" || len(id) > 128 || len(name) == 0 {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_OWNER", "An owner needs an id of at most 128 characters and a name", nil)
+	if !validateSessionOwner(w, r, &req) {
 		return
 	}
-	if req.WebhookURL != "" {
-		if !httpsWhenRemote(w, r, req.WebhookURL) {
-			return
-		}
-		if _, err := webhook.Validate(webhook.Config{URL: req.WebhookURL, Key: req.WebhookKey}); err != nil {
-			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WEBHOOK", err.Error(), nil)
-			return
-		}
-	}
+	id, ownerName := req.ID, req.Name
 	if c.Owners == nil {
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
-	sid, ownerName, ctx := sessionID(r), string(name[:min(len(name), 60)]), context.WithoutCancel(r.Context())
+	sid, ctx := sessionID(r), context.WithoutCancel(r.Context())
 	c.claims.Lock()
 	defer c.claims.Unlock()
 	prev, err := c.Owners.Get(ctx, sid)

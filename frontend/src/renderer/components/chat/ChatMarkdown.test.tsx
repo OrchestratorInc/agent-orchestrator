@@ -20,7 +20,7 @@ function render(ui: ReactElement, options?: RenderOptions) {
 		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
 	});
 }
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown, UserMarkdown } from "./ChatMarkdown";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -35,7 +35,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -45,7 +45,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 			useQueryClient();
 			linkSource.reads += 1;
 			// A real source with no data answers a fresh [] on every render.
-			return { ready: true, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
+			return { ready: linkSource.ready, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
 		},
 	};
 });
@@ -61,6 +61,7 @@ beforeEach(() => {
 	vi.mocked(renderMermaidDiagram).mockClear();
 	linkSource.workspaces = [];
 	linkSource.reads = 0;
+	linkSource.ready = true;
 });
 
 /** Render inside a query client, which a chat's link workspaces are read through. */
@@ -167,6 +168,29 @@ describe("ChatMarkdown", () => {
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
+	it("draws a session a person named as the composer's session chip, and leaves an agent's a link", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", title: "Fix login redirect", provider: "codex" }] }];
+		const text = "compare with [Fix login](ao://sessions/project/session) and ao://sessions/project/session";
+		const { container, unmount } = renderWithQueries(
+			<ChatLinkProvider onSessionLinkOpen={vi.fn()}><UserMarkdown text={text} /></ChatLinkProvider>,
+		);
+		expect(container.querySelectorAll('[data-message-token="session"]')).toHaveLength(2);
+		const named = screen.getByRole("link", { name: "Fix login" });
+		expect(named).toHaveAttribute("data-message-token", "session");
+		expect(named).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(named).toHaveAttribute("href", "ao://sessions/project/session");
+		// A bare link shows the session's title, as the composer's chip did, and keeps
+		// the link it is in the message for find, excerpts and copy.
+		const bare = screen.getByRole("link", { name: "ao://sessions/project/session" });
+		expect(bare).toHaveAttribute("data-message-token", "session");
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^Fix login redirect$/);
+		unmount();
+
+		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
+		expect(agent.container.querySelector("[data-message-token]")).toBeNull();
+		expect(screen.getByRole("link", { name: "Fix login" })).not.toHaveClass("bg-interactive-active");
+	});
+
 	it("renders headings as headings rather than literal hashes", () => {
 		render(<ChatMarkdown text={"## Findings\n\nTwo files changed."} />);
 		expect(screen.getByRole("heading", { name: "Findings" })).toBeInTheDocument();
@@ -203,6 +227,22 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByRole("cell", { name: "a.ts" })).toBeInTheDocument();
 		const scroller = table.closest("div");
 		expect(scroller?.className).toContain("overflow-x-auto");
+	});
+
+	it("renders <br> in a table cell as a line break, not literal text", () => {
+		const { container } = render(
+			<ChatMarkdown text={"| notes |\n| --- |\n| first<br>second<BR/>third<br />fourth |"} />,
+		);
+		const cell = screen.getByRole("cell");
+		expect(cell.querySelectorAll("br")).toHaveLength(3);
+		expect(cell.textContent).not.toMatch(/<br/i);
+		expect(container.textContent).toContain("fourth");
+	});
+
+	it("still escapes other raw HTML", () => {
+		const { container } = render(<ChatMarkdown text={"a <b>bold</b> <img src=x onerror=alert(1)> z"} />);
+		expect(container.querySelector("b")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
 	});
 
 	it("compacts emoji status markers inside markdown tables", () => {
@@ -314,6 +354,15 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("src/lib/supabase/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("public/catalog").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("process.env").closest("[data-named-path]")).toBeNull();
+	});
+
+	it("keeps find offsets after a <br> in a table cell, and leaves a block <br> literal", () => {
+		const text = "| Notes |\n| --- |\n| first<br>second<BR />needle |\n\n<br>";
+		const { container } = render(<ChatMarkdown text={text} />);
+		const rendered = renderedFindBlocks(container);
+		expect(rendered.map((block) => block.text)).toEqual(findBlocks(text, true));
+		const [hit] = findTextOccurrences(findBlocks(text, true)[1], "needle");
+		expect(findRange(rendered[1].nodes, hit.start, hit.end)?.toString()).toBe("needle");
 	});
 
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {
@@ -601,6 +650,41 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
+	it("opens a web link to a session this chat lists in the app and leaves another host's as a web link", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		const otherHost = "https://orchestrator.inc/open/session/project/session?host=h_2";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
+		const [own, other] = screen.getAllByRole("link");
+		expect(own).toHaveAttribute("href", url);
+		sessionPreview.mockClear();
+		fireEvent.pointerOver(own, { pointerType: "mouse" });
+		await waitFor(() => expect(sessionPreview).toHaveBeenCalledWith(expect.objectContaining({ href: "ao://sessions/project/session" })));
+		await userEvent.setup().click(own);
+		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		fireEvent.click(own, { metaKey: true });
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url));
+		await userEvent.setup().click(other);
+		expect(openExternal).toHaveBeenCalledWith(otherHost);
+		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		openExternal.mockRestore();
+	});
+
+	it("keeps a listed session's web link a web link while its source is not ready", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		linkSource.ready = false;
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(url, onSessionLinkOpen);
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await userEvent.setup().click(screen.getByRole("link"));
+		expect(openExternal).toHaveBeenCalledWith(url);
+		expect(onSessionLinkOpen).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
 	describe("a pull request link", () => {
 		const prUrl = "https://github.com/org/repo/pull/7";
 		const renderPRLink = (onPullRequestOpen: (url: string) => boolean, onLinkOpen = vi.fn()) => {
@@ -711,6 +795,17 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler("`worker-1`", vi.fn());
 		expect(screen.queryByRole("link")).toBeNull();
 		expect(screen.getByText("worker-1").tagName).toBe("CODE");
+	});
+
+	it("keeps a web link clickable without fetching its icon or preview when link previews are off", () => {
+		const { container } = renderWithQueries(<><ChatMarkdown linkPreviews={false} text="[details](https://example.com/run)" /><ChatMarkdown text="[site](https://example.com/)" /></>);
+		const link = screen.getByRole("link", { name: "details" });
+		expect(link).toHaveAttribute("href", "https://example.com/run");
+		expect(link.querySelector("[data-link-favicon]")).toBeNull();
+		// No hover preview either, so nothing is preloaded or fetched on hover or focus.
+		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
 	it("opens links while streaming, as once settled", async () => {
@@ -1084,6 +1179,43 @@ describe("ChatMarkdown", () => {
 		}
 	});
 
+	it.each([
+		["a plain chat", () => render(<ChatMarkdown text={"Hosting runs `~\\$235/mo` today."} />)],
+		["a chat that opens session links", () => renderWithSessionLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn())],
+		["a workspace holding a file named like its tail", () => renderWithLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn(), ["billing/mo"], vi.fn())],
+	])("offers no path actions for an escaped amount in inline code in %s", async (_, renderAmount) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			renderAmount();
+			const amount = screen.getByText("~\\$235/mo");
+			expect(amount.tagName).toBe("CODE");
+			expect(screen.queryByRole("link")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button")).not.toBeInTheDocument();
+			fireEvent.contextMenu(amount);
+			expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+			expect(copy).not.toHaveBeenCalled();
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
+	it.each([
+		["`C:\\$Recycle.Bin\\S-1\\notes.txt`", "C:\\$Recycle.Bin\\S-1\\notes.txt", "C:/$Recycle.Bin/S-1/notes.txt"],
+		["`src/routes/$id.tsx`", "src/routes/$id.tsx", "src/routes/$id.tsx"],
+		["`docs\\$2024\\report.md`", "docs\\$2024\\report.md", "docs/$2024/report.md"],
+		["`C:/build\\$2\\out.txt`", "C:/build\\$2\\out.txt", "C:/build/$2/out.txt"],
+	])("still offers Copy path for a path that names a $ file: %s", async (text, shown, copied) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ChatMarkdown text={text} />);
+			fireEvent.contextMenu(screen.getByText(shown));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			expect(copy).toHaveBeenCalledExactlyOnceWith(copied);
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
 	it("leaves malformed session-like text inert", () => {
 		renderWithSessionLinkHandler("ao://sessions/project/session/kill", vi.fn());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -1263,9 +1395,16 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
 	});
 
-	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
+	it("opens a clicked image at full size and restores the focused editor on Escape", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(
+			<>
+				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<textarea aria-label="Draft" />
+			</>,
+		);
+		const editor = screen.getByRole("textbox", { name: "Draft" });
+		await user.click(editor);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
@@ -1275,6 +1414,19 @@ describe("ChatMarkdown images", () => {
 
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(editor).toHaveFocus());
+	});
+
+	it("returns focus to the image button when opened from the keyboard", async () => {
+		const user = userEvent.setup();
+		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		const button = screen.getByRole("button", { name: "Open image: diagram" });
+
+		await user.tab();
+		await user.keyboard("{Enter}");
+		await screen.findByRole("dialog", { name: "diagram" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(button).toHaveFocus());
 	});
 
 	it("falls back to the alt text when an image fails to load", () => {

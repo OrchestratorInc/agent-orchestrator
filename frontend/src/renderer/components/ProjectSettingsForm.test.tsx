@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -10,10 +10,11 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
+const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, defaultPermissionsGate, applySelectionMock } = vi.hoisted(() => ({
 	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
+	patchMock: vi.fn(),
 	postMock: vi.fn(),
 	navigateMock: vi.fn(),
 	closeSettingsMock: vi.fn(),
@@ -24,6 +25,7 @@ const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalS
 	trackerIntakeGate: { enabled: true },
 	commitAttributionGate: { enabled: false },
 	modelVisibilityGate: { disabledModels: [] as string[] },
+	defaultPermissionsGate: { claude: undefined as string | undefined },
 }));
 
 vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
@@ -55,13 +57,14 @@ vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
 }));
 
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels } } }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels }, "claude-code": { permissions: defaultPermissionsGate.claude } } }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		GET: getMock,
 		PUT: putMock,
+		PATCH: patchMock,
 		POST: postMock,
 	},
 	apiErrorCode: (error: unknown) =>
@@ -97,16 +100,18 @@ async function beginEdit(label: string) {
 function TestProjectSettings({
 	projectId,
 	section,
+	asOrchestrator,
 }: {
 	projectId: string;
 	section?: ProjectSettingsSection;
+	asOrchestrator?: boolean;
 }) {
 	const [saveState, setSaveState] = useState<ProjectSettingsSaveState>({
 		phase: "idle",
 	});
 	return (
 		<>
-			<ProjectSettingsForm projectId={projectId} section={section} onSaveState={setSaveState} />
+			<ProjectSettingsForm projectId={projectId} section={section} onSaveState={setSaveState} asOrchestrator={asOrchestrator} />
 			{saveState.error && <span>{saveState.error}</span>}
 			{saveState.phase === "saved" && <span>{"Saved"}</span>}
 			{saveState.replacementError && <span>{`Orchestrator restart failed: ${saveState.replacementError}`}</span>}
@@ -114,7 +119,7 @@ function TestProjectSettings({
 	);
 }
 
-function renderSettings(projectId = "proj-1", workspaces?: WorkspaceSummary[], section?: ProjectSettingsSection) {
+function renderSettings(projectId = "proj-1", workspaces?: WorkspaceSummary[], section?: ProjectSettingsSection, asOrchestrator?: boolean) {
 	const queryClient = new QueryClient({
 		defaultOptions: {
 			queries: { retry: false },
@@ -124,7 +129,7 @@ function renderSettings(projectId = "proj-1", workspaces?: WorkspaceSummary[], s
 	queryClient.setQueryData(workspaceQueryKey, workspaces ?? []);
 	render(
 		<QueryClientProvider client={queryClient}>
-			<TestProjectSettings projectId={projectId} section={section} />
+			<TestProjectSettings projectId={projectId} section={section} asOrchestrator={asOrchestrator} />
 		</QueryClientProvider>,
 	);
 	return queryClient;
@@ -205,6 +210,7 @@ beforeEach(() => {
 	trackerIntakeGate.enabled = true;
 	commitAttributionGate.enabled = false;
 	modelVisibilityGate.disabledModels = [];
+	defaultPermissionsGate.claude = undefined;
 	putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
 	postMock.mockResolvedValue({
 		data: { orchestrator: { id: "proj-1-orch-2" } },
@@ -411,6 +417,186 @@ describe("ProjectSettingsForm", () => {
 			body: expect.objectContaining({ displayName: "TG Content Factory" }),
 		});
 		expect(screen.getByLabelText("Project name")).toHaveValue("TG Content Factory");
+	});
+
+	it("in Orchestrator V2 renames the orchestrator itself, not the project", async () => {
+		patchMock.mockResolvedValue({ data: { project: {} }, error: undefined });
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet", setUp: true },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, undefined, true);
+
+		const name = await beginEdit("Name");
+		expect(name).toHaveValue("Release Bot");
+		await userEvent.clear(name);
+		await userEvent.type(name, "Ops Bot");
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { name: "Ops Bot" } });
+		expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
+			params: { path: { id: "shop" } },
+			body: expect.objectContaining({ displayName: "shop-web" }),
+		});
+	});
+
+	it("in Orchestrator V2 turns on the summary for when you are back, off by default", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, undefined, true);
+
+		const summary = await screen.findByRole("switch", { name: "Show a summary when you're back" });
+		expect(summary).not.toBeChecked();
+		await userEvent.click(summary);
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", {
+			params: { path: { id: "shop" } },
+			body: expect.objectContaining({ config: expect.objectContaining({ digest: { enabled: true } }) }),
+		});
+	});
+
+	it("in Orchestrator V2 names the orchestrator and leaves project-only rows off General", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "git@github.com:acme/shop.git", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, "general", true);
+
+		await screen.findByRole("button", { name: "Edit Name" });
+		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Session prefix", "Pull requests", "Sessions start in"]) {
+			expect(screen.queryByText(gone)).not.toBeInTheDocument();
+		}
+		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 lists the orchestrator's repositories on General", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [{ name: "shop", relativePath: ".", repo: "", gitStatus: "ready", sourcePath: "/repo/shop", origin: "project" }] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		expect(await screen.findByText("Repositories")).toBeInTheDocument();
+		expect(await screen.findByText("shop")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add repo" })).toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 keeps the orchestrator's own repository and removes only added ones", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		const repo = { relativePath: ".", repo: "", gitStatus: "ready" };
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [{ ...repo, name: "shop", sourcePath: "/repo/shop", origin: "project" }, { ...repo, name: "api", sourcePath: "/repo/api", origin: "added" }] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		expect(await screen.findByRole("button", { name: "Remove shop" })).toBeDisabled();
+		const remove = screen.getByRole("button", { name: "Remove api" });
+		expect(remove).toBeEnabled();
+		await userEvent.click(remove);
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("in Orchestrator V2 submits the clone dialog without saving the settings behind it", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/projects/{id}/repos"
+			? { data: { repos: [] }, error: undefined }
+			: projectGet(path, init));
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Add repo" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /clone/i }));
+		const url = within(await screen.findByRole("dialog")).getAllByRole("textbox")[0]!;
+		expect(fireEvent.keyDown(url, { key: "Enter" })).toBe(true);
+		fireEvent.submit(url.closest("form")!);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("in Orchestrator V2 offers a retry when the repositories cannot be read", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		const projectGet = getMock.getMockImplementation()!;
+		let fail = true;
+		getMock.mockImplementation(async (path: string, init?: unknown) => {
+			if (path !== "/api/v1/projects/{id}/repos") return projectGet(path, init);
+			return fail
+				? { data: undefined, error: { message: "unreadable" } }
+				: { data: { repos: [{ name: "shop", relativePath: ".", repo: "", gitStatus: "ready", sourcePath: "/repo/shop", origin: "project" }] }, error: undefined };
+		});
+
+		renderSettings("shop", [{ id: "shop", name: "shop-web", path: "/repo/shop", sessions: [] } as unknown as WorkspaceSummary], "general", true);
+
+		const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
+		expect(screen.queryByRole("button", { name: "Add repo" })).not.toBeInTheDocument();
+		fail = false;
+		await userEvent.click(retry);
+		expect(await screen.findByRole("button", { name: "Add repo" })).toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 saves pull request settings from their own page", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("shop", undefined, "pullRequests", true);
+
+		await userEvent.click(await screen.findByRole("switch", { name: "Auto review PRs" }));
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.autoReview).toBe(true);
+	});
+
+	it("in Orchestrator V2 says an orchestrator with no repository has no pull request settings", async () => {
+		mockProject({
+			id: "notes", name: "notes", kind: "scratch", path: "/scratch/notes", repo: "",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		} as unknown as Parameters<typeof mockProject>[0]);
+
+		renderSettings("notes", undefined, "pullRequests", true);
+
+		expect(await screen.findByText("Add a repository on General to set up pull requests.")).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("does not show the summary switch in project settings", async () => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+		});
+
+		renderSettings();
+
+		await screen.findByText("Project One");
+		expect(screen.queryByRole("switch", { name: "Show a summary when you're back" })).not.toBeInTheDocument();
 	});
 
 	it("renders git scp-style remotes as clickable https links", async () => {
@@ -882,6 +1068,23 @@ describe("ProjectSettingsForm", () => {
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig.permissions).toBe("default");
+	});
+
+	it("shows the app-wide permissions for unset Claude Code roles without saving an override", async () => {
+		defaultPermissionsGate.claude = "bypass-permissions";
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+			repo: "", defaultBranch: "main", config: {
+				worker: { agent: "claude-code" },
+				orchestrator: { agent: "claude-code", agentConfig: { permissions: "accept-edits" } },
+			},
+		});
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Orchestrator agent approval" })).toHaveTextContent("Accept edits");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig?.permissions).toBeUndefined();
 	});
 
 	it("shows Auto for unset permissions without saving an override", async () => {

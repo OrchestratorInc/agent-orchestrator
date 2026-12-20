@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronLeft, Search, Users } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { useAllArtifacts } from "../../hooks/useAllArtifacts";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -32,6 +32,7 @@ import { OptionMenuItem, OptionMenuLabel } from "../ui/option-menu";
 
 
 import type { AddArtifacts, ArtifactFileReader } from "./ComposerArtifactEntry";
+import type { ComposerArtifactCandidate } from "./composerMenuTree";
 
 const MENU_RECENT = 6;
 const MENU_SHARED = 3;
@@ -412,7 +413,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 							return (
 								<div key={virtual.key} data-index={virtual.index} ref={virtualizer.measureElement} className="absolute inset-x-0" style={{ transform: `translateY(${virtual.start}px)` }}>
 									{entry.kind === "heading" ? (
-										<p className="px-2 pt-2 pb-1 text-caption tracking-wide text-passive">{t(BUCKET_LABEL[entry.bucket])}</p>
+										<p className="px-2 pt-2 pb-1 text-caption text-muted-foreground">{t(BUCKET_LABEL[entry.bucket])}</p>
 									) : (
 										<BrowseRow
 											id={`artifact-browse-${virtual.index}`}
@@ -485,3 +486,61 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 		</div>
 	);
 });
+
+/**
+ * Hands artifacts dragged onto the chat to `onAdd` with this window's reader,
+ * once the Cloud connection a Cloud artifact is read through has settled.
+ * Mounted only while a drop waits, so a chat that never takes one never sets
+ * up the reader.
+ */
+export function ComposerArtifactDrop({ rows, onAdd }: { rows: readonly ArtifactRow[]; onAdd: AddArtifacts }) {
+	const { loading } = useCloudCp();
+	const read = useArtifactFileReader();
+	const onAddRef = useRef(onAdd);
+	onAddRef.current = onAdd;
+	// A row goes to onAdd once, however often the reader changes before the composer lets it go.
+	const handed = useRef(new WeakSet<ArtifactRow>());
+	useEffect(() => {
+		// Only a Cloud artifact is read through the Cloud session; any other goes at once,
+		// even while that session is still being looked up.
+		const waiting = rows.filter((row) => !handed.current.has(row) && !(loading && row.cloud));
+		if (waiting.length === 0) return;
+		for (const row of waiting) handed.current.add(row);
+		onAddRef.current(waiting, read);
+	}, [loading, rows, read]);
+	return null;
+}
+
+/** What the composer's `@` menu calls to attach an artifact it listed. */
+export type ComposerArtifactSourceHandle = { attach: (key: string, add: AddArtifacts) => void };
+
+/**
+ * The artifacts the composer's `@` menu lists. Mounted only while `@` is open,
+ * so a chat that never types `@` never reads them; it hands the ranked list up
+ * and keeps the reader that turns a picked one into the file the composer attaches.
+ */
+export function ComposerArtifactSource({ ref, sessionId, projectId, onCandidates }: {
+	ref?: Ref<ComposerArtifactSourceHandle | null>;
+	sessionId?: string;
+	/** The session's project; undefined for a Scratchpad session. */
+	projectId?: string;
+	onCandidates: (candidates: readonly ComposerArtifactCandidate[]) => void;
+}) {
+	const { ranked } = useRankedArtifacts(sessionId, projectId);
+	const read = useArtifactFileReader();
+	useEffect(() => {
+		onCandidates(ranked.map((item) => ({
+			key: item.key,
+			name: item.row.name,
+			detail: item.groupName,
+			artifact: { kind: item.row.kind, path: item.row.path },
+		})));
+	}, [ranked, onCandidates]);
+	useImperativeHandle(ref, () => ({
+		attach: (key, add) => {
+			const item = ranked.find((candidate) => candidate.key === key);
+			if (item) add([item.row], read);
+		},
+	}), [ranked, read]);
+	return null;
+}

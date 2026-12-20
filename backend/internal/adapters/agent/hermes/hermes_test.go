@@ -239,8 +239,8 @@ func TestNativeChromeCannotBeForgedInTranscript(t *testing.T) {
 
 func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	// Source installs append a date, channel, or commit; Homebrew and desktop
-	// bundles report the release. The qualified v0.21, v0.22 and v0.23 lines
-	// are accepted.
+	// bundles report the release. The qualified v0.21, v0.22, v0.23 and v1.0
+	// lines are accepted.
 	for _, line := range []string{
 		"Hermes Agent v0.21.6",
 		"Hermes Agent v0.21.6 (2026.9.24) · upstream 818c13be",
@@ -250,6 +250,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 		"Hermes Agent v0.22.2 · stable · d923a5e",
 		"Hermes Agent v0.22.0+3.gabc1234 (2026.9.24)",
 		"Hermes Agent v0.23.1+1037.gcd187a0 (2026.9.24) · upstream cd187a03",
+		"Hermes Agent v1.0.0 (2026.9.24) · stable · local 2e0157dd9307",
 	} {
 		if !supportedNativeVersion(line) {
 			t.Fatalf("rejected supported native banner %q", line)
@@ -257,7 +258,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	}
 
 	// Release lines whose chrome AO has not qualified stay unverified.
-	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.24.0", "Hermes Agent v1.0.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
+	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.24.0", "Hermes Agent v1.1.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
 		first, _, _ := strings.Cut(output, "\n")
 		if supportedNativeVersion(first) {
 			t.Fatalf("accepted version %q", output)

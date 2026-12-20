@@ -20,6 +20,8 @@ export const UI_CONTROLS = [
 	"sidebar.new_project",
 	"sidebar.settings",
 	"sidebar.connect_mobile",
+	"sidebar.devices",
+	"sidebar.notifications",
 	"sidebar.project_row",
 	"sidebar.project_toggle",
 	"sidebar.project_new_session",

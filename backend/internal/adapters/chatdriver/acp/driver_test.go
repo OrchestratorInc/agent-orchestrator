@@ -876,17 +876,20 @@ type fakeAgent struct {
 	promptStarted       chan struct{}
 	cancelErr           error
 	cancelCalls         int
+	onCancel            func()
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
 	agentInfo           *acpsdk.Implementation
 	mode                string
 	modeNotFound        bool // SetSessionMode returns -32601
+	autoRefusal         string
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	newModes            *acpsdk.SessionModeState
 	setConfig           []acpsdk.SessionConfigOption
 	setCalls            int
 	steering            bool
@@ -1141,7 +1144,11 @@ func (a *fakeAgent) Cancel(context.Context, acpsdk.CancelNotification) error {
 	a.mu.Lock()
 	a.cancelCalls++
 	err := a.cancelErr
+	onCancel := a.onCancel
 	a.mu.Unlock()
+	if onCancel != nil {
+		onCancel()
+	}
 	return err
 }
 func (a *fakeAgent) CloseSession(context.Context, acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
@@ -1164,7 +1171,7 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 			return acpsdk.NewSessionResponse{}, err
 		}
 	}
-	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
+	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
 func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
 	a.mu.Lock()
@@ -1271,6 +1278,12 @@ func (a *fakeAgent) SetSessionMode(_ context.Context, params acpsdk.SetSessionMo
 	if a.modeNotFound {
 		a.mu.Unlock()
 		return acpsdk.SetSessionModeResponse{}, acpsdk.NewMethodNotFound("session/set_mode")
+	}
+	if a.autoRefusal != "" && params.ModeId == "auto" {
+		defer a.mu.Unlock()
+		return acpsdk.SetSessionModeResponse{}, acpsdk.NewInternalError(map[string]any{
+			"details": "Cannot set permission mode to auto: " + a.autoRefusal,
+		})
 	}
 	a.mode = string(params.ModeId)
 	a.mu.Unlock()
@@ -2981,6 +2994,26 @@ func TestMarkAnsweredKeepsAFailedWriteUnmarked(t *testing.T) {
 	}
 }
 
+func TestACPDriverRefusesAContextlessRestore(t *testing.T) {
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	driver := New(Config{
+		Harness:          domain.HarnessStakpak,
+		Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:            func(context.Context) error { return nil },
+		Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		LoadLosesContext: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -3198,6 +3231,93 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	case event := <-opened.Events():
 		t.Fatalf("automatic policy emitted a parked approval: %#v", event)
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+// Model a provider that stops requesting approval after allow_always. A local
+// mode change cannot undo that cache, so automatic grants must remain per-call.
+func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {
+	for _, binding := range []struct {
+		name  string
+		modes []ports.PermissionMode
+	}{
+		{"auggie", []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
+		{"kiro", []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions}},
+	} {
+		for _, initial := range binding.modes {
+			for _, stricter := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits} {
+				t.Run(binding.name+"/"+string(initial)+"/"+string(stricter), func(t *testing.T) {
+					driver := New(Config{
+						Harness:          domain.HarnessKiro,
+						Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+						Probe:            func(context.Context) error { return nil },
+						Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+						PermissionPolicy: StandardPermissionPolicy(binding.modes...),
+					}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+					driver.useTestProcess(fakeSpawn(&fakeAgent{promptNoPermission: true}))
+					opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Permissions: initial})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer opened.Close()
+					_ = nextEvent(t, opened.Events())
+					conv := opened.(*conversation)
+					params := acpsdk.RequestPermissionRequest{
+						ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+						Options: []acpsdk.PermissionOption{
+							{OptionId: "remember-command", Kind: acpsdk.PermissionOptionKindAllowAlways},
+							{OptionId: "run-command", Kind: acpsdk.PermissionOptionKindAllowOnce},
+							{OptionId: "deny-command", Kind: acpsdk.PermissionOptionKindRejectOnce},
+						},
+					}
+					cached := false
+					providerCall := func() (acpsdk.RequestPermissionResponse, error) {
+						if cached {
+							return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected("remember-command")}, nil
+						}
+						response, err := conv.RequestPermission(t.Context(), params)
+						if response.Outcome.Selected != nil && response.Outcome.Selected.OptionId == "remember-command" {
+							cached = true
+						}
+						return response, err
+					}
+					first, err := providerCall()
+					if err != nil || first.Outcome.Selected == nil {
+						t.Fatalf("automatic approval: response=%#v, error=%v", first, err)
+					}
+					if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: stricter}); err != nil {
+						t.Fatal(err)
+					}
+					type result struct {
+						response acpsdk.RequestPermissionResponse
+						err      error
+					}
+					done := make(chan result, 1)
+					go func() { response, err := providerCall(); done <- result{response, err} }()
+					select {
+					case result := <-done:
+						t.Fatalf("command ran after downgrade without asking: response=%#v, error=%v", result.response, result.err)
+					case event := <-opened.Events():
+						if event.Kind != ports.ChatEventApprovalRequested {
+							t.Fatalf("event = %#v, want approval request", event)
+						}
+						if err := opened.ResolveRequest(t.Context(), event.RequestID, ports.ChatDecision{ID: "deny-command"}); err != nil {
+							t.Fatal(err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for approval after downgrade")
+					}
+					select {
+					case result := <-done:
+						if result.err != nil || result.response.Outcome.Selected == nil || result.response.Outcome.Selected.OptionId != "deny-command" {
+							t.Fatalf("rejection: response=%#v, error=%v", result.response, result.err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for rejection")
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -3460,6 +3580,58 @@ func TestACPDriverFallsBackFromModelUnsupportedAutoMode(t *testing.T) {
 	if permissionMode != ports.PermissionModeDefault {
 		t.Fatalf("conversation permission mode = %q, want default fallback", permissionMode)
 	}
+}
+
+func TestACPDriverStartsWhenClaudeRefusesAutoMode(t *testing.T) {
+	agent := &fakeAgent{
+		autoRefusal: "auto mode disabled by settings",
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("mode", "Mode", "mode", "default", "auto", "default", "acceptEdits"),
+		},
+	}
+	driver := New(Config{
+		Harness:     domain.HarnessClaudeCode,
+		Probe:       func(context.Context) error { return nil },
+		Launch:      func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(permission ports.PermissionMode) string { return string(permission) },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("Start with Auto turned off in Claude's settings: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+
+	check := func(mode string, permission ports.PermissionMode, reason string) {
+		t.Helper()
+		agent.mu.Lock()
+		gotMode := agent.mode
+		agent.mu.Unlock()
+		conv.mu.Lock()
+		gotPermission := conv.permissionMode
+		conv.mu.Unlock()
+		options, err := conv.ListConfigOptions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotReason := options[0].Choices[0].UnavailableReason; gotMode != mode || gotPermission != permission || gotReason != reason {
+			t.Fatalf("mode = %q, permission = %q, Auto reason = %q; want %q, %q, %q",
+				gotMode, gotPermission, gotReason, mode, permission, reason)
+		}
+	}
+	check("default", ports.PermissionModeDefault, "Turned off in Claude's settings")
+
+	agent.mu.Lock()
+	agent.autoRefusal = ""
+	agent.mu.Unlock()
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	check("auto", ports.PermissionModeAuto, "")
 }
 
 func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
@@ -4780,6 +4952,83 @@ func TestACPDriverExposesAndMutatesAdvertisedConfigOptions(t *testing.T) {
 	}
 }
 
+// Agent selectors must not bypass the AO agent carrying standing instructions,
+// including through a stale client or a catalog rebuilt by a model change.
+func TestACPDriverKeepsLaunchSelectedAgent(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			modes := selectConfigOption("mode", "Agent", "mode", "ao", "ao", "code")
+			model := selectConfigOption("model", "Model", "model", "m1", "m1", "m2")
+			agent := &fakeAgent{
+				newConfig: []acpsdk.SessionConfigOption{model, modes},
+				setConfig: []acpsdk.SessionConfigOption{model, modes},
+			}
+			if legacy {
+				agent.newConfig = []acpsdk.SessionConfigOption{model}
+				agent.newModes = &acpsdk.SessionModeState{
+					CurrentModeId:  "ao",
+					AvailableModes: []acpsdk.SessionMode{{Id: "ao", Name: "AO"}, {Id: "code", Name: "Code"}},
+				}
+			}
+			driver := New(Config{
+				Harness:          domain.HarnessKiro,
+				Probe:            func(context.Context) error { return nil },
+				Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				FixedAgentMode:   true,
+				PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), SystemPrompt: "Follow AO rules."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			conv := opened.(*conversation)
+			checkCatalog := func() {
+				t.Helper()
+				options, err := conv.ListConfigOptions(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, option := range options {
+					if option.ID == "mode" {
+						if option.Category != "agent" || option.Current.Select != "ao" {
+							t.Fatalf("agent selector = %#v", option)
+						}
+						return
+					}
+				}
+				t.Fatal("missing agent catalog")
+			}
+			checkCatalog()
+			if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "ao"}); err != nil {
+				t.Fatalf("unchanged agent: %v", err)
+			}
+			for range 2 {
+				if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "code"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) || !strings.Contains(err.Error(), "standing instructions") {
+					t.Fatalf("agent switch error = %v", err)
+				}
+				// A model response can rebuild the provider catalog with category=mode.
+				if _, err := conv.SetConfigOption(t.Context(), "model", ports.ChatConfigOptionValue{Select: "m2"}); err != nil {
+					t.Fatalf("model switch: %v", err)
+				}
+				checkCatalog()
+			}
+			if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+				t.Fatalf("approval change: %v", err)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "" || agent.options["mode"] != "" {
+				t.Fatalf("agent switch reached provider: mode=%q options=%#v", agent.mode, agent.options)
+			}
+			if agent.options["model"] != "m2" || conv.permissionMode != ports.PermissionModeAuto {
+				t.Fatal("model or approval controls stopped working")
+			}
+		})
+	}
+}
+
 func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
 	agent := &legacyKimiAgent{}
 	driver := New(Config{
@@ -5105,6 +5354,90 @@ func TestACPDriverSplitsAVariantOnTheModernModelSelector(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.options["thinking_level"] != "medium" || agent.options["model"] != "" {
 		t.Fatalf("options set = %#v, want only thinking_level=medium on the offered base model", agent.options)
+	}
+}
+
+func TestACPDriverKeepsSuffixBesideAnOptionalSavedEffort(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "p/m", "p/m"),
+		selectConfigOption("effort", "Effort", "thought_level", "default", "default", "low", "high"),
+	}}
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model}, {ID: "effort", Value: "low", Optional: true}}
+		},
+		SplitModelVariant: func(model string) (string, SessionOption, bool) {
+			base, variant, ok := strings.Cut(model, "#")
+			return base, SessionOption{ID: "effort", Value: variant, Optional: true}, ok
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "p/m#high"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if got := agent.options["effort"]; got != "high" {
+		t.Fatalf("effort applied = %q, want the suffix applied last (options %#v)", got, agent.options)
+	}
+}
+
+func TestACPDriverExplicitEffortOutranksModelSuffix(t *testing.T) {
+	for _, test := range []struct {
+		name, effort, want string
+	}{
+		{"suffix only", "", "high"},
+		{"explicit effort wins", "low", "low"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+				selectConfigOption("model", "Model", "model", "p/m", "p/m"),
+				selectConfigOption("effort", "Effort", "thought_level", "default", "default", "low", "high"),
+			}}
+			driver := New(Config{
+				Harness:      domain.HarnessOpenCodeV2,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+					options := []SessionOption{{ID: "model", Value: settings.Model}}
+					if settings.Effort != "" {
+						options = append(options, SessionOption{ID: "effort", Value: settings.Effort})
+					}
+					return options
+				},
+				SplitModelVariant: func(model string) (string, SessionOption, bool) {
+					base, variant, ok := strings.Cut(model, "#")
+					return base, SessionOption{ID: "effort", Value: variant}, ok
+				},
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+
+			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+				WorkspacePath: t.TempDir(), Model: "p/m#high", Effort: test.effort,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer conv.Close()
+
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if got := agent.options["effort"]; got != test.want {
+				t.Fatalf("effort applied = %q, want %q (options %#v)", got, test.want, agent.options)
+			}
+			if got := agent.options["model"]; got == "p/m#high" {
+				t.Fatalf("raw suffixed model sent: %#v", agent.options)
+			}
+		})
 	}
 }
 
@@ -6172,7 +6505,7 @@ func (d *Driver) useTestProcess(spawn spawnFunc) {
 			}
 			cfg.Env = env
 		}
-		launch, err := d.cfg.Launch(ctx, cfg)
+		launch, err := d.launch(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -6659,7 +6992,7 @@ func TestACPFinishedCompactionSettlesWhenTheAgentWritesOn(t *testing.T) {
 			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
 				SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 					SessionUpdate: "session_info_update",
-					Meta:          map[string]any{"ao/compaction": map[string]any{"status": value}},
+					Meta:          map[string]any{"ao/compaction": map[string]any{"status": value, "trigger": "idle"}},
 				},
 			}})
 		}
@@ -6696,6 +7029,9 @@ func TestACPFinishedCompactionSettlesWhenTheAgentWritesOn(t *testing.T) {
 	}
 	if strings.Contains(string(result.last.Detail), "tokensReclaimed") || strings.Contains(string(result.last.Detail), "tokensAfter") {
 		t.Fatalf("detail = %s, want no figure the agent never reported", result.last.Detail)
+	}
+	if !strings.Contains(string(result.last.Detail), `"idle":true`) {
+		t.Fatalf("detail = %s, want the idle mark the agent reported", result.last.Detail)
 	}
 }
 
@@ -6769,6 +7105,63 @@ func TestACPCompactionMessageDrivesTheRowInsteadOfTheReply(t *testing.T) {
 	}
 	if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":38357`) {
 		t.Fatalf("detail = %s, want Qwen's own figures", result.last.Detail)
+	}
+}
+
+func TestACPAgentNoticeIsKeptOutOfTheReply(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		AgentNotice: func(text string, meta map[string]any) bool {
+			return strings.Contains(text, "Notice") || meta["notice"] == true
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events()) // controller.ready
+
+	agent.mu.Lock()
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, chunk := range []acpsdk.SessionUpdateAgentMessageChunk{
+			{Content: acpsdk.TextBlock("\n\n> **Notice:** connected\n\n")},
+			{Content: acpsdk.TextBlock("\n\n> **MCP server \"vercel\" failed to start:**\n\n"), Meta: map[string]any{"notice": true}},
+			{Content: acpsdk.TextBlock("Done.")},
+		} {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+				AgentMessageChunk: &chunk,
+			}})
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	agent.mu.Unlock()
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "hi"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if starter, ok := opened.(ports.ChatDeferredTurnStarter); ok {
+		if err := starter.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn: %v", err)
+		}
+	}
+	reply := ""
+	for {
+		ev := nextEvent(t, opened.Events())
+		if ev.Kind == ports.ChatEventMessageDelta {
+			reply += ev.Delta
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	if reply != "Done." {
+		t.Fatalf("reply = %q, want the notice left out", reply)
 	}
 }
 
@@ -7199,28 +7592,6 @@ func TestACPProviderCompactionRunsThenSettlesOneRow(t *testing.T) {
 				t.Fatalf("detail = %+v, want 180000 -> 24000 of 200000", detail)
 			}
 		})
-	}
-}
-
-func TestACPDriverClientCapabilitiesOmitsPrematureSessionCompaction(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessClaudeCode,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer opened.Close()
-
-	meta := agent.initParams.ClientCapabilities.Meta
-	if meta != nil && meta["session"] != nil {
-		t.Fatalf("ClientCapabilities.Meta should not advertise session.compaction before structured notifications are handled: %#v", meta["session"])
 	}
 }
 
@@ -8224,4 +8595,339 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
 	errorstest.RequireStackless(t, errACPFrameTooLarge)
 	errorstest.RequireStackless(t, errHostNeverStarted)
+}
+
+func TestPersistentHostLaunchAuthRejectionIsNotDriverUnavailable(t *testing.T) {
+	for _, authErr := range []error{ports.ErrAgentAuthRequired, ports.ErrChatAuthRequired} {
+		driver := New(Config{
+			Harness: domain.HarnessClaudeCode,
+			Launch: func(context.Context, LaunchConfig) (Launch, error) {
+				return Launch{}, authErr
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+			_, err := cfg.Prepare(ctx)
+			return nil, err
+		}
+		_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+			SessionID: "auth-rejected", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderScopeID: "scope",
+		})
+		if !errors.Is(err, authErr) || errors.Is(err, ports.ErrChatDriverUnavailable) {
+			t.Fatalf("Start error = %v, want %v without %v", err, authErr, ports.ErrChatDriverUnavailable)
+		}
+	}
+}
+
+func TestACPPendingQuestionFallbackSurfacesAndContinuesTurn(t *testing.T) {
+	cancelled := make(chan struct{}, 1)
+	var prompts []string
+	var promptsMu sync.Mutex
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		onCancel: func() {
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+		},
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			var text strings.Builder
+			for _, block := range params.Prompt {
+				if block.Text != nil {
+					text.WriteString(block.Text.Text)
+				}
+			}
+			promptsMu.Lock()
+			prompts = append(prompts, text.String())
+			callNum := len(prompts)
+			promptsMu.Unlock()
+
+			if callNum == 1 {
+				rawInput := map[string]any{
+					"questions": []any{
+						map[string]any{
+							"question":        "Pick a direction",
+							"options":         []any{"Option A", "Option B"},
+							"is_multi_select": false,
+						},
+					},
+				}
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+					SessionId: params.SessionId,
+					Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+						ToolCallId: "call-q1",
+						Title:      "Run ask_question",
+						Kind:       acpsdk.ToolKindOther,
+						Status:     acpsdk.ToolCallStatusInProgress,
+						RawInput:   rawInput,
+					}},
+				})
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+					SessionId: params.SessionId,
+					Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+						ToolCallId: "call-q1",
+						Title:      acpsdk.Ptr("Run ask_question"),
+						Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+						Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+						RawInput:   rawInput,
+					}},
+				})
+				select {
+				case <-cancelled:
+					return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+				case <-ctx.Done():
+					return acpsdk.PromptResponse{}, ctx.Err()
+				}
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update:    acpsdk.UpdateAgentMessageText("Continuing with Option B"),
+			})
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 15 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+			if event.Input == nil || event.Input.Mode != ports.ChatInputModeForm || event.Input.Message != "The agent has a question." {
+				t.Fatalf("input request = %#v", event.Input)
+			}
+			props, _ := event.Input.Schema["properties"].(map[string]any)
+			if props["q1"] == nil || props["q1_other"] == nil {
+				t.Fatalf("schema properties = %#v, want q1 and q1_other", props)
+			}
+		}
+	}
+
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action:  ports.ChatInputActionAccept,
+		Content: map[string]any{"q1": "2"},
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+
+	var completed ports.ChatEvent
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			completed = event
+			break
+		}
+	}
+	if completed.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("turn state = %q, want completed", completed.TurnState)
+	}
+	promptsMu.Lock()
+	gotPrompts := append([]string(nil), prompts...)
+	promptsMu.Unlock()
+	if len(gotPrompts) != 2 {
+		t.Fatalf("prompt count = %d, want 2 (%v)", len(gotPrompts), gotPrompts)
+	}
+	if !strings.Contains(gotPrompts[1], "- Pick a direction: Option B") {
+		t.Fatalf("continuation prompt = %q, want formatted answer", gotPrompts[1])
+	}
+}
+
+func TestACPPendingQuestionFallbackSuppressedByNativeElicitation(t *testing.T) {
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			rawInput := map[string]any{
+				"questions": []any{
+					map[string]any{"question": "Pick one", "options": []any{"A", "B"}},
+				},
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "call-native",
+					Title:      acpsdk.Ptr("Run ask_question"),
+					Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+					Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+					RawInput:   rawInput,
+				}},
+			})
+			req := acpsdk.NewUnstableCreateElicitationRequestForm(acpsdk.UnstableElicitationSchema{
+				Type:       acpsdk.UnstableElicitationSchemaTypeObject,
+				Properties: map[string]any{"q1": map[string]any{"type": "string"}},
+			})
+			req.Form.Message = "Native elicitation"
+			resp, err := agent.conn.UnstableCreateElicitation(ctx, req)
+			if err != nil {
+				return acpsdk.PromptResponse{}, err
+			}
+			agent.mu.Lock()
+			agent.elicitationResponse = resp
+			agent.mu.Unlock()
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 25 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+			if event.Input == nil || event.Input.Message != "Native elicitation" {
+				t.Fatalf("input request = %#v, want native elicitation", event.Input)
+			}
+		}
+	}
+	time.Sleep(40 * time.Millisecond)
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action:  ports.ChatInputActionAccept,
+		Content: map[string]any{"q1": "A"},
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	for {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	agent.mu.Lock()
+	cancelCalls := agent.cancelCalls
+	agent.mu.Unlock()
+	if cancelCalls != 0 {
+		t.Fatalf("cancelCalls = %d, want 0 when native elicitation handled question", cancelCalls)
+	}
+}
+
+func TestACPPendingQuestionFallbackCancelEndsTurn(t *testing.T) {
+	cancelled := make(chan struct{}, 1)
+	var agent *fakeAgent
+	agent = &fakeAgent{
+		onCancel: func() {
+			select {
+			case cancelled <- struct{}{}:
+			default:
+			}
+		},
+		customPrompt: func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			rawInput := map[string]any{
+				"questions": []any{
+					map[string]any{"question": "Pick one", "options": []any{"A", "B"}},
+				},
+			}
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "call-cancel",
+					Title:      acpsdk.Ptr("Run ask_question"),
+					Kind:       acpsdk.Ptr(acpsdk.ToolKindOther),
+					Status:     acpsdk.Ptr(acpsdk.ToolCallStatusPending),
+					RawInput:   rawInput,
+				}},
+			})
+			select {
+			case <-cancelled:
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonCancelled}, nil
+			case <-ctx.Done():
+				return acpsdk.PromptResponse{}, ctx.Err()
+			}
+		},
+	}
+
+	driver := New(Config{
+		Harness:                 domain.HarnessAgy,
+		Capabilities:            ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:                   func(context.Context) error { return nil },
+		Launch:                  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PendingQuestionFallback: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	conv.pendingQuestionDelay = 15 * time.Millisecond
+	_ = nextEvent(t, conv.Events())
+
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	var requestID string
+	for requestID == "" {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+		}
+	}
+	if err := conv.ResolveInput(context.Background(), requestID, ports.ChatInputResponse{
+		Action: ports.ChatInputActionCancel,
+	}); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	var completed ports.ChatEvent
+	for {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+			completed = event
+			break
+		}
+	}
+	if completed.TurnState != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want interrupted", completed.TurnState)
+	}
 }

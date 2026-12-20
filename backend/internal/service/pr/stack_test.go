@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,6 +306,7 @@ func TestMergeStack_SkipsLayersAlreadyMerged(t *testing.T) {
 // keeps one row per layer and logs each bookkeeping step in order. Like the
 // real ones, every step fails on a cancelled context.
 type layerBook struct {
+	mu       sync.Mutex
 	rows     map[string]domain.PullRequest
 	steps    []string
 	observed []ports.SCMObservation
@@ -326,7 +328,9 @@ func (b *layerBook) RecordWorkerPRMergedVia(ctx context.Context, prURL, mergedVi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	b.mu.Lock()
 	b.steps = append(b.steps, "via "+mergedVia+" "+prURL)
+	b.mu.Unlock()
 	return nil
 }
 
@@ -334,7 +338,9 @@ func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Ti
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	b.mu.Lock()
 	b.steps = append(b.steps, "merged "+prURL)
+	b.mu.Unlock()
 	return nil
 }
 
@@ -342,8 +348,10 @@ func (b *layerBook) ApplySCMObservation(ctx context.Context, sessionID domain.Se
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	b.mu.Lock()
 	b.steps = append(b.steps, "lifecycle "+string(sessionID)+" "+obs.PR.URL)
 	b.observed = append(b.observed, obs)
+	b.mu.Unlock()
 	return nil
 }
 
@@ -380,24 +388,47 @@ func TestMergeStack_TellsLifecycleAboutEveryLandedLayer(t *testing.T) {
 	if _, err := mergeStackThrough2(context.Background(), f); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if len(book.observed) != 2 {
 		t.Fatalf("lifecycle saw %d layers, want 2: %v", len(book.observed), book.steps)
 	}
+	slices.SortFunc(book.observed, func(a, b ports.SCMObservation) int { return a.PR.Number - b.PR.Number })
 	for i, obs := range book.observed {
 		number := i + 1
 		if obs.PR.URL != layerURL(number) || !obs.Fetched || !obs.PR.Merged || obs.PR.Closed || obs.PR.State != string(domain.PRStateMerged) || !obs.ObservedAt.Equal(time.Unix(100, 0).UTC()) {
 			t.Fatalf("layer %d observation = %+v", number, obs)
 		}
 	}
-	want := []string{
-		"merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
-		"merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
-	}
-	if !slices.Equal(withoutVia(book.steps), want) {
-		t.Fatalf("steps = %v, want %v", book.steps, want)
-	}
+	assertLayerChains(t, withoutVia(book.steps), [][]string{
+		{"merged " + layerURL(1), "lifecycle s-1 " + layerURL(1)},
+		{"merged " + layerURL(2), "lifecycle s-2 " + layerURL(2)},
+	})
 	if !slices.Equal(refresher.urls, []string{layerURL(1), layerURL(2)}) {
 		t.Fatalf("refreshed = %v", refresher.urls)
+	}
+}
+
+func assertLayerChains(t *testing.T, got []string, chains [][]string) {
+	t.Helper()
+	var want []string
+	for _, chain := range chains {
+		want = append(want, chain...)
+	}
+	gotSorted := slices.Clone(got)
+	wantSorted := slices.Clone(want)
+	slices.Sort(gotSorted)
+	slices.Sort(wantSorted)
+	if !slices.Equal(gotSorted, wantSorted) {
+		t.Fatalf("steps = %v, want same set as %v", got, want)
+	}
+	for _, chain := range chains {
+		for i := 1; i < len(chain); i++ {
+			if slices.Index(got, chain[i-1]) >= slices.Index(got, chain[i]) {
+				t.Fatalf("steps = %v, want %q before %q", got, chain[i-1], chain[i])
+			}
+		}
 	}
 }
 
@@ -421,13 +452,13 @@ func TestMergeStack_RecordsMergedViaForEveryLandedLayer(t *testing.T) {
 			if _, err := mergeStackThrough2(tc.ctx, f); err != nil {
 				t.Fatal(err)
 			}
-			want := []string{
-				"via " + tc.want + " " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
-				"via " + tc.want + " " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
+			if err := f.svc.Close(context.Background()); err != nil {
+				t.Fatal(err)
 			}
-			if !slices.Equal(book.steps, want) {
-				t.Fatalf("steps = %v, want %v", book.steps, want)
-			}
+			assertLayerChains(t, book.steps, [][]string{
+				{"via " + tc.want + " " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1)},
+				{"via " + tc.want + " " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2)},
+			})
 		})
 	}
 }
@@ -435,10 +466,10 @@ func TestMergeStack_RecordsMergedViaForEveryLandedLayer(t *testing.T) {
 // A slow merge outlives its request: the context is gone by the time GitHub
 // answers. The layers it took are still recorded, and still attributed.
 func TestMergeStack_RecordsLayersAfterTheRequestIsCancelled(t *testing.T) {
-	for name, tc := range map[ports.SCMStackMergeStatus][]string{
+	for name, tc := range map[ports.SCMStackMergeStatus][][]string{
 		ports.SCMStackMerged: {
-			"via desktop " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
-			"via desktop " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
+			{"via desktop " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1)},
+			{"via desktop " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2)},
 		},
 		// Still landing: the rows stay open for the observer to see them merge.
 		ports.SCMStackPending:  nil,
@@ -454,9 +485,10 @@ func TestMergeStack_RecordsLayersAfterTheRequestIsCancelled(t *testing.T) {
 			if err != nil || got.Status != string(name) {
 				t.Fatalf("got=%#v err=%v", got, err)
 			}
-			if !slices.Equal(book.steps, tc) {
-				t.Fatalf("steps = %v, want %v", book.steps, tc)
+			if err := f.svc.Close(context.Background()); err != nil {
+				t.Fatal(err)
 			}
+			assertLayerChains(t, book.steps, tc)
 			if !slices.Equal(refresher.urls, []string{layerURL(1), layerURL(2)}) {
 				t.Fatalf("refreshed = %v", refresher.urls)
 			}

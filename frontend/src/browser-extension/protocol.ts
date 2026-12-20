@@ -4,7 +4,7 @@
 // Browser panel and `ao browser` renders them unchanged.
 
 export const HOST_NAME = "dev.ao.browser_bridge";
-export const HOST_PROTOCOL = 1;
+export const HOST_PROTOCOL = 2;
 
 export type CommandFrame = {
 	type: "command";

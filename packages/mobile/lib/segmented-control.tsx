@@ -1,8 +1,9 @@
-import { Host, Picker, Text } from "@expo/ui/swift-ui";
+import { Picker, Text } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { haptics } from "./haptics";
 import type { SegmentedControlProps } from "./segmented-control.types";
 import { useThemeState } from "./ThemeProvider";
+import { InlineHost } from "./native-host";
 
 export type { SegmentedControlProps } from "./segmented-control.types";
 
@@ -13,7 +14,7 @@ export type { SegmentedControlProps } from "./segmented-control.types";
 export function SegmentedControl<T extends string>({ options, value, onChange, label, testID, width }: SegmentedControlProps<T>) {
 	const { scheme } = useThemeState();
 	return (
-		<Host matchContents={{ vertical: true }} colorScheme={scheme} style={{ width }}>
+		<InlineHost matchContents={{ vertical: true }} colorScheme={scheme} style={{ width }}>
 			<Picker<T>
 				label={label}
 				selection={value}
@@ -31,6 +32,6 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
 					</Text>
 				))}
 			</Picker>
-		</Host>
+		</InlineHost>
 	);
 }

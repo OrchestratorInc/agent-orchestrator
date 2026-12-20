@@ -21,7 +21,11 @@ one launchd/systemd user service file (removed by `ao service uninstall`)
 holding only the `ao serve --foreground` command line and environment. The CLI installer
 (`scripts/install.sh`) writes one `~/.local/bin/ao` launcher (or
 `$AO_INSTALL_BIN_DIR/ao`) that runs `~/.ao/host/current/resources/daemon/ao`
-and holds no AO state.
+and holds no AO state. On Linux an AppImage (and `ao start` for one) writes
+`~/.local/share/applications/agent-orchestrator-ao-app.desktop` and sets it as the
+`xdg-mime` default for `ao-app://` and `ao://` (`~/.config/mimeapps.list`): xdg-open
+only finds URL handlers there. It holds only `Exec` and `MimeType`, deb/rpm builds
+never write it, and the app removes it once the file it names is gone (or delete it).
 `frontend/src/main.ts` pins Electron's `userData` to
 `~/.ao/electron`; do not remove that override. See the hard rule in `AGENTS.md`.
 

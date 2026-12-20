@@ -18,6 +18,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudA
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -176,6 +177,7 @@ export function ArtifactActionsMenu({
 		onSuccess: async (linksLive) => {
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
+			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
 			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
 			onDeleted?.();
 			await Promise.all([
@@ -364,7 +366,7 @@ export function ArtifactActionsMenu({
 				) : menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
-					className="min-w-44"
+					className="min-w-menu-trigger"
 					data-browser-native-overlay="true"
 					// Focus goes to the share panel, not back to the trigger, which would close it.
 					onCloseAutoFocus={(event) => {
