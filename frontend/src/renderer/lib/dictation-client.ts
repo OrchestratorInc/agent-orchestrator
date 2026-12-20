@@ -13,7 +13,8 @@ import {
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
-let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
+let bridgeUnsubscribe: (() => void) | undefined;
+let active: { nativeRun?: number; listeningSeen?: boolean; tinyAsrPreListening?: boolean; onTinyAsrFailure?: () => void; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
 let finishRequested = false;
 const emit = (event: DictationEvent) => {
@@ -35,12 +36,24 @@ export const dictationClient = {
 	},
 	onEvent(listener: (event: DictationEvent) => void) {
 		listeners.add(listener);
-		const unsubscribe = aoBridge.dictation.onEvent((event) => {
-			if (active?.nativeRun !== undefined && active.nativeRun === event.run) listener(event);
-		});
+		if (!bridgeUnsubscribe) {
+			bridgeUnsubscribe = aoBridge.dictation.onEvent((event) => {
+				if (active?.nativeRun === undefined || active.nativeRun !== event.run) return;
+				if (event.type === "listening") active.listeningSeen = true;
+				if (event.type === "error" && active.tinyAsrPreListening && !active.listeningSeen) {
+					active.tinyAsrPreListening = false;
+					active.onTinyAsrFailure?.();
+					return;
+				}
+				emit(event);
+			});
+		}
 		return () => {
 			listeners.delete(listener);
-			unsubscribe();
+			if (listeners.size === 0) {
+				bridgeUnsubscribe?.();
+				bridgeUnsubscribe = undefined;
+			}
 		};
 	},
 	async start() {
@@ -72,24 +85,24 @@ export const dictationClient = {
 			if (!access.granted) throw new AoError("DICTATION_ACCESS_DENIED", access.message ?? "Dictation is not available.");
 			active = {
 				nativeRun: started,
+				tinyAsrPreListening: Boolean(tinyAsrModel),
+				onTinyAsrFailure: () => void fallBackToNative(),
 				stop: () => aoBridge.dictation.stop(),
 				cancel: () => {
 					void aoBridge.dictation.cancel();
 				},
 			};
+			const fallBackToNative = async (): Promise<boolean> => {
+				if (started !== generation || finishRequested) return false;
+				const nativeAccess = await aoBridge.dictation.authorize();
+				if (started !== generation || finishRequested || !nativeAccess.granted) return false;
+				return aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			};
 			const accepted = await aoBridge.dictation.start(started, tinyAsrModel ? { tinyAsrModelPath: tinyAsrModel.path } : { onDeviceOnly: true, ...(language ? { language } : {}) });
 			if (started !== generation) return;
-			if (!accepted && tinyAsrModel) {
-				// Apple dictation stays the fallback when the TinyASR helper refuses to start.
-				const nativeAccess = await aoBridge.dictation.authorize();
-				if (started !== generation) return;
-				if (!nativeAccess.granted) throw new AoError("DICTATION_ACCESS_DENIED", nativeAccess.message ?? "Dictation is not available.");
-				const nativeAccepted = await aoBridge.dictation.start(started, { onDeviceOnly: true });
-				if (started !== generation) return;
-				if (nativeAccepted) {
-					if (finishRequested) await active?.stop();
-					return;
-				}
+			if (!accepted && tinyAsrModel && (await fallBackToNative())) {
+				if (finishRequested) await active?.stop();
+				return;
 			}
 			if (!accepted) {
 				active = undefined;
