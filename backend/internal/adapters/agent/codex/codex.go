@@ -32,8 +32,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
+// AccountSQLiteDir stores the databases of a saved login separately from legacy links.
 const AccountSQLiteDir = ".ao-sqlite"
 
+// CheckAccountSQLiteDir rejects linked stores and lets Codex create a missing directory.
 func CheckAccountSQLiteDir(home string) error {
 	info, err := os.Lstat(filepath.Join(home, AccountSQLiteDir))
 	if errors.Is(err, os.ErrNotExist) {
