@@ -378,7 +378,7 @@ function useSettingsLayer(
 	};
 	const search = (query: string): SettingsSearchResult[] => {
 		const pages = globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon }));
-		return searchSettings(t, query, pages, { developerMode, diagnostics, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
+		return searchSettings(t, query, pages, { developerMode, diagnostics, dictation, mac: isMacPlatform(), windows: isWindowsPlatform(), notificationsEnabled: useNotificationPreferencesStore.getState().enabled }).flatMap((hit) => {
 			const page = pages.find((entry) => entry.id === hit.section);
 			return page ? [{ ...hit, pageLabel: page.label, icon: page.icon }] : [];
 		});

@@ -299,6 +299,24 @@ it("falls back to Apple dictation when the TinyASR helper refuses to start", asy
 	expect(Socket.instances).toHaveLength(0);
 });
 
+it("falls back to Apple dictation when the TinyASR helper errors before listening", async () => {
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "tinyasr/en-ru-uk",
+			models: [{ id: "tinyasr/en-ru-uk", installed: true, path: "/models/tinyasr/en-ru-uk" }],
+		},
+	});
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const run = mocks.nativeStart.mock.calls[0][0] as number;
+	for (const listener of [...mocks.nativeListeners]) (listener as (event: unknown) => void)({ type: "error", run, message: "model failed to load" });
+	await vi.waitFor(() => expect(mocks.nativeStart).toHaveBeenCalledTimes(2));
+	expect(mocks.nativeStart).toHaveBeenNthCalledWith(2, run, { onDeviceOnly: true });
+	expect(events).toEqual([]);
+	off();
+});
+
 it("releases permission granted after stop without switching back to listening", async () => {
 	let granted!: (value: unknown) => void;
 	microphone.mockReturnValue(
