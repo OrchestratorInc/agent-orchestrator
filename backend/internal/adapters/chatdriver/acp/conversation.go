@@ -1006,6 +1006,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	modeFor := c.modeFor
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
+	currentPermission := c.permissionMode
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -1134,14 +1135,17 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	effectiveApproval := settings.Approval
+	if effectiveApproval == "" {
+		effectiveApproval = currentPermission
+	}
 	refusal := ""
 	if modeFor != nil {
-		if mode := modeFor(settings.Approval); mode != "" {
+		if mode := modeFor(effectiveApproval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
 			// Default. Respect that authoritative catalog instead of immediately
 			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+			if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
 				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
@@ -1192,7 +1196,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" {
+	if settings.Approval != "" || effectiveApproval != currentPermission || refusal != "" {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.autoModeRefusal = refusal
 	}
