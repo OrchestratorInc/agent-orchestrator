@@ -172,19 +172,22 @@ body {
 }
 
 /* Until there is room to centre them clear of the actions in every language,
-   the tabs follow the logo. */
+   the tabs follow the logo, and the logo drops the section name the Docs tab
+   beside it already gives. */
 @media (min-width: 64rem) and (max-width: 85.99rem) {
   .docs-tabs {
     position: static;
     transform: none;
   }
+
+  .docs-header .docs-wordmark-section {
+    display: none;
+  }
 }
 
-/* Narrower still, the logo drops the section name the Docs tab already
-   gives, and the language picker shows a globe instead of the language's
-   name. */
+/* Narrower still, the language picker shows a globe instead of the
+   language's name. */
 @media (min-width: 64rem) and (max-width: 79.99rem) {
-  .docs-header .docs-wordmark-section,
   .docs-header-language-name {
     display: none;
   }
