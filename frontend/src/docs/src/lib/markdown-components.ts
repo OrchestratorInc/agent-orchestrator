@@ -1,6 +1,6 @@
-import harnessRows from "../../.generated/agent-harnesses.json";
 import { COMPANY } from "./constants";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
+import { harnessSupport } from "./harness-support";
 import { STATUS_LABEL, type PlatformStatus } from "./platform-status";
 
 /*
@@ -56,8 +56,6 @@ function cardMarkdown(tag: string): string {
   return `- ${label}${description ? `: ${description}` : ""}`;
 }
 
-const HARNESSES = new Map(harnessRows.map((row) => [row.id, row]));
-
 /** The overview's agent columns as a support table, from the same harness data. */
 function agentColumnsMarkdown(tag: string): string | null {
   const agents = [...decodeEntities(tag).matchAll(/\{\s*id:\s*"([^"]+)",\s*name:\s*"([^"]+)",\s*href:\s*"([^"]+)"\s*\}/g)];
@@ -67,7 +65,7 @@ function agentColumnsMarkdown(tag: string): string | null {
     "| Agent | Terminal UI | Chat | Reviewer |",
     "| --- | --- | --- | --- |",
     ...agents.map(([, id, name, href]) => {
-      const row = HARNESSES.get(id!);
+      const row = harnessSupport(id!);
       return `| [${name}](${docsHref(href!)}) (\`${id}\`) | ${support(row?.terminal)} | ${support(row?.chat)} | ${support(row?.reviewer)} |`;
     }),
   ].join("\n");
