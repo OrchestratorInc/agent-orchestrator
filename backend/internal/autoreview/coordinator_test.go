@@ -435,6 +435,19 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	if sweep(); trigger.calls != triggerFailureLimit+2 {
 		t.Fatalf("after inherited model change: calls %d, want a fresh attempt", trigger.calls)
 	}
+	// Turning automatic review off ends the pause, even between sweeps.
+	sweep()
+	sweep()
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+4 {
+		t.Fatalf("before toggle: result %+v, calls %d, want paused", res, trigger.calls)
+	}
+	coord.ResetTriggerFailures("s1")
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after toggle = %+v, want the pause cleared", d)
+	}
+	if sweep(); trigger.calls != triggerFailureLimit+5 {
+		t.Fatalf("after toggle: calls %d, want a fresh attempt", trigger.calls)
+	}
 	// A new head gets a fresh streak, and a success clears it.
 	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
 	trigger.err = nil
