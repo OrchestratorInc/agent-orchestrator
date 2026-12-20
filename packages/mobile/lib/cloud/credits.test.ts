@@ -94,4 +94,18 @@ describe("useCreditOverflow", () => {
 		expect(latest().error).toBeNull();
 		expect(latest().pending).toBe(false);
 	});
+
+	it("doesn't show a request for the organization the screen left as under way", async () => {
+		const { request, latest, switchOrg } = renderOverflow("a");
+		const stale = latest().set;
+		switchOrg("b");
+		let done: Promise<boolean> | undefined;
+		act(() => { done = stale(false); });
+		expect(latest().pending).toBe(false);
+		await act(async () => {
+			request.resolve();
+			await done;
+		});
+		expect(latest().pending).toBe(false);
+	});
 });

@@ -48,8 +48,12 @@ export function useCreditOverflow(client: CloudClient, orgId: string | undefined
 	const set = useCallback(async (enabled: boolean): Promise<boolean> => {
 		if (!orgId) return false;
 		const current = () => mounted.current && shownOrg.current === orgId;
-		setPending(true);
-		setError(null);
+		// A change confirmed for an organization the screen already left still
+		// runs, but shows nothing here.
+		if (current()) {
+			setPending(true);
+			setError(null);
+		}
 		try {
 			await setCreditOverflow(client, orgId, enabled);
 			if (!current()) return false;

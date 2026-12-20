@@ -178,6 +178,23 @@ describe("setCloudPlanCreditOverflow", () => {
 		expect(latest()?.summary?.credits?.overflowEnabled).toBe(true);
 	});
 
+	it("lays the change over a read that started before it, until a newer read answers", async () => {
+		const { client, getBilling } = clientWith(async () => withCredits);
+		await loadCloudPlan(client, "o");
+		const older = deferred<CloudBillingSummary>();
+		getBilling.mockImplementation(() => older.promise);
+		const read = loadCloudPlan(client, "o", { force: true });
+		setCloudPlanCreditOverflow("o", true);
+		older.resolve(withCredits);
+		await read;
+		const { latest } = renderPlan(client, "o");
+		expect(latest()?.summary?.credits?.overflowEnabled).toBe(true);
+		// A read that started after the change is the control plane's word.
+		getBilling.mockImplementation(async () => withCredits);
+		await act(() => loadCloudPlan(client, "o", { force: true }));
+		expect(latest()?.summary?.credits?.overflowEnabled).toBe(false);
+	});
+
 	it("does nothing for an organization it hasn't read", () => {
 		expect(() => setCloudPlanCreditOverflow("unknown", true)).not.toThrow();
 	});

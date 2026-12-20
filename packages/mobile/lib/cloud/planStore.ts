@@ -22,7 +22,17 @@ type Entry = {
 	pending?: Promise<void>;
 	/** Which read is out: invalidating keeps it, so its answer still lands. */
 	read?: number;
+	/**
+	 * Running on credits as just changed here, and the last read already out
+	 * then: that read's answer may predate the change, so the change is laid
+	 * over it until a read that started after it lands.
+	 */
+	overflow?: { enabled: boolean; after: number };
 };
+
+function withOverflow(summary: CloudBillingSummary, enabled: boolean): CloudBillingSummary {
+	return summary.credits ? { ...summary, credits: { ...summary.credits, overflowEnabled: enabled } } : summary;
+}
 
 // By organization, so screens on two organizations during a switch never
 // replace each other's read.
@@ -58,7 +68,7 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 	// This read answers any staleness so far; a refusal while it is out marks
 	// the entry stale again, and the screen reads once more after it.
 	const read = ++reads;
-	const next: Entry = { orgId, summary: current?.summary, error: current?.error, fetchedAt: current?.fetchedAt, stale: false, read };
+	const next: Entry = { orgId, summary: current?.summary, error: current?.error, fetchedAt: current?.fetchedAt, stale: false, read, ...(current?.overflow ? { overflow: current.overflow } : {}) };
 	const ownRead = () => {
 		const shown = entries.get(orgId);
 		return shown?.read === read ? shown : undefined;
@@ -67,7 +77,8 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 		(summary) => {
 			const shown = ownRead();
 			if (!shown) return;
-			entries.set(orgId, { orgId, summary, fetchedAt: Date.now(), stale: shown.stale });
+			const overflow = shown.overflow && read <= shown.overflow.after ? shown.overflow : undefined;
+			entries.set(orgId, { orgId, summary: overflow ? withOverflow(summary, overflow.enabled) : summary, fetchedAt: Date.now(), stale: shown.stale, ...(overflow ? { overflow } : {}) });
 			emit();
 		},
 		(error: unknown) => {
@@ -79,7 +90,7 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 			// stale: that would read again at once, and again on every failure;
 			// the screen reads again when it is shown. What is shown now, not what
 			// was shown when it started: a credits change made meanwhile stays.
-			else entries.set(orgId, { orgId, summary: shown.summary, error, fetchedAt: shown.fetchedAt, stale: false });
+			else entries.set(orgId, { orgId, summary: shown.summary, error, fetchedAt: shown.fetchedAt, stale: false, ...(shown.overflow ? { overflow: shown.overflow } : {}) });
 			emit();
 		},
 	);
@@ -108,11 +119,11 @@ export function invalidateCloudPlan(): void {
 export function setCloudPlanCreditOverflow(orgId: string, enabled: boolean): void {
 	const entry = entries.get(orgId);
 	if (!entry) return;
-	const credits = entry.summary?.credits;
 	entries.set(orgId, {
 		...entry,
-		...(entry.summary && credits ? { summary: { ...entry.summary, credits: { ...credits, overflowEnabled: enabled } } } : {}),
+		...(entry.summary ? { summary: withOverflow(entry.summary, enabled) } : {}),
 		stale: true,
+		overflow: { enabled, after: reads },
 	});
 	emit();
 }
