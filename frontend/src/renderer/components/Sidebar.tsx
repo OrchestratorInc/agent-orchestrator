@@ -1896,6 +1896,7 @@ const ProjectItem = memo(function ProjectItem({
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateClip);
 		observer?.observe(header);
 		observer?.observe(content);
+		if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
 		return () => {
 			scroller.removeEventListener("scroll", updateClip);
 			observer?.disconnect();
