@@ -401,9 +401,9 @@ func (s *Service) probeStatus(ctx context.Context, gen uint64) (Status, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		update = s.checkUpdate(ctx, binary, stamp)
+		update = s.checkUpdate(ctx, binary, stamp, gen)
 	}()
-	status.Version = s.versionWithStamp(ctx, binary, stamp)
+	status.Version = s.versionWithStamp(ctx, binary, stamp, gen)
 	status.Daemon = s.daemonState(ctx, binary)
 	if s.goos == "darwin" {
 		status.Permissions = s.permissions(ctx, binary, status.Daemon)
@@ -426,6 +426,7 @@ func (s *Service) StartDaemon(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	s.mu.Lock()
+	s.probeCacheGen++
 	s.statusInFlight = nil
 	s.mu.Unlock()
 	return s.Status(ctx)
@@ -453,6 +454,7 @@ func (s *Service) GrantPermissions(ctx context.Context) (Status, error) {
 		s.workers.Add(1)
 		go s.grant(binary)
 	}
+	s.probeCacheGen++
 	s.statusInFlight = nil
 	s.mu.Unlock()
 	return s.Status(ctx)
@@ -471,6 +473,7 @@ func (s *Service) grant(binary string) {
 	if err != nil && s.background.Err() == nil {
 		s.grantError = commandFailure(err, stdout, stderr)
 	}
+	s.probeCacheGen++
 	s.statusInFlight = nil
 }
 
@@ -902,13 +905,15 @@ func (s *Service) startDaemon(ctx context.Context, binary string) error {
 }
 
 func (s *Service) version(ctx context.Context, binary string) string {
-	return s.versionWithStamp(ctx, binary, stampBinary(binary))
-}
-
-func (s *Service) versionWithStamp(ctx context.Context, binary string, stamp binaryStamp) string {
-	now := s.currentTime()
 	s.mu.Lock()
 	gen := s.probeCacheGen
+	s.mu.Unlock()
+	return s.versionWithStamp(ctx, binary, stampBinary(binary), gen)
+}
+
+func (s *Service) versionWithStamp(ctx context.Context, binary string, stamp binaryStamp, gen uint64) string {
+	now := s.currentTime()
+	s.mu.Lock()
 	if s.versionCache != nil && s.versionCache.stamp == stamp && now.Sub(s.versionCache.checkedAt) < probeCacheTTL {
 		v := s.versionCache.version
 		s.mu.Unlock()
@@ -984,10 +989,9 @@ type updateCheck struct {
 // checkUpdate asks the driver about its update channel. The driver caches
 // the answer, so this is cheap after the first call; any failure just leaves
 // the update unknown.
-func (s *Service) checkUpdate(ctx context.Context, binary string, stamp binaryStamp) updateCheck {
+func (s *Service) checkUpdate(ctx context.Context, binary string, stamp binaryStamp, gen uint64) updateCheck {
 	now := s.currentTime()
 	s.mu.Lock()
-	gen := s.probeCacheGen
 	if s.updateCache != nil && s.updateCache.stamp == stamp && now.Sub(s.updateCache.checkedAt) < probeCacheTTL {
 		check := s.updateCache.check
 		s.mu.Unlock()

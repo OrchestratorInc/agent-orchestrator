@@ -1359,6 +1359,7 @@ type countingProbeDriver struct {
 	mu                sync.Mutex
 	binaryPath        string
 	versionOutput     string
+	updateOutput      string
 	daemonUp          bool
 	versionCalls      int
 	updateCalls       int
@@ -1371,6 +1372,18 @@ type countingProbeDriver struct {
 	enteredPerm       chan struct{}
 	blockGrant        chan struct{}
 	waitForStatusSeen chan struct{}
+}
+
+func waitGate(ctx context.Context, gate <-chan struct{}) error {
+	if gate == nil {
+		return nil
+	}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (d *countingProbeDriver) Locate(context.Context) (string, error) {
@@ -1394,28 +1407,32 @@ func (d *countingProbeDriver) Run(ctx context.Context, _ string, args ...string)
 		if entered != nil {
 			close(entered)
 		}
-		if block != nil {
-			<-block
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
 		}
 		return []byte(out), nil, nil
 	case "check-update":
 		d.updateCalls++
+		out := d.updateOutput
+		if out == "" {
+			out = `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/notes"}`
+		}
 		block := d.blockUpdateOnce
 		entered := d.enteredUpdate
 		d.blockUpdateOnce = nil
 		d.enteredUpdate = nil
 		waitStatus := d.waitForStatusSeen
 		d.mu.Unlock()
-		if waitStatus != nil {
-			<-waitStatus
+		if err := waitGate(ctx, waitStatus); err != nil {
+			return nil, nil, err
 		}
 		if entered != nil {
 			close(entered)
 		}
-		if block != nil {
-			<-block
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
 		}
-		return []byte(`{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/notes"}`), nil, nil
+		return []byte(out), nil, nil
 	case "status":
 		d.statusCalls++
 		up := d.daemonUp
@@ -1433,12 +1450,8 @@ func (d *countingProbeDriver) Run(ctx context.Context, _ string, args ...string)
 		if len(args) > 1 && args[1] == "grant" {
 			block := d.blockGrant
 			d.mu.Unlock()
-			if block != nil {
-				select {
-				case <-block:
-				case <-ctx.Done():
-					return nil, nil, ctx.Err()
-				}
+			if err := waitGate(ctx, block); err != nil {
+				return nil, nil, err
 			}
 			return nil, nil, nil
 		}
@@ -1450,8 +1463,8 @@ func (d *countingProbeDriver) Run(ctx context.Context, _ string, args ...string)
 		if entered != nil {
 			close(entered)
 		}
-		if block != nil {
-			<-block
+		if err := waitGate(ctx, block); err != nil {
+			return nil, nil, err
 		}
 		return []byte(`{"accessibility":true,"screen_recording":true}`), nil, nil
 	default:
@@ -1590,6 +1603,7 @@ func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
 		driver := &countingProbeDriver{
 			binaryPath:        binPath,
 			daemonUp:          false,
+			updateOutput:      `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`,
 			blockUpdateOnce:   blockUpdate,
 			enteredUpdate:     enteredUpdate,
 			waitForStatusSeen: statusSeen,
@@ -1605,21 +1619,38 @@ func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
 		}()
 		<-enteredUpdate
 
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.38.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
+
 		started, err := s.StartDaemon(context.Background())
 		if err != nil {
 			t.Fatalf("StartDaemon: %v", err)
 		}
-		if started.Daemon != DaemonRunning {
-			t.Fatalf("StartDaemon daemon = %q, want %q", started.Daemon, DaemonRunning)
+		if started.Daemon != DaemonRunning || started.LatestVersion != "0.38.0" {
+			t.Fatalf("StartDaemon = %+v, want running and latestVersion=0.38.0", started)
 		}
 
 		close(blockUpdate)
 		if err := <-staleErr; err != nil {
 			t.Fatalf("stale Status: %v", err)
 		}
-		if stale := <-staleDone; stale.Daemon != DaemonStopped {
-			t.Fatalf("stale Status daemon = %q, want %q", stale.Daemon, DaemonStopped)
+		if stale := <-staleDone; stale.Daemon != DaemonStopped || stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status = %+v, want stopped and latestVersion=0.37.0", stale)
 		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.38.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.38.0", after.LatestVersion)
+		}
+		driver.mu.Lock()
+		if driver.updateCalls != 2 {
+			t.Fatalf("updateCalls = %d, want 2 (cached replacement)", driver.updateCalls)
+		}
+		driver.mu.Unlock()
 	})
 
 	t.Run("GrantPermissions", func(t *testing.T) {
@@ -1629,14 +1660,19 @@ func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
 		}
 		blockPerm := make(chan struct{})
 		enteredPerm := make(chan struct{})
+		blockUpdate := make(chan struct{})
+		enteredUpdate := make(chan struct{})
 		blockGrant := make(chan struct{})
 		t.Cleanup(func() { close(blockGrant) })
 		driver := &countingProbeDriver{
-			binaryPath:    binPath,
-			daemonUp:      true,
-			blockPermOnce: blockPerm,
-			enteredPerm:   enteredPerm,
-			blockGrant:    blockGrant,
+			binaryPath:      binPath,
+			daemonUp:        true,
+			updateOutput:    `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`,
+			blockPermOnce:   blockPerm,
+			enteredPerm:     enteredPerm,
+			blockUpdateOnce: blockUpdate,
+			enteredUpdate:   enteredUpdate,
+			blockGrant:      blockGrant,
 		}
 		s := newTestService(t, driver, "darwin")
 
@@ -1648,21 +1684,114 @@ func TestMutationsDetachInFlightStatusProbe(t *testing.T) {
 			staleErr <- err
 		}()
 		<-enteredPerm
+		<-enteredUpdate
+
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.38.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
 
 		granted, err := s.GrantPermissions(context.Background())
 		if err != nil {
 			t.Fatalf("GrantPermissions: %v", err)
 		}
-		if granted.Permissions == nil || !granted.Permissions.Granting {
-			t.Fatalf("GrantPermissions permissions = %+v, want granting=true", granted.Permissions)
+		if granted.Permissions == nil || !granted.Permissions.Granting || granted.LatestVersion != "0.38.0" {
+			t.Fatalf("GrantPermissions = %+v, want granting=true and latestVersion=0.38.0", granted)
 		}
 
 		close(blockPerm)
+		close(blockUpdate)
 		if err := <-staleErr; err != nil {
 			t.Fatalf("stale Status: %v", err)
 		}
-		if stale := <-staleDone; stale.Permissions == nil || stale.Permissions.Granting {
-			t.Fatalf("stale Status permissions = %+v, want granting=false", stale.Permissions)
+		if stale := <-staleDone; stale.Permissions == nil || stale.Permissions.Granting || stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status = %+v, want granting=false and latestVersion=0.37.0", stale)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.38.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.38.0", after.LatestVersion)
+		}
+	})
+
+	t.Run("GrantCompletion", func(t *testing.T) {
+		binPath := filepath.Join(t.TempDir(), "cua-driver")
+		if err := os.WriteFile(binPath, []byte("v1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		blockGrant := make(chan struct{})
+		driver := &countingProbeDriver{
+			binaryPath: binPath,
+			daemonUp:   true,
+			blockGrant: blockGrant,
+		}
+		s := newTestService(t, driver, "darwin")
+
+		if st, err := s.GrantPermissions(context.Background()); err != nil || st.Permissions == nil || !st.Permissions.Granting {
+			t.Fatalf("GrantPermissions = %+v, err = %v", st, err)
+		}
+		s.InvalidateProbeCache()
+
+		blockUpdate := make(chan struct{})
+		enteredUpdate := make(chan struct{})
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.37.0","update_available":true,"release_notes_url":"https://example.test/old"}`
+		driver.blockUpdateOnce = blockUpdate
+		driver.enteredUpdate = enteredUpdate
+		driver.mu.Unlock()
+
+		staleDone := make(chan Status, 1)
+		staleErr := make(chan error, 1)
+		go func() {
+			st, err := s.Status(context.Background())
+			staleDone <- st
+			staleErr <- err
+		}()
+		<-enteredUpdate
+
+		driver.mu.Lock()
+		driver.updateOutput = `{"latest_version":"0.39.0","update_available":true,"release_notes_url":"https://example.test/new"}`
+		driver.mu.Unlock()
+		close(blockGrant)
+
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			s.mu.Lock()
+			granting := s.granting
+			s.mu.Unlock()
+			if !granting {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("grant did not finish")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		fresh, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("post-grant Status: %v", err)
+		}
+		if fresh.Permissions == nil || fresh.Permissions.Granting || fresh.LatestVersion != "0.39.0" {
+			t.Fatalf("post-grant Status = %+v, want granting=false and latestVersion=0.39.0", fresh)
+		}
+
+		close(blockUpdate)
+		if err := <-staleErr; err != nil {
+			t.Fatalf("stale Status: %v", err)
+		}
+		if stale := <-staleDone; stale.LatestVersion != "0.37.0" {
+			t.Fatalf("stale Status LatestVersion = %q, want 0.37.0", stale.LatestVersion)
+		}
+
+		after, err := s.Status(context.Background())
+		if err != nil {
+			t.Fatalf("subsequent Status: %v", err)
+		}
+		if after.LatestVersion != "0.39.0" {
+			t.Fatalf("subsequent LatestVersion = %q, want 0.39.0", after.LatestVersion)
 		}
 	})
 

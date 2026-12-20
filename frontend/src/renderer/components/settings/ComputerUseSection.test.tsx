@@ -533,4 +533,133 @@ describe("Other computers", () => {
 		});
 		await waitFor(() => expect(result.current).toEqual([true, true]));
 	});
+
+	it("does not revert an intervening onLendChanged summary refresh when a slow full status resolves", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		let fullCalls = 0;
+		let resolveFirstFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		let resolveSecondFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) return { data: { ...notInstalled, runsOn }, error: undefined };
+				fullCalls += 1;
+				if (fullCalls === 1) return await new Promise((resolve) => { resolveFirstFull = resolve; });
+				if (fullCalls === 2) return await new Promise((resolve) => { resolveSecondFull = resolve; });
+				return { data: { ...installed, runsOn }, error: undefined };
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ComputerUseSection />
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => {
+			expect(resolveFirstFull).toBeDefined();
+			expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("false");
+		});
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+
+		act(() => {
+			resolveFirstFull?.({ data: { ...installed, runsOn: undefined }, error: undefined });
+		});
+		expect(await screen.findByText("Installed")).toBeInTheDocument();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+		expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true");
+
+		await waitFor(() => expect(resolveSecondFull).toBeDefined());
+		act(() => {
+			resolveSecondFull?.({ data: { ...installed, runsOn: "Studio Mac" }, error: undefined });
+		});
+		expect(await screen.findByText("Computer use runs on Studio Mac. Change it on Studio Mac.")).toBeInTheDocument();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+	});
+
+	it("syncs runsOn from setStatus when fresh and does not revert an intervening onLendChanged refresh", async () => {
+		daemon({ status: () => ({ ...installed, daemon: "stopped" }) });
+		apiMocks.post.mockResolvedValue({ data: { ...installed, runsOn: "Mac Mini" }, error: undefined });
+		const first = renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+		await waitFor(() => expect(first.client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac Mini"));
+		first.unmount();
+
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		let fullCalls = 0;
+		let resolveRefreshFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) return { data: { ...notInstalled, runsOn }, error: undefined };
+				fullCalls += 1;
+				if (fullCalls === 1) return { data: { ...installed, daemon: "stopped", runsOn }, error: undefined };
+				return await new Promise((resolve) => { resolveRefreshFull = resolve; });
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+		let resolveStart: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.post.mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ComputerUseSection />
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+
+		const startButton = await screen.findByRole("button", { name: "Start" });
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("false"));
+		await userEvent.click(startButton);
+		await waitFor(() => expect(resolveStart).toBeDefined());
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+
+		act(() => {
+			resolveStart?.({ data: { ...installed, runsOn: undefined }, error: undefined });
+		});
+		await waitFor(() => expect(screen.queryByText("Background service")).not.toBeInTheDocument());
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+		expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true");
+
+		act(() => {
+			resolveRefreshFull?.({ data: { ...installed, runsOn: "Studio Mac" }, error: undefined });
+		});
+		expect(await screen.findByText("Computer use runs on Studio Mac. Change it on Studio Mac.")).toBeInTheDocument();
+	});
 });
