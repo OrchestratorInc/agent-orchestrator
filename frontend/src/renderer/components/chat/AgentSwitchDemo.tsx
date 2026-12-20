@@ -67,7 +67,10 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 			const box = bubble.current?.getBoundingClientRect();
 			const width = box?.width || 384;
 			const height = box?.height || 380;
-			const x = menu ? menu.right + GAP : point.x + 20;
+			// Beside the open menu on whichever side has room, so it never covers the second click.
+			const x = menu
+				? (menu.right + GAP + width <= window.innerWidth - GAP ? menu.right + GAP : menu.left - GAP - width)
+				: point.x + 20;
 			const y = menu ? point.y - height / 2 : point.y - height - 24;
 			return {
 				x: Math.min(Math.max(GAP, x), window.innerWidth - width - GAP),
@@ -89,9 +92,15 @@ export function AgentSwitchDemo({ trigger, from, onDone }: { trigger: HTMLElemen
 		const finish = () => {
 			if (ending) return;
 			stopped = true;
-			// Close the menu this demo opened, without picking anything.
-			if (menuOpened && trigger.getAttribute("data-state") === "open") {
-				dispatch(document.querySelector('[role="menu"]'), new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			// Close the menu this demo opened, without picking anything. One Escape closes only the
+			// topmost layer (a submenu the person opened), so it repeats while the selector is open.
+			if (menuOpened) {
+				const close = (tries: number) => {
+					if (tries <= 0 || trigger.getAttribute("data-state") !== "open") return;
+					dispatch(document.querySelector('[role="menu"]'), new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+					window.setTimeout(() => close(tries - 1), 60);
+				};
+				close(4);
 			}
 			root.current?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 0 : 200, fill: "forwards" });
 			ending = window.setTimeout(() => done.current(), still ? 0 : 200);
