@@ -3,26 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalToast } from "./GlobalToast";
 import { showMove, useMoveStore } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
-import { registerNotificationBell, type NotificationBellPlacement } from "../lib/notification-bell-anchor";
 
 const deck = () => document.querySelector<HTMLElement>("[data-toast-stack]")!;
-
-/** A 1200×800 window with a bell at `box`; returns the call that takes both away. */
-function withBell(placement: NotificationBellPlacement, box: { top: number; left: number; right: number; bottom: number }) {
-	const root = document.documentElement;
-	Object.defineProperty(root, "clientWidth", { configurable: true, value: 1200 });
-	Object.defineProperty(root, "clientHeight", { configurable: true, value: 800 });
-	const bell = document.createElement("span");
-	document.body.append(bell);
-	bell.getBoundingClientRect = () => ({ ...box, x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top, toJSON: () => box }) as DOMRect;
-	const unregister = registerNotificationBell(bell, placement);
-	return () => {
-		unregister();
-		bell.remove();
-		delete (root as { clientWidth?: number }).clientWidth;
-		delete (root as { clientHeight?: number }).clientHeight;
-	};
-}
 
 describe("GlobalToast", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
@@ -129,42 +111,25 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
-	it("sits in the center panel's corner while no bell is on screen", () => {
-		useUiStore.getState().showGlobalToast("Copied", undefined, { durationMs: 0 });
-		render(<GlobalToast />);
-		expect(deck()).not.toHaveAttribute("data-toast-anchor");
-		expect(deck()).toHaveClass("right-3", "bottom-3");
-	});
-
-	it("comes out of the sidebar's footer bell, just above it and kept inside the window", () => {
-		const cleanup = withBell("footer", { top: 760, left: 200, right: 228, bottom: 788 });
-		try {
-			useUiStore.getState().showGlobalToast("PR merged", undefined, { durationMs: 0 });
-			render(<GlobalToast />);
-			expect(deck()).toHaveAttribute("data-toast-anchor", "footer");
-			expect(deck()).not.toHaveClass("right-3");
-			// Lined up with the bell's far edge as its panel is, so clamped 8px from the window's left; 6px above the bell.
-			expect(deck().style.left).toBe("8px");
-			expect(deck().style.bottom).toBe("46px");
-			expect(deck().style.width).toBe("360px");
-		} finally {
-			cleanup();
-		}
-	});
-
-	it("opens down from the top bar's bell, its edges peeking out below", () => {
-		const cleanup = withBell("topbar", { top: 8, left: 1100, right: 1128, bottom: 36 });
+	it("opens down from the upper right below the workspace toolbar", () => {
+		const panel = document.createElement("div");
+		panel.className = "center-panel-surface";
+		panel.getBoundingClientRect = () => new DOMRect(240, 8, 720, 780);
+		const toolbar = document.createElement("div");
+		toolbar.className = "workspace-topbar-container";
+		toolbar.getBoundingClientRect = () => new DOMRect(240, 8, 720, 40);
+		panel.append(toolbar);
+		document.body.append(panel);
 		try {
 			const { showGlobalToast } = useUiStore.getState();
 			showGlobalToast("First", undefined, { durationMs: 0 });
 			showGlobalToast("Second", undefined, { durationMs: 0 });
 			render(<GlobalToast />);
-			expect(deck()).toHaveAttribute("data-toast-anchor", "topbar");
-			expect(deck().style.left).toBe("768px");
-			expect(deck().style.top).toBe("42px");
+			expect(deck()).toHaveClass("right-3");
+			expect(deck().style.top).toBe("52px");
 			expect(screen.getByText("First").closest(".toast-slot")).toHaveClass("origin-bottom");
 		} finally {
-			cleanup();
+			panel.remove();
 		}
 	});
 
