@@ -442,17 +442,26 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	if sweep(); trigger.calls != triggerFailureLimit+2 {
 		t.Fatalf("after inherited model change: calls %d, want a fresh attempt", trigger.calls)
 	}
+	// Changing the reviewer's permissions allows a fresh try.
+	sweep()
+	sweep()
+	calls := trigger.calls
+	store.session.ReviewerConfig.Permissions = domain.PermissionModeDefault
+	if res := sweep(); res.Reason == "trigger_paused" || trigger.calls != calls+1 {
+		t.Fatalf("after permissions change: result %+v, calls %d, want a fresh attempt", res, trigger.calls)
+	}
 	// Turning automatic review off ends the pause, even between sweeps.
 	sweep()
 	sweep()
-	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+4 {
+	calls = trigger.calls
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != calls {
 		t.Fatalf("before toggle: result %+v, calls %d, want paused", res, trigger.calls)
 	}
 	coord.ResetTriggerFailures("s1")
 	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
 		t.Fatalf("decision after toggle = %+v, want the pause cleared", d)
 	}
-	if sweep(); trigger.calls != triggerFailureLimit+5 {
+	if sweep(); trigger.calls != calls+1 {
 		t.Fatalf("after toggle: calls %d, want a fresh attempt", trigger.calls)
 	}
 	// A new head gets a fresh streak, and a success clears it.

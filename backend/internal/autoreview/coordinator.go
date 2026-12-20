@@ -694,6 +694,8 @@ func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.Review
 	b.WriteString(session.ReviewerConfig.Mode)
 	b.WriteByte(':')
 	b.WriteString(session.ReviewerConfig.Effort)
+	b.WriteByte(':')
+	b.WriteString(string(session.ReviewerConfig.Permissions))
 	for _, r := range config.Reviewers {
 		b.WriteByte('|')
 		b.WriteString(string(r.Harness))
@@ -703,6 +705,8 @@ func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.Review
 		b.WriteString(r.AgentConfig.Mode)
 		b.WriteByte(':')
 		b.WriteString(r.AgentConfig.Effort)
+		b.WriteByte(':')
+		b.WriteString(string(r.AgentConfig.Permissions))
 	}
 	if len(config.Reviewers) == 0 {
 		inheritedHarness, inherited := config.DefaultWorkerReviewer()
