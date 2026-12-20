@@ -71,7 +71,7 @@ const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
-import { ComposerErrorNotice, PendingModelSwitchNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
+import { ComposerErrorNotice, PendingModelSwitchNotice, hasPendingEffortDiff, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
@@ -909,17 +909,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			return;
 		}
 		const fallbackModelId = runningTurn.model || liveModel || snapshot?.settings?.model;
-		const fallbackEffort = runningTurn.reasoningEffort || snapshot?.settings?.reasoningEffort;
+		const fallbackEffort = runningTurn.reasoningEffort !== undefined
+			? runningTurn.reasoningEffort
+			: !settingsLoading ? (snapshot?.settings?.reasoningEffort ?? "") : undefined;
 		setRunningBaseline((current) => {
 			if (current?.turnId === runningTurn.id) {
 				const nextModel = runningTurn.model || current.modelId;
-				const nextEffort = runningTurn.reasoningEffort || current.effort;
+				const nextEffort = runningTurn.reasoningEffort !== undefined
+					? runningTurn.reasoningEffort
+					: (current.effort !== undefined ? current.effort : fallbackEffort);
 				if (nextModel === current.modelId && nextEffort === current.effort) return current;
 				return { turnId: runningTurn.id, modelId: nextModel, effort: nextEffort };
 			}
 			return { turnId: runningTurn.id, modelId: fallbackModelId, effort: fallbackEffort };
 		});
-	}, [liveModel, runningTurn, snapshot?.settings?.model, snapshot?.settings?.reasoningEffort]);
+	}, [liveModel, runningTurn, settingsLoading, snapshot?.settings?.model, snapshot?.settings?.reasoningEffort]);
 	const currentModelOption = useMemo(
 		() => offeredConfigOptions?.find((option) => option.category === "model" || option.id === "model"),
 		[offeredConfigOptions],
@@ -929,7 +933,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		[offeredConfigOptions],
 	);
 	const activeModelId = runningTurn?.model || runningBaseline?.modelId;
-	const activeEffort = runningTurn?.reasoningEffort || runningBaseline?.effort;
+	const activeEffort = runningTurn?.reasoningEffort !== undefined
+		? runningTurn.reasoningEffort
+		: runningBaseline && runningBaseline.turnId === runningTurn?.id
+			? runningBaseline.effort
+			: undefined;
 	const pendingCurrentModelId = currentModelOption?.currentValue ?? snapshot?.settings?.model;
 	const pendingCurrentEffort = currentEffortOption?.currentValue ?? snapshot?.settings?.reasoningEffort;
 	const activeModelLabel = useMemo(() => {
@@ -954,7 +962,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		currentHarness &&
 		(
 			(activeModelId && pendingCurrentModelId && activeModelId !== pendingCurrentModelId) ||
-			(activeEffort && pendingCurrentEffort && activeEffort !== pendingCurrentEffort)
+			(!settingsLoading && hasPendingEffortDiff(activeEffort, pendingCurrentEffort))
 		),
 	);
 	const activeTurnInfo = useMemo(
@@ -979,26 +987,34 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
-		const targetHarness = pendingSwitch?.harness ?? currentHarness ?? "";
-		const targetModel = pendingSwitch ? pendingSwitch.model : pendingCurrentModelId;
-		const targetEffort = pendingSwitch ? switchEffort(pendingSwitch) : pendingCurrentEffort;
-		const signature = `${runningTurn.id}:${targetHarness}:${targetModel ?? ""}:${targetEffort ?? ""}`;
-		if (switchContinueIntentRef.current?.signature !== signature) {
-			switchContinueIntentRef.current = { signature, idempotencyKey: crypto.randomUUID() };
-		}
-		const idempotencyKey = switchContinueIntentRef.current.idempotencyKey;
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
+			const targetEffort = switchEffort(submittedSwitch);
+			const signature = JSON.stringify({
+				turnId: runningTurn.id,
+				targetHarness: submittedSwitch.harness,
+				model: submittedSwitch.model ?? "",
+				reasoningEffort: targetEffort ?? "",
+				fastMode: Boolean(submittedSwitch.fastMode),
+				permissionMode: submittedSwitch.approvalMode ?? "",
+				ultracode: Boolean(submittedSwitch.ultracode),
+				autoCompactWindow: submittedSwitch.autoCompactWindow ?? "",
+			});
+			if (switchContinueIntentRef.current?.signature !== signature) {
+				switchContinueIntentRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+			}
+			const idempotencyKey = switchContinueIntentRef.current.idempotencyKey;
 			void commands.switchAndContinue({
 				idempotencyKey,
 				targetHarness: submittedSwitch.harness,
 				model: submittedSwitch.model,
-				reasoningEffort: switchEffort(submittedSwitch),
+				reasoningEffort: targetEffort,
 				fastMode: submittedSwitch.fastMode,
 				permissionMode: submittedSwitch.approvalMode,
 				ultracode: submittedSwitch.ultracode,
 				autoCompactWindow: submittedSwitch.autoCompactWindow,
 			}).then(() => {
+				ultracode.onChange(Boolean(submittedSwitch.ultracode));
 				setChosenSwitch((current) => (current === submittedSwitch ? undefined : current));
 			}).catch(() => {});
 			return;
@@ -1010,6 +1026,19 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (currentEffortOption && pendingCurrentEffort) {
 			configOptUpdates[currentEffortOption.id] = { value: pendingCurrentEffort };
 		}
+		const signature = JSON.stringify({
+			turnId: runningTurn.id,
+			targetHarness: currentHarness ?? "",
+			model: pendingCurrentModelId ?? "",
+			reasoningEffort: pendingCurrentEffort ?? "",
+			configOptions: Object.entries(configOptUpdates)
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([k, v]) => [k, v.value ?? ""]),
+		});
+		if (switchContinueIntentRef.current?.signature !== signature) {
+			switchContinueIntentRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+		}
+		const idempotencyKey = switchContinueIntentRef.current.idempotencyKey;
 		void commands.switchAndContinue({
 			idempotencyKey,
 			model: pendingCurrentModelId,

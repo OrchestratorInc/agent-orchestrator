@@ -10612,7 +10612,7 @@ export interface components {
             continued: boolean;
             harness: string;
             /** @enum {string} */
-            outcome: "switched_and_continued" | "switched_without_continuation" | "already_completed";
+            outcome: "switched_and_continued" | "switched_without_continuation" | "already_completed" | "continuation_failed";
             preservedQueuedCount: number;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
             status: string;

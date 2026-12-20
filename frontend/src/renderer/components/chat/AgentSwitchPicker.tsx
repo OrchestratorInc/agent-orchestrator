@@ -94,11 +94,20 @@ export function autoCompactKind(harness: string | undefined, model = "", termina
 	return undefined;
 }
 
+/** Compares effort values without treating unknown (`undefined`) as a provider default. */
+export function hasPendingEffortDiff(activeEffort: string | undefined, pendingEffort: string | undefined): boolean {
+	if (activeEffort === undefined) return false;
+	const normActive = activeEffort && activeEffort !== "default" ? activeEffort : "";
+	const normPending = pendingEffort && pendingEffort !== "default" ? pendingEffort : "";
+	return normActive !== normPending;
+}
+
 /** What the chat surface passes down about an in-flight turn so the picker can contrast active vs pending model. */
 export interface ActiveTurnModelInfo {
 	harness: string;
 	modelId?: string;
 	modelLabel?: string;
+	/** `""` means known unset/default; `undefined` means unknown. */
 	effort?: string;
 }
 
@@ -479,7 +488,7 @@ export function AgentModelPicker({
 		runningTurnInfo.harness === currentHarness &&
 		(
 			(runningTurnInfo.modelId && currentSource.modelId && runningTurnInfo.modelId !== currentSource.modelId) ||
-			(runningTurnInfo.effort && currentSource.effort && runningTurnInfo.effort !== currentSource.effort)
+			hasPendingEffortDiff(runningTurnInfo.effort, currentSource.effort)
 		),
 	);
 	const hasActivePendingContrast = Boolean(!terminal && runningTurnInfo && (pending || hasSameAgentPendingDiff));

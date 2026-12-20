@@ -141,6 +141,9 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	if (route == "POST /api/v1/sessions/{sessionId}/provider-switch" || route == "POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue") && switchLoosens(r) {
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
+	if route == "PATCH /api/v1/sessions/{sessionId}/conversation/config-options/{configId}" && configOptionLoosens(r) {
+		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
+	}
 	return "", ""
 }
 
@@ -153,9 +156,23 @@ func switchLoosens(r *http.Request) bool {
 	var req struct {
 		TargetHarness  domain.AgentHarness   `json:"targetHarness"`
 		PermissionMode domain.PermissionMode `json:"permissionMode"`
+		ConfigOptions  map[string]struct {
+			Value   string `json:"value"`
+			Enabled *bool  `json:"enabled"`
+		} `json:"configOptions"`
 	}
 	if json.Unmarshal(body, &req) != nil || domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness))) == domain.HarnessUnreal {
 		return true
+	}
+	targetHarness := domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness)))
+	for rawKey, opt := range req.ConfigOptions {
+		key := strings.TrimSpace(rawKey)
+		if !isPermissionModeConfigID(key) {
+			continue
+		}
+		if opt.Enabled != nil || !configOptionModeSafe(opt.Value, targetHarness, true) {
+			return true
+		}
 	}
 	mode := domain.PermissionMode(strings.TrimSpace(string(req.PermissionMode)))
 	switch mode {
@@ -163,7 +180,55 @@ func switchLoosens(r *http.Request) bool {
 		return false
 	}
 	// "default" asks on most agents and is full access on Codex; with no agent named it could be either.
-	return req.TargetHarness == "" || domain.PortablePermissionMode(req.TargetHarness, mode) == domain.PermissionModeBypassPermissions
+	return targetHarness == "" || domain.PortablePermissionMode(targetHarness, mode) == domain.PermissionModeBypassPermissions
+}
+
+func configOptionLoosens(r *http.Request) bool {
+	configID := strings.TrimSpace(configIDFromPath(r.URL.Path))
+	if !isPermissionModeConfigID(configID) {
+		return false
+	}
+	body, err := peekBody(r)
+	if err != nil {
+		return true
+	}
+	var req struct {
+		Value   string `json:"value"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if json.Unmarshal(body, &req) != nil || req.Enabled != nil {
+		return true
+	}
+	return !configOptionModeSafe(req.Value, "", false)
+}
+
+func configIDFromPath(path string) string {
+	idx := strings.LastIndex(path, "/")
+	if idx < 0 {
+		return ""
+	}
+	return path[idx+1:]
+}
+
+func isPermissionModeConfigID(id string) bool {
+	return strings.EqualFold(id, "mode") || strings.EqualFold(id, "permissions-mode")
+}
+
+func configOptionModeSafe(raw string, targetHarness domain.AgentHarness, requireKnownTargetForDefault bool) bool {
+	value := strings.TrimSpace(raw)
+	switch value {
+	case "manual", "acceptEdits", "accept-edits", "auto_edit", "auto-accept", "auto", "plan", "dontAsk",
+		"ao-default", "ao-accept-edits", "ao-auto", "ao-auto-approve", "build":
+		return true
+	case "default":
+		if requireKnownTargetForDefault {
+			return targetHarness != "" && targetHarness != domain.HarnessCodex
+		}
+		return true
+	default:
+		// Refuse bypassPermissions, ao-bypass, bypass, yolo, empty, and any unrecognized mode.
+		return false
+	}
 }
 
 // subagentSpawn reports a session start for a subagent, which a worker may make. It reads as much

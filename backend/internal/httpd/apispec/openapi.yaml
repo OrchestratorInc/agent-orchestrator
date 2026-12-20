@@ -31014,6 +31014,7 @@ components:
           - switched_and_continued
           - switched_without_continuation
           - already_completed
+          - continuation_failed
           type: string
         preservedQueuedCount:
           type: integer

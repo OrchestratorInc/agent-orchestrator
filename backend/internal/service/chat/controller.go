@@ -1798,6 +1798,7 @@ func (c *Controller) sendLocked(
 	}
 	c.mu.Lock()
 	handoff := c.handoff != controllerHandoffNone
+	pauseDrain := c.pauseDrainForSwitch
 	c.mu.Unlock()
 	if handoff {
 		return domain.ConversationTurn{}, ErrControllerHandoff
@@ -1836,7 +1837,7 @@ func (c *Controller) sendLocked(
 	// A message sent to another agent waits in the queue even with nothing running:
 	// drain runs its switch first.
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked)
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -2344,7 +2345,7 @@ func (c *Controller) dispatch(
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
 	msg.Settings = c.turnSettings()
-	dispatchedModel, dispatchedEffort := c.resolveDispatchedSettings(ctx, msg.Settings)
+	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
@@ -2400,14 +2401,9 @@ func (c *Controller) dispatch(
 			baselineDone = nil
 		}
 	}
-	if setter, ok := c.store.(turnDispatchedSettingsStore); ok && (dispatchedModel != "" || dispatchedEffort != "") {
-		if err := setter.SetTurnDispatchedSettings(context.WithoutCancel(ctx), c.conversation.ID, turnID, dispatchedModel, dispatchedEffort); err != nil {
-			c.log.Warn("failed to record dispatched turn settings", "turnID", turnID, "error", err)
-		}
-	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
-	c.activeTurnModel, c.activeTurnEffort = dispatchedModel, dispatchedEffort
+	c.activeTurnModel, c.activeTurnEffort = preModel, preEffort
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -2450,6 +2446,15 @@ func (c *Controller) dispatch(
 		}, errors.Errorf("send turn: %w", err)
 	}
 
+	dispatchedModel, dispatchedEffort := c.resolveDispatchedSettings(ctx, msg.Settings)
+	if setter, ok := c.store.(turnDispatchedSettingsStore); ok && (dispatchedModel != "" || dispatchedEffort != "") {
+		if err := setter.SetTurnDispatchedSettings(context.WithoutCancel(ctx), c.conversation.ID, turnID, dispatchedModel, dispatchedEffort); err != nil {
+			c.log.Warn("failed to record dispatched turn settings", "turnID", turnID, "error", err)
+		}
+	}
+	c.mu.Lock()
+	c.activeTurnModel, c.activeTurnEffort = dispatchedModel, dispatchedEffort
+	c.mu.Unlock()
 	if !hasDeferredStart {
 		providerAccepted = true
 		c.reportDispatched(clientIDs...)
@@ -3256,6 +3261,18 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, keepQueue boo
 		terminated = true
 		if !lockWithin(ctx, &c.sendMu, forcedHandoffInterruptLimit) {
 			return fail(errors.Join(errors.New("the provider did not release its pending send after it was stopped"), stopErr))
+		}
+	}
+	if keepQueue {
+		if pending, pendingErr := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); pendingErr != nil {
+			c.sendMu.Unlock()
+			return fail(pendingErr)
+		} else if pending {
+			c.sendMu.Unlock()
+			return fail(&domain.ProviderSwitchError{
+				Kind:   domain.ProviderSwitchRefusalPendingInteraction,
+				Detail: "answer the pending approval or question before switching models",
+			})
 		}
 	}
 	c.mu.Lock()

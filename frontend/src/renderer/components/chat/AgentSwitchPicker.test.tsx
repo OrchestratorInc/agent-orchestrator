@@ -8,7 +8,7 @@ import codexLogo from "../../assets/agents/codex.svg";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -1246,5 +1246,14 @@ describe("AgentModelPicker", () => {
 		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
 		expect(sonnetRow).toHaveTextContent("Running");
 		expect(opusRow).toHaveTextContent("Next");
+	});
+
+	it("detects effort changes from an unset active effort without confusing unknown with default", () => {
+		expect(hasPendingEffortDiff(undefined, "high")).toBe(false);
+		expect(hasPendingEffortDiff("", "default")).toBe(false);
+		expect(hasPendingEffortDiff("", undefined)).toBe(false);
+		expect(hasPendingEffortDiff("", "high")).toBe(true);
+		expect(hasPendingEffortDiff("high", "")).toBe(true);
+		expect(hasPendingEffortDiff("low", "high")).toBe(true);
 	});
 });

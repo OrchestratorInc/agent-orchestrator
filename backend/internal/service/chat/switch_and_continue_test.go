@@ -402,3 +402,92 @@ func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
 		t.Fatalf("target sent after completion = %v, want preserved queued prompt second", after)
 	}
 }
+
+func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	conv.cfgMu.Lock()
+	conv.options = append(conv.options, ports.ChatConfigOption{
+		ID:       "thought_level",
+		Category: "thought_level",
+		Name:     "Effort",
+		Type:     ports.ChatConfigOptionSelect,
+		Current:  ports.ChatConfigOptionValue{Select: "low"},
+		Choices: []ports.ChatConfigOptionChoice{
+			{Value: "low", Name: "Low"},
+			{Value: "high", Name: "High"},
+		},
+	})
+	conv.cfgMu.Unlock()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model:        "sonnet",
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "mixed switch", ClientMessageID: "mixed-1", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	enabled := true
+	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "bad-type",
+		ConfigOptions:  map[string]ports.ChatConfigOptionValue{"model": {Boolean: &enabled}},
+	})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("type mismatch err = %v, want ErrChatConfigOptionInvalid", err)
+	}
+	conv.cfgMu.Lock()
+	interrupts := conv.interruptCalls
+	conv.cfgMu.Unlock()
+	if interrupts != 0 {
+		t.Fatalf("invalid config option interrupted running turn: interrupts=%d", interrupts)
+	}
+
+	// Native model + configOption effort + stricter permission mode must all apply together.
+	res, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "mixed-ok",
+		Model:          "opus",
+		PermissionMode: domain.PermissionModeAuto,
+		ConfigOptions:  map[string]ports.ChatConfigOptionValue{"thought_level": {Select: "high"}},
+	})
+	if err != nil {
+		t.Fatalf("mixed SwitchAndContinue: %v", err)
+	}
+	if res.Settings.Model != "opus" || res.Settings.ReasoningEffort != "high" || res.Settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings = %+v, want Model=opus Effort=high ApprovalMode=auto", res.Settings)
+	}
+	if res.Turn == nil || res.Turn.Model != "opus" || res.Turn.ReasoningEffort != "high" {
+		t.Fatalf("turn = %+v, want Model=opus ReasoningEffort=high", res.Turn)
+	}
+
+	// Complete the continuation turn, then verify a subsequent switch-and-continue
+	// does NOT resurrect the older interrupted turn behind the completed turn.
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: res.Turn.ProviderTurnID,
+		TurnState:      domain.TurnStateCompleted,
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted
+	})
+	afterCompleted, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "after-completed",
+		Model:          "sonnet",
+	})
+	if err != nil {
+		t.Fatalf("afterCompleted SwitchAndContinue: %v", err)
+	}
+	if afterCompleted.Continued || afterCompleted.Outcome != "already_completed" {
+		t.Fatalf("afterCompleted = %+v, want already_completed with Continued=false", afterCompleted)
+	}
+}

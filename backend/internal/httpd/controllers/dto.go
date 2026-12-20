@@ -4202,7 +4202,7 @@ type SwitchAndContinueConversationRequest struct {
 type SwitchAndContinueConversationResponse struct {
 	Status               string                             `json:"status"`
 	Harness              string                             `json:"harness"`
-	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed"`
+	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed,continuation_failed"`
 	AlreadyApplied       bool                               `json:"alreadyApplied,omitempty"`
 	Continued            bool                               `json:"continued"`
 	PreservedQueuedCount int                                `json:"preservedQueuedCount"`

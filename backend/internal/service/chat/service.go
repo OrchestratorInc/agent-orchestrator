@@ -1717,6 +1717,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 	}
+	if pauseDrainOnStart(ctx) {
+		controller.beginSwitchContinuePause()
+	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,
 	)
