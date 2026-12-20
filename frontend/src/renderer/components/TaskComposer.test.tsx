@@ -5392,6 +5392,38 @@ describe("Chat launch with an agent too old for Chat", () => {
 		await screen.findByText("Updating GitHub Copilot. Start the task again once it finishes.");
 		expect(install).toHaveBeenCalledWith(expect.objectContaining({ body: { method: "npm", operation: "update", expectedVersion: "1.0.99" } }));
 	});
+
+	it("keeps a newer launch's result when an earlier update finishes late", async () => {
+		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") {
+				return { data: { agentId: "copilot", status: "behind_latest", currentVersion: "1.0.80", latestVersion: "1.0.99", maintenanceMethod: "npm" } };
+			}
+			if (path.includes("/models")) return { data: { agent: "copilot", selectionMode: "text", models: [], allowCustom: true } };
+			return { data: { status: "ok", project: { agent: "copilot", config: {} } } };
+		});
+		let finishInstall!: (value: unknown) => void;
+		const delegate = vi.fn()
+			.mockResolvedValueOnce({ error: { code: "CHAT_AGENT_UPDATE_REQUIRED", message: "too old", details: { agent: "copilot", minimumVersion: "1.0.93" } } })
+			.mockResolvedValueOnce({ error: { code: "INTERNAL", message: "The second launch failed." } });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/orchestrators/delegate") return delegate();
+			if (path === "/api/v1/agents/{agent}/install") return new Promise((resolve) => { finishInstall = resolve; });
+			return { data: {} };
+		});
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		fireEvent.change(task(), { target: { value: "Fix the bug" } });
+		await waitFor(() => expect(startTask()).toBeEnabled());
+		fireEvent.click(startTask());
+		fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+		await waitFor(() => expect(finishInstall).toEqual(expect.any(Function)));
+		fireEvent.click(startTask());
+		await screen.findByText("The second launch failed.");
+		await act(async () => { finishInstall({ data: { target: "copilot", status: "running" } }); });
+		expect(screen.getByText("The second launch failed.")).toBeInTheDocument();
+		expect(screen.queryByText("Updating GitHub Copilot. Start the task again once it finishes.")).not.toBeInTheDocument();
+	});
 });
 
 // Bring-your-own compute follows the Coder flow: no per-task compute choice;

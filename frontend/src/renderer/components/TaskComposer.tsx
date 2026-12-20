@@ -292,6 +292,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [status, setStatus] = useState<string | undefined>();
 	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
+	// A late update result must not overwrite a newer launch, agent or project.
+	const composerGeneration = useRef(0);
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
@@ -306,6 +308,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
 		if (prevBranchScopeRef.current === nextScope) return;
 		prevBranchScopeRef.current = nextScope;
+		composerGeneration.current += 1;
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -1389,6 +1392,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
 
+		composerGeneration.current += 1;
 		setIsSubmitting(true);
 		setError(undefined);
 		setStatus(undefined);
@@ -1577,6 +1581,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
+		composerGeneration.current += 1;
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
@@ -1702,8 +1707,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const updateAgentForChat = useUpdateAgentForChat(hostId);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
+		const generation = composerGeneration.current;
 		setAgentUpdate({ agent, starting: true });
 		const result = await updateAgentForChat(agent);
+		if (composerGeneration.current !== generation) return;
 		setAgentUpdate({ agent, starting: false });
 		if (result.job && !isFailedInstallJob(result.job)) {
 			setError(undefined);
