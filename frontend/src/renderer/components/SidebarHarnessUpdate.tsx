@@ -116,39 +116,21 @@ function StripProgress({ percent, waiting, className }: { percent?: number; wait
 	return <ProgressRing className={cn(className, !waiting && "animate-spin motion-reduce:animate-none")} percent={waiting ? 0 : 25} />;
 }
 
-const STACKED_AGENTS = 3;
-
-function StripMark({ strip, stacked }: { strip: NonNullable<HarnessUpdateStrip>; stacked: boolean }) {
+function StripMark({ strip }: { strip: NonNullable<HarnessUpdateStrip> }) {
 	const agentId = strip.kind === "active" ? strip.current.target : strip.outcome.agentId;
-	const queued = stacked && strip.kind === "active" ? strip.items.slice(1).map((item) => item.agentId) : [];
-	const shown = queued.slice(0, STACKED_AGENTS - 1);
 	return (
-		<span className="relative z-[1] flex items-center">
-			<span className="relative z-[3] grid size-5 place-items-center">
-				{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
-				<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
-				{strip.kind === "active" ? null : (
-					<span
-						aria-hidden="true"
-						className={cn(
-							"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
-							strip.kind === "failed" ? "bg-destructive" : "bg-success",
-						)}
-					/>
-				)}
-			</span>
-			{shown.map((queuedId, index) => (
-				<AgentAvatar
+		<span className="relative z-[1] grid size-5 place-items-center">
+			{strip.kind === "active" ? <StripProgress className="absolute inset-0 size-5" percent={strip.percent} waiting={strip.waiting} /> : null}
+			<AgentAvatar className="size-icon-xs" decorative provider={agentId} />
+			{strip.kind === "active" ? null : (
+				<span
+					aria-hidden="true"
 					className={cn(
-						"relative size-icon-xs [filter:drop-shadow(0_0_1px_var(--color-sidebar))_drop-shadow(0_0_1px_var(--color-sidebar))]",
-						index === 0 ? "z-[2] -ml-2" : "z-[1] -ml-1.5",
+						"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
+						strip.kind === "failed" ? "bg-destructive" : "bg-success",
 					)}
-					decorative
-					key={queuedId}
-					provider={queuedId}
 				/>
-			))}
-			{queued.length > shown.length ? <span className="ml-px text-caption tabular-nums text-passive">+{queued.length - shown.length}</span> : null}
+			)}
 		</span>
 	);
 }
@@ -192,9 +174,9 @@ export function SidebarHarnessUpdateBadge({ enabled, shared = false, tabIndex }:
 function SidebarHarnessUpdateBadgeView({ strip, shared, tabIndex, onOpen }: { strip: NonNullable<HarnessUpdateStrip>; shared: boolean; tabIndex: number; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const { title, note, label } = useStripText(strip);
-	// The strip itself does not name the agent: its avatar does, and the hover list.
-	const heading = strip.kind === "active" && strip.agents.length === 1
-		? t(strip.installing ? "shell.harnessUpdate.installingNow" : "shell.harnessUpdate.updatingNow")
+	// The strip just says Updating: the hover list names each agent and its progress.
+	const heading = strip.kind === "active"
+		? t(strip.agents.length === 1 && strip.installing ? "shell.harnessUpdate.installingNow" : "shell.harnessUpdate.updatingNow")
 		: title;
 	return (
 		<>
@@ -217,11 +199,10 @@ function SidebarHarnessUpdateBadgeView({ strip, shared, tabIndex, onOpen }: { st
 						{shared ? null : (
 							<span aria-hidden="true" className="min-w-0 flex-1 truncate text-control font-medium tracking-tight text-foreground">
 								{heading}
-								{note ? <span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{note}</span> : null}
 							</span>
 						)}
 						<span className={cn(!shared && "grid min-w-control-md shrink-0 place-items-center px-1.5")}>
-							<StripMark stacked strip={strip} />
+							<StripMark strip={strip} />
 						</span>
 					</Pressable>
 				</TooltipTrigger>
@@ -254,7 +235,7 @@ function SidebarHarnessUpdateRailView({ strip, tabIndex, onOpen }: { strip: NonN
 						type="button"
 					>
 						<NavRowHighlight />
-						<StripMark stacked={false} strip={strip} />
+						<StripMark strip={strip} />
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent side="right"><StripTooltip note={note} strip={strip} title={title} /></TooltipContent>

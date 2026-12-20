@@ -90,8 +90,7 @@ describe("sidebar harness update strip", () => {
 		const strip = await screen.findByRole("button", { name: "Open Claude Code in Agents settings" });
 		expect(screen.getByText("Updating Claude Code", { selector: "[aria-live]" })).toBeInTheDocument();
 		// Alone on the line, it is a full strip that says what is updating.
-		expect(strip).toHaveTextContent("Updating45%");
-		expect(strip).not.toHaveTextContent("Claude Code");
+		expect(strip).toHaveTextContent(/^Updating$/);
 		expect(await tooltipFor(strip)).toHaveTextContent("Updating Claude Code · 45%");
 		await userEvent.click(strip);
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", { focusAgentId: "claude-code", harnessView: "local", preserveProject: true });
@@ -116,7 +115,7 @@ describe("sidebar harness update strip", () => {
 		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "claude-code" }));
 	});
 
-	it("stacks the first three agents in the queue, counts the rest, and lists each one's progress on hover", async () => {
+	it("just says Updating for a queue, and lists each agent's progress on hover", async () => {
 		jobs = [
 			job("codex", "waiting_for_idle", { startedAt: "2026-12-18T10:00:00Z" }),
 			job("claude-code", "installing", { startedAt: "2026-12-18T10:01:00Z", progress: { phase: "downloading", percent: 45 } }),
@@ -126,7 +125,7 @@ describe("sidebar harness update strip", () => {
 		];
 		mount();
 		const strip = await screen.findByTestId("sidebar-harness-update-active");
-		expect(strip).toHaveTextContent("+2");
+		expect(strip).toHaveTextContent(/^Updating$/);
 		const tooltip = await tooltipFor(strip);
 		expect(tooltip).toHaveTextContent("Updating 5 agents");
 		expect(tooltip).toHaveTextContent("CodexWaiting");

@@ -768,11 +768,13 @@ describe("harness updates while sessions run", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("still asks about an automatic update whose sessions must end first", async () => {
+	it("shows no card and starts nothing for an automatic update whose sessions must end first", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
-		mountNotice();
-		expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
 		expect(installs).toHaveLength(0);
 	});
 
@@ -801,11 +803,13 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(2);
 	});
 
-	it("offers an automatic update by hand once its release has been tried", async () => {
+	it("shows no card for an automatic update whose release has been tried", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		autoAttemptedReleases.add(JSON.stringify(["local", "claude-code", "2.1.292"]));
-		mountNotice();
-		expect(await screen.findByRole("button", { name: "Update" })).toBeEnabled();
+		const { client } = mountNotice();
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toBeDefined());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
 		expect(installs).toHaveLength(0);
 	});
 
@@ -823,15 +827,16 @@ describe("harness updates while sessions run", () => {
 		await waitFor(() => expect(installs).toHaveLength(1));
 	});
 
-	it("still explains a refused automatic update after the notice remounts, without trying it again", async () => {
+	it("does not try a refused automatic update again after the notice remounts", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
 		const first = mountNotice();
-		expect(await screen.findByRole("alert")).toHaveTextContent("not writable");
+		await waitFor(() => expect(installs).toHaveLength(1));
+		expect(screen.queryByRole("alert")).toBeNull();
 		first.unmount();
-		advisories["claude-code"] = { ...claudeAdvisory, status: "current", currentVersion: "2.1.291", latestVersion: "2.1.291" };
 		mountNotice();
-		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
 		expect(installs).toHaveLength(1);
 	});
 
@@ -861,12 +866,13 @@ describe("harness updates while sessions run", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
 	});
 
-	it("shows an automatic update the daemon refused on the card", async () => {
+	it("shows no card for an automatic update the daemon refused", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: false } } });
 		mountNotice();
-		expect(await screen.findByRole("alert")).toHaveTextContent("1 open session is using Claude Code.");
-		expect(installs).toHaveLength(1);
+		await waitFor(() => expect(installs).toHaveLength(1));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(screen.queryByRole("region")).toBeNull();
 	});
 
 	it("starts an update that waits for idle sessions without asking", async () => {

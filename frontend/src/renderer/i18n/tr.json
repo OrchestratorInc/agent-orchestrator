@@ -218,7 +218,7 @@
 	"settings.harness.updateNoticeHelp": "Yeni sürümler hata düzeltmeleri, yeni modeller ve özellikler sunar.",
 	"settings.harness.autoUpdate": "Ajanları otomatik güncelle",
 	"settings.harness.autoUpdateShort": "Otomatik güncelle",
-	"settings.harness.autoUpdateHelp": "Yeni sürümleri çıktıkları anda bu bilgisayara kurar. Önce açık oturumlarının bitmesi gereken ajanlar yine sorar. İlerleme kenar çubuğunda görünür.",
+	"settings.harness.autoUpdateHelp": "Yeni sürümleri çıktıkları anda bu bilgisayara kurar. Açık oturumu olan ajanlar, bu oturumlar bittiğinde güncellenir. İlerleme kenar çubuğunda görünür.",
 	"settings.harness.updateCardTitle": "{{agent}} güncellemesi mevcut",
 	"settings.harness.updatedCardTitle": "{{agent}} güncellendi",
 	"settings.harness.updatedTo": "Artık {{version}} sürümünde",

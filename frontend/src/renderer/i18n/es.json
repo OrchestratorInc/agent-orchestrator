@@ -262,7 +262,7 @@
 	"settings.harness.updateNoticeHelp": "Las versiones nuevas traen correcciones, modelos nuevos y funciones.",
 	"settings.harness.autoUpdate": "Actualizar agentes automáticamente",
 	"settings.harness.autoUpdateShort": "Autoactualizar",
-	"settings.harness.autoUpdateHelp": "Instala las nuevas versiones en este equipo en cuanto salen. Los agentes cuyas sesiones abiertas deben terminar antes siguen preguntando. El progreso aparece en la barra lateral.",
+	"settings.harness.autoUpdateHelp": "Instala las nuevas versiones en este equipo en cuanto salen. Los agentes con sesiones abiertas se actualizan cuando esas sesiones terminan. El progreso aparece en la barra lateral.",
 	"settings.harness.updateCardTitle": "Actualización de {{agent}} disponible",
 	"settings.harness.updatedCardTitle": "{{agent}} actualizado",
 	"settings.harness.updatedTo": "Ahora en {{version}}",

@@ -254,8 +254,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const needsLogin = needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state);
 		if (!method?.available || !method.updateAvailable || needsLogin) return undefined;
 		const key = harnessUpdateNoticeKey(agentId, advisory.latestVersion!);
-		// Automatic updates hide a card only until its release has been tried; then it can be updated by hand.
-		if (autoUpdate && !errors[agentId] && !advisoryInUse(advisory) && (!autoAttemptedReleases.has(key) || starting.has(agentId))) return undefined;
+		// With automatic updates on there is no card: AO runs the update itself and the sidebar strip shows it.
+		if (autoUpdate) return undefined;
 		return dismissed.has(key) ? undefined : { advisory, key };
 	};
 	// Only an update the person can make: someone who may not change AO
