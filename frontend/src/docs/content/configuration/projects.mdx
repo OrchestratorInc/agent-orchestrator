@@ -92,7 +92,7 @@ Orchestrator names each session's branch. The `orchestrator/` prefix cannot be c
 | --- | --- |
 | Worker | `orchestrator/<session-id>/root`. A worker started from a prompt is renamed to `orchestrator/<task-slug>/root` once its task is named, unless the branch was already pushed. A name that is taken gets a `-2` style suffix. |
 | Orchestrator | `orchestrator/<sessionPrefix>-orchestrator` |
-| Workspace project session | `orchestrator/<session-id>`, or `orchestrator/<task-slug>` after naming |
+| Workspace project session | `orchestrator/<session-id>`. It is renamed to `orchestrator/<task-slug>/root` on the same terms as a worker, including the `-2` style suffix. |
 
 Pull-request branches sit beside the session branch, as described in the [worker PR guide](/skills/using-ao/commands/pr.md). Sessions created before the rename keep their `ao/…` branches. To choose the name for one session, pass `ao spawn --branch <name>`.
 
@@ -179,7 +179,7 @@ These configuration fields choose a reviewer and enable automatic review for new
 }
 ```
 
-Only the first entry of `reviewers` runs. Extra entries, including a repeated `--reviewer` flag, are stored but not used. An entry can set `agentConfig` with `model` and `effort` for that reviewer, for example `{ "harness": "codex", "agentConfig": { "model": "gpt-5.6-sol", "effort": "high" } }`. `autoReview` and `workersRequestReview` have no `set-config` flag; use the toggles in Project Settings or `--config-json`.
+Only the first entry of `reviewers` runs. Extra entries, including a repeated `--reviewer` flag, are stored but not used. An entry can set `agentConfig` for that reviewer: `model` and `effort`, or `mode` for a harness that offers modes instead of models, such as Amp. For example, `{ "harness": "codex", "agentConfig": { "model": "gpt-5.6-sol", "effort": "high" } }`. `autoReview` and `workersRequestReview` have no `set-config` flag; use the toggles in Project Settings or `--config-json`.
 
 `autoReview` sets the default for new workers. Existing sessions have their own toggle. Automatic review waits for an eligible PR head and an idle worker. It does not merge the pull request.
 

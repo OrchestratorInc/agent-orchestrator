@@ -59,7 +59,7 @@ The primary daemon listener is always loopback-only and unauthenticated. Its bin
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AO_PORT` | `3001` | REST, events, terminal mux, health, and control port |
-| `AO_DATA_DIR` | `~/.ao/data` | Durable daemon data. When set, it is also the root for the AO state that otherwise lives in `~/.ao`, so the daemon is fully isolated |
+| `AO_DATA_DIR` | `~/.ao/data` | Durable daemon data. When set, it is also the root for the AO state that otherwise lives in `~/.ao`, so its state stays out of the default home. `running.json` still goes to `~/.ao/running.json` unless `AO_RUN_FILE` is also set |
 | `AO_RUN_FILE` | `~/.ao/running.json` | Daemon discovery file |
 | `AO_REQUEST_TIMEOUT` | `60s` | REST request timeout |
 | `AO_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown deadline. It also scales how long a starting daemon waits for a previous daemon to release the data directory: 8 × this, plus the harness installer's drain time (`AO_INSTALLER_SHUTDOWN_TIMEOUT`, never less than this value), plus 18 s. That is 382 s with the defaults |
