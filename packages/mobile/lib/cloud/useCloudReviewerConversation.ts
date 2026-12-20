@@ -67,6 +67,8 @@ export function useCloudReviewerConversation(input: {
 	const [error, setError] = useState<string>();
 	const held = useRef<CloudClientEvent[]>([]);
 	const identityToken = useRef(0);
+	const currentIdentity = useRef({ client, orgId, sessionId, reviewRunId });
+	currentIdentity.current = { client, orgId, sessionId, reviewRunId };
 	const loadingToken = useRef<number | null>(null);
 	const pendingRefresh = useRef(false);
 	const mounted = useRef(true);
@@ -84,6 +86,8 @@ export function useCloudReviewerConversation(input: {
 
 	const refresh = useCallback(async (retainIfBusy = false) => {
 		if (!orgId || !sessionId || !reviewRunId) return;
+		const latest = currentIdentity.current;
+		if (latest.client !== client || latest.orgId !== orgId || latest.sessionId !== sessionId || latest.reviewRunId !== reviewRunId) return;
 		const token = identityToken.current;
 		if (loadingToken.current === token) {
 			if (retainIfBusy) pendingRefresh.current = true;
@@ -149,24 +153,26 @@ export function useCloudReviewerConversation(input: {
 
 	const send = useCallback(async (text: string) => {
 		if (!orgId || !sessionId) throw new Error("Sign in to Orchestrator Cloud first.");
+		const token = identityToken.current;
 		const key = newKey();
 		try {
 			await client.sendReviewChatMessage(orgId, sessionId, reviewRunId, text, key);
 		} catch (cause) {
 			throw new Error(cloudErrorMessage(cause), { cause });
 		}
-		void refresh();
+		if (token === identityToken.current) void refresh();
 		return key;
 	}, [client, newKey, orgId, refresh, reviewRunId, sessionId]);
 
 	const interrupt = useCallback(async () => {
 		if (!orgId || !sessionId) return;
+		const token = identityToken.current;
 		try {
 			await client.interruptReviewChat(orgId, sessionId, reviewRunId);
 		} catch (cause) {
 			throw new Error(cloudErrorMessage(cause), { cause });
 		}
-		void refresh();
+		if (token === identityToken.current) void refresh();
 	}, [client, orgId, refresh, reviewRunId, sessionId]);
 
 	return { snapshot, loading: events === undefined && !error, error, send, interrupt, refresh };

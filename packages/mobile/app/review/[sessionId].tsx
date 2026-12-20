@@ -617,14 +617,14 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	const [requested, setRequested] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
+	const sequenceRef = useRef(0);
 	useEffect(() => {
 		let current = true;
-		let seq = 0;
 		let timer: ReturnType<typeof setInterval> | undefined;
 		const read = () => {
-			const request = ++seq;
+			const request = ++sequenceRef.current;
 			void backend.mergeRequested?.(sessionId, pr.url).then(
-				(pending) => { if (current && request === seq) setRequested(pending); },
+				(pending) => { if (current && request === sequenceRef.current) setRequested(pending); },
 				() => undefined,
 			);
 		};
@@ -642,7 +642,7 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 			if (active) start();
 			else stop();
 		});
-		return () => { current = false; stop(); unsubscribe(); };
+		return () => { current = false; sequenceRef.current += 1; stop(); unsubscribe(); };
 	}, [backend, pr.url, refreshKey, sessionId]);
 	const ask = async () => {
 		if (!backend.requestMerge || busy || requested) return;
@@ -650,6 +650,7 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 		setFailure("");
 		try {
 			await backend.requestMerge(sessionId, pr);
+			sequenceRef.current += 1;
 			haptics.success();
 			setRequested(true);
 		} catch (cause) {
