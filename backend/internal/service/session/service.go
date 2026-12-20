@@ -255,6 +255,7 @@ type Service struct {
 	firstSession        firstSessionClaims
 	asyncSpawns         asyncSpawnAttempts
 	autoSpawns          autoSpawnBreaker
+	autoReviewDisabled  func(domain.SessionID)
 	delivery            *deliverytelemetry.Recorder
 	logger              *slog.Logger
 	backgroundContext   context.Context
@@ -505,6 +506,12 @@ type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr dom
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
 func (s *Service) SetPRMovedNotifier(notify PRMovedNotifier) { s.prMoved = notify }
+
+// SetAutoReviewDisabledObserver is told when a session's automatic review is
+// turned off, so a paused automatic review starts over when it is turned on.
+func (s *Service) SetAutoReviewDisabledObserver(observe func(domain.SessionID)) {
+	s.autoReviewDisabled = observe
+}
 
 // SetChatProviderPreserver wires the live Chat lifetime observation after both
 // services have been constructed. It performs no provider or filesystem probes.
@@ -1976,6 +1983,9 @@ func (s *Service) SetAutoReview(ctx context.Context, id domain.SessionID, enable
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if !enabled && s.autoReviewDisabled != nil {
+		s.autoReviewDisabled(id)
 	}
 	return s.Get(ctx, id)
 }

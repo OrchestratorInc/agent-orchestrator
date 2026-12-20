@@ -1487,6 +1487,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
+	sessionSvc.SetAutoReviewDisabledObserver(autoReview.ResetTriggerFailures)
 	lcStack.autoReviewDone = autoReview.Start(ctx)
 	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweep(ctx, 0)
 	// Push-device registry: persisted phones that receive OS push notifications.
