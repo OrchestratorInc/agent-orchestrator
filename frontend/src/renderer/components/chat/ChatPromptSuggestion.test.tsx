@@ -161,7 +161,7 @@ describe("next-message suggestion", () => {
 	it("keeps existing skill completion while typing hides the suggestion", async () => {
 		const { field } = renderComposer({ skills: [{ name: "review", displayName: "review", description: "Review changes", source: "user" }] });
 		await typeInLexicalEditor(field, "/rev");
-		await userEvent.keyboard("{Tab}");
+		await userEvent.keyboard("{ArrowDown}{Tab}");
 		expect(lexicalEditorText(field)).toBe("/review ");
 	});
 
