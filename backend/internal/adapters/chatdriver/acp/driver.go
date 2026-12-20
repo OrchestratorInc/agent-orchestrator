@@ -1984,7 +1984,8 @@ func toleratedStartStageError(stage string, err error) bool {
 // usage limits and cancelled requests are expected and stay out.
 func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
 	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
-		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrChatUsageLimited) ||
+		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
+		errors.Is(err, ports.ErrChatUsageLimited) ||
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
 		return
 	}
