@@ -107,9 +107,9 @@ describe("BotSetup", () => {
 		);
 		expect(screen.getByText(greeting)).toHaveClass("chat-bubble");
 		expect(screen.getByText("Let's get started. What should I work on?")).toHaveClass("chat-bubble");
-		// Each setup line is its own response, with the face beside it; the question lines up under the bubbles.
-		expect(screen.getByText(greeting).parentElement?.querySelector("[data-bot-character]")).toBeInTheDocument();
-		expect(reposCard().closest(".pl-7")).toBeInTheDocument();
+		// The face shows only beside the thinking bubble: setup lines and the question sit at the replies' edge.
+		expect(document.querySelector("[data-bot-character]")).toBeNull();
+		expect(reposCard().closest(".pl-7")).toBeNull();
 	});
 
 	it("greets by name and asks only the repos: every bot is an orchestrator, no role is asked", () => {

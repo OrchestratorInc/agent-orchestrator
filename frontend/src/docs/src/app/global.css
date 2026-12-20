@@ -91,8 +91,8 @@ body {
 
 /* ── Header ───────────────────────────────────────────────────────────────
  * A 56px bar on the page colour: the mark and wordmark on the left, the
- * section tabs centred, then search, theme and a filled Download button.
- * Once the page scrolls it gains a hairline. */
+ * section tabs centred, then Main site, the language picker, GitHub and
+ * Discord, and a filled Download button. A solid hairline closes it. */
 
 .docs-header {
   position: fixed;
@@ -123,20 +123,19 @@ body {
   }
 }
 
-/* With the sidebar showing, a dashed rule closes the header, as on the
-   landing site; the page meets it flush. */
+/* With the sidebar showing, a solid hairline closes the header, the same
+   rule as the frame's divider; the page meets it flush. */
 @media (min-width: 64rem) {
   .docs-header {
-    border-bottom: 1px dashed var(--stroke-dashed);
+    border-bottom-color: var(--border);
   }
 }
 
-/* Below the panel breakpoint the page has no frame, so the header gains a
+/* Below the panel breakpoint the page has no frame, so the header gains the
    hairline once the page scrolls. */
 @media (max-width: 63.99rem) {
   .docs-header[data-scrolled] {
-    border-bottom-style: dashed;
-    border-bottom-color: var(--stroke-dashed);
+    border-bottom-color: var(--border);
   }
 }
 
@@ -169,6 +168,31 @@ body {
 @media (min-width: 64rem) {
   .docs-tabs {
     display: flex;
+  }
+}
+
+/* Until there is room to centre them clear of the actions in every language,
+   the tabs follow the logo. */
+@media (min-width: 64rem) and (max-width: 85.99rem) {
+  .docs-tabs {
+    position: static;
+    transform: none;
+  }
+}
+
+/* Narrower still, the logo drops the section name the Docs tab already
+   gives, and the language picker shows a globe instead of the language's
+   name. */
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  .docs-header .docs-wordmark-section,
+  .docs-header-language-name {
+    display: none;
+  }
+}
+
+@media (min-width: 80rem) {
+  .docs-header-language-globe {
+    display: none;
   }
 }
 
@@ -329,6 +353,11 @@ body {
   font-weight: 500;
 }
 
+.docs-menu-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .docs-menu-separator {
   height: 1px;
   margin: 4px 6px;
@@ -358,6 +387,25 @@ body {
 .docs-select-trigger:hover,
 .docs-select-trigger[data-state="open"] {
   border-color: var(--border-strong);
+}
+
+/* In the header the language picker is a quiet control like the links
+   beside it. */
+.docs-select-trigger.docs-header-language {
+  height: 32px;
+  min-height: 32px;
+  gap: 4px;
+  padding-inline: 8px 7px !important;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.docs-select-trigger.docs-header-language:is(:hover, [data-state="open"]) {
+  border-color: transparent;
+  background-color: var(--hover);
+  color: var(--foreground);
 }
 
 /* The search dialog: the popover surface with a hairline edge. */
@@ -613,6 +661,13 @@ body {
 
 /* Copy page: one control in two parts, the action and its menu, joined by
    a hairline. */
+/* Full-width pages, such as the overview, keep the page actions above their own layout. */
+.docs-full-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
 .docs-split {
   display: inline-flex;
   flex-shrink: 0;
@@ -1312,6 +1367,14 @@ a.docs-card:hover {
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 64px -16px rgb(0 0 0 / 0.6);
 }
 
+@media (max-width: 39.99rem) {
+  .docs-stage-panel > figure.shiki {
+    max-height: calc(100% - 28px);
+    margin-top: 12px;
+    overflow: auto;
+  }
+}
+
 .docs-stage-panel > figure.shiki :is(div, pre, code) {
   --shiki-light: var(--shiki-dark);
 }
@@ -1411,13 +1474,6 @@ a.docs-card:hover {
   transform: translateX(2px);
 }
 
-.docs-section-lead {
-  max-width: var(--article-width);
-  margin-bottom: 24px;
-  color: var(--muted-foreground);
-  font-size: 16px;
-  line-height: 26px;
-}
 
 /* Feature cards: a photograph crop on top with the product floating on it,
    the title and a line below. */

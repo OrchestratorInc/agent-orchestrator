@@ -1,9 +1,9 @@
 // The desktop app's icons, so the docs draw the same glyphs. Paths are copied
 // from the app's editorial set (frontend/src/renderer/components/icons/editorial.tsx,
 // rules in ICONS.md); Download, Menu, Sun and Moon from Myna UI
-// (@mynaui/icons-react 0.4.11, MIT) with the crop the app's `fromMyna` applies;
-// Ellipsis from the app's Lucide set. Add an icon by copying it from there;
-// never draw a new one here or import an icon library.
+// (@mynaui/icons-react 0.4.11, MIT) with the crop the app's `fromMyna` applies.
+// Add an icon by copying it from there; never draw a new one here or import an
+// icon library.
 import type { ReactNode, SVGProps } from "react";
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
@@ -74,15 +74,6 @@ export const Download = icon(
   MYNA_STROKE,
 );
 
-export const ExternalLink = icon(
-  "external-link",
-  <>
-    <path d="M11.6 3.5H16.5V8.4" />
-    <path d="M9.6 10.4L16.4 3.6" />
-    <path d="M15.2 12.0V14.3C15.2 15.55 14.2 16.55 12.95 16.55H5.7C4.45 16.55 3.45 15.55 3.45 14.3V7.05C3.45 5.8 4.45 4.8 5.7 4.8H8.0" />
-  </>,
-);
-
 export const Info = icon(
   "info",
   <>
@@ -106,14 +97,6 @@ export const ArrowRight = icon(
   <>
     <path d="M4.4 10H15.4" />
     <path d="M10.9 5.5L15.4 10L10.9 14.5" />
-  </>,
-);
-
-export const ArrowUp = icon(
-  "arrow-up",
-  <>
-    <path d="M10 15.6V4.6" />
-    <path d="M5.5 9.1L10 4.6L14.5 9.1" />
   </>,
 );
 
@@ -145,17 +128,6 @@ export const Close = icon(
     <path d="M5.2 5.2L14.8 14.8" />
     <path d="M14.8 5.2L5.2 14.8" />
   </>,
-);
-
-export const Ellipsis = icon(
-  "ellipsis",
-  <>
-    <circle cx="12" cy="12" r="1" />
-    <circle cx="19" cy="12" r="1" />
-    <circle cx="5" cy="12" r="1" />
-  </>,
-  "0 0 24 24",
-  2,
 );
 
 export const Menu = icon("menu", <path d="M4.5 6.5h15M4.5 12h15m-15 5.5h15" />, MYNA_VIEWBOX, MYNA_STROKE);

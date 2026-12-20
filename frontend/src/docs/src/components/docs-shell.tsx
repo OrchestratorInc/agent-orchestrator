@@ -4,16 +4,15 @@ import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react";
 import type * as PageTree from "fumadocs-core/page-tree";
-import { Popover, PopoverContent, PopoverTrigger } from "fumadocs-ui/components/ui/popover";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
-import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, type TabId } from "@/lib/nav";
 import { compactCount } from "@/lib/github-stars";
-import { AppleMark, ArrowUpRight, ChevronDown, ChevronRight, Close, DiscordMark, Ellipsis, GitHubMark, LinuxMark, Menu, Moon, Sun, WindowsMark } from "./icons";
+import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, pageNeighbours, type TabId } from "@/lib/nav";
+import { AppleMark, ArrowUpRight, ChevronDown, ChevronRight, Close, DiscordMark, GitHubMark, Globe, LinuxMark, Menu, Moon, Sun, WindowsMark } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
 type NavContextValue = { tabs: NavTab[]; pathname: string };
@@ -42,19 +41,9 @@ export function usePageNeighbours() {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   return useMemo(() => {
-    const pages: NavPage[] = [];
-    for (const tab of tabs) {
-      for (const group of tab.groups) {
-        for (const entry of group.entries) {
-          for (const page of entry.type === "folder" ? entry.children : [entry]) {
-            if (!page.external && !pages.some((known) => known.url === page.url)) pages.push(page);
-          }
-        }
-      }
-    }
-    const index = pages.findIndex((page) => isActiveUrl(page.url, pathname));
+    const { previous, next } = pageNeighbours(tabs, pathname);
     const named = (page?: NavPage) => (page ? { url: page.url, name: labelOf(i18n, page.name) } : undefined);
-    return { previous: named(index > 0 ? pages[index - 1] : undefined), next: named(index >= 0 ? pages[index + 1] : undefined) };
+    return { previous: named(previous), next: named(next) };
   }, [tabs, pathname, i18n]);
 }
 
@@ -85,52 +74,52 @@ export function ThemeToggle({ className = "docs-icon-button" }: { className?: st
   );
 }
 
-function MoreMenu() {
-  const { i18n } = useLingui();
-  return (
-    <Popover>
-      <PopoverTrigger className="docs-icon-button" aria-label={i18n._(msg({ message: "More", context: "header" }))}>
-        <Ellipsis className="size-[18px]" />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="docs-menu w-auto min-w-52">
-        <a href={COMPANY.MARKETING_URL} target="_blank" rel="noreferrer noopener" className="docs-menu-item">
-          {i18n._(msg`Main site`)}
-          <ArrowUpRight className="ms-auto" />
-        </a>
-        <div className="docs-menu-separator" />
-        <div className="px-1 py-1">
-          <LanguageSelect className="w-full justify-between">
-            <LanguageSelectText />
-            <ChevronDown className="size-3.5 text-muted-foreground" />
-          </LanguageSelect>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 type Platform = "apple" | "windows" | "linux";
 
-/** The visitor's desktop OS, for the Download button's mark. macOS until the browser says otherwise. */
-function usePlatform(): Platform {
-  const [platform, setPlatform] = useState<Platform>("apple");
+/**
+ * The visitor's desktop OS, for the Download button's mark. Undefined until
+ * the browser says, and for anything that isn't macOS, Windows or desktop
+ * Linux (Android reports Linux too), so no wrong mark flashes on load.
+ */
+function usePlatform(): Platform | undefined {
+  const [platform, setPlatform] = useState<Platform>();
   useEffect(() => {
     const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    if (nav.userAgent.toLowerCase().includes("android")) return;
     const name = (nav.userAgentData?.platform || nav.platform || nav.userAgent).toLowerCase();
-    if (name.includes("win")) setPlatform("windows");
-    else if (name.includes("linux") && !name.includes("android")) setPlatform("linux");
+    if (name.includes("mac")) setPlatform("apple");
+    else if (name.includes("win")) setPlatform("windows");
+    else if (name.includes("linux")) setPlatform("linux");
   }, []);
   return platform;
 }
 
 const PLATFORM_MARK = { apple: AppleMark, windows: WindowsMark, linux: LinuxMark } as const;
 
+function MainSiteLink() {
+  const { i18n } = useLingui();
+  return (
+    <a href={COMPANY.MARKETING_URL} target="_blank" rel="noreferrer noopener" className="docs-social">
+      {i18n._(msg`Main site`)}
+      <ArrowUpRight className="size-3.5" />
+    </a>
+  );
+}
+
 function Community({ stars }: { stars?: number }) {
+  const { i18n } = useLingui();
+  const count = stars === undefined ? undefined : compactCount(stars);
   return (
     <div className="docs-community">
-      <a href={COMPANY.GITHUB_URL} target="_blank" rel="noreferrer noopener" className="docs-social" aria-label="GitHub">
+      <a
+        href={COMPANY.GITHUB_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="docs-social"
+        aria-label={count === undefined ? "GitHub" : i18n._(msg({ message: `GitHub, ${count} stars`, context: "header" }))}
+      >
         <GitHubMark className="size-[18px]" />
-        {stars !== undefined && <span className="tabular-nums">{compactCount(stars)}</span>}
+        {count !== undefined && <span className="tabular-nums">{count}</span>}
       </a>
       <a href={COMPANY.DISCORD_URL} target="_blank" rel="noreferrer noopener" className="docs-social" aria-label="Discord">
         <DiscordMark className="size-[18px]" />
@@ -140,19 +129,22 @@ function Community({ stars }: { stars?: number }) {
 }
 
 function Logo({ homeUrl }: { homeUrl: string }) {
+  const { i18n } = useLingui();
+  const docs = i18n._(msg`Docs`);
   return (
-    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} Docs`}>
+    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
       <span>{COMPANY.NAME}</span>
-      <span className="docs-wordmark-section">Docs</span>
+      <span className="docs-wordmark-section">{docs}</span>
     </Link>
   );
 }
 
-function Header({ homeUrl, stars, onMenu }: { homeUrl: string; stars?: number; onMenu: () => void }) {
+function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; installUrl: string; stars?: number; onMenu: () => void }) {
   const { i18n } = useLingui();
-  const Mark = PLATFORM_MARK[usePlatform()];
+  const platform = usePlatform();
+  const Mark = platform && PLATFORM_MARK[platform];
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
   const [scrolled, setScrolled] = useState(false);
@@ -176,12 +168,17 @@ function Header({ homeUrl, stars, onMenu }: { homeUrl: string; stars?: number; o
           ))}
         </nav>
         <div className="docs-header-actions">
+          <MainSiteLink />
+          <LanguageSelect className="docs-header-language">
+            <Globe className="docs-header-language-globe size-4" />
+            <LanguageSelectText className="docs-header-language-name" />
+            <ChevronDown className="size-3.5" />
+          </LanguageSelect>
           <Community stars={stars} />
-          <Link href="/installation" className="docs-cta">
-            <Mark className="size-4" />
+          <Link href={installUrl} className="docs-cta">
+            {Mark && <Mark className="size-4" />}
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
-          <MoreMenu />
         </div>
         <div className="docs-header-mobile">
           <Community stars={stars} />
@@ -270,6 +267,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { i18n } = useLingui();
   const { tabs, pathname } = useNav();
   const [tabId, setTabId] = useState<TabId>(locate(tabs, pathname).tab.id);
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) setTabId(locate(tabs, pathname).tab.id);
   }, [open, tabs, pathname]);
@@ -278,11 +276,51 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
     // Close after every navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = document.querySelector<HTMLElement>(".docs-frame");
+    frame?.setAttribute("inert", "");
+    panel.querySelector<HTMLElement>("button, a[href]")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A language popover opened from the menu handles its own keys.
+      if (!panel.contains(document.activeElement)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = [...panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      frame?.removeAttribute("inert");
+      opener?.focus();
+    };
+  }, [open, onClose]);
   if (!open) return null;
   const tab = tabs.find((item) => item.id === tabId) ?? tabs[0];
 
   return (
-    <div className="docs-mobile-menu">
+    <div
+      ref={panelRef}
+      className="docs-mobile-menu"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n._(msg({ message: "Sections", context: "header" }))}
+    >
       <div className="flex items-center justify-between gap-2 px-5 pt-3">
         <div className="flex flex-wrap gap-1">
           {tabs.map((item) => (
@@ -303,25 +341,39 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
             <LanguageSelectText />
             <ChevronDown className="size-3.5 text-muted-foreground" />
           </LanguageSelect>
+          <MainSiteLink />
         </div>
       </div>
     </div>
   );
 }
 
-export function DocsShell({ tree, homeUrl, stars, children }: { tree: PageTree.Root; homeUrl: string; stars?: number; children: ReactNode }) {
+export function DocsShell({
+  tree,
+  homeUrl,
+  installUrl,
+  stars,
+  children,
+}: {
+  tree: PageTree.Root;
+  homeUrl: string;
+  installUrl: string;
+  stars?: number;
+  children: ReactNode;
+}) {
   const { i18n } = useLingui();
   const pathname = usePathname();
   const overview = i18n._(msg({ message: "Overview", context: "sidebar" }));
-  const tabs = useMemo(() => buildNav(tree, overview), [tree, overview]);
+  const tabs = useMemo(() => buildNav(tree, overview, homeUrl), [tree, overview, homeUrl]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const value = useMemo(() => ({ tabs, pathname }), [tabs, pathname]);
   const active = locate(tabs, pathname).tab;
 
   return (
     <NavContext.Provider value={value}>
-      <Header homeUrl={homeUrl} stars={stars} onMenu={() => setMenuOpen((open) => !open)} />
-      <MobileMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <Header homeUrl={homeUrl} installUrl={installUrl} stars={stars} onMenu={() => setMenuOpen((open) => !open)} />
+      <MobileMenu open={menuOpen} onClose={closeMenu} />
       <div className="docs-frame">
         <aside className="docs-sidebar" aria-label={tabLabel(i18n, active.id)}>
           <div className="docs-sidebar-scroll">

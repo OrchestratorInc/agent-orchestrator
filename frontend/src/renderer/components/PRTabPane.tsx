@@ -20,6 +20,7 @@ import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
+import { ChangeCountDescription } from "./ChangedFilesList";
 import { blockReasonLabel, PRActionButton, PRMergeOutsideAO, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
 import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } from "./PRCardDetails";
@@ -351,6 +352,8 @@ function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boole
 	}, [enabled, errorMessage, headSha, hostId, ignoreWhitespace, number, queryClient, sessionId, sourceBranch, url]);
 }
 
+const numberFormat = new Intl.NumberFormat();
+
 const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }>();
 
 /**
@@ -544,6 +547,16 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 								<span className="inline-flex shrink-0 items-center gap-2" data-testid="pr-tab-commit-count">
 									<span aria-hidden="true" className="text-passive">·</span>
 									<span className="tabular-nums">{`${commitCount} ${t(prNounKeys.commit, { count: commitCount })}`}</span>
+								</span>
+							) : null}
+							{pr.additions > 0 || pr.deletions > 0 ? (
+								<span className="inline-flex shrink-0 items-center gap-2" data-testid="pr-tab-diff-stats">
+									<span aria-hidden="true" className="text-passive">·</span>
+									<span className="inline-flex items-center gap-1 font-mono tabular-nums">
+										{pr.additions > 0 ? <span aria-hidden="true" className="text-success">+{numberFormat.format(pr.additions)}</span> : null}
+										{pr.deletions > 0 ? <span aria-hidden="true" className="text-error">−{numberFormat.format(pr.deletions)}</span> : null}
+										<ChangeCountDescription additions={pr.additions} deletions={pr.deletions} />
+									</span>
 								</span>
 							) : null}
 						</div>

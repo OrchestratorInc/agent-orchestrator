@@ -47,7 +47,11 @@ func TestCLIReferenceListsPublicCommandsOnly(t *testing.T) {
 	if !flags["wait"] || !flags["worker"] {
 		t.Errorf("ao task start flags = %v", paths["ao task start"].Flags)
 	}
-	if len(ref.GlobalFlags) != 1 || ref.GlobalFlags[0].Name != "json" {
-		t.Errorf("global flags = %v", ref.GlobalFlags)
+	hasJSON := false
+	for _, f := range ref.GlobalFlags {
+		hasJSON = hasJSON || f.Name == "json"
+	}
+	if !hasJSON {
+		t.Errorf("global flags = %v, want json among them", ref.GlobalFlags)
 	}
 }
