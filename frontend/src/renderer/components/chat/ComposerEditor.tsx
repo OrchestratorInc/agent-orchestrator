@@ -693,6 +693,19 @@ function $selectionLineContext(selection: RangeSelection): { beforeInLine: strin
 	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
 }
 
+function $afterSelectionStartsWithSpace(selection: RangeSelection): boolean {
+	const end = selection.isBackward() ? selection.anchor : selection.focus;
+	const node = end.getNode();
+	let nextText = "";
+	if (end.type === "text" && $isTextNode(node)) {
+		nextText = node.getTextContent().slice(end.offset);
+		if (!nextText) nextText = node.getNextSibling()?.getTextContent() ?? "";
+	} else if ($isElementNode(node)) {
+		nextText = node.getChildAtIndex(end.offset)?.getTextContent() ?? "";
+	}
+	return /^[ \t]/.test(nextText);
+}
+
 function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
@@ -1124,9 +1137,18 @@ const EditorBridge = forwardRef<
 		}
 		if (!hasLink) return false;
 
+		const lastNode = nodes[nodes.length - 1];
+		const trailingChip = lastNode instanceof ComposerTokenNode ? lastNode : undefined;
+		const spaceAfter = Boolean(trailingChip && $afterSelectionStartsWithSpace(selection));
+		if (trailingChip && !spaceAfter) nodes.push($createTextNode(" "));
+
 		event.preventDefault();
 		$addUpdateTag(HISTORY_PUSH_TAG);
 		selection.insertNodes(nodes);
+		if (trailingChip && spaceAfter) {
+			const next = trailingChip.getNextSibling();
+			if ($isTextNode(next) && /^[ \t]/.test(next.getTextContent())) next.select(1, 1);
+		}
 		return true;
 	}, COMMAND_PRIORITY_LOW), [editor]);
 
