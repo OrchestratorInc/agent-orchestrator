@@ -16,19 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
-// Codex (0.136+) never loads hook config from AO's per-session worktrees, so
-// AO's hooks ride the launch command as `-c` session-flag config instead of
-// workspace files:
-//
-//   - Project-local `.codex/` layers only load when the directory is trusted,
-//     and for linked git worktrees Codex sources hook declarations from the
-//     matching `.codex/` folder in the ROOT checkout, not the worktree. A
-//     hooks.json written into an AO worktree is therefore dead config.
-//   - Hooks passed as `-c 'hooks.<Event>=[...]'` land in Codex's session-flags
-//     config layer, which is not trust-gated and aggregates with (never
-//     replaces) the user's own hooks from `~/.codex`. They carry no persisted
-//     trust hash, so the launch command also passes
-//     `--dangerously-bypass-hook-trust` to let them run.
 const (
 	codexHooksDirName  = ".codex"
 	codexHooksFileName = "hooks.json"
@@ -37,10 +24,6 @@ const (
 	// legacy-file cleanup and uninstall recognize AO entries by prefix
 	// without an embedded template to diff against.
 	codexHookCommandPrefix = "ao hooks codex "
-	// codexHookTimeout caps how long Codex waits on one AO hook callback. The
-	// callback is a loopback POST that normally returns in milliseconds; a
-	// tight cap keeps a hung daemon from stalling the agent's turn.
-	codexHookTimeout = 5
 )
 
 // codexHookFile is the on-disk shape of .codex/hooks.json. It is used by tests
@@ -98,22 +81,20 @@ func appendSessionHookFlags(cmd *[]string) error {
 			return errors.Errorf("make Orchestrator hook executable absolute: %w", err)
 		}
 	}
-	appendSessionHookFlagsForExecutable(cmd, executable)
-	return nil
-}
-
-func appendSessionHookFlagsForExecutable(cmd *[]string, executable string) {
 	prefix := shellQuoteHookExecutable(executable) + " hooks codex "
+	hooks := make([]agentruntime.CodexSessionHook, 0, len(codexManagedHooks))
 	for _, spec := range codexManagedHooks {
-		action := strings.TrimPrefix(spec.Command, codexHookCommandPrefix)
-		matcher := ""
-		if spec.Matcher != "" {
-			matcher = "matcher=" + codexTOMLBasicString(spec.Matcher) + ","
-		}
-		flag := fmt.Sprintf(`hooks.%s=[{%shooks=[{type="command",command=%s,timeout=%d}]}]`,
-			spec.Event, matcher, codexTOMLBasicString(prefix+action), codexHookTimeout)
-		*cmd = append(*cmd, "-c", flag)
+		hooks = append(hooks, agentruntime.CodexSessionHook{
+			Event: spec.Event, Matcher: spec.Matcher,
+			Command: prefix + strings.TrimPrefix(spec.Command, codexHookCommandPrefix),
+		})
 	}
+	args, err := agentruntime.CodexSessionHookArgs(hooks)
+	if err != nil {
+		return err
+	}
+	*cmd = append(*cmd, args...)
+	return nil
 }
 
 func shellQuoteHookExecutable(executable string) string {
@@ -126,21 +107,6 @@ func shellQuoteHookExecutable(executable string) string {
 		return `& "` + executable + `"`
 	}
 	return `'` + strings.ReplaceAll(executable, `'`, `'"'"'`) + `'`
-}
-
-// appendWorkspaceTrustFlag marks the session's worktree as a trusted Codex
-// project for this invocation only, so spawns into never-before-trusted repos
-// don't hang on the interactive "Do you trust this directory?" prompt.
-//
-// The override is shaped as a single `projects={...}` value (not a dotted
-// `projects."<path>".trust_level` key) because Codex splits `-c` key paths on
-// every dot without honoring quoted segments, which corrupts path keys. The
-// inline table deep-merges with the user's persisted projects map. Both the
-// literal and symlink-resolved paths are trusted because Codex looks trust up
-// by the canonicalized cwd first and the literal path second (on macOS the two
-// commonly differ, e.g. /tmp vs /private/tmp).
-func appendWorkspaceTrustFlag(cmd *[]string, workspacePath string) {
-	*cmd = append(*cmd, agentruntime.CodexWorkspaceTrustArgs(workspacePath)...)
 }
 
 func codexTOMLConfigString(s string) string {
@@ -185,11 +151,7 @@ func containsTOMLControl(s string) bool {
 	return false
 }
 
-// GetAgentHooks installs no active workspace files — Codex never loads them
-// from AO's worktrees (see the package comment above); activity hooks ride the
-// launch command instead. It strips hook entries that older AO versions wrote
-// into the worktree-local .codex/hooks.json so reused or restored worktrees
-// don't keep dead AO config, preserving user-defined hooks.
+// GetAgentHooks removes legacy AO entries without installing workspace hooks.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
