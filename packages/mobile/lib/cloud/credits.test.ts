@@ -60,9 +60,9 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-function renderOverflow(orgId: string) {
+function renderOverflow(orgId: string, answer?: () => Promise<unknown>) {
 	const request = deferred();
-	const client = { setCreditOverflow: vi.fn(() => request.promise) } as unknown as CloudClient;
+	const client = { setCreditOverflow: vi.fn(answer ?? (() => request.promise)) } as unknown as CloudClient;
 	let latest!: ReturnType<typeof useCreditOverflow>;
 	function Probe(props: { orgId: string }) {
 		latest = useCreditOverflow(client, props.orgId);
@@ -94,6 +94,34 @@ describe("useCreditOverflow", () => {
 		});
 		expect(latest().error).toBeNull();
 		expect(latest().pending).toBe(false);
+	});
+
+	it("ignores a request from before an A, B, A switch while the newer one runs", async () => {
+		const first = deferred();
+		const second = deferred();
+		const answers = [first, second];
+		const { latest, switchOrg } = renderOverflow("a", () => answers.shift()!.promise);
+		let done: Promise<boolean> | undefined;
+		act(() => { done = latest().set(true); });
+		switchOrg("b");
+		switchOrg("a");
+		act(() => { void latest().set(true); });
+		await act(async () => {
+			first.reject(new Error("offline"));
+			await done;
+		});
+		expect(latest().error).toBeNull();
+		expect(latest().pending).toBe(true);
+		await act(async () => { second.resolve(); });
+		expect(latest().pending).toBe(false);
+	});
+
+	it("reports false, and says so, when Cloud kept the other setting", async () => {
+		const { latest } = renderOverflow("a", async () => ({ enabled: false }));
+		let done = true;
+		await act(async () => { done = await latest().set(true); });
+		expect(done).toBe(false);
+		expect(latest().error).toBe("Credits are still off. Try again.");
 	});
 
 	it("doesn't show a request for the organization the screen left as under way", async () => {

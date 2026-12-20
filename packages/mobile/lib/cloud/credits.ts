@@ -7,12 +7,12 @@ import { invalidateCloudPlan, loadCloudPlan, setCloudPlanCreditOverflow } from "
 /**
  * Turns running on credits past the plan's usage limits on or off for the
  * organization (owners and admins; the control plane refuses anyone else).
- * The plan shows the change at once and is read again to confirm it, so New
- * task, the plan sheet and Settings all follow. A control plane that stopped
+ * Resolves to the setting as stored. The plan shows it at once and is read
+ * again to confirm it, so New task, the plan sheet and Settings all follow. A control plane that stopped
  * metering credits (404 CREDITS_DISABLED) has the plan read again too, so
  * the credits rows go away.
  */
-export async function setCreditOverflow(client: CloudClient, orgId: string, enabled: boolean): Promise<void> {
+export async function setCreditOverflow(client: CloudClient, orgId: string, enabled: boolean): Promise<boolean> {
 	let saved: { enabled?: unknown } | undefined;
 	try {
 		saved = await client.setCreditOverflow(orgId, enabled);
@@ -22,8 +22,10 @@ export async function setCreditOverflow(client: CloudClient, orgId: string, enab
 	}
 	// The setting as stored, which a change from another device made at the
 	// same moment can make differ from the one asked for.
-	setCloudPlanCreditOverflow(orgId, typeof saved?.enabled === "boolean" ? saved.enabled : enabled);
+	const stored = typeof saved?.enabled === "boolean" ? saved.enabled : enabled;
+	setCloudPlanCreditOverflow(orgId, stored);
 	void loadCloudPlan(client, orgId).catch(() => {});
+	return stored;
 }
 
 /**
@@ -37,6 +39,9 @@ export function useCreditOverflow(client: CloudClient, orgId: string | undefined
 	const [error, setError] = useState<string | null>(null);
 	const mounted = useRef(true);
 	const shownOrg = useRef(orgId);
+	// The latest request, bumped by every request and organization change:
+	// only it changes what the screen shows (A, then B, then A again).
+	const latest = useRef(0);
 	useEffect(() => {
 		mounted.current = true;
 		return () => { mounted.current = false; };
@@ -44,22 +49,32 @@ export function useCreditOverflow(client: CloudClient, orgId: string | undefined
 	// An error, and a request under way, belong to the organization they were asked for.
 	useEffect(() => {
 		shownOrg.current = orgId;
+		latest.current++;
 		setError(null);
 		setPending(false);
 	}, [orgId]);
 
 	const set = useCallback(async (enabled: boolean): Promise<boolean> => {
 		if (!orgId) return false;
-		const current = () => mounted.current && shownOrg.current === orgId;
 		// A change confirmed for an organization the screen already left still
 		// runs, but shows nothing here.
-		if (current()) {
-			setPending(true);
-			setError(null);
+		if (!mounted.current || shownOrg.current !== orgId) {
+			void setCreditOverflow(client, orgId, enabled).catch(() => {});
+			return false;
 		}
+		const request = ++latest.current;
+		const current = () => mounted.current && latest.current === request;
+		setPending(true);
+		setError(null);
 		try {
-			await setCreditOverflow(client, orgId, enabled);
+			const stored = await setCreditOverflow(client, orgId, enabled);
 			if (!current()) return false;
+			// Another device changed it at the same moment, the other way.
+			if (stored !== enabled) {
+				haptics.error();
+				setError(stored ? "Credits are still on. Try again." : "Credits are still off. Try again.");
+				return false;
+			}
 			haptics.success();
 			return true;
 		} catch (cause) {
