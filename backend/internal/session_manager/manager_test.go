@@ -8213,6 +8213,36 @@ func TestSystemPrompt_AutomationWorkerIncludesWorkerReportsWithoutOrchestrator(t
 	}
 }
 
+func TestSystemPrompt_ChildWorkerWithTerminatedParentIncludesWorkerReports(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	st.sessions["mer-parent"] = domain.SessionRecord{ID: "mer-parent", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	st.sessions["mer-child"] = domain.SessionRecord{ID: "mer-child", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-parent"}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	got, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-child", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt child with terminated parent: %v", err)
+	}
+	for _, want := range []string{
+		"## Worker Reports",
+		"Report meaningful progress to Orchestrator:",
+		"ao report --done --note <text>",
+		"send your final report (`ao report --done`)",
+		"on your own after your final report",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("child worker prompt missing %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"mer-parent", "the active project orchestrator"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("child worker with terminated parent unexpectedly mentioned %q:\n%s", unwanted, got)
+		}
+	}
+}
+
 // An orchestrator's files are listed by the same rule as a worker's, so its
 // prompt must name its own artifact directory and tell it to register them.
 func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {

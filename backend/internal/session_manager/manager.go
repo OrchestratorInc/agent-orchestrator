@@ -8095,11 +8095,12 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			}
 			cfg.V2 = m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 		}
-		parentID, isAutomation, err := m.workerReportingContext(ctx, sessionID)
+		parentID, hasParent, isAutomation, err := m.workerReportingContext(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
 		cfg.ParentSessionID = string(parentID)
+		cfg.HasParent = hasParent
 		cfg.Automation = isAutomation
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
@@ -8312,20 +8313,21 @@ func (m *Manager) activeOrchestratorSessionID(ctx context.Context, project domai
 	return "", false, nil
 }
 
-func (m *Manager) workerReportingContext(ctx context.Context, id domain.SessionID) (domain.SessionID, bool, error) {
+func (m *Manager) workerReportingContext(ctx context.Context, id domain.SessionID) (domain.SessionID, bool, bool, error) {
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil || !found {
-		return "", false, err
+		return "", false, false, err
 	}
+	hasParent := strings.TrimSpace(string(rec.ParentSessionID)) != ""
 	isAutomation := rec.AutomationRunID != nil
-	if rec.ParentSessionID == "" {
-		return "", isAutomation, nil
+	if !hasParent {
+		return "", false, isAutomation, nil
 	}
 	parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
 	if err != nil || !found || parent.Kind == domain.KindOrchestrator || parent.IsTerminated {
-		return "", isAutomation, err
+		return "", hasParent, isAutomation, err
 	}
-	return parent.ID, isAutomation, nil
+	return parent.ID, hasParent, isAutomation, nil
 }
 
 func (m *Manager) writeSystemPromptFile(id domain.SessionID, systemPrompt string) (string, error) {
