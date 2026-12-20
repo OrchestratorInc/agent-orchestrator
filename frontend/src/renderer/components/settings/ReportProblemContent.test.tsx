@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { newChatDraftScope, readChatSessionDraft } from "../../lib/chat-drafts";
@@ -117,6 +117,18 @@ describe("Report a problem", () => {
 		expect(open.mock.calls).toEqual([[url], [url]]);
 		expect(useUiStore.getState().newTaskRequest).toBeNull();
 		expect(captureRendererEvent).toHaveBeenCalledExactlyOnceWith("ao.support.opened");
+	});
+	it.each([true, false])("keeps the most recent policy link result when the earlier attempt finishes last (retry succeeded: %s)", async (succeeded) => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		vi.spyOn(aoBridge.app, "openExternal").mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+		renderReport();
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		fireEvent.click(policy);
+		fireEvent.click(policy);
+		await act(async () => { if (succeeded) retry.resolve(); else retry.reject(new Error("blocked")); });
+		await act(async () => { if (succeeded) first.reject(new Error("blocked")); else first.resolve(); });
+		expect(Boolean(screen.queryByRole("alert"))).toBe(!succeeded);
 	});
 	it("prefills GitHub diagnostics and keeps Discord and email as plain links", async () => {
 		vi.spyOn(aoBridge.app, "getVersion").mockResolvedValue("1.2.3");
