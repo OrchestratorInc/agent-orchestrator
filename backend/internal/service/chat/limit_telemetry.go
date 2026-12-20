@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
@@ -225,6 +226,14 @@ func agentSwitchErrorCode(err error) string {
 	switch {
 	case errors.As(err, &refusal) && refusal.Kind != "":
 		return string(refusal.Kind)
+	case errors.Is(err, ports.ErrAgentBinaryNotFound):
+		return "not_installed"
+	case errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, ports.ErrAgentAuthRequired):
+		return "auth_required"
+	case errors.Is(err, ports.ErrChatDriverUnavailable):
+		return "driver_unavailable"
+	case errors.Is(err, ports.ErrChatDriverIncompatible):
+		return "driver_incompatible"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, context.Canceled):

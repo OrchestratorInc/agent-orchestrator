@@ -179,6 +179,7 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
+	agentReadiness     ports.AgentReadinessProvider
 	mcpOrigins         MCPServerOrigins
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64

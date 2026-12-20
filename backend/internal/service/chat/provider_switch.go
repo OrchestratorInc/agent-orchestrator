@@ -50,6 +50,28 @@ func (s *Service) SetTargetEnvPreparer(preparer TargetEnvPreparer) {
 	s.targetEnv = preparer
 }
 
+// SetAgentReadiness lets a switch whose target could not start mark that agent for a recheck.
+func (s *Service) SetAgentReadiness(readiness ports.AgentReadinessProvider) {
+	s.agentReadiness = readiness
+}
+
+func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
+	if s.agentReadiness == nil || target == "" {
+		return
+	}
+	id := string(target)
+	switch {
+	case errors.Is(err, ports.ErrAgentBinaryNotFound):
+		s.agentReadiness.InvalidateAgentInstallation(id)
+	case errors.Is(err, ports.ErrChatAuthRequired), errors.Is(err, ports.ErrAgentAuthRequired):
+		s.agentReadiness.InvalidateAgentAuthentication(id)
+	case errors.Is(err, ports.ErrChatDriverUnavailable), errors.Is(err, ports.ErrChatDriverIncompatible):
+	default:
+		return
+	}
+	s.agentReadiness.RecheckAgent(id)
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -561,6 +583,7 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		report.finish(err)
 	}
 	if err != nil {
+		s.recheckSwitchTarget(request.TargetHarness, err)
 		return err
 	}
 	if s.agentChoices != nil && before != request.TargetHarness {
