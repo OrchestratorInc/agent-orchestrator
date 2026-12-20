@@ -14,12 +14,13 @@ import {
 	type ArtifactCommentsSnapshot,
 	type ArtifactCommentThread,
 } from "../../../shared/artifact-comments";
+import { unsentArtifactCommentThreads, useArtifactCommentSendStore } from "./send-to-agent";
 import { useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), navigate: vi.fn(), client: {} as Record<string, unknown> }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "owner-1" }) }));
-vi.mock("../../hooks/useSendToSessionWorker", () => ({ useSendToSessionWorker: () => mocks.send }));
+vi.mock("../../hooks/useSendToSessionWorker", () => ({ sessionWorkerMessageMaxBytes: () => undefined, useSendToSessionWorker: () => mocks.send }));
 vi.mock("../../lib/navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 // The published page, framed from the share host: a plain frame here.
 vi.mock("../SharedArtifactFrame", () => ({
@@ -142,6 +143,7 @@ beforeEach(() => {
 	mocks.navigate.mockReset();
 	useUiStore.getState().clearGlobalToast();
 	bridgeReceived.length = 0;
+	useArtifactCommentSendStore.setState({ delivered: {}, inFlight: new Set() });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -214,27 +216,19 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("sends the thread with the note, then marks it sent and confirms", async () => {
+	it("sends the thread straight away, with no dialog, then marks it sent and confirms", async () => {
 		const client = fakeClient();
 		mocks.send.mockResolvedValue(undefined);
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await userEvent.click(await within(popover).findByRole("button", { name: "Send to agent" }));
-		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByTestId("send-to-agent-session")).toHaveTextContent("cloudflare-video-setup");
-		expect(within(dialog).getByText("cloudflare-staging-setup.html · v3")).toBeInTheDocument();
-		expect(within(dialog).getByText("Yes, will add.")).toBeInTheDocument();
-		const note = within(dialog).getByLabelText("Note (optional)");
-		expect(note).toHaveAttribute("maxLength", "2000");
-		await userEvent.type(note, "Rename the title.");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
 		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledWith("cf-staging-x7", "t1"));
 		const [message] = mocks.send.mock.calls[0];
 		expect(message).toContain("File: docs/cloudflare-staging-setup.html  (shared link version 3)");
-		expect(message).toContain("Owner's note: Rename the title.");
+		expect(message).toContain("- Aditi: Yes, will add.");
 		expect(mocks.send.mock.invocationCallOrder[0]).toBeLessThan(client.markArtifactShareThreadSent.mock.invocationCallOrder[0]);
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		const toast = useUiStore.getState().globalToast;
 		expect(toast).toMatchObject({ title: "Sent to cloudflare-video-setup", action: { label: "Open chat" } });
 		toast?.action?.run();
@@ -242,17 +236,120 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("keeps the dialog open with the error and does not mark the thread when sending fails", async () => {
+	it("shows the error under the thread and does not mark it when sending fails", async () => {
 		const client = fakeClient();
 		mocks.send.mockRejectedValue(new Error("The session isn't running."));
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await userEvent.click(await within(popover).findByRole("button", { name: "Send to agent" }));
-		const dialog = await screen.findByRole("dialog");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
-		expect(await within(dialog).findByRole("alert")).toHaveTextContent("The session isn't running.");
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		expect(await within(popover).findByRole("alert")).toHaveTextContent("The session isn't running.");
 		expect(client.markArtifactShareThreadSent).not.toHaveBeenCalled();
+		port.close();
+	});
+
+	it("bulk sends the unsent threads, anyone's, less those left out, in one message and marks each sent", async () => {
+		const second = thread({ id: "t2", anchor: { path: "body>main:1>p:2", tag: "p", textHash: "0123456789abcdef", excerpt: "Staging first." }, comments: [
+			{ id: "c3", threadId: "t2", clientId: "k3", author: sam, body: "Mention the bucket name.", createdAt: "2026-11-23T08:30:00Z", editedAt: null, deleted: false },
+		] });
+		const third = thread({ id: "t3", anchor: { path: "body>main:1>p:3", tag: "p", textHash: "fedcba9876543210", excerpt: "Costs." }, comments: [
+			{ id: "c4", threadId: "t3", clientId: "k4", author: aditi, body: "Drop the cost table.", createdAt: "2026-11-23T08:40:00Z", editedAt: null, deleted: false },
+		] });
+		const sent = thread({ id: "t4", sentToAgentAt: "2026-11-23T10:00:00Z" });
+		const client = fakeClient(snapshot({ threads: [thread(), second, third, sent] }));
+		mocks.send.mockResolvedValue(undefined);
+		const { port } = await ready(client);
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		expect(within(bar).getByRole("status")).toHaveTextContent("3 comments on this file");
+		await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+		const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+		const rows = within(list).getAllByRole("listitem");
+		expect(rows).toHaveLength(3);
+		expect(rows[2]).toHaveTextContent(/^3Aditi/);
+		await userEvent.click(within(rows[2]!).getByRole("button", { name: "Don't send" }));
+		expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+		expect(within(bar).getByRole("status")).toHaveTextContent("2 comments on this file");
+		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+
+		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(2));
+		expect(client.markArtifactShareThreadSent.mock.calls.map(([, id]) => id).sort()).toEqual(["t1", "t2"]);
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		const [message] = mocks.send.mock.calls[0];
+		expect(message).toContain("Yes, will add.");
+		expect(message).toContain("Mention the bucket name.");
+		expect(message).not.toContain("Drop the cost table.");
+		expect(useUiStore.getState().globalToast).toMatchObject({ title: "Sent to cloudflare-video-setup" });
+		port.close();
+	});
+
+	it("shows no bulk send bar to someone who isn't the owner", async () => {
+		const { port } = await ready(fakeClient(snapshot({ you: { userId: "sam-1", isOwner: false } })));
+		await screen.findByTestId("published-frame");
+		expect(screen.queryByTestId("published-artifact-comments-bar")).not.toBeInTheDocument();
+		port.close();
+	});
+
+	it("opens the thread chosen in Review, even beside another on the same element", async () => {
+		const { port } = await ready(fakeClient(snapshot({ threads: twoThreads() })));
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		for (const [id, text] of [["t2", "Title is too long"], ["t1", "Can we say"]] as const) {
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+			const row = within(list).getAllByRole("listitem").find((item) => item.textContent?.includes(text))!;
+			await userEvent.click(within(row).getByText(new RegExp(text)));
+			const popover = await screen.findByRole("complementary", { name: "Comments" });
+			await waitFor(() => expect(popover.querySelector(`[data-thread-id="${id}"]:not([data-thread-folded])`)).not.toBeNull());
+		}
+		port.close();
+	});
+
+	it("keeps a reply the agent did not get unsent, whatever the sent mark's time", () => {
+		const reply = { id: "c9", threadId: "t1", clientId: "k9", author: sam, body: "One more thing.", createdAt: "2026-11-23T09:30:00Z", editedAt: null, deleted: false };
+		const marked = thread({ sentToAgentAt: "2026-11-23T10:00:00Z", comments: [...thread().comments, reply] });
+		expect(unsentArtifactCommentThreads([marked], {})).toEqual([]);
+		expect(unsentArtifactCommentThreads([marked], { t1: ["c1", "c2"] })).toEqual([marked]);
+		expect(unsentArtifactCommentThreads([marked], { t1: ["c1", "c2", "c9"] })).toEqual([]);
+	});
+
+	it("never sends a thread twice at once from the bar and its own Send", async () => {
+		const client = fakeClient();
+		let deliver: () => void = () => undefined;
+		mocks.send.mockImplementation(() => new Promise<void>((resolve) => { deliver = resolve; }));
+		const { port } = await ready(client);
+		const bar = await screen.findByTestId("published-artifact-comments-bar");
+		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+		const popover = await openElement(port);
+		expect(await within(popover).findByRole("button", { name: "Send to agent" })).toBeDisabled();
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		await act(async () => deliver());
+		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledTimes(1));
+		expect(useArtifactCommentSendStore.getState().delivered).toEqual({ t1: ["c1", "c2"] });
+		port.close();
+	});
+
+	it("adds a new comment, or adds it and sends it to the agent at once, from the same box as an unpublished file's", async () => {
+		const client = fakeClient(snapshot({ threads: [] }));
+		const saved = thread({ id: "t9", anchor: newAnchor, comments: [{ id: "c9", threadId: "t9", clientId: "k9", author: aditi, body: "Say which bucket.", createdAt: "2026-11-23T10:00:00Z", editedAt: null, deleted: false }] });
+		client.createArtifactShareThread.mockResolvedValue(saved);
+		mocks.send.mockResolvedValue(undefined);
+		const { port } = await ready(client);
+		port.postMessage({ type: "pick", anchor: newAnchor });
+		const popover = await screen.findByRole("complementary", { name: "Comments" });
+		expect(within(popover).getByText("Comment")).toBeInTheDocument();
+		expect(within(popover).getByText(/send to agent$/)).toBeInTheDocument();
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "Say which bucket.");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(client.markArtifactShareThreadSent).toHaveBeenCalledWith("cf-staging-x7", "t9"));
+		expect(client.createArtifactShareThread.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+		expect(mocks.send.mock.calls[0]![0]).toContain("- Aditi: Say which bucket.");
+		port.close();
+	});
+
+	it("offers only Add comment on a new comment to someone who isn't the owner", async () => {
+		const { port } = await ready(fakeClient(snapshot({ threads: [], you: { userId: "sam-1", isOwner: false } })));
+		port.postMessage({ type: "pick", anchor: newAnchor });
+		const popover = await screen.findByRole("complementary", { name: "Comments" });
+		expect(within(popover).getByRole("button", { name: "Add comment" })).toBeInTheDocument();
+		expect(within(popover).queryByRole("button", { name: "Send to agent" })).not.toBeInTheDocument();
 		port.close();
 	});
 
@@ -330,37 +427,41 @@ describe("ArtifactCommentsWorkspace", () => {
 		port.close();
 	});
 
-	it("keeps a quiet reply box under the open thread: Enter posts and clears it, Esc while empty closes the popover", async () => {
+	it("opens a reply box from the Reply icon: Enter posts and closes it, Esc while empty closes only the box", async () => {
 		const client = fakeClient();
 		client.replyArtifactShareThread.mockResolvedValue({ id: "c9", threadId: "t1", clientId: "k9", author: aditi, body: "Done", createdAt: "2026-11-23T11:00:00Z", editedAt: null, deleted: false });
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await within(popover).findByText("Yes, will add.");
-		const box = within(popover).getByRole("textbox", { name: "Reply…" });
-		// Not focused on its own, and no send arrow until there's text.
-		expect(box).not.toHaveFocus();
-		expect(within(popover).queryByRole("button", { name: "Send reply" })).not.toBeInTheDocument();
-		expect(within(popover).queryByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+		expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument();
 
-		await userEvent.type(box, "Done");
-		expect(within(popover).getByRole("button", { name: "Send reply" })).toBeInTheDocument();
-		// Esc with text keeps the popover.
+		await userEvent.click(within(popover).getByRole("button", { name: "Reply" }));
+		const box = within(popover).getByRole("textbox", { name: "Reply…" });
+		expect(box).toHaveFocus();
+		expect(within(popover).queryByRole("button", { name: "Send reply" })).not.toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
+		expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "Comments" })).toBeInTheDocument();
+
+		await userEvent.click(within(popover).getByRole("button", { name: "Reply" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Reply…" }), "Done");
+		expect(within(popover).getByRole("button", { name: "Send reply" })).toBeInTheDocument();
+		// Esc with text keeps the box and the popover.
+		await userEvent.keyboard("{Escape}");
+		expect(within(popover).getByRole("textbox", { name: "Reply…" })).toBeInTheDocument();
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(client.replyArtifactShareThread).toHaveBeenCalledWith("cf-staging-x7", "t1", { body: "Done", clientId: expect.any(String) }));
-		await waitFor(() => expect(within(popover).getByRole("textbox", { name: "Reply…" })).toHaveValue(""));
-
-		await userEvent.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByRole("complementary", { name: "Comments" })).not.toBeInTheDocument());
+		await waitFor(() => expect(within(popover).queryByRole("textbox", { name: "Reply…" })).not.toBeInTheDocument());
 		port.close();
 	});
+
 
 	it("shows a reply at once and keeps the text with Retry when it fails", async () => {
 		const client = fakeClient();
 		client.replyArtifactShareThread.mockRejectedValue(new Error("offline"));
 		const { port } = await ready(client);
 		const popover = await openElement(port);
+		await userEvent.click(await within(popover).findByRole("button", { name: "Reply" }));
 		const box = await within(popover).findByRole("textbox", { name: "Reply…" });
 		await userEvent.type(box, "On it{Enter}");
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
@@ -376,6 +477,7 @@ describe("ArtifactCommentsPanel: a retry after an edit", () => {
 		client.replyArtifactShareThread.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ id: "c9", threadId: "t1", clientId: "k9", author: aditi, body: "On it, today", createdAt: "2026-11-23T11:00:00Z", editedAt: null, deleted: false });
 		const { port } = await ready(client);
 		const popover = await openElement(port);
+		await userEvent.click(await within(popover).findByRole("button", { name: "Reply" }));
 		const box = await within(popover).findByRole("textbox", { name: "Reply…" });
 		await userEvent.type(box, "On it{Enter}");
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
@@ -394,9 +496,9 @@ describe("ArtifactCommentsPanel: a retry after an edit", () => {
 		const { port } = await ready(client);
 		port.postMessage({ type: "pick", anchor: newAnchor });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
-		const box = within(popover).getByRole("textbox", { name: "Add a comment…" });
+		const box = within(popover).getByRole("textbox", { name: "Comment" });
 		await userEvent.type(box, "Which account?");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
 		await userEvent.type(box, " Staging?");
 		await userEvent.click(within(popover).getByRole("button", { name: "Retry" }));
@@ -409,13 +511,13 @@ describe("ArtifactCommentsPanel: a retry after an edit", () => {
 });
 
 describe("ArtifactCommentsPanel: one element's comments", () => {
-	it("pops up nothing on an artifact with no comments until an element is picked; Cancel closes it", async () => {
+	it("pops up nothing on an artifact with no comments until an element is picked; Esc closes it", async () => {
 		const { port } = await ready(fakeClient(snapshot({ threads: [] })));
 		expect(screen.queryByRole("complementary", { name: "Comments" })).not.toBeInTheDocument();
 		port.postMessage({ type: "pick", anchor: newAnchor });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
-		expect(within(popover).getByRole("textbox", { name: "Add a comment…" })).toHaveFocus();
-		await userEvent.click(within(popover).getByRole("button", { name: "Cancel" }));
+		expect(within(popover).getByRole("textbox", { name: "Comment" })).toHaveFocus();
+		await userEvent.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("complementary", { name: "Comments" })).not.toBeInTheDocument());
 		port.close();
 	});
@@ -432,13 +534,13 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const { port } = await ready(client);
 		port.postMessage({ type: "pick", anchor: newAnchor });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
-		const box = within(popover).getByRole("textbox", { name: "Add a comment…" });
+		const box = within(popover).getByRole("textbox", { name: "Comment" });
 		// Never a copy of the element's text.
 		expect(within(popover).queryByText("Staging first.")).not.toBeInTheDocument();
 		await userEvent.type(box, "Which account?");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		expect(await within(popover).findByText("Couldn't post.")).toBeInTheDocument();
-		expect(within(popover).getByRole("textbox", { name: "Add a comment…" })).toHaveValue("Which account?");
+		expect(within(popover).getByRole("textbox", { name: "Comment" })).toHaveValue("Which account?");
 		await userEvent.click(within(popover).getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalledTimes(2));
 		const [first, second] = client.createArtifactShareThread.mock.calls.map(([, input]) => input);
@@ -446,7 +548,7 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		expect(first).toMatchObject({ version: 3, anchor: newAnchor, body: "Which account?" });
 		// Posted: the box gives way to the element's threads, the new one open.
 		await waitFor(() => expect(within(popover).getByText("Which account?")).toBeInTheDocument());
-		expect(within(popover).queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument();
+		expect(within(popover).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
 		port.close();
 	});
 
@@ -454,13 +556,13 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const { port } = await ready(fakeClient());
 		port.postMessage({ type: "pick", anchor: thread().anchor });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
-		expect(within(popover).getByRole("textbox", { name: "Add a comment…" })).toHaveFocus();
+		expect(within(popover).getByRole("textbox", { name: "Comment" })).toHaveFocus();
 		expect(within(popover).queryByText("Yes, will add.")).not.toBeInTheDocument();
 		expect(within(popover).queryByText(/1 open/)).not.toBeInTheDocument();
 
 		port.postMessage({ type: "marker", path: thread().anchor.path });
 		expect(await within(popover).findByText("Yes, will add.")).toBeInTheDocument();
-		expect(within(popover).queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument();
+		expect(within(popover).queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
 		port.close();
 	});
 
@@ -469,7 +571,7 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const popover = await openElement(port);
 		const threadIds = () => [...popover.querySelectorAll("[data-thread-id]")].map((node) => [node.getAttribute("data-thread-id"), node.hasAttribute("data-thread-folded")]);
 		await waitFor(() => expect(threadIds()).toEqual([["t2", false], ["t1", true]]));
-		expect(within(popover).getAllByRole("textbox", { name: "Reply…" })).toHaveLength(1);
+		expect(within(popover).getAllByRole("button", { name: "Reply" })).toHaveLength(1);
 		const folded = within(popover).getByRole("button", { expanded: false, name: /staging only/ });
 		expect(within(folded).getByText("1 reply")).toBeInTheDocument();
 		await userEvent.click(folded);
@@ -489,8 +591,8 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const { port } = await ready(client);
 		port.postMessage({ type: "pick", anchor: thread().anchor });
 		const popover = await screen.findByRole("complementary", { name: "Comments" });
-		await userEvent.type(within(popover).getByRole("textbox", { name: "Add a comment…" }), "Which account?");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "Which account?");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(popover.querySelector('[data-thread-id="t9"]')).not.toBeNull());
 		expect(popover.querySelector('[data-thread-id="t9"]')).not.toHaveAttribute("data-thread-folded");
 		expect(popover.querySelector('[data-thread-id="t1"]')).toHaveAttribute("data-thread-folded", "true");
@@ -554,8 +656,8 @@ describe("ArtifactCommentsPanel: one element's comments", () => {
 		const { port } = await ready(client);
 		const popover = await openElement(port);
 		await userEvent.click(await within(popover).findByTestId("artifact-comments-add"));
-		await userEvent.type(within(popover).getByRole("textbox", { name: "Add a comment…" }), "One more");
-		await userEvent.click(within(popover).getByRole("button", { name: "Comment" }));
+		await userEvent.type(within(popover).getByRole("textbox", { name: "Comment" }), "One more");
+		await userEvent.click(within(popover).getByRole("button", { name: "Add comment" }));
 		await waitFor(() => expect(client.createArtifactShareThread).toHaveBeenCalled());
 		expect(client.createArtifactShareThread.mock.calls[0]![1]).toMatchObject({ anchor: thread().anchor, body: "One more" });
 		port.close();
