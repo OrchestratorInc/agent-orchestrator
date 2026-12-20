@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { activityStepLabel, liveStepText, stepTense } from "../../../shared/chat/activity-summary";
+import { urlHost } from "../../../shared/chat/url-host";
+import type { ConversationActivity } from "./types";
+
+function step(kind: ConversationActivity["activityKind"], status: ConversationActivity["status"], detail: ConversationActivity["detail"], summary = ""): ConversationActivity {
+	return { kind: "activity", id: "a", sequence: 1, revision: 1, activityKind: kind, status, summary, detail, createdAt: "" };
+}
+
+describe("step labels on the phone", () => {
+	it("names Claude Code's built-in tools by what they did", () => {
+		const read = step("mcp_tool", "completed", { providerToolName: "Read", input: { file_path: "/repo/lib/chat/ChatTimeline.tsx" } });
+		expect(activityStepLabel(read)).toMatchObject({ verb: "Read", target: "ChatTimeline.tsx", icon: "read" });
+		const grep = step("mcp_tool", "running", { providerToolName: "Grep", input: { pattern: "useTheme" } });
+		expect(liveStepText(grep)).toBe("Searching for useTheme");
+	});
+
+	it("names a shell chain by the step that did the work", () => {
+		const chain = step("command", "completed", { command: "cd packages/mobile && npx vitest run" });
+		expect(activityStepLabel(chain)?.verb).toBe("Ran tests");
+		const git = step("command", "completed", { command: "git status --short" });
+		expect(activityStepLabel(git)?.verb).toBe("Checked git status");
+	});
+
+	it("keeps the present tense when the past would claim a result that did not happen", () => {
+		const removing = step("command", "failed", { command: "rm -rf build", exitCode: 1 });
+		const removed = activityStepLabel(removing);
+		expect(removed?.verb.startsWith("Delet")).toBe(true);
+		expect(stepTense(removing)).toBe("live");
+	});
+
+	it("names a file edit and its file", () => {
+		const edit = step("file_change", "completed", { files: [{ path: "lib/chat/ChatTimeline.tsx", status: "modified", additions: 4, deletions: 1 }] });
+		expect(activityStepLabel(edit)).toMatchObject({ verb: "Edited", target: "ChatTimeline.tsx" });
+		const creating = step("file_change", "running", { files: [{ path: "lib/new.ts", status: "added", additions: 10, deletions: 0 }] });
+		expect(activityStepLabel(creating)?.verb).toBe("Creating");
+	});
+
+	it("names a tool server call by its tool, its target and its server", () => {
+		const issue = step("mcp_tool", "completed", { server: "linear", toolName: "create_issue", arguments: { title: "Fix login" } });
+		expect(activityStepLabel(issue)).toMatchObject({ verb: "Create issue", target: "Fix login" });
+		const fetch = step("mcp_tool", "completed", { server: "web", toolName: "fetch_page", arguments: { url: "https://Docs.GitHub.com:443/en/actions" } });
+		expect(activityStepLabel(fetch)?.target).toBe("docs.github.com");
+	});
+});
+
+describe("urlHost", () => {
+	it("reads a host as URL.host does, without React Native's URL", () => {
+		expect(urlHost("https://user:pw@Example.com/a?b#c")).toBe("example.com");
+		expect(urlHost("http://localhost:3000/x")).toBe("localhost:3000");
+		expect(urlHost("http://example.com:80")).toBe("example.com");
+		expect(urlHost("https://[::1]:8443/")).toBe("[::1]:8443");
+		expect(urlHost("ftp://example.com")).toBeUndefined();
+		expect(urlHost("not a url")).toBeUndefined();
+	});
+});

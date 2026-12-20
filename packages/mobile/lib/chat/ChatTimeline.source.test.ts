@@ -559,8 +559,12 @@ describe("state in words", () => {
 	it("names a failed command or tool call instead of only turning it red", () => {
 		const command = source.slice(source.indexOf("function GenericActivityRow"), source.indexOf("function TerminalInput"));
 		const tool = source.slice(source.indexOf("function McpToolRow"), source.indexOf("function JsonPayload"));
-		expect(command).toContain('{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}');
-		expect(tool).toContain('{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}');
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(command).toContain("<StepState activity={activity} failed={failed} />");
+		expect(tool).toContain("<StepState activity={activity} failed={failed} />");
+		expect(state).toContain('if (failed) return <Text style={styles.runFailed}>failed</Text>;');
+		// A non-zero exit is an outcome, not an error: a grep with no match exits 1.
+		expect(state).toContain("if (exit !== undefined) return <Text style={styles.stepExit}>exit {exit}</Text>;");
 	});
 
 	it("heads the empty conversation", () => {

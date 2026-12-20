@@ -52,6 +52,9 @@ import { userMessageSurfaceStyle } from "./chatChrome";
 import { MenuRowWidthScope, useMenuRowWidth } from "../useMenuRowWidth";
 import { requestPresentation } from "./chatPresentation";
 import { workingElapsedLabel } from "./conversationChrome";
+import { activityStepLabel, groupSimilarActivities, isFailedCall, nonzeroExit, repeatableLabel, runMark, stepFiles, stepInProgress, summarizeSubgroup, type StepFile, type StepLabel } from "../../../shared/chat/activity-summary";
+import { runGlyph, stepGlyph, stepTargetIsCode } from "./stepGlyph";
+import { summarizeAOActions } from "./aoActions";
 import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
@@ -122,7 +125,6 @@ import {
 	activityHierarchy,
 	activityNodesRunning,
 	compactionLine,
-	activityStartsExpanded,
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
@@ -1654,7 +1656,11 @@ function OriginMessage({ label, text }: { label: string; text: string }) {
 	</View>;
 }
 
-/** Collapse consecutive mechanics so agent prose remains the visual hierarchy. */
+/**
+ * Collapse consecutive mechanics so agent prose remains the visual hierarchy.
+ * A run is one thought: tool calls and edits join it, and anything the reader
+ * stops on (a message, a decision, an error, a stamped event) breaks it.
+ */
 function activityRuns(items: ConversationItem[]): TimelineRow[] {
 	const rows: TimelineRow[] = [];
 	for (const item of items) {
@@ -1663,7 +1669,6 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "approval" &&
 			item.activityKind !== "user_input" &&
 			item.activityKind !== "error" &&
-			item.activityKind !== "file_change" &&
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
@@ -1685,55 +1690,120 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 	return rows;
 }
 
-function ActivityRow({ activity }: { activity: ConversationActivity }) {
+function ActivityRow({ activity, repeats }: { activity: ConversationActivity; repeats?: readonly ConversationActivity[] }) {
 	if (activity.activityKind === "mcp_tool") return <McpToolRow activity={activity} />;
 	if (activity.activityKind === "auto_review") return <AutoReviewRow activity={activity} />;
 	if (activity.activityKind === "file_change") return <FileChangeActivity activity={activity} />;
 	if (activity.activityKind === "plan") return <PlanActivity activity={activity} />;
-	return <GenericActivityRow activity={activity} />;
+	return <GenericActivityRow activity={activity} repeats={repeats} />;
 }
 
-function GenericActivityRow({ activity }: { activity: ConversationActivity }) {
+/**
+ * A step's line: its mark, what it did, and what it did it to. "Read
+ * ChatTimeline.tsx", "Searched for `useTheme`", "Checked CI": the verb and target
+ * come from the shared step wording, so the phone names work as the desktop does.
+ */
+function StepLine({ activity, step, failed, fallback }: { activity: ConversationActivity; step?: StepLabel; failed?: boolean; fallback?: string }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const glyph = step?.orchestrator || activity.activityKind === "ao_action" ? "bot" : step ? stepGlyph(step.icon) : "activity";
+	const verb = step?.verb ?? fallback ?? activity.summary;
+	return <View style={styles.stepLine}>
+		<Feather name={glyph} size={iconSize.xs} color={failed ? t.red : t.textTertiary} />
+		{/* A step's verb holds its width and its target gives way; a row with no step
+		    keeps its whole summary, which can be a sentence. */}
+		<Text numberOfLines={step ? 1 : activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.stepVerb, step?.target ? styles.stepVerbFixed : null, !step && styles.stepSummary, failed && { color: t.red }]}>{verb}</Text>
+		{step?.site ? <Text numberOfLines={1} style={styles.stepSite}>{step.site}</Text> : null}
+		{step?.target ? <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.stepTarget, stepTargetIsCode(step.icon) && styles.stepTargetCode]}>{step.target}</Text> : null}
+		{step?.extraCount ? <Text style={styles.stepExtra}>+{step.extraCount}</Text> : null}
+		{step?.server ? <Text numberOfLines={1} style={styles.stepServer}>{step.server}</Text> : null}
+	</View>;
+}
+
+/** "+12 −3" for the lines an edit added and removed. */
+function DiffStat({ additions, deletions }: { additions: number; deletions: number }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	if (additions === 0 && deletions === 0) return null;
+	return <Text style={styles.stepStat}>
+		{additions > 0 ? <Text style={{ color: t.green }}>+{additions}</Text> : null}
+		{additions > 0 && deletions > 0 ? " " : null}
+		{deletions > 0 ? <Text style={{ color: t.red }}>−{deletions}</Text> : null}
+	</Text>;
+}
+
+/**
+ * Where a step stands, in words beside its line: a spinner while it runs, "exit 1"
+ * for a command that exited non-zero (a grep with no match is not an error),
+ * "failed", "outcome unknown", "stopped". A step that finished fine says nothing.
+ */
+function StepState({ activity, failed, files }: { activity: ConversationActivity; failed: boolean; files?: readonly StepFile[] }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	if (stepInProgress(activity)) return <Spinner size={iconSize.sm} color={t.textTertiary} />;
+	if (files?.length) return <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} />;
+	const exit = nonzeroExit(activity);
+	if (exit !== undefined) return <Text style={styles.stepExit}>exit {exit}</Text>;
+	if (failed) return <Text style={styles.runFailed}>failed</Text>;
+	if ((activity.status as string) === "recovered") return <Text style={styles.activityStopped}>outcome unknown</Text>;
+	if (activity.status === "cancelled") return <Text style={styles.activityStopped}>stopped</Text>;
+	return null;
+}
+
+function commandHasBody(activity: ConversationActivity): boolean {
+	const detail = activity.detail ?? {};
+	return Boolean(commandOutputText(detail.output ?? detail.result ?? detail.error ?? detail.patchOutput) || detail.command || detail.cwd || detail.arguments || detail.files || detail.reason || detail.text || detail.terminalInput);
+}
+
+/** What one command ran and printed, as its opened row shows it. */
+function CommandBody({ activity }: { activity: ConversationActivity }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const detail = activity.detail ?? {};
+	const output = commandOutputText(detail.output ?? detail.result ?? detail.error ?? detail.patchOutput);
+	return <View style={styles.commandBody}>
+		{detail.reason || detail.text ? <Text style={styles.detailCopy}>{detail.reason ?? detail.text}</Text> : null}
+		{detail.command ? <CodeOutput value={`$ ${detail.command}`} /> : null}
+		{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}
+		{detail.arguments !== undefined ? <CodeOutput value={printable(detail.arguments)} /> : null}
+		{detail.terminalInput ? <TerminalInput text={detail.terminalInput} truncated={detail.terminalInputTruncated} /> : null}
+		{output ? <CodeOutput value={output} /> : null}
+		{detail.outputTruncated || detail.patchOutputTruncated ? <Text style={[styles.partial, { color: t.amber }]}>This output is longer than Orchestrator stores, so it stops early. Open the worktree shell for the full run.</Text> : detail.outputMayBePartial ? <Text style={styles.partial}>{detail.outputSource === "stream" ? "Streamed live; the provider may have omitted the beginning." : "The provider's rolled-up output may omit the beginning."} Open the worktree shell for the full run.</Text> : null}
+		{Array.isArray(detail.files) ? <FileList files={detail.files} /> : null}
+	</View>;
+}
+
+/**
+ * A command (or any step without a row of its own), collapsed to its step line.
+ * Back-to-back commands that read the same fold into one row (`repeats`); opening
+ * it still shows every call. Rows start closed: the live row is where a running
+ * step's output is followed.
+ */
+function GenericActivityRow({ activity, repeats = [] }: { activity: ConversationActivity; repeats?: readonly ConversationActivity[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const detail = activity.detail ?? {};
-	const output = commandOutputText(detail.output ?? detail.result ?? detail.error ?? detail.patchOutput);
-	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-	const open = openOverride ?? activityStartsExpanded(activity);
-	const expandable = Boolean(output || detail.cwd || detail.arguments || detail.files || detail.reason || detail.text || detail.terminalInput);
-	const meta = activityMeta(activity);
+	const [open, setOpen] = useState(false);
+	const calls = [...repeats, activity];
+	const expandable = calls.some(commandHasBody);
+	const step = activityStepLabel(activity);
+	const failed = isFailedCall(activity);
 	return (
 		<View style={styles.activityWrap}>
 			<Pressable
 				accessibilityRole={expandable ? "button" : undefined}
 				accessibilityState={expandable ? { expanded: open } : undefined}
 				disabled={!expandable}
-				onPress={() => setOpenOverride(!open)}
+				onPress={() => setOpen(!open)}
 				android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}
 			>
-				<Feather name={meta.icon} size={iconSize.xs} color={meta.color(t)} />
-				<Text numberOfLines={open || activity.detail?.event === "session.model_unavailable" ? undefined : 2} style={[styles.activitySummary, activity.status === "failed" && { color: t.red }]}>
-					{meta.prefix ? `${meta.prefix} ` : ""}{detail.command || detail.toolName || activity.summary}
-				</Text>
-				{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : null}
-				{activity.status === "cancelled" ? <Text style={styles.activityStopped}>stopped</Text> : null}
+				<StepLine activity={activity} step={step} failed={failed} />
 				{/* Red alone would be the only sign the command failed. */}
-				{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}
+				<StepState activity={activity} failed={failed} />
 				{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
 			</Pressable>
-			{open ? (
-				<View style={styles.activityDetail}>
-					{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}
-					{detail.reason || detail.text ? <Text style={styles.detailCopy}>{detail.reason ?? detail.text}</Text> : null}
-					{detail.arguments !== undefined ? <CodeOutput value={printable(detail.arguments)} /> : null}
-					{detail.terminalInput ? <TerminalInput text={detail.terminalInput} truncated={detail.terminalInputTruncated} /> : null}
-					{output ? <CodeOutput value={output} /> : null}
-					{detail.outputTruncated || detail.patchOutputTruncated ? <Text style={[styles.partial, { color: t.amber }]}>This output is longer than Orchestrator stores, so it stops early. Open the worktree shell for the full run.</Text> : detail.outputMayBePartial ? <Text style={styles.partial}>{detail.outputSource === "stream" ? "Streamed live; the provider may have omitted the beginning." : "The provider's rolled-up output may omit the beginning."} Open the worktree shell for the full run.</Text> : null}
-					{Array.isArray(detail.files) ? <FileList files={detail.files} /> : null}
-				</View>
-			) : null}
+			{open ? <View style={styles.activityDetail}>{calls.map((call) => <CommandBody key={call.id} activity={call} />)}</View> : null}
 		</View>
 	);
 }
@@ -1748,20 +1818,21 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [open, setOpen] = useState(activity.status === "failed");
+	const [open, setOpen] = useState(false);
 	const detail = activity.detail ?? {};
-	const failed = activity.status === "failed" || detail.success === false || Boolean(detail.error);
-	const body = detail.arguments !== undefined || detail.result !== undefined || Boolean(detail.error || detail.progress);
+	const failed = isFailedCall(activity);
+	const step = activityStepLabel(activity);
+	const body = detail.arguments !== undefined || detail.input !== undefined || detail.result !== undefined || Boolean(detail.error || detail.progress);
+	// A tool with no target of its own shows where it has got to instead.
+	const progress = !step?.target && detail.progress ? lastLine(detail.progress) : undefined;
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}>
-			<Feather name="tool" size={iconSize.xs} color={failed ? t.red : t.textSecondary} />
-			<Text style={[styles.server, failed && { color: t.red }]}>{detail.server ?? detail.namespace ? `${detail.server ?? detail.namespace}/` : ""}</Text>
-			<Text numberOfLines={1} style={[styles.activitySummary, failed && { color: t.red }]}>{detail.toolName || activity.summary}</Text>
-			{detail.progress ? <Text numberOfLines={1} style={styles.activityProgress}>{lastLine(detail.progress)}</Text> : null}
-			{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}
-			{activity.status === "running" ? <Spinner size={iconSize.sm} color={t.orange} /> : activity.status === "cancelled" ? <Text style={styles.activityStopped}>stopped</Text> : body ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+			<StepLine activity={activity} step={step} failed={failed} />
+			{progress ? <Text numberOfLines={1} style={styles.activityProgress}>{progress}</Text> : null}
+			<StepState activity={activity} failed={failed} />
+			{body ? <FoldChevron open={open} color={t.textTertiary} /> : null}
 		</Pressable>
-		{open && body ? <View style={styles.activityDetail}>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined ? <JsonPayload label="Arguments" value={detail.arguments} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><Text style={styles.detailHeading}>Progress</Text><CodeOutput value={detail.progress} />{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</View> : null}
+		{open && body ? <View style={styles.activityDetail}>{detail.error ? <Text style={[styles.detailCopy, { color: t.red }]}>{detail.error}</Text> : null}{detail.arguments !== undefined || detail.input !== undefined ? <JsonPayload label="Arguments" value={detail.arguments ?? detail.input} /> : null}{detail.result !== undefined ? <JsonPayload label="Result" value={detail.result} /> : null}{detail.progress ? <View><Text style={styles.detailHeading}>Progress</Text><CodeOutput value={detail.progress} />{detail.progressTruncated ? <Text style={styles.partial}>Progress was longer than Orchestrator stores.</Text> : null}</View> : null}</View> : null}
 	</View>;
 }
 
@@ -1783,19 +1854,34 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 	return <View style={styles.activityWrap}><Pressable disabled={!body} accessibilityRole={body ? "button" : undefined} accessibilityState={body ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name={denied ? "shield-off" : "shield"} size={iconSize.xs} color={denied ? t.red : t.green} /><Text style={[styles.reviewDecision, denied && { color: t.red }]}>{denied ? "Auto-declined" : "Auto-approved"}</Text><Text numberOfLines={1} style={styles.activitySummary}>{activity.summary}</Text>{detail.riskLevel ? <Text style={[styles.risk, ["high", "critical"].includes(detail.riskLevel.toLowerCase()) && { color: t.red }]}>{sentenceCase(detail.riskLevel)}</Text> : null}{body ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open && body ? <View style={styles.activityDetail}><Text style={styles.detailCopy}>{denied ? "The provider declined this on your behalf. You were not asked." : "The provider allowed this on your behalf. You were not asked."}</Text>{detail.rationale ? <Text style={styles.reviewRationale}>{detail.rationale}</Text> : null}{detail.command ? <LabelValue label="cmd" value={detail.command} /> : null}{detail.cwd ? <LabelValue label="cwd" value={detail.cwd} /> : null}{detail.host ? <LabelValue label="host" value={detail.host} /> : null}{paths.length ? <LabelValue label="files" value={paths.join(", ")} /> : null}{detail.decisionSource ? <LabelValue label="by" value={detail.decisionSource} /> : null}</View> : null}</View>;
 }
 
+/**
+ * An edit, named for what it did: "Edited ChatTimeline.tsx +12 −3". One file opens
+ * straight onto its patch; several open onto the list of files.
+ */
 function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
-	const files = fileChanges(activity.detail?.files);
-	return <View style={useThemedStyles(makeStyles).activityWrap}><ExpandableFileList title={activity.summary || `${files.length} changed files`} files={files} fallbackPatch={activity.detail?.patchOutput} fallbackPatchTruncated={activity.detail?.patchOutputTruncated} live={activity.status === "running"} /></View>;
-}
-
-function ExpandableFileList({ title, files, fallbackPatch, fallbackPatchTruncated, live }: { title: string; files: ReturnType<typeof fileChanges>; fallbackPatch?: string; fallbackPatchTruncated?: boolean; live?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-	const open = openOverride ?? Boolean(live && (fallbackPatch || files.some((file) => file.patch)));
-	const expandable = files.length > 0 || Boolean(fallbackPatch);
-	return <View><Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpenOverride(!open)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, pressed && feedback.pressed]}><Feather name="edit-3" size={iconSize.xs} color={t.accent} /><Text numberOfLines={2} style={styles.activitySummary}>{title}</Text>{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}</Pressable>{open ? <View style={styles.activityDetail}>{files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} live={live} />)}{fallbackPatch ? <PatchBlock patch={fallbackPatch} truncated={fallbackPatchTruncated} /> : null}</View> : null}</View>;
+	const [open, setOpen] = useState(false);
+	const files = fileChanges(activity.detail?.files);
+	const step = activityStepLabel(activity);
+	const failed = isFailedCall(activity);
+	const single = files.length === 1 ? files[0] : undefined;
+	const fallbackPatch = activity.detail?.patchOutput;
+	const expandable = single ? Boolean(single.patch || fallbackPatch) : files.length > 0 || Boolean(fallbackPatch);
+	return <View style={styles.activityWrap}>
+		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
+			<StepLine activity={activity} step={step} failed={failed} />
+			{single && !stepInProgress(activity) ? <DiffStat additions={single.additions} deletions={single.deletions} /> : null}
+			<StepState activity={activity} failed={failed} files={single ? undefined : files} />
+			{expandable ? <FoldChevron open={open} color={t.textTertiary} /> : null}
+		</Pressable>
+		{open ? <View style={styles.activityDetail}>
+			{single?.patch ? <PatchBlock patch={single.patch} truncated={single.patchTruncated} /> : null}
+			{files.length > 1 ? files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} />) : null}
+			{fallbackPatch && !single?.patch ? <PatchBlock patch={fallbackPatch} truncated={activity.detail?.patchOutputTruncated} /> : null}
+		</View> : null}
+	</View>;
 }
 
 function FileChangeRow({ file, live }: { file: ReturnType<typeof fileChanges>[number]; live?: boolean }) {
@@ -1843,31 +1929,99 @@ const ActivityRun = memo(function ActivityRun({ activities }: { activities: Conv
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
-	const [override, setOverride] = useState<boolean | null>(null);
+	// Folded until the reader opens it, even while a step prints: the live row
+	// carries the step under way, so a run does not open and close by itself.
+	const [open, setOpen] = useState(false);
 	const hierarchy = activityHierarchy(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) return <ActivityRow activity={activities[0]} />;
-	const running = activities.some((activity) => activity.status === "running");
-	const failed = activities.filter((activity) => activity.status === "failed").length;
+	const nodes = new Map(hierarchy.map((node) => [node.activity.id, node]));
+	const roots = hierarchy.map((node) => node.activity);
+	const subgroups = groupSimilarActivities(roots);
+	const running = activities.some(stepInProgress);
+	const exited = activities.filter((activity) => nonzeroExit(activity) !== undefined).length;
+	const failed = activities.filter(isFailedCall).length;
 	const cancelled = activities.filter((activity) => activity.status === "cancelled").length;
-	const streaming = activities.some((activity) => activity.status === "running" && Boolean(activity.detail?.output));
-	const open = override ?? streaming;
+	const changed = activities.flatMap((activity) => activity.activityKind === "file_change" ? stepFiles(activity) : []);
 	return <View style={styles.runWrap}>
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			onPress={() => setOverride(!open)}
+			onPress={() => setOpen(!open)}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
 		>
-			<Text style={styles.runText}>{summarizeActivities(activities)}</Text>
+			<Feather name={runGlyph(runMark(activities))} size={iconSize.xs} color={t.textTertiary} />
+			<Text numberOfLines={2} style={styles.runText}>{summarizeActivities(activities)}</Text>
+			{exited ? <Text style={styles.runStopped}>{exited} exited</Text> : null}
 			{failed ? <Text style={styles.runFailed}>{failed} failed</Text> : null}
 			{cancelled ? <Text style={styles.runStopped}>{cancelled} stopped</Text> : null}
+			<DiffStat additions={changed.reduce((sum, file) => sum + file.additions, 0)} deletions={changed.reduce((sum, file) => sum + file.deletions, 0)} />
 			{running ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : null}
 			<FoldChevron open={open} color={t.textTertiary} />
 		</Pressable>
-		{open ? <View style={styles.runDetail}>{hierarchy.map((node) => <ActivityTree key={node.activity.id} node={node} />)}</View> : null}
+		{open
+			? <View style={styles.runDetail}>{subgroups.length === 1 ? <ActivityRows activities={roots} nodes={nodes} /> : subgroups.map((group) => <ActivitySubgroup key={group.map((activity) => activity.id).join(":")} activities={group} nodes={nodes} />)}</View>
+			: <FailedCalls activities={activities} />}
 	</View>;
 }, (prev, next) => sameActivities(prev.activities, next.activities));
+
+/**
+ * The rows of a run. Back-to-back commands that finished and read the same
+ * ("Checked the browser console" twice) show as one row; opening it still
+ * shows every call.
+ */
+function ActivityRows({ activities, nodes }: { activities: readonly ConversationActivity[]; nodes: ReadonlyMap<string, ActivityNode> }) {
+	const rows: ReactNode[] = [];
+	let index = 0;
+	while (index < activities.length) {
+		const activity = activities[index]!;
+		const node = nodes.get(activity.id);
+		if (node && node.children.length > 0) {
+			rows.push(<ActivityTree key={activity.id} node={node} />);
+			index += 1;
+			continue;
+		}
+		const label = repeatableLabel(activity);
+		let end = index + 1;
+		while (label && end < activities.length && !nodes.get(activities[end]!.id)?.children.length && repeatableLabel(activities[end]!) === label) end += 1;
+		rows.push(<ActivityRow key={activity.id} activity={activities[end - 1]!} repeats={activities.slice(index, end - 1)} />);
+		index = end;
+	}
+	return <>{rows}</>;
+}
+
+/**
+ * Steps of one kind inside an opened run ("Read 3 files", "Changed 2 files"),
+ * folded behind their own line when the run holds more than one kind.
+ */
+function ActivitySubgroup({ activities, nodes }: { activities: ConversationActivity[]; nodes: ReadonlyMap<string, ActivityNode> }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
+	const [open, setOpen] = useState(false);
+	const nested = activities.some((activity) => nodes.get(activity.id)?.children.length || activity.detail?.parentProviderItemId);
+	if (activities.length === 1 || nested) return <ActivityRows activities={activities} nodes={nodes} />;
+	return <View>
+		<Pressable
+			accessibilityRole="button"
+			accessibilityState={{ expanded: open }}
+			onPress={() => setOpen(!open)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.runSummary, pressed && feedback.pressed]}
+		>
+			<Text numberOfLines={2} style={styles.runText}>{summarizeSubgroup(activities, { summarizeActions: summarizeAOActions })}</Text>
+			<FoldChevron open={open} color={t.textTertiary} />
+		</Pressable>
+		{open ? <View style={styles.subgroupBody}><ActivityRows activities={activities} nodes={nodes} /></View> : <FailedCalls activities={activities} />}
+	</View>;
+}
+
+/** Calls that really failed stay in view when the steps around them fold. */
+function FailedCalls({ activities }: { activities: readonly ConversationActivity[] }) {
+	const failed = activities.filter(isFailedCall);
+	if (failed.length === 0) return null;
+	return <View>{failed.map((activity) => <ActivityRow key={activity.id} activity={activity} />)}</View>;
+}
 
 function ActivityTree({ node }: { node: ActivityNode }) {
 	return <View><ActivityRow activity={node.activity} />{node.children.length ? <NestedAgentRun nodes={node.children} /> : null}</View>;
@@ -2286,15 +2440,6 @@ function sentenceCase(value: string): string { return value ? value[0].toUpperCa
 
 function lastLine(value: string): string { return value.trimEnd().split("\n").at(-1) ?? ""; }
 
-function activityMeta(activity: ConversationActivity): { icon: keyof typeof Feather.glyphMap; prefix?: string; color(t: Theme): string } {
-	switch (activity.activityKind) {
-		case "command": return { icon: "terminal", color: (t) => activity.status === "failed" ? t.red : t.textTertiary };
-		case "file_change": return { icon: "edit-3", prefix: "Changed", color: (t) => t.accent };
-		case "mcp_tool": return { icon: "tool", prefix: activity.detail?.server ? `${activity.detail.server} ·` : "MCP ·", color: (t) => t.textSecondary };
-		case "auto_review": return { icon: "shield", prefix: "Reviewed", color: (t) => t.green };
-		default: return { icon: "activity", color: (t) => t.textTertiary };
-	}
-}
 
 function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; const seconds = Math.round(ms / 1000); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`; }
 /** The Review pill's drawn height; its hit slop makes up the rest of a touch target. */
@@ -2358,6 +2503,21 @@ const makeStyles = (t: Theme) => {
 		activityRowStatic: { minHeight: 0, paddingVertical: space.sm },
 		activitySummary: { flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontFamily: t.fontMono },
 		server: { color: t.textTertiary, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
+		// A step's line: mark, verb, then the target as a quiet chip. The verb holds
+		// its width beside a target, so a long path gives way first.
+		stepLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.xs },
+		stepVerb: { flexShrink: 1, color: t.textSecondary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		stepVerbFixed: { flexShrink: 0, maxWidth: "60%" },
+		stepSummary: { flex: 1 },
+		stepTarget: { flexShrink: 1, minWidth: 0, color: t.textTertiary, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, borderWidth: rowDividerWidth, borderColor: t.borderSubtle, borderRadius: radius.xs, borderCurve: "continuous", paddingHorizontal: space.xxs, overflow: "hidden" },
+		stepTargetCode: { fontFamily: t.fontMono },
+		stepSite: { flexShrink: 1, color: t.textTertiary, fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, fontWeight: "500" },
+		stepExtra: { color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
+		stepServer: { flexShrink: 1, color: t.textFaint, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize },
+		stepStat: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
+		stepExit: { fontFamily: t.fontMono, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"], color: t.textFaint },
+		commandBody: { gap: space.xs },
+		subgroupBody: { paddingLeft: space.sm },
 		activityProgress: { fontFamily: "DMSans_400Regular", maxWidth: "28%", color: t.textFaint, fontSize: type.footnote.fontSize },
 		activityStopped: { fontFamily: "DMSans_600SemiBold", color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		activityDetail: { marginLeft: space.xl, marginBottom: space.xs, borderLeftWidth: rowDividerWidth, borderLeftColor: t.borderSubtle, paddingLeft: space.md, gap: space.xs },
