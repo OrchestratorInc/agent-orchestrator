@@ -49,8 +49,8 @@ func SessionConfigFromEnv() SessionConfig {
 		Canvas:             os.Getenv(config.EnvCanvas) == "1",
 		ShellTerminal:      os.Getenv(caller.ShellTerminalEnv) != "",
 		Token:              strings.TrimSpace(os.Getenv(agentTokenEnv)),
-		DataDir:            strings.TrimSpace(os.Getenv("AO_DATA_DIR")),
-		RunFile:            strings.TrimSpace(os.Getenv("AO_RUN_FILE")),
+		DataDir:            os.Getenv("AO_DATA_DIR"),
+		RunFile:            os.Getenv("AO_RUN_FILE"),
 	}
 }
 

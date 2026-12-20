@@ -43,7 +43,7 @@ func (s *server) callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input 
 	}
 	var screenshot string
 	if action == "screenshot" {
-		dir := strings.TrimSpace(s.cfg.DataDir)
+		dir := s.cfg.DataDir
 		if dir == "" {
 			_, resolved, _, err := config.ResolvePaths()
 			if err != nil {
@@ -92,8 +92,8 @@ func (s *server) browserEnv() []string {
 		{"AO_SESSION_ID", s.cfg.sessionID()},
 		{"AO_BROWSER_CAPABILITY", strings.TrimSpace(s.cfg.BrowserCapability)},
 		{"AO_AGENT_BROWSER_URL", strings.TrimSpace(s.cfg.AgentBrowserURL)},
-		{"AO_DATA_DIR", strings.TrimSpace(s.cfg.DataDir)},
-		{"AO_RUN_FILE", strings.TrimSpace(s.cfg.RunFile)},
+		{"AO_DATA_DIR", s.cfg.DataDir},
+		{"AO_RUN_FILE", s.cfg.RunFile},
 		{"AO_SIDE_CONVERSATION_ID", strings.TrimSpace(s.cfg.SideConversationID)},
 		{agentTokenEnv, strings.TrimSpace(s.cfg.Token)},
 	}
