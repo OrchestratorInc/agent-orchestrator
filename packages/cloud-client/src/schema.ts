@@ -5161,6 +5161,8 @@ export interface components {
                  */
                 sidecarGzip?: string;
             };
+            /** @description Why a conversation the session has is not in transcript: too_large when it is over the request's maxTranscriptBytes. The session continues from handoffNote. Clients must tolerate reasons added later. Absent when nothing was left out, and from an older control plane, which leaves one out without saying so. */
+            transcriptOmitted?: string;
         };
         /** @description An export AO Cloud's worker is still on. Ask again with its moveId (GET .../move/export/{moveId}, or POST .../move/export?moveId=) for its result; do not start another move. */
         SessionMoveExportRunning: {
@@ -5898,6 +5900,16 @@ export interface components {
              * @description The largest file one session attachment may be, in bytes. Sent with attachments in features and omitted without it.
              */
             maxAttachmentBytes?: number;
+            /**
+             * Format: int64
+             * @description The longest conversation a session moving here may bring (putSessionTranscriptImport), in bytes, unzipped. Sent with session.transcriptImport in features. Absent from older control planes: read that as 67108864 (64 MiB).
+             */
+            maxTranscriptBytes?: number;
+            /**
+             * Format: int64
+             * @description The most that conversation's upload may be, in bytes, gzipped. Sent with maxTranscriptBytes. Absent from older control planes: read that as 33554432 (32 MiB).
+             */
+            maxTranscriptUploadBytes?: number;
             /** @description The organization may connect its own Coder deployment: it holds the coder capability (WorkOS metadata capabilities=coder), or the deployment offers coder without gating it. Also true while the organization still has a stored connection, so it can inspect or clear one. Absent from older control planes. */
             customCoder?: boolean;
             /** @description Whether cloud sessions keep artifact files. When false the artifact routes return 404 and requestedOutput "artifact" is rejected. Older control planes omit it. */
@@ -11198,6 +11210,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted. Without it the limit is 67108864 (64 MiB). */
+        MoveMaxTranscriptBytes: number;
         /** @description The skill's folder name, one path segment. */
         SkillFolder: string;
         /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
@@ -15241,6 +15255,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted. Without it the limit is 67108864 (64 MiB). */
+                maxTranscriptBytes?: components["parameters"]["MoveMaxTranscriptBytes"];
             };
             header?: never;
             path: {
@@ -15305,7 +15321,10 @@ export interface operations {
     };
     getSessionMoveExport: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted. Without it the limit is 67108864 (64 MiB). */
+                maxTranscriptBytes?: components["parameters"]["MoveMaxTranscriptBytes"];
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
