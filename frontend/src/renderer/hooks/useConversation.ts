@@ -18,6 +18,7 @@ import {
 	type QueryKey,
 	hashKey,
 	infiniteQueryOptions,
+	notifyManager,
 	replaceEqualDeep,
 	useInfiniteQuery,
 	useIsMutating,
@@ -1532,21 +1533,27 @@ function applyLiveDeltaOverlayToPage(
 export function applyLiveChatDelta(queryClient: QueryClient, delta: LiveChatDelta): boolean {
 	recordLiveDelta(queryClient, delta);
 	const key = conversationQueryKey(delta.sessionId);
-	if (!queryClient.getQueryCache().find({ queryKey: key, type: "active" })) return false;
+	const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 	const live = current?.pages[0];
 	if (!current || !live) return false;
 	const { snapshot, needsRefresh } = applyLiveDeltaToSnapshot(live, delta);
 	if (snapshot !== live) {
+		const wasInvalidated = Boolean(query?.state.isInvalidated);
 		const origin = liveDeltaOrigin.get(live) ?? live;
 		liveDeltaOrigin.set(snapshot, origin);
-		const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
-			...current,
-			pages: [snapshot, ...current.pages.slice(1)],
+		notifyManager.batch(() => {
+			const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, {
+				...current,
+				pages: [snapshot, ...current.pages.slice(1)],
+			});
+			if (written?.pages[0]) {
+				liveDeltaOrigin.set(written.pages[0], origin);
+			}
+			if (wasInvalidated) {
+				query?.setState({ isInvalidated: true });
+			}
 		});
-		if (written?.pages[0]) {
-			liveDeltaOrigin.set(written.pages[0], origin);
-		}
 	}
 	return needsRefresh;
 }

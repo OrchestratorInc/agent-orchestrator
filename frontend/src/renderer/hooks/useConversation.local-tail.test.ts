@@ -636,4 +636,53 @@ describe("applyLiveChatDelta", () => {
 			clearLiveChatDeltas(client);
 		}
 	});
+
+	it("patches a prefetched inactive conversation snapshot before mount and preserves invalidation state", async () => {
+		getMock.mockResolvedValueOnce(wire({
+			oldestSequence: 1,
+			latestSequence: 1,
+			activeBranchId: "b1",
+			turns: [wireTurn("t1", "running")],
+			messages: [wireMessage("m1", "t1", 1, "hi")],
+		}));
+		await client.prefetchInfiniteQuery(conversationQueryOptions("s1"));
+		expect(client.getQueryCache().find({ queryKey: key, type: "active" })).toBeUndefined();
+
+		try {
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "other-branch", turnId: "t1", messageId: "a-wrong",
+				sequence: 2, revision: 0, delta: "Ignored", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 0, delta: "Opening", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1"]);
+			expect(cached()?.pages[0].items[1]).toMatchObject({ id: "a1", revision: 0, text: "Opening", streaming: true });
+
+			const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+			const unsub = observer.subscribe(() => {});
+			try {
+				const initial = observer.getCurrentResult().data;
+				expect(initial?.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1"]);
+				expect(initial?.pages[0].items[1]).toMatchObject({ id: "a1", revision: 0, text: "Opening", streaming: true });
+				expect(getMock).toHaveBeenCalledTimes(1);
+			} finally {
+				unsub();
+			}
+
+			await client.invalidateQueries({ queryKey: key, refetchType: "none" });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a1",
+				sequence: 2, revision: 1, delta: " delta", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items[1]).toMatchObject({ id: "a1", revision: 1, text: "Opening delta", streaming: true });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			clearLiveChatDeltas(client);
+		}
+	});
 });
