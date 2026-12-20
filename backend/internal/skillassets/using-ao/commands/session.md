@@ -329,7 +329,7 @@ ao session keep-awake <id> --host cloud [flags]
 |---|---|---|
 | `--for duration` | How long, in whole minutes from 5m to 24h | `4h` |
 | `--off` | Let it pause when idle again | - |
-| `--json` | Print `{sessionId, keepAwakeUntil}` | - |
+| `--json` | Print `{sessionId, keepAwakeUntil}`; with `--off`, only `{sessionId}` | - |
 
 **Examples:**
 
