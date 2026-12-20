@@ -797,6 +797,11 @@ UPDATE conversation_turns
 SET state = 'running', started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
 
+-- name: SetConversationTurnDispatchedSettings :exec
+UPDATE conversation_turns
+SET model = ?, reasoning_effort = ?
+WHERE id = ? AND conversation_id = ?;
+
 -- name: SettleConversationTurn :exec
 UPDATE conversation_turns
 SET state = sqlc.arg(state), error_message = sqlc.arg(error_message), failure_code = sqlc.arg(failure_code),

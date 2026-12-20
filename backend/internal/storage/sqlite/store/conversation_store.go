@@ -1829,6 +1829,21 @@ func (s *Store) MarkTurnDispatching(ctx context.Context, turnID string) error {
 	return nil
 }
 
+// SetTurnDispatchedSettings records the model and effort a turn was dispatched with.
+func (s *Store) SetTurnDispatchedSettings(ctx context.Context, conversationID, turnID, model, reasoningEffort string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetConversationTurnDispatchedSettings(ctx, gen.SetConversationTurnDispatchedSettingsParams{
+		Model:           model,
+		ReasoningEffort: reasoningEffort,
+		ID:              turnID,
+		ConversationID:  conversationID,
+	}); err != nil {
+		return errors.Errorf("record turn %s dispatched settings: %w", turnID, err)
+	}
+	return nil
+}
+
 // RecordProviderInput saves the exact combined text for native replay. A normal
 // send records it before provider I/O; an accepted steer records it afterward.
 func (s *Store) RecordProviderInput(ctx context.Context, turnID, text string) error {
@@ -5462,6 +5477,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		BranchID:           row.BranchID,
 		HandledBySessionID: row.HandledBySessionID,
 		ProviderTurnID:     row.ProviderTurnID,
+		Model:              row.Model,
+		ReasoningEffort:    row.ReasoningEffort,
 		ProviderInputText:  row.ProviderInputText,
 		State:              row.State,
 		ErrorMessage:       row.ErrorMessage,

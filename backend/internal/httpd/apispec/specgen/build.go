@@ -2861,6 +2861,21 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/switch-and-continue", id: "switchAndContinueSessionConversation", tag: "conversations",
+			summary:    "Switch model, settings, or agent mid-turn and continue the interrupted task",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SwitchAndContinueConversationRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SwitchAndContinueConversationResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/stop-turn", id: "stopSessionTurn", tag: "sessions",
 			summary:    "Stop an active turn without ending the session",
 			pathParams: []any{controllers.SessionIDParam{}},

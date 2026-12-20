@@ -718,7 +718,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx, request.QueuedTurnID)
 	}
 	if request.Force {
-		beginHandoff = source.BeginForcedBranchHandoff
+		if request.KeepQueue {
+			beginHandoff = source.BeginForcedBranchHandoffPreservingQueue
+		} else {
+			beginHandoff = source.BeginForcedBranchHandoff
+		}
 	}
 	forced, err := beginHandoff(ctx)
 	if err != nil {

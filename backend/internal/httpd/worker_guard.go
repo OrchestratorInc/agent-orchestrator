@@ -138,7 +138,7 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	if command, ok := userSettingRoutes[route]; ok {
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
-	if route == "POST /api/v1/sessions/{sessionId}/provider-switch" && switchLoosens(r) {
+	if (route == "POST /api/v1/sessions/{sessionId}/provider-switch" || route == "POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue") && switchLoosens(r) {
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
 	return "", ""

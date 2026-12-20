@@ -374,3 +374,55 @@ func TestFreshSessionRequiresStableMessageAndSetsResetIntent(t *testing.T) {
 		t.Fatalf("reset request: %d %s %+v", status, response, svc.switchRequest)
 	}
 }
+
+type fakeSwitchAndContinueService struct {
+	*fakeConversationService
+	req    chatsvc.SwitchAndContinueRequest
+	result chatsvc.SwitchAndContinueResult
+	err    error
+}
+
+func (f *fakeSwitchAndContinueService) SwitchAndContinue(_ context.Context, _ domain.SessionID, req chatsvc.SwitchAndContinueRequest) (chatsvc.SwitchAndContinueResult, error) {
+	f.req = req
+	return f.result, f.err
+}
+
+func TestSwitchAndContinueRouteValidationAndResponse(t *testing.T) {
+	svc := &fakeSwitchAndContinueService{
+		fakeConversationService: &fakeConversationService{},
+		result: chatsvc.SwitchAndContinueResult{
+			Harness:              domain.HarnessClaudeCode,
+			Outcome:              "switched_and_continued",
+			Continued:            true,
+			PreservedQueuedCount: 2,
+			Settings:             domain.ConversationSettings{Model: "claude-opus-4-6", ApprovalMode: domain.PermissionModeAuto},
+			Turn: &domain.ConversationTurn{
+				ID:             "turn-cont",
+				ProviderTurnID: "provider-cont",
+				State:          domain.TurnStateRunning,
+			},
+		},
+	}
+
+	status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"model":"claude-opus-4-6"}`)
+	if status != http.StatusBadRequest || !bytes.Contains(body, []byte("INVALID_IDEMPOTENCY_KEY")) {
+		t.Fatalf("missing idempotencyKey = %d %s", status, body)
+	}
+
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"idempotencyKey":"k1","targetHarness":"claude-code","model":"claude-opus-4-6","configOptions":{"model":{"value":"claude-opus-4-6"}}}`)
+	if status != http.StatusOK {
+		t.Fatalf("switch-and-continue = %d %s", status, body)
+	}
+	if svc.req.IdempotencyKey != "k1" || svc.req.ConfigOptions["model"].Select != "claude-opus-4-6" {
+		t.Fatalf("service request = %+v", svc.req)
+	}
+	if !bytes.Contains(body, []byte(`"outcome":"switched_and_continued"`)) || !bytes.Contains(body, []byte(`"preservedQueuedCount":2`)) || !bytes.Contains(body, []byte(`"turnId":"turn-cont"`)) {
+		t.Fatalf("response body = %s", body)
+	}
+
+	svc.err = &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "answer approval first"}
+	status, body = providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/conversation/switch-and-continue", `{"idempotencyKey":"k2","model":"claude-opus-4-6"}`)
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("PROVIDER_SWITCH_pending_interaction")) {
+		t.Fatalf("pending interaction = %d %s", status, body)
+	}
+}

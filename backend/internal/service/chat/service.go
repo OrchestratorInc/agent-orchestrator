@@ -175,7 +175,8 @@ type Service struct {
 	probeLocks         map[domain.AgentHarness]*sync.Mutex
 	probed             map[domain.AgentHarness]ports.ChatCapabilities
 	prewarming         sync.Map // domain.AgentHarness -> struct{}
-	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
+	providerSwitches       sync.Map // domain.SessionID -> chan struct{}, one switch at a time
+	switchContinueOutcomes sync.Map // "<sessionID>\x00<idempotencyKey>" -> SwitchAndContinueResult
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
@@ -3446,6 +3447,17 @@ func (s *Service) SetConfigOption(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value)
+}
+
+func (s *Service) setConfigOptionLocked(
+	ctx context.Context,
+	record domain.SessionRecord,
+	controller *Controller,
+	configID string,
+	value ports.ChatConfigOptionValue,
+) ([]ports.ChatConfigOption, error) {
+	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
@@ -3458,6 +3470,7 @@ func (s *Service) SetConfigOption(
 	previous := controller.Settings()
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
+	var err error
 	if aoAutoApprove {
 		options, err = configurer.ListConfigOptions(ctx)
 	} else {

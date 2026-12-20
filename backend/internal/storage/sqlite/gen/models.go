@@ -509,6 +509,8 @@ type ConversationTurn struct {
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
 	ProviderSwitchJson    string
+	Model                 string
+	ReasoningEffort       string
 }
 
 type DeletedSessionAccountUsage struct {

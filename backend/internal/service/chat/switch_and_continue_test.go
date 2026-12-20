@@ -1,0 +1,404 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+type switchContinueFakeConversation struct {
+	*fakeConversation
+
+	cfgMu             sync.Mutex
+	options           []ports.ChatConfigOption
+	validateSwitchErr error
+	interruptCalls    int
+	interruptMode     string // "interrupt" | "already_completed" | "no_active_turn"
+	onInterruptHook   func(turnID string)
+}
+
+func newSwitchContinueFakeConversation() *switchContinueFakeConversation {
+	return &switchContinueFakeConversation{
+		fakeConversation: newFakeConversation(),
+		interruptMode:    "interrupt",
+		options: []ports.ChatConfigOption{{
+			ID:       "model",
+			Category: "model",
+			Name:     "Model",
+			Type:     ports.ChatConfigOptionSelect,
+			Current:  ports.ChatConfigOptionValue{Select: "sonnet"},
+			Choices: []ports.ChatConfigOptionChoice{
+				{Value: "sonnet", Name: "Sonnet"},
+				{Value: "opus", Name: "Opus"},
+			},
+		}},
+	}
+}
+
+func (c *switchContinueFakeConversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	out := make([]ports.ChatConfigOption, len(c.options))
+	for i, opt := range c.options {
+		opt.Choices = slices.Clone(opt.Choices)
+		out[i] = opt
+	}
+	return out, nil
+}
+
+func (c *switchContinueFakeConversation) SetConfigOption(_ context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	for i := range c.options {
+		if c.options[i].ID == id {
+			c.options[i].Current = value
+		}
+	}
+	out := make([]ports.ChatConfigOption, len(c.options))
+	for i, opt := range c.options {
+		opt.Choices = slices.Clone(opt.Choices)
+		out[i] = opt
+	}
+	return out, nil
+}
+
+func (c *switchContinueFakeConversation) ValidateModelSwitch(_ context.Context, model string) error {
+	c.cfgMu.Lock()
+	err := c.validateSwitchErr
+	c.cfgMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *switchContinueFakeConversation) Interrupt(_ context.Context, providerTurnID string) error {
+	c.cfgMu.Lock()
+	c.interruptCalls++
+	mode := c.interruptMode
+	hook := c.onInterruptHook
+	c.cfgMu.Unlock()
+	if hook != nil {
+		hook(providerTurnID)
+	}
+	switch mode {
+	case "already_completed":
+		c.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: providerTurnID,
+			TurnState:      domain.TurnStateCompleted,
+		})
+		return nil
+	case "no_active_turn":
+		return ports.ErrChatNoActiveTurn
+	default:
+		c.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: providerTurnID,
+			TurnState:      domain.TurnStateInterrupted,
+		})
+		return nil
+	}
+}
+
+func TestSwitchAndContinueSameAgentPreservesQueueApprovalsAndRecordsModels(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		Model:        "sonnet",
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+
+	firstTurn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "implement switch ui", ClientMessageID: "req-1", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("Send running: %v", err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: firstTurn.ProviderTurnID})
+
+	// Queue a follow-up message while turn #1 is running.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "follow up after switch", ClientMessageID: "req-queued", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[0].State == domain.TurnStateRunning && s.Turns[1].State == domain.TurnStateQueued
+	})
+
+	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "switch-same-1",
+		Model:          "opus",
+		ConfigOptions: map[string]ports.ChatConfigOptionValue{
+			"model": {Select: "opus"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SwitchAndContinue: %v", err)
+	}
+	if !result.Continued || result.Outcome != "switched_and_continued" || result.PreservedQueuedCount != 1 || result.AlreadyApplied {
+		t.Fatalf("result = %+v, want switched_and_continued with 1 preserved queued turn", result)
+	}
+	if result.Settings.Model != "opus" || result.Settings.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("settings = %+v, want Model=opus and preserved ApprovalMode=auto", result.Settings)
+	}
+	if result.Turn == nil || result.Turn.Model != "opus" {
+		t.Fatalf("continuation turn = %+v, want Model=opus", result.Turn)
+	}
+
+	// Only the continuation turn should have been dispatched ahead of the queued message.
+	sent := conv.sentTexts()
+	if len(sent) != 2 {
+		t.Fatalf("sent = %v, want initial turn + continuation turn before queued message", sent)
+	}
+	if !strings.Contains(sent[1], "implement switch ui") {
+		t.Fatalf("continuation prompt = %q, want context from stopped turn", sent[1])
+	}
+
+	// Verify turns record exact active/dispatched models and queued turn stays queued until continuation finishes.
+	midSnap := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 3 && s.Turns[2].State == domain.TurnStateRunning
+	})
+	if midSnap.Turns[0].Model != "sonnet" || midSnap.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("first turn = %+v, want interrupted on sonnet", midSnap.Turns[0])
+	}
+	if midSnap.Turns[1].State != domain.TurnStateQueued {
+		t.Fatalf("queued turn = %+v, want still queued behind continuation", midSnap.Turns[1])
+	}
+	if midSnap.Turns[2].Model != "opus" {
+		t.Fatalf("continuation turn = %+v, want Model=opus", midSnap.Turns[2])
+	}
+
+	// Duplicate retry with the same idempotencyKey must not re-interrupt or duplicate work.
+	retryRes, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "switch-same-1",
+		Model:          "opus",
+	})
+	if err != nil {
+		t.Fatalf("retry SwitchAndContinue: %v", err)
+	}
+	if !retryRes.AlreadyApplied {
+		t.Fatalf("retry result = %+v, want AlreadyApplied=true", retryRes)
+	}
+	conv.cfgMu.Lock()
+	interrupts := conv.interruptCalls
+	conv.cfgMu.Unlock()
+	if interrupts != 1 || len(conv.sentTexts()) != 2 {
+		t.Fatalf("retry caused extra work: interrupts=%d sent=%v", interrupts, conv.sentTexts())
+	}
+
+	// Completing the continuation turn drains the preserved queued message on the new model.
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: result.Turn.ProviderTurnID,
+		TurnState:      domain.TurnStateCompleted,
+	})
+	doneSnap := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return s.Turns[1].State == domain.TurnStateRunning && len(conv.sentTexts()) >= 3 && s.Turns[1].Model != ""
+	})
+	if doneSnap.Turns[1].Model != "opus" {
+		t.Fatalf("drained queued turn model = %q, want opus", doneSnap.Turns[1].Model)
+	}
+	if got := conv.sentTexts(); len(got) != 3 || !strings.Contains(got[2], "follow up after switch") {
+		t.Fatalf("sent after drain = %v, want queued turn drained third", got)
+	}
+}
+
+func TestSwitchAndContinueRefusesPendingApprovalPreservingState(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "sonnet"}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "run tool", ClientMessageID: "req-approval", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	conv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventApprovalRequested,
+		ProviderTurnID: turn.ProviderTurnID,
+		ProviderItemID: "approval-1",
+		RequestID:      "approval-1",
+		ActivityKind:   domain.ActivityKindCommand,
+		ActivityStatus: domain.ActivityStatusPending,
+		Summary:        "rm -rf build",
+		Decisions: []ports.ChatDecisionOption{
+			{ID: "accept", Label: "Approve", Kind: ports.ChatDecisionAllowOnce},
+		},
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued behind approval", ClientMessageID: "req-queued", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatalf("ConversationForSession: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		pending, _ := h.st.HasPendingConversationInteractions(ctx, conversation.ID)
+		return pending && len(s.Turns) == 2
+	})
+
+	_, err = h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "blocked-by-approval",
+		Model:          "opus",
+	})
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalPendingInteraction {
+		t.Fatalf("err = %v, want ProviderSwitchRefusalPendingInteraction", err)
+	}
+	if pending, err := h.st.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || !pending {
+		t.Fatalf("pending interaction = %v, %v; want approval untouched", pending, err)
+	}
+	conv.cfgMu.Lock()
+	interrupts := conv.interruptCalls
+	conv.cfgMu.Unlock()
+	if interrupts != 0 || len(conv.sentTexts()) != 1 {
+		t.Fatalf("approval refusal mutated execution: interrupts=%d sent=%v", interrupts, conv.sentTexts())
+	}
+}
+
+func TestSwitchAndContinueAvoidsDuplicateWhenTurnCompletesDuringSwitchRace(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	conv.interruptMode = "already_completed"
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "almost done", ClientMessageID: "req-race", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "queued next", ClientMessageID: "req-next", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "race-key",
+		Model:          "opus",
+		ConfigOptions: map[string]ports.ChatConfigOptionValue{
+			"model": {Select: "opus"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SwitchAndContinue: %v", err)
+	}
+	if result.Continued || result.Outcome != "already_completed" {
+		t.Fatalf("result = %+v, want already_completed without duplicate continuation", result)
+	}
+
+	// Queued turn should drain on the new model without any duplicate continuation turn.
+	doneSnap := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateRunning
+	})
+	if doneSnap.Turns[1].Model != "opus" {
+		t.Fatalf("drained queued turn model = %q, want opus", doneSnap.Turns[1].Model)
+	}
+	if got := conv.sentTexts(); len(got) != 2 || got[1] != "queued next" {
+		t.Fatalf("sent = %v, want only original + queued turn (no duplicate continuation)", got)
+	}
+
+	// Retrying the same key keeps AlreadyApplied and executes nothing else.
+	retry, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "race-key",
+		Model:          "opus",
+	})
+	if err != nil || !retry.AlreadyApplied || retry.Continued {
+		t.Fatalf("retry = %+v, %v; want AlreadyApplied=true Continued=false", retry, err)
+	}
+}
+
+func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "partial work on codex", ClientMessageID: "cross-1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send running: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "run after continuation", ClientMessageID: "cross-queued", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[0].State == domain.TurnStateRunning && s.Turns[1].State == domain.TurnStateQueued
+	})
+
+	driver.mu.Lock()
+	targetConv := driver.fresh
+	driver.mu.Unlock()
+
+	result, err := h.svc.SwitchAndContinue(ctx, testSession, chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey: "cross-agent-1",
+		TargetHarness:  domain.HarnessClaudeCode,
+		Model:          "claude-opus",
+	})
+	if err != nil {
+		t.Fatalf("SwitchAndContinue cross-agent: %v", err)
+	}
+	if !result.Continued || result.Harness != domain.HarnessClaudeCode || result.PreservedQueuedCount != 1 {
+		t.Fatalf("result = %+v, want continued on claude-code with 1 preserved queued turn", result)
+	}
+	if result.Turn == nil || result.Turn.Model != "claude-opus" {
+		t.Fatalf("continuation turn = %+v, want Model=claude-opus", result.Turn)
+	}
+
+	targetSent := targetConv.sentTexts()
+	if len(targetSent) != 1 || !strings.Contains(targetSent[0], "partial work on codex") {
+		t.Fatalf("target received %v, want continuation turn first", targetSent)
+	}
+
+	// Queued message remains queued until the continuation turn finishes.
+	midSnap := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 3 && s.Turns[2].State == domain.TurnStateRunning
+	})
+	if midSnap.Turns[1].State != domain.TurnStateQueued {
+		t.Fatalf("queued turn = %+v, want still queued", midSnap.Turns[1])
+	}
+
+	targetConv.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventTurnCompleted,
+		ProviderTurnID: result.Turn.ProviderTurnID,
+		TurnState:      domain.TurnStateCompleted,
+	})
+	var after []string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if after = targetConv.sentTexts(); len(after) >= 2 {
+			break
+		}
+	}
+	if len(after) != 2 || !strings.Contains(after[1], "run after continuation") {
+		t.Fatalf("target sent after completion = %v, want preserved queued prompt second", after)
+	}
+}

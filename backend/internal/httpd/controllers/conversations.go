@@ -95,6 +95,10 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+type switchAndContinueService interface {
+	SwitchAndContinue(context.Context, domain.SessionID, chatsvc.SwitchAndContinueRequest) (chatsvc.SwitchAndContinueResult, error)
+}
+
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
 	Svc ConversationService
@@ -173,6 +177,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
 	r.Patch("/sessions/{sessionId}/conversation/settings", c.setSettings)
+	r.Post("/sessions/{sessionId}/conversation/switch-and-continue", c.switchAndContinue)
 	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollbackPreview)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollback)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/edit", c.editMessage)
@@ -1019,6 +1024,101 @@ func configOptionsPayload(options []ports.ChatConfigOption) ConversationConfigOp
 	return out
 }
 
+func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/switch-and-continue")
+		return
+	}
+	svc, ok := c.Svc.(switchAndContinueService)
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/switch-and-continue")
+		return
+	}
+	var req SwitchAndContinueConversationRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_IDEMPOTENCY_KEY", "idempotencyKey is required", nil)
+		return
+	}
+	permissionMode := domain.PermissionMode(strings.TrimSpace(req.PermissionMode))
+	if req.PermissionMode != "" && !permissionMode.Valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", fmt.Sprintf("unknown approval mode %q", req.PermissionMode), nil)
+		return
+	}
+	configOpts := make(map[string]ports.ChatConfigOptionValue, len(req.ConfigOptions))
+	for configID, opt := range req.ConfigOptions {
+		if (opt.Value == "") == (opt.Enabled == nil) {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_CONFIG_OPTION_VALUE_REQUIRED", fmt.Sprintf("config option %q must provide exactly one of value or enabled", configID), nil)
+			return
+		}
+		configOpts[configID] = ports.ChatConfigOptionValue{Select: opt.Value, Boolean: opt.Enabled}
+	}
+	sessionID := domain.SessionID(chi.URLParam(r, "sessionId"))
+	ctx, cancel := withoutClientCancel(r.Context())
+	defer cancel()
+
+	serviceReq := chatsvc.SwitchAndContinueRequest{
+		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
+		TargetHarness:     domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),
+		Model:             capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
+		ReasoningEffort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.ReasoningEffort))),
+		FastMode:          req.FastMode,
+		PlanMode:          req.PlanMode,
+		PermissionMode:    permissionMode,
+		Ultracode:         req.Ultracode,
+		AutoCompactWindow: req.AutoCompactWindow,
+		ConfigOptions:     configOpts,
+	}
+	var warnings []string
+	if serviceReq.TargetHarness != "" {
+		pickReq := domain.ProviderSwitchRequest{
+			TargetHarness:     serviceReq.TargetHarness,
+			Model:             serviceReq.Model,
+			Effort:            serviceReq.ReasoningEffort,
+			FastMode:          serviceReq.FastMode != nil && *serviceReq.FastMode,
+			PermissionMode:    serviceReq.PermissionMode,
+			AutoCompactWindow: serviceReq.AutoCompactWindow,
+		}
+		var warnErr error
+		warnings, warnErr = c.checkSwitchPicks(ctx, &pickReq)
+		if warnErr != nil {
+			writeProviderSwitchError(w, r, warnErr)
+			return
+		}
+		serviceReq.Model = pickReq.Model
+		serviceReq.ReasoningEffort = pickReq.Effort
+	}
+
+	result, err := svc.SwitchAndContinue(ctx, sessionID, serviceReq)
+	if err != nil {
+		writeProviderSwitchError(w, r, err)
+		return
+	}
+	resp := SwitchAndContinueConversationResponse{
+		Status:               "ok",
+		Harness:              string(result.Harness),
+		Outcome:              result.Outcome,
+		AlreadyApplied:       result.AlreadyApplied,
+		Continued:            result.Continued,
+		PreservedQueuedCount: result.PreservedQueuedCount,
+		Settings:             turnSettingsPayload(result.Settings),
+		Warnings:             warnings,
+	}
+	if result.Turn != nil {
+		resp.Turn = &SendConversationMessageResponse{
+			TurnID:         result.Turn.ID,
+			ProviderTurnID: result.Turn.ProviderTurnID,
+			State:          result.Turn.State,
+		}
+	}
+	if len(result.ConfigOptions) > 0 {
+		resp.ConfigOptions = configOptionsPayload(result.ConfigOptions).Options
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
 func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnSettingsPayload {
 	return ConversationTurnSettingsPayload{
 		Model:           settings.Model,
@@ -1776,6 +1876,8 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			ID:              turn.ID,
 			State:           string(turn.State),
 			ProviderTurnID:  turn.ProviderTurnID,
+			Model:           turn.Model,
+			ReasoningEffort: turn.ReasoningEffort,
 			RetryOfTurnID:   turn.RetryOfTurnID,
 			AnchorSequence:  releasedTurnAnchor(turn),
 			HasRetryAttempt: turn.HasRetryAttempt,
