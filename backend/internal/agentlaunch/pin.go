@@ -116,7 +116,11 @@ func ensureWindowsAOExecutable(shimDir, executable string) error {
 }
 
 func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(string, string) error) error {
-	target := filepath.Join(shimDir, "ao.exe")
+	return ensureExecutableAlias(shimDir, "ao.exe", executable, link)
+}
+
+func ensureExecutableAlias(shimDir, name, executable string, link func(string, string) error) error {
+	target := filepath.Join(shimDir, name)
 	sourceInfo, err := os.Stat(executable)
 	if err != nil {
 		return errors.Errorf("stat Orchestrator executable: %w", err)

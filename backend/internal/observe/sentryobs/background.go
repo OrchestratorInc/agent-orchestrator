@@ -45,6 +45,7 @@ var backgroundOperationLabels = map[string]string{
 	"reaper_tick":          "Reaper tick failed",
 	"reaper_breaker":       "Reaper mass-death breaker tripped",
 	"runtime_observation":  "Runtime observation failed",
+	"created_pr_retry":     "Retrying provider lookup for created PR",
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",

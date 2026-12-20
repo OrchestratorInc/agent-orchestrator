@@ -210,3 +210,26 @@ func TestLoginShellEnvNestedDataDirsDoNotRecurse(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginShellKeepsGHAndAOPins(t *testing.T) {
+	pin, stale, home := loginShellHome(t)
+	writeExecutableFixture(t, filepath.Join(stale, "gh"))
+	path := pin + ":" + stale + ":/bin:/usr/bin"
+	data := filepath.Join(t.TempDir(), "with spaces")
+	env, err := LoginShellEnv(path, func(string) string { return "" }, nil, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["HOME"], env["PATH"] = home, path
+	if err := PinGH(env, filepath.Join(pin, "ao"), data); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.SplitList(env["PATH"])[0], "gh") + "\n" + filepath.Join(pin, "ao")
+	for _, shell := range []string{"/bin/zsh", "/bin/bash"} {
+		t.Run(shell, func(t *testing.T) {
+			if got := runLoginShell(t, env, "", shell, "-lc", "command -v gh; command -v ao"); got != want {
+				t.Fatalf("resolved %q, want %q", got, want)
+			}
+		})
+	}
+}

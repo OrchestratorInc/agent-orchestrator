@@ -142,16 +142,23 @@ func activityMeta(payload []byte) (toolName, toolUseID string) {
 	return p.ToolName, p.ToolUseID
 }
 
-// hookCommandMayChangePR reports whether a post-tool-use payload's shell
-// command (`tool_input.command`, left raw so a string or argv both work)
-// probably changed a pull request.
-func hookCommandMayChangePR(payload []byte) bool {
+// Hook commands arrive as shell text or an argv array. Decode before
+// matching so both the refresh hint and ownership check see the same command.
+func hookShellCommand(payload []byte) string {
 	var p struct {
 		ToolInput struct {
 			Command json.RawMessage `json:"command"`
 		} `json:"tool_input"`
 	}
-	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return ""
+	}
+	var command string
+	var argv []string
+	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		return strings.Join(argv, " ")
+	}
+	return command
 }
 
 func hookIsInterrupt(payload []byte) bool {
@@ -165,21 +172,13 @@ func hookIsInterrupt(payload []byte) bool {
 // command opened, read from the tool result the payload carries
 // (`tool_response`, or Cursor's `tool_output`). The event itself means the
 // tool call finished; a result that names a non-zero exit code yields none.
-func hookCreatedPRURLs(payload []byte) []string {
+func hookCreatedPRURLs(payload []byte, command string) []string {
 	var p struct {
-		ToolInput struct {
-			Command json.RawMessage `json:"command"`
-		} `json:"tool_input"`
 		ToolResponse json.RawMessage `json:"tool_response"`
 		ToolOutput   json.RawMessage `json:"tool_output"`
 	}
 	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
 		return nil
-	}
-	var command string
-	var argv []string
-	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
-		command = strings.Join(argv, " ")
 	}
 	var output strings.Builder
 	for _, raw := range []json.RawMessage{p.ToolResponse, p.ToolOutput} {
@@ -1064,10 +1063,14 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := (event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload))) && hookCommandMayChangePR(payload)
+	var shellCommand string
+	if event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload)) {
+		shellCommand = hookShellCommand(payload)
+	}
+	prMayHaveChanged := domain.CommandMayChangePR(shellCommand)
 	var createdPRs []string
 	if event == "post-tool-use" && prMayHaveChanged {
-		createdPRs = hookCreatedPRURLs(payload)
+		createdPRs = hookCreatedPRURLs(payload, shellCommand)
 	}
 	if !hasActivity && agentSessionID == "" && usage == nil && subagentID == "" && !prMayHaveChanged {
 		// Unknown agent, or an event carrying neither activity nor resumable

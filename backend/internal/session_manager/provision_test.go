@@ -1672,3 +1672,39 @@ func TestOrchestratorProviderDefaultDoesNotInheritSharedModel(t *testing.T) {
 		t.Fatalf("worker model changed to %q", got.Model)
 	}
 }
+
+func TestTerminalGHFallback(t *testing.T) {
+	install, tools := t.TempDir(), t.TempDir()
+	ao, gh := "ao", "gh"
+	if runtime.GOOS == "windows" {
+		ao, gh = "ao.exe", "gh.exe"
+	}
+	exe := filepath.Join(install, ao)
+	for _, path := range []string{exe, filepath.Join(tools, gh)} {
+		if err := os.WriteFile(path, []byte("fake"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := Manager{dataDir: t.TempDir(), executable: func() (string, error) { return exe, nil }, logger: slog.Default()}
+	for _, tc := range []struct {
+		harness domain.AgentHarness
+		mode    domain.SessionMode
+		kind    domain.SessionKind
+		want    bool
+	}{
+		{domain.HarnessCodex, domain.SessionModeTUI, domain.KindWorker, true},
+		{domain.HarnessGemini, domain.SessionModeTUI, domain.KindWorker, true},
+		{domain.HarnessClaudeCode, domain.SessionModeTUI, domain.KindWorker, false},
+		{domain.HarnessCursor, domain.SessionModeTUI, domain.KindWorker, false},
+		{domain.HarnessCodex, domain.SessionModeChat, domain.KindWorker, false},
+		{domain.HarnessCodex, domain.SessionModeTUI, domain.KindOrchestrator, false},
+	} {
+		path := install + string(os.PathListSeparator) + tools
+		env := map[string]string{"PATH": path}
+		m.augmentTerminalPATH(t.Context(), domain.SessionRecord{Kind: tc.kind, Mode: tc.mode, Harness: tc.harness}, env, nil)
+		_, err := os.Stat(filepath.Join(filepath.SplitList(env["PATH"])[0], gh))
+		if (err == nil) != tc.want || !tc.want && env["PATH"] != path {
+			t.Errorf("%+v: PATH=%q, gh stat=%v", tc, env["PATH"], err)
+		}
+	}
+}

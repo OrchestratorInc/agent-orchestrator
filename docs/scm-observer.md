@@ -85,8 +85,15 @@ identity resolution and alias collapse:
    covers topic branches outside the session namespace, which discovery's
    branch-prefix match cannot attribute. `domain.CreatedPRURLs` reads the
    command and its output; the chat controller reports them for chat sessions
-   and the `post-tool-use` hook reports them for terminal sessions. It runs
-   in the background through the same `ClaimPR`, so a PR another active
+   and the post-tool-use hook reports them for terminal sessions. For terminal
+   workers without a known command-and-result hook (currently all except
+   Claude Code and Cursor), a session-local PATH alias forwards to the real
+   `gh`. It reports a successful, non-interactive GitHub.com create only
+   when stdout is a single PR URL. Direct binary paths and interactive stdout
+   bypass capture. The alias posts one activity hint with the URL, without
+   setting an activity state or retrying daemon failures. Only the existing
+   background claim retries provider lookups (logged and reported to Sentry).
+   All three sources use the same `ClaimPR`, so a PR another active
    session owns or one outside the session's repositories is left alone. As
    in discovery, so is a PR older than the session or authored by another
    account.

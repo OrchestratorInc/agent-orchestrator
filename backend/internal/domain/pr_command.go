@@ -6,8 +6,11 @@ import (
 	"strings"
 )
 
+// A repository override can precede the subcommand, including the attached -R form.
+const repoFlag = `(?:\s+(?:-R(?:=|\s+)?|--repo(?:=|\s+))\S+)?`
+
 var (
-	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
+	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?` + repoFlag + `\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?` + repoFlag + `\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
 	shellLineContinuation = regexp.MustCompile(`\\\r?\n`)
 )
 
@@ -30,7 +33,7 @@ func CommandMayChangePR(command string) bool {
 var prCreatingCommand = regexp.MustCompile(
 	"(?:^['\"]?|[\\n;&|(){}`])\\s*" +
 		`(?:(?:command|exec|env|time|noglob|if|then|else|do|while|until|!)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*` +
-		`(?:\S*[/\\])?(?:gh(?:\.exe)?\s+pr|glab(?:\.exe)?\s+mr)\s+(?:create|new)(?:[\s;&|)]|$)`)
+		`(?:\S*[/\\])?(?:gh(?:\.exe)?` + repoFlag + `\s+pr|glab(?:\.exe)?` + repoFlag + `\s+mr)\s+(?:create|new)(?:[\s;&|)]|$)`)
 
 var (
 	// createdPRURL is a whole output line holding one GitHub PR or GitLab MR

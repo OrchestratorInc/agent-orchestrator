@@ -18,7 +18,8 @@ import (
 // bash reads BASH_ENV after its profile, so AO points both at wrappers that
 // run the user's own files first and then put the pin back in front.
 const (
-	envPathPin     = "AO_PATH_PIN"
+	// EnvPathPin lists the PATH entries restored after shell startup.
+	EnvPathPin     = "AO_PATH_PIN"
 	envUserZDOTDIR = "AO_USER_ZDOTDIR"
 	envUserBashEnv = "AO_USER_BASH_ENV"
 )
@@ -82,7 +83,7 @@ func LoginShellEnv(path string, getenv func(string) string, configured map[strin
 		prompt += "; " + repinPromptHook
 	}
 	return map[string]string{
-		envPathPin:       pin,
+		EnvPathPin:       pin,
 		"ZDOTDIR":        dir,
 		envUserZDOTDIR:   userValue("ZDOTDIR", envUserZDOTDIR, func(dir string) string { return filepath.Join(dir, ".zshenv") }),
 		"BASH_ENV":       bashEnv,
@@ -101,7 +102,10 @@ func zshWrapper(name string) string {
 		"AO_USER_ZDOTDIR=\"$ZDOTDIR\"\n" +
 		"ZDOTDIR=\"$_ao_zdotdir\"\n" +
 		"unset _ao_zdotdir\n" +
-		"[[ -n \"$AO_PATH_PIN\" ]] && path=(\"$AO_PATH_PIN\" \"${(@)path:#$AO_PATH_PIN}\")\n" +
+		"if [[ -n \"$AO_PATH_PIN\" ]]; then\n" +
+		"  _ao_pins=(\"${(@s.:.)AO_PATH_PIN}\")\n" +
+		"  path=(\"${_ao_pins[@]}\" \"${(@)path:|_ao_pins}\")\n" +
+		"  unset _ao_pins\nfi\n" +
 		lastInteractiveFile[name]
 }
 

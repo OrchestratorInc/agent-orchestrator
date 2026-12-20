@@ -1999,7 +1999,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w", id, err)
 	}
-	m.augmentRuntimePATHForLaunchBinary(ctx, env, argv)
+	m.augmentTerminalPATH(ctx, rec, env, argv)
 	argv, launchID, err := m.superviseAgentProcess(agent, id, env, argv)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
@@ -5116,7 +5116,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("agent binary", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
-	m.augmentRuntimePATHForLaunchBinary(ctx, env, argv)
+	m.augmentTerminalPATH(ctx, rec, env, argv)
 	launchID := strings.TrimSpace(reservedGeneration)
 	if launchID == "" {
 		argv, launchID, err = m.superviseAgentProcess(agent, rec.ID, env, argv)
@@ -9713,8 +9713,21 @@ func PinnedHookDir(executable func() (string, error), dataDir string) string {
 	return agentlaunch.PinnedDir(executable, dataDir)
 }
 
-func (m *Manager) augmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]string, argv []string) {
+func (m *Manager) augmentTerminalPATH(ctx context.Context, rec domain.SessionRecord, env map[string]string, argv []string) {
 	AugmentRuntimePATHForLaunchBinary(ctx, env, argv, m.lookPath, PinnedHookDir(m.executable, m.dataDir))
+	// Claude Code and Cursor already report shell commands and their output
+	// to post-tool-use. Other terminal hooks may only report activity.
+	if rec.Kind != domain.KindWorker || rec.Mode == domain.SessionModeChat ||
+		rec.Harness == domain.HarnessClaudeCode || rec.Harness == domain.HarnessCursor {
+		return
+	}
+	exe, err := m.executable()
+	if err == nil {
+		err = agentlaunch.PinGH(env, exe, m.dataDir)
+	}
+	if err != nil {
+		m.logger.Warn("terminal gh fallback unavailable", "session", rec.ID, "error", err)
+	}
 }
 
 func boundedConversationFact(value string) string {

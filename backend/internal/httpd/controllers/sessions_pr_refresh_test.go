@@ -19,16 +19,17 @@ type fakePRRefresher struct{ got []domain.SessionID }
 
 func (f *fakePRRefresher) RequestSessionRefresh(id domain.SessionID) { f.got = append(f.got, id) }
 
-type stubActivity struct{}
+type stubActivity struct{ applied int }
 
-func (stubActivity) ApplyActivitySignal(context.Context, domain.SessionID, ports.ActivitySignal) error {
+func (a *stubActivity) ApplyActivitySignal(context.Context, domain.SessionID, ports.ActivitySignal) error {
+	a.applied++
 	return nil
 }
 
 func TestSessionsAPI_ActivityRequestsPRRefreshOnlyWhenFlagged(t *testing.T) {
 	refresh := &fakePRRefresher{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Activity: stubActivity{}, PRRefresh: refresh}, httpd.ControlDeps{}))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Activity: &stubActivity{}, PRRefresh: refresh}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 
 	for _, body := range []string{`{"state":"active"}`, `{"state":"active","prMayHaveChanged":true}`} {
@@ -52,19 +53,24 @@ func (f *fakeCreatedPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []strin
 
 func TestSessionsAPI_ActivityHandsCreatedPRsToTheClaimer(t *testing.T) {
 	claimer := &fakeCreatedPRClaimer{}
+	activity := &stubActivity{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Activity: stubActivity{}, CreatedPRs: claimer}, httpd.ControlDeps{}))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Activity: activity, CreatedPRs: claimer}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 
 	for _, body := range []string{
 		`{"state":"active","prMayHaveChanged":true}`,
-		`{"state":"active","prMayHaveChanged":true,"createdPRs":[" https://github.com/acme/repo/pull/7 ","","https://github.com/acme/repo/pull/8"]}`,
+		`{"state":"active","prMayHaveChanged":true,"createdPRs":["https://github.com/acme/repo/pull/6"]}`,
+		`{"prMayHaveChanged":true,"createdPRs":[" https://github.com/acme/repo/pull/7 ","","https://github.com/acme/repo/pull/8"]}`,
 	} {
 		if got, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/activity", body); status != http.StatusOK {
 			t.Fatalf("activity = %d; body=%s", status, got)
 		}
 	}
-	want := []string{"https://github.com/acme/repo/pull/7", "https://github.com/acme/repo/pull/8"}
+	if activity.applied != 2 {
+		t.Fatalf("applied %d signals; the created-PR hint must not change activity", activity.applied)
+	}
+	want := []string{"https://github.com/acme/repo/pull/6", "https://github.com/acme/repo/pull/7", "https://github.com/acme/repo/pull/8"}
 	if claimer.session != "ao-1" || !slices.Equal(claimer.urls, want) {
 		t.Fatalf("claimed %v for %q, want %v for ao-1", claimer.urls, claimer.session, want)
 	}
