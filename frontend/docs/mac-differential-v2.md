@@ -35,7 +35,7 @@ The signed payload has:
 | `schemaVersion` | Exactly numeric `2`; missing, string or unknown versions deny |
 | `minimumClientVersion` | Canonical exact SemVer; running version must be greater than or equal, with SemVer prerelease ordering |
 | `protocol` | Exactly `ao-mac-differential-v2` |
-| `repository` | Exactly `Untrivial-ai/agent-orchestrator` |
+| `repository` | Exactly `OrchestratorInc/agent-orchestrator` |
 | `channel` | Exactly `nightly` in PR1 |
 | `enabled` | Exactly boolean `true`; false/malformed denies |
 | `issuedAt` | Canonical UTC ISO timestamp, no more than 72 hours old and never in the future |
