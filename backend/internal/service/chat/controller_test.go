@@ -3257,7 +3257,7 @@ func newHarnessWithConversationAndStore(
 	conv ports.ChatConversation,
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 ) *harness {
-	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessCodex)
+	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessClaudeCode)
 }
 
 func newHarnessForHarness(t *testing.T, agentHarness domain.AgentHarness) *harness {

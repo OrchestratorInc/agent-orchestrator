@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -39,6 +40,12 @@ func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspace
 	if len(text) <= limit {
 		return text, nil
 	}
+	return s.SpillAgentText(ctx, id, workspacePath, text, items, limit)
+}
+
+// SpillAgentText writes text to the session's OverflowName attachment whatever
+// its size and returns a pointer to it of at most limit bytes.
+func (s *Store) SpillAgentText(ctx context.Context, id domain.SessionID, workspacePath, text string, items []string, limit int) (string, error) {
 	// The name is the text's digest, so an existing file already holds this
 	// exact text: a batch is rendered once to validate it and again to send it.
 	name := OverflowName(text)
@@ -126,13 +133,20 @@ func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) b
 // a count of the rest.
 func overflowPointer(file string, items []string, limit int) string {
 	var b strings.Builder
-	noun := "updates are"
+	noun := "updates"
 	if len(items) == 1 {
-		noun = "update is"
+		noun = "update"
 	}
-	fmt.Fprintf(&b, "%d %s too long to send inline. Read %s for the full text:", len(items), noun, file)
+	fmt.Fprintf(&b, "Read %s for the full text of %d %s:", file, len(items), noun)
 	for i, item := range items {
 		first, _, _ := strings.Cut(strings.TrimSpace(item), "\n")
+		if len(first) > 120 {
+			cut := 120
+			for cut > 0 && !utf8.RuneStart(first[cut]) {
+				cut--
+			}
+			first = first[:cut] + "…"
+		}
 		line := "\n- " + first
 		if b.Len()+len(line) > limit-64 {
 			fmt.Fprintf(&b, "\n- and %d more in the file", len(items)-i)

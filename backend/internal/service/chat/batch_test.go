@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -737,7 +738,7 @@ func TestDuplicateSteerFallbackReleasesPendingBatch(t *testing.T) {
 }
 
 func TestQueuedBatchDoesNotTruncateProviderInput(t *testing.T) {
-	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
+	h := newHarness(t)
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "active", ClientMessageID: "large-active", Origin: domain.MessageOriginHuman,
@@ -920,7 +921,7 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := awaitSentTexts(h.conv, 1)
-	if len(sent) != 1 || len(sent[0]) > 1024 || !strings.Contains(sent[0], "1 update is too long to send inline") ||
+	if len(sent) != 1 || len(sent[0]) > 1024 || !strings.Contains(sent[0], "for the full text of 1 update:") ||
 		!strings.Contains(sent[0], "- [from worker-1] build finished") {
 		t.Fatalf("provider input = %q, want a short pointer naming the message", sent)
 	}
@@ -961,6 +962,29 @@ func TestCodexGetsAPointerForOrchestratorText(t *testing.T) {
 	}
 }
 
+func TestCodexGetsAPointerForShortOrchestratorText(t *testing.T) {
+	for name, text := range map[string]string{
+		"short":         "build finished",
+		"one long line": strings.Repeat("é", 400),
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace := t.TempDir()
+			h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+			if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: text, ClientMessageID: "s-1",
+				Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}); err != nil {
+				t.Fatal(err)
+			}
+			sent := awaitSentTexts(h.conv, 1)
+			if len(sent) != 1 || !strings.Contains(sent[0], "for the full text of 1 update:") || len(sent[0]) > 250 || !utf8.ValidString(sent[0]) {
+				t.Fatalf("provider input = %q, want a short pointer", sent)
+			}
+			if got := overflowFile(t, workspace, sent[0]); got != "[from worker-1] "+text {
+				t.Fatalf("overflow file = %q", got)
+			}
+		})
+	}
+}
+
 func TestRetryIgnoresAQuotedOverflowPathFromAnotherSession(t *testing.T) {
 	workspace := t.TempDir()
 	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
@@ -997,8 +1021,6 @@ func TestCodexKeepsTextInlineWhenItShould(t *testing.T) {
 			ports.ChatUserMessage{Text: long, ClientMessageID: "h-1", Origin: domain.MessageOriginHuman}},
 		"relayed for the user": {domain.HarnessCodex, tempWorkspace,
 			ports.ChatUserMessage{Text: long, ClientMessageID: "h-2", Origin: domain.MessageOriginAutomation, AuthoredByUser: true}},
-		"short": {domain.HarnessCodex, tempWorkspace,
-			ports.ChatUserMessage{Text: "[from worker-1] done", ClientMessageID: "s-1", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1"}},
 		"merge conflict": {domain.HarnessCodex, tempWorkspace,
 			ports.ChatUserMessage{Text: long, ClientMessageID: domain.PRNudgeClientID("merge-conflict:1", "a"), Origin: domain.MessageOriginAutomation}},
 		"another harness": {domain.HarnessClaudeCode, tempWorkspace,
@@ -1069,7 +1091,7 @@ func TestCodexFoldsABurstOfSmallOrchestratorMessagesIntoOnePointer(t *testing.T)
 	if len(items) != 3 || items[0].Text != "typed while busy" || items[2].Text != conflict {
 		t.Fatalf("items = %+v, want typed, one pointer, merge conflict", items)
 	}
-	if len(items[1].Text) > 1024 || !strings.Contains(items[1].Text, "12 updates are too long") || items[1].SenderSessionID != "" {
+	if len(items[1].Text) > 1024 || !strings.Contains(items[1].Text, "full text of 12 updates:") || items[1].SenderSessionID != "" {
 		t.Fatalf("pointer = %q", items[1].Text)
 	}
 	file := overflowFile(t, workspace, items[1].Text)

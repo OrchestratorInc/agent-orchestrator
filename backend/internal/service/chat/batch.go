@@ -44,8 +44,9 @@ type batchInputItem struct {
 	userSent          bool
 }
 
-// Codex keeps every user input word for word through compaction.
-const codexAgentTextLimit = 1024
+// Codex keeps every user input word for word through compaction, so all
+// Orchestrator text reaches it as a pointer of at most this many bytes.
+const codexPointerLimit = 1024
 
 // queuedBatchInput keeps message boundaries and source identity in the provider
 // input while the persisted transcript retains one message per sender. AO sets
@@ -199,15 +200,19 @@ func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) [
 		texts = append(texts, text)
 		steer = steer || item.Kind == "steer"
 	}
-	limit := attachmentstore.AgentTextLimit
-	if c.harness == domain.HarnessCodex {
-		limit = codexAgentTextLimit
-	}
 	joined := strings.Join(texts, "\n\n---\n\n")
-	if len(texts) == 0 || len(joined) <= limit || c.workspaceDir == "" || c.dataDir == "" {
+	codex := c.harness == domain.HarnessCodex
+	if len(texts) == 0 || (!codex && len(joined) <= attachmentstore.AgentTextLimit) || c.workspaceDir == "" || c.dataDir == "" {
 		return items
 	}
-	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, limit)
+	store := attachmentstore.New(c.dataDir)
+	var pointer string
+	var err error
+	if codex {
+		pointer, err = store.SpillAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, codexPointerLimit)
+	} else {
+		pointer, err = store.FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, attachmentstore.AgentTextLimit)
+	}
 	if err != nil {
 		c.log.Warn("chat: Orchestrator text stays inline; overflow file write failed", "session", c.sessionID, "err", err)
 		return items

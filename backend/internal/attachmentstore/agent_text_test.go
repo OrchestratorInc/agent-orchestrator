@@ -27,7 +27,7 @@ func TestFitAgentText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "2 updates are too long to send inline. Read .ao/attachments/" + OverflowName(long) + " for the full text:\n- CI is failing on PR #1\n- New review comment on PR #1"
+	want := "Read .ao/attachments/" + OverflowName(long) + " for the full text of 2 updates:\n- CI is failing on PR #1\n- New review comment on PR #1"
 	if got != want {
 		t.Fatalf("pointer = %q", got)
 	}
