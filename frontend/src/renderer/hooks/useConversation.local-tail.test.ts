@@ -685,4 +685,198 @@ describe("applyLiveChatDelta", () => {
 			clearLiveChatDeltas(client);
 		}
 	});
+
+	it("marks an inactive prefetched snapshot stale when a new live delta skips sequences while keeping contiguous deltas fresh", async () => {
+		getMock.mockResolvedValueOnce(wire({
+			oldestSequence: 1,
+			latestSequence: 4,
+			activeBranchId: "b1",
+			turns: [wireTurn("t1", "completed"), wireTurn("t2", "running")],
+			messages: [wireMessage("m1", "t1", 1, "hi"), wireMessage("m2", "t2", 4, "next")],
+		}));
+		await client.prefetchInfiniteQuery(conversationQueryOptions("s1"));
+		expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+
+		try {
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "a1",
+				sequence: 5, revision: 0, delta: "Contiguous", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a1", sequence: 5, text: "Contiguous" });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "a2",
+				sequence: 7, revision: 0, delta: "Skipped", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a2", sequence: 7, text: "Skipped" });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "a2",
+				sequence: 7, revision: 1, delta: " more", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.at(-1)).toMatchObject({ id: "a2", sequence: 7, revision: 1, text: "Skipped more" });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			const activeKey = conversationQueryKey("s-active");
+			client.setQueryData<InfiniteData<ConversationSnapshot>>(activeKey, {
+				pages: [page([turn("t1", "running")], [message("m1", "t1", 1, "hi")], { sessionId: "s-active", latestSequence: 4, oldestSequence: 1 })],
+				pageParams: [undefined],
+			});
+			const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s-active"), enabled: true });
+			const unsub = observer.subscribe(() => {});
+			try {
+				expect(applyLiveChatDelta(client, {
+					sessionId: "s-active", conversationId: "c1", branchId: "b1", turnId: "t1", messageId: "a-active",
+					sequence: 6, revision: 0, delta: "Active skip", streaming: true, createdAt: "2026-12-18T12:00:00Z",
+				})).toBe(false);
+				expect(client.getQueryState(activeKey)?.isInvalidated).toBe(false);
+			} finally {
+				unsub();
+			}
+		} finally {
+			clearLiveChatDeltas(client);
+		}
+	});
+
+	it("expires unattended session overlays after the TTL with zero idle timers remaining and caps retained sessions globally", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-12-20T00:00:00Z"));
+		try {
+			expect(applyLiveChatDelta(client, {
+				sessionId: "unattended-1", conversationId: "c-u1", branchId: "b1", turnId: "t1", messageId: "a-u1",
+				sequence: 2, revision: 0, delta: "First orphan", streaming: true, createdAt: "2026-12-20T00:00:00Z",
+			})).toBe(false);
+			expect(vi.getTimerCount()).toBe(1);
+
+			vi.advanceTimersByTime(5_000);
+			expect(applyLiveChatDelta(client, {
+				sessionId: "unattended-2", conversationId: "c-u2", branchId: "b1", turnId: "t1", messageId: "a-u2",
+				sequence: 2, revision: 0, delta: "Second orphan", streaming: true, createdAt: "2026-12-20T00:00:05Z",
+			})).toBe(false);
+			expect(vi.getTimerCount()).toBe(1);
+
+			vi.advanceTimersByTime(10_000);
+			expect(vi.getTimerCount()).toBe(1);
+
+			vi.advanceTimersByTime(5_000);
+			expect(vi.getTimerCount()).toBe(0);
+
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-u1",
+				sessionId: "unattended-1",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "completed")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const expiredFirst = await client.fetchInfiniteQuery(conversationQueryOptions("unattended-1"));
+			expect(expiredFirst.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-u2",
+				sessionId: "unattended-2",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "completed")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const expiredSecond = await client.fetchInfiniteQuery(conversationQueryOptions("unattended-2"));
+			expect(expiredSecond.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+
+			client.clear();
+			expect(vi.getTimerCount()).toBe(0);
+
+			for (let i = 1; i <= 16; i += 1) {
+				applyLiveChatDelta(client, {
+					sessionId: `cap-${i}`, conversationId: `c-cap-${i}`, branchId: "b1", turnId: "t1", messageId: `a-cap-${i}`,
+					sequence: 2, revision: 0, delta: `chunk-${i}`, streaming: true, createdAt: "2026-12-20T00:00:20Z",
+				});
+			}
+			applyLiveChatDelta(client, {
+				sessionId: "cap-1", conversationId: "c-cap-1", branchId: "b1", turnId: "t1", messageId: "a-cap-1",
+				sequence: 2, revision: 1, delta: "-kept", streaming: true, createdAt: "2026-12-20T00:00:20Z",
+			});
+			applyLiveChatDelta(client, {
+				sessionId: "cap-17", conversationId: "c-cap-17", branchId: "b1", turnId: "t1", messageId: "a-cap-17",
+				sequence: 2, revision: 0, delta: "chunk-17", streaming: true, createdAt: "2026-12-20T00:00:20Z",
+			});
+			expect(vi.getTimerCount()).toBe(1);
+
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-cap-2",
+				sessionId: "cap-2",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "running")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const evictedOldest = await client.fetchInfiniteQuery(conversationQueryOptions("cap-2"));
+			expect(evictedOldest.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-cap-1",
+				sessionId: "cap-1",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "running")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const keptTouched = await client.fetchInfiniteQuery(conversationQueryOptions("cap-1"));
+			expect(keptTouched.pages[0].items.map((item) => item.id)).toEqual(["m1", "a-cap-1"]);
+			expect(keptTouched.pages[0].items[1]).toMatchObject({ id: "a-cap-1", revision: 1, text: "chunk-1-kept" });
+
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-cap-17",
+				sessionId: "cap-17",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "running")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const keptNewest = await client.fetchInfiniteQuery(conversationQueryOptions("cap-17"));
+			expect(keptNewest.pages[0].items.map((item) => item.id)).toEqual(["m1", "a-cap-17"]);
+			expect(keptNewest.pages[0].items[1]).toMatchObject({ id: "a-cap-17", revision: 0, text: "chunk-17" });
+
+			client.clear();
+			clearLiveChatDeltas(client);
+			expect(vi.getTimerCount()).toBe(0);
+
+			for (let i = 1; i <= 6; i += 1) {
+				getMock.mockResolvedValueOnce(wire({
+					conversationId: `c-lru-${i}`,
+					sessionId: `lru-${i}`,
+					controller: "ready",
+					latestSequence: 1,
+					oldestSequence: 1,
+					turns: [wireTurn("t1", "completed")],
+					messages: [wireMessage("m1", "t1", 1, "hi")],
+				}));
+				await client.fetchInfiniteQuery(conversationQueryOptions(`lru-${i}`));
+				if (i === 1) {
+					applyLiveChatDelta(client, {
+						sessionId: "lru-1", conversationId: "c-lru-1", branchId: "b1", turnId: "t1", messageId: "a-lru-1",
+						sequence: 2, revision: 0, delta: "stale overlay", streaming: false, createdAt: "2026-12-20T00:00:20Z",
+					});
+				}
+			}
+			expect(client.getQueryCache().find({ queryKey: conversationQueryKey("lru-1"), exact: true })).toBeUndefined();
+			getMock.mockResolvedValueOnce(wire({
+				conversationId: "c-lru-1",
+				sessionId: "lru-1",
+				controller: "ready",
+				latestSequence: 1,
+				oldestSequence: 1,
+				turns: [wireTurn("t1", "completed")],
+				messages: [wireMessage("m1", "t1", 1, "hi")],
+			}));
+			const reloadedEvicted = await client.fetchInfiniteQuery(conversationQueryOptions("lru-1"));
+			expect(reloadedEvicted.pages[0].items.map((item) => item.id)).toEqual(["m1"]);
+		} finally {
+			client.clear();
+			clearLiveChatDeltas(client);
+			vi.useRealTimers();
+		}
+	});
 });

@@ -569,6 +569,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload?: unknown;
 						};
 						if (decoded.type === "session_created" || decoded.type === "session_deleted") backgroundMembershipInvalidationPending = true;
+						if (decoded.type === "session_deleted" && typeof decoded.sessionId === "string" && decoded.sessionId) {
+							clearLiveChatDeltas(queryClient, decoded.sessionId);
+						}
 						// The SSE endpoint sends the complete durable CDC event. Routing
 						// fields such as sessionId live on that envelope, while trigger-built
 						// details such as conversationId live inside its payload. Do not
@@ -705,7 +708,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// leaves takes its sessions' PR summaries too.
 			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
 			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
-				if (disposed || cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				if (disposed) return;
+				if (
+					cacheEvent.type === "removed" &&
+					cacheEvent.query.queryKey.length === 2 &&
+					cacheEvent.query.queryKey[0] === conversationQueryRoot[0] &&
+					typeof cacheEvent.query.queryKey[1] === "string"
+				) {
+					clearLiveChatDeltas(queryClient, cacheEvent.query.queryKey[1]);
+					return;
+				}
+				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
 				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
 				const previous = listed;
 				listed = listedWorkspaceIds(cacheEvent.query.state.data);
@@ -714,7 +727,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
 				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
 				if (projectLeft) invalidate(sessionScmSummaryQueryKey());
-				if (projectLeft || projectArrived || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
+				let sessionLeft = false;
+				for (const id of previous.sessions) {
+					if (!next.sessions.has(id)) {
+						sessionLeft = true;
+						clearLiveChatDeltas(queryClient, id);
+					}
+				}
+				if (projectLeft || projectArrived || sessionLeft) invalidate(keptArtifactsQueryKey);
 			});
 
 			// Consecutive scheduled rebuilds since the stream last opened. Paces
@@ -911,6 +931,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				remoteSources.clear();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
+				clearLiveChatDeltas(queryClient);
 				setEventsConnectionState("idle");
 			};
 		},
