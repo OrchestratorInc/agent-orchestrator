@@ -15,11 +15,25 @@ type startupTerminal struct {
 }
 
 func (t startupTerminal) Output(ctx context.Context) (string, error) {
-	reader, ok := t.runtime.(ports.StyledTerminalOutputReader)
+	read, ok := currentStyledScreen(t.runtime)
 	if !ok {
 		return "", errors.New("native initialization requires styled terminal output")
 	}
-	return reader.GetStyledOutput(ctx, t.handle, 100)
+	return read(ctx, t.handle, 100)
+}
+
+// currentStyledScreen returns the read native startup checks use. It prefers
+// the viewport, which excludes scrollback: history can end with an old
+// composer or picker that a parser would otherwise take as the current screen.
+// Runtimes without a separate viewport read fall back to styled output.
+func currentStyledScreen(runtime any) (func(context.Context, ports.RuntimeHandle, int) (string, error), bool) {
+	if reader, ok := runtime.(ports.StyledTerminalViewportReader); ok {
+		return reader.GetStyledViewport, true
+	}
+	if reader, ok := runtime.(ports.StyledTerminalOutputReader); ok {
+		return reader.GetStyledOutput, true
+	}
+	return nil, false
 }
 
 func (t startupTerminal) SendInput(ctx context.Context, input string) error {

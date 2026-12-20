@@ -9724,7 +9724,7 @@ func (m *Manager) deliverAfterStartPrompt(ctx context.Context, agent ports.Agent
 	}
 	confirmer, confirms := agent.(ports.AgentAfterStartSubmitConfirmer)
 	if confirms && confirmer.PrimesAfterStartSubmit() {
-		rendered, ok := m.runtime.(ports.StyledTerminalOutputReader)
+		readScreen, ok := currentStyledScreen(m.runtime)
 		if !ok {
 			return errors.New("first-turn priming requires current styled terminal output")
 		}
@@ -9732,7 +9732,7 @@ func (m *Manager) deliverAfterStartPrompt(ctx context.Context, agent ports.Agent
 		if !ok {
 			return errors.New("first-turn priming requires native empty-composer detection")
 		}
-		output, err := rendered.GetStyledOutput(ctx, handle, 100)
+		output, err := readScreen(ctx, handle, 100)
 		if err != nil {
 			return errors.Errorf("read first-turn priming output: %w", err)
 		}
@@ -9765,7 +9765,7 @@ var (
 // Enter-only retries are bounded and require a continuously visible matching
 // draft. Unknown screens and unavailable evidence fail without extra input.
 func (m *Manager) confirmAfterStartSubmit(ctx context.Context, confirmer ports.AgentAfterStartSubmitConfirmer, cfg ports.LaunchConfig, handle ports.RuntimeHandle, id domain.SessionID, prompt string) error {
-	rendered, ok := m.runtime.(ports.StyledTerminalOutputReader)
+	readScreen, ok := currentStyledScreen(m.runtime)
 	if !ok {
 		return errors.New("first-turn submission requires current styled terminal output")
 	}
@@ -9777,7 +9777,7 @@ func (m *Manager) confirmAfterStartSubmit(ctx context.Context, confirmer ports.A
 	retries := 0
 	var last ports.AfterStartSubmitState
 	for {
-		output, err := rendered.GetStyledOutput(ctx, handle, 100)
+		output, err := readScreen(ctx, handle, 100)
 		if err != nil {
 			return errors.Errorf("read first-turn submission output: %w", err)
 		}

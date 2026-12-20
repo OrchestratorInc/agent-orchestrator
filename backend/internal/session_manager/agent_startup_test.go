@@ -98,3 +98,44 @@ func TestNativeInitializationFailureDoesNotReportSpawnSuccess(t *testing.T) {
 		t.Fatal("failed initializer left new runtime running")
 	}
 }
+
+type styledOutputOnly struct{}
+
+func (styledOutputOnly) GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return "history and screen", nil
+}
+
+type styledOutputAndViewport struct{ styledOutputOnly }
+
+func (styledOutputAndViewport) GetStyledViewport(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return "screen only", nil
+}
+
+// Startup checks read the viewport when the runtime offers it, so an old
+// composer or picker left in scrollback is never taken as the current screen.
+func TestCurrentStyledScreenPrefersViewport(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		runtime any
+		want    string
+		ok      bool
+	}{
+		{name: "viewport", runtime: styledOutputAndViewport{}, want: "screen only", ok: true},
+		{name: "styled output fallback", runtime: styledOutputOnly{}, want: "history and screen", ok: true},
+		{name: "neither", runtime: struct{}{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			read, ok := currentStyledScreen(tt.runtime)
+			if ok != tt.ok {
+				t.Fatalf("ok = %v, want %v", ok, tt.ok)
+			}
+			if !ok {
+				return
+			}
+			got, err := read(context.Background(), ports.RuntimeHandle{}, 100)
+			if err != nil || got != tt.want {
+				t.Fatalf("read = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
