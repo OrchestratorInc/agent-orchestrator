@@ -137,6 +137,16 @@ it("dims a draft while the machine is down, and only then", async () => {
 	expect(dimmed()).toBe(false);
 });
 
+// A quote makes a draft but leaves the field empty, its placeholder showing.
+it("leaves an empty field's status readable beside a quote", async () => {
+	const quoteRequest = { id: "quote-1", text: "Try a duotone version", source: { turnId: "turn-1" } } as never;
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} quoteRequest={quoteRequest} machineState={{ kind: "offline", text: "You're offline" }} onRetryMachine={vi.fn()} />); });
+	expect(renderer.root.findAll((node) => typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.startsWith("Remove quote"))).not.toHaveLength(0);
+	expect(dimmed()).toBe(false);
+	await act(async () => { field().props.onChangeText("and this"); });
+	expect(dimmed()).toBe(true);
+});
+
 // The chat stays mounted under a page opened over it; that page's reader
 // shouldn't hear the chat's machine. Coming back says what changed meanwhile.
 it("announces only while the chat is in front", async () => {

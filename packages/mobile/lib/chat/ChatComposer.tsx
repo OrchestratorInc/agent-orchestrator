@@ -1356,10 +1356,11 @@ function Composer({
 						    is this frame's instead, and the field, whole lines tall at its
 						    cap, scrolls inside its own edges. A tap on the frame still lands
 						    in the field, as a tap on its padding did. */}
-						{/* A draft over a down machine dims: it stays editable, but it won't
-						    send until the machine is back. Empty, the placeholder says why,
-						    and dimming it would leave that unreadable. */}
-						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField, machineDown && hasDraft && styles.inactive]}>
+						{/* Text over a down machine dims: it stays editable, but it won't
+						    send until the machine is back. An empty field shows the
+						    placeholder saying why, even beside a quote, and dimming would
+						    leave that unreadable. */}
+						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField, machineDown && text !== "" && styles.inactive]}>
 						<ComposerField
 							ref={inputRef}
 							// Its caret and handles step aside for the slider and the picker.
