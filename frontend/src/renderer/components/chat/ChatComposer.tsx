@@ -8,6 +8,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
+import { clipCodeUnits } from "../../lib/clip-code-units";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
@@ -236,7 +237,7 @@ function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 
 export function pastedTextFileName(text: string, taken: string[]): string {
 	const firstLine = text.split("\n").find((line) => line.trim()) ?? "";
-	const base = firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, "").trim() || "pasted-text";
+	const base = clipCodeUnits(firstLine.replace(/[\\/\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim(), 60).trim() || "pasted-text";
 	for (let index = 1; ; index++) {
 		const name = index === 1 ? `${base}.txt` : `${base} ${index}.txt`;
 		if (!taken.includes(name)) return name;
