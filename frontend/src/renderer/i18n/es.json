@@ -44,6 +44,8 @@
 	"dictation.upgrade.accurate": "Más preciso",
 	"dictation.upgrade.useAccurate": "Usar el modelo más preciso",
 	"dictation.upgrade.recommended": "Recomendado",
+	"dictation.upgrade.lightweight": "Ligero",
+	"dictation.upgrade.useLightweight": "Usar modelo ligero",
 	"dictation.upgrade.nativeName": "Dictado de macOS",
 	"dictation.upgrade.nativeDetail": "Integrado. Sin descargar un modelo.",
 	"dictation.upgrade.install": "Usar modelo recomendado",

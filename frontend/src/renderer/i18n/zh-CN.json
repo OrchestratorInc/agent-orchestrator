@@ -43,6 +43,8 @@
 	"dictation.upgrade.accurate": "更准确",
 	"dictation.upgrade.useAccurate": "使用更准确的模型",
 	"dictation.upgrade.recommended": "推荐",
+	"dictation.upgrade.lightweight": "轻量",
+	"dictation.upgrade.useLightweight": "使用轻量模型",
 	"dictation.upgrade.nativeName": "macOS 听写",
 	"dictation.upgrade.nativeDetail": "系统内置，无需下载模型。",
 	"dictation.upgrade.install": "使用推荐模型",

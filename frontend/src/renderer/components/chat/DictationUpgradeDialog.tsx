@@ -28,11 +28,13 @@ export const dictationUpgradeKey = dictationChooserKey;
 const recommendedModel = "phonon-2.5";
 const englishModel = "phonon-2.5-en";
 const accurateModel = "handy-computer/parakeet-tdt-0.6b-v3-gguf";
+const lightweightModel = "tinyasr/en-ru-uk";
 const nativeModel = "native-macos";
 const modelNames: Record<string, string> = {
 	[recommendedModel]: "Phonon 2.5",
 	[englishModel]: "Phonon 2.5 English",
 	[accurateModel]: "Parakeet TDT 0.6B v3",
+	[lightweightModel]: "TinyASR",
 };
 
 type ModelOption = { installed: boolean; available: boolean; unavailableReason?: string; bytes: number; languages?: string[] };
@@ -141,14 +143,14 @@ export function useDictationUpgrade(ownerKey?: string) {
 					model.id === data.selected &&
 					model.installed &&
 					model.available &&
-					(model.id !== nativeModel || nativeDictationAvailable()),
+					((model.id !== nativeModel && !model.id.startsWith("tinyasr/")) || nativeDictationAvailable()),
 			);
 			if (seen && usable) {
 				onStart();
 				return;
 			}
 			const models: Record<string, ModelOption> = {};
-			for (const id of [recommendedModel, accurateModel, ...(english ? [englishModel] : [])]) {
+			for (const id of [recommendedModel, accurateModel, lightweightModel, ...(english ? [englishModel] : [])]) {
 				const found = data.models.find((model) => model.id === id);
 				if (found)
 					models[id] = {
@@ -363,6 +365,26 @@ export function useDictationUpgrade(ownerKey?: string) {
 									disabled={busy || !options.models[accurateModel].available}
 									preselected={preferred === accurateModel}
 									onClick={() => void choose(accurateModel)}
+								/>
+							)}
+							{options.models[lightweightModel] && nativeDictationAvailable() && (
+								<DictationRow
+									icon={modelIcon(options.models[lightweightModel])}
+									label="TinyASR"
+									badge={t("dictation.upgrade.lightweight")}
+									hint={
+										!options.models[lightweightModel].available && options.models[lightweightModel].unavailableReason
+											? options.models[lightweightModel].unavailableReason
+											: t(
+													options.models[lightweightModel].installed
+														? "dictation.upgrade.installed"
+														: "dictation.upgrade.download",
+													{ size: Math.round(options.models[lightweightModel].bytes / 1_000_000) },
+												)
+									}
+									action={t("dictation.upgrade.useLightweight")}
+									disabled={busy || !options.models[lightweightModel].available}
+									onClick={() => void choose(lightweightModel)}
 								/>
 							)}
 							<DictationRow

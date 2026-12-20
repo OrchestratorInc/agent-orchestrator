@@ -45,6 +45,8 @@
 	"dictation.upgrade.accurate": "Точнее",
 	"dictation.upgrade.useAccurate": "Использовать более точную модель",
 	"dictation.upgrade.recommended": "Рекомендуется",
+	"dictation.upgrade.lightweight": "Лёгкий",
+	"dictation.upgrade.useLightweight": "Использовать лёгкую модель",
 	"dictation.upgrade.nativeName": "Диктовка macOS",
 	"dictation.upgrade.nativeDetail": "Встроенная функция. Скачивать модель не нужно.",
 	"dictation.upgrade.install": "Использовать рекомендуемую модель",

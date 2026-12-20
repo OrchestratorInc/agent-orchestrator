@@ -43,6 +43,8 @@
 	"dictation.upgrade.accurate": "더 정확함",
 	"dictation.upgrade.useAccurate": "더 정확한 모델 사용",
 	"dictation.upgrade.recommended": "추천",
+	"dictation.upgrade.lightweight": "가벼움",
+	"dictation.upgrade.useLightweight": "가벼운 모델 사용",
 	"dictation.upgrade.nativeName": "macOS 받아쓰기",
 	"dictation.upgrade.nativeDetail": "내장 기능입니다. 모델 다운로드가 필요 없습니다.",
 	"dictation.upgrade.install": "추천 모델 사용",

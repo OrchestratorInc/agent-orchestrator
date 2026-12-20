@@ -205,11 +205,112 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 			<SettingsRow label={t("dictation.sounds")} description={t("dictation.soundsDescription")}>
 				<Switch aria-label={t("dictation.sounds")} checked={sounds} onCheckedChange={setSounds} />
 			</SettingsRow>
-			{status.data?.platformReason ? (
+{status.data?.platformReason ? (
 				<div className="settings-content-row text-sm text-warning" role="alert">
 					{status.data.platformReason}
 				</div>
 			) : null}
+						{status.isPending && <div className="settings-content-row">{t("dictation.loading")}</div>}
+			<div className="settings-content-row">
+				<Input
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+					placeholder={t("dictation.searchModels")}
+					aria-label={t("dictation.searchModels")}
+				/>
+			</div>
+			{status.data?.models
+				.filter((model) =>
+					`${model.name} ${model.description ?? ""} ${model.languages?.join(" ") ?? ""}`
+						.toLowerCase()
+						.includes(search.toLowerCase()),
+				)
+				.map((model) => (
+					<div key={model.id} className="settings-content-row flex items-center justify-between gap-4">
+						<div className="min-w-0">
+							<div className="text-sm font-medium">
+								{model.id.startsWith("handy-computer/") || model.id.startsWith("tinyasr/") ? (
+									<a
+										href={`https://huggingface.co/${model.id.startsWith("tinyasr/") ? "TelegramMessenger/TinyASR" : model.id}`}
+										target="_blank"
+										rel="noreferrer"
+										className="hover:underline"
+										title={model.license}
+									>
+										{model.name}
+									</a>
+								) : (
+									model.name
+								)}
+							</div>
+							{model.id.startsWith("phonon-") && (
+								<a
+									href="https://www.fermionresearch.com/models/phonon-2-5/"
+									target="_blank"
+									rel="noreferrer"
+									className="text-xs text-muted-foreground hover:underline"
+								>
+									{t("dictation.attribution")}
+								</a>
+							)}
+							{model.description && <p className="text-xs text-muted-foreground">{model.description}</p>}
+							<div className="text-xs text-muted-foreground">
+								{model.id === "native-macos"
+									? t("dictation.nativeDetail")
+									: !model.available && model.unavailableReason
+										? model.unavailableReason
+										: t("dictation.modelDetail", {
+												size: Math.round(model.downloadBytes / 1_000_000),
+												status: model.installed ? t("dictation.installed") : t("dictation.notInstalled"),
+											})}
+							</div>
+						</div>
+						<div className="flex shrink-0 gap-2">
+							{model.installed ? (
+								<>
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={
+											busy ||
+											model.id === status.data?.selected ||
+											(model.id === "native-macos" && !nativeDictationAvailable())
+										}
+										onClick={() => void change("select", model.id)}
+									>
+										{model.id === status.data?.selected ? t("dictation.selected") : t("dictation.use")}
+									</Button>
+									{model.id !== "native-macos" && (
+										<Button
+											size="sm"
+											variant="ghost"
+											disabled={
+												busy ||
+												(model.id === status.data?.selected &&
+													Boolean(status.data?.models.some((entry) => entry.id !== model.id && entry.installed)))
+											}
+											onClick={() => void change("delete", model.id)}
+										>
+											{t("dictation.delete")}
+										</Button>
+									)}
+								</>
+							) : (
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={busy || !model.available}
+									onClick={() => void change("install", model.id)}
+								>
+									{model.available ? t("dictation.download") : t("dictation.unavailable")}
+								</Button>
+							)}
+						</div>
+					</div>
+				))}
+			{authorizing && (
+				<div className="settings-content-row text-sm text-settings-muted" role="status">
+					{t("dictation.upgrade.allowAccess")}
 			<SettingsRow label={t("dictation.engine")} description={t("dictation.engineDescription")}>
 				<Select
 					value={selected ?? ""}
@@ -383,7 +484,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 										(model) =>
 											model.id === status.data?.selected &&
 											model.installed &&
-											(model.id !== "native-macos" || nativeDictationAvailable()),
+											((model.id !== "native-macos" && !model.id.startsWith("tinyasr/")) || nativeDictationAvailable()),
 									)))
 						}
 						onClick={() => {

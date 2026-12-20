@@ -6415,6 +6415,8 @@
 	"dictation.upgrade.accurate": "Daha doğru",
 	"dictation.upgrade.useAccurate": "Daha doğru modeli kullan",
 	"dictation.upgrade.recommended": "Önerilen",
+	"dictation.upgrade.lightweight": "Hafif",
+	"dictation.upgrade.useLightweight": "Hafif modeli kullan",
 	"dictation.upgrade.nativeName": "macOS dikte",
 	"dictation.upgrade.nativeDetail": "Yerleşik. Model indirmesi yok.",
 	"dictation.upgrade.install": "Önerilen modeli kullan",

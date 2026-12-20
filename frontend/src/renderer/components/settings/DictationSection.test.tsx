@@ -215,3 +215,26 @@ it("scopes language choices to the selected engine and saves through the daemon"
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "fr" } });
 });
 
+it("links TinyASR models to their Hugging Face repo with the license", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			models: [
+				...initial.models,
+				{
+					id: "tinyasr/en-ru-uk",
+					name: "TinyASR · English, Russian, Ukrainian",
+					languages: ["en", "ru", "uk"],
+					installed: false,
+					available: true,
+					downloadBytes: 33400935,
+					license: "GPL-3.0",
+				},
+			],
+		},
+	});
+	show();
+	const link = await screen.findByRole("link", { name: "TinyASR · English, Russian, Ukrainian" });
+	expect(link).toHaveAttribute("href", "https://huggingface.co/TelegramMessenger/TinyASR");
+	expect(link).toHaveAttribute("title", "GPL-3.0");
+});
