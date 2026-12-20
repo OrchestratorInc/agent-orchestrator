@@ -68,7 +68,7 @@ func (p *PreviewTunnels) register(ctx context.Context, sess domain.Session, requ
 		return
 	}
 	caller := access.CallerFrom(ctx)
-	if caller.Kind != access.CallerUser && !(caller.Kind == access.CallerSession && caller.ID == string(sess.ID)) {
+	if caller.Kind != access.CallerUser && (caller.Kind != access.CallerSession || caller.ID != string(sess.ID)) {
 		return
 	}
 	slot := previewSlot{id: sess.ID, api: run.TargetKind == previewserver.TargetAPI}
