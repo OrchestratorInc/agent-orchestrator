@@ -1,5 +1,5 @@
 import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -84,6 +84,7 @@ export type HistoryReadHold = "none" | "blank" | "loading";
  * session, later reads never take it off screen.
  */
 export function useHistoryReadHold(sessionId: string | undefined, limitMs: number): HistoryReadHold {
+	const queryClient = useQueryClient();
 	const inFlight = useSwitchHistoryRead(sessionId, Boolean(sessionId));
 	// The read starts in useSwitchHistoryRead's layout effect, after this render.
 	// Setting this from a layout effect re-renders before paint, with the read's
@@ -91,10 +92,23 @@ export function useHistoryReadHold(sessionId: string | undefined, limitMs: numbe
 	const [started, setStarted] = useState<string>();
 	useLayoutEffect(() => setStarted(sessionId), [sessionId]);
 	const [released, setReleased] = useState<string>();
+	// The session whose opening read was followed by one more catch-up.
+	const caughtUpAgain = useRef<string | undefined>(undefined);
 	const holding = Boolean(sessionId) && released !== sessionId && (started !== sessionId || inFlight);
 	useLayoutEffect(() => {
-		if (sessionId && started === sessionId && !inFlight) setReleased(sessionId);
-	}, [inFlight, sessionId, started]);
+		if (!sessionId || started !== sessionId || inFlight || released === sessionId) return;
+		// An event that landed during the read (a reply still streaming) leaves the
+		// closed chat stale, and the read skips it while nothing shows the chat. Catch
+		// up once more so the chat opens on it; only once, so a read that keeps failing
+		// or a reply that keeps streaming cannot hold the chat back.
+		const state = queryClient.getQueryState(conversationQueryKey(sessionId));
+		if (state?.data !== undefined && state.isInvalidated && caughtUpAgain.current !== sessionId) {
+			caughtUpAgain.current = sessionId;
+			refreshLocalConversationOnce(queryClient, sessionId);
+			if (isLocalConversationRefreshing(queryClient, sessionId)) return;
+		}
+		setReleased(sessionId);
+	}, [inFlight, queryClient, released, sessionId, started]);
 	const [waitedOut, setWaitedOut] = useState<string>();
 	useEffect(() => {
 		if (!holding || !sessionId) return;

@@ -32,8 +32,10 @@ vi.mock("./useConversation", async (importOriginal) => {
 			getNextPageParam: () => undefined,
 			retry: false,
 		}),
-		refreshLocalConversationOnce: (_queryClient: QueryClient, sessionId: string) => {
+		refreshLocalConversationOnce: (queryClient: QueryClient, sessionId: string) => {
 			if (activeRefreshes.has(sessionId)) return;
+			// As the real read does, it takes the stale mark off as it starts.
+			queryClient.getQueryCache().find({ queryKey: actual.conversationQueryKey(sessionId), exact: true })?.setState({ isInvalidated: false });
 			activeRefreshes.add(sessionId);
 			notify();
 			refreshes.set(sessionId, () => {
@@ -178,6 +180,22 @@ describe("useHistoryReadHold", () => {
 		await act(async () => staleCachedChat("bot-home"));
 		hook.rerender({ sessionId: "bot-home" });
 		expect(hook.result.current).toBe("blank");
+	});
+
+	it("catches up once more when an event lands during the held read, and only once", async () => {
+		await staleCachedChat("bot-home");
+		const hook = renderHook(() => useHistoryReadHold("bot-home", 500), { wrapper });
+		const missEvent = () => queryClient.invalidateQueries({ queryKey: conversationQueryKey("bot-home"), refetchType: "none" });
+
+		await act(missEvent);
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("blank");
+		expect(refreshes.has("bot-home")).toBe(true);
+
+		await act(missEvent);
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("none");
+		expect(refreshes.has("bot-home")).toBe(false);
 	});
 
 	it("holds nothing without a readable chat", () => {
