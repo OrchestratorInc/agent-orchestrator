@@ -264,7 +264,8 @@ PostHog identifies it with `version_channel: rc`.
 
 Published stable, release candidate and nightly builds send non-fatal errors
 from every install, tagged `sample_rate` `1`, within the daily caps below.
-Other builds that still report (a development run with a DSN override) sample
+A development run with a DSN override sends the same way when its version maps
+to the `stable` or `nightly` environment. Other builds that still report sample
 by install rather than by event:
 
 - An install is in the error sample when `sha256(install_id)`, read as a
@@ -297,8 +298,9 @@ by install rather than by event:
   client keys.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Older stable and release candidate builds
-  sent `sample_rate:0.1`; multiply those counts by 10 to estimate
-  the real volume.
+  tagged sampled non-fatal events `sample_rate:0.1` (fatal and paid-plan events
+  were always `1`); multiply only those `0.1` counts by 10 to estimate the real
+  volume.
 - Electron main caps every desktop event (main and renderer) after scrubbing,
   keyed on its final Sentry fingerprint: at most 3 events per fingerprint and 25
   events in total per install per UTC day. The counters are saved in
