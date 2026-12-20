@@ -1067,6 +1067,9 @@ describe("createEventTransport", () => {
 		expect(subscribeApiBaseUrlMock).toHaveBeenCalledTimes(1);
 		const onBaseUrlChange = subscribeApiBaseUrlMock.mock.calls[0][0] as () => void;
 		const first = cdcSources()[0];
+		first.readyState = 1;
+		first.onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:4555");
 		onBaseUrlChange();
@@ -1074,6 +1077,11 @@ describe("createEventTransport", () => {
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
 		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest");
+		expect(getEventsConnectionState()).toBe("idle");
+
+		cdcSources()[1].readyState = 1;
+		cdcSources()[1].onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {

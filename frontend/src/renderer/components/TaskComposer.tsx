@@ -355,9 +355,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		() => readTaskComposerPreferences(preferenceContext),
 		[preferenceContext],
 	);
-	const agentDrafts = useRef<Record<string, TaskComposerAgentPreference>>({
+	const [agentDrafts, setAgentDrafts] = useState<Record<string, TaskComposerAgentPreference>>(() => ({
 		...persistedPreferences?.agents,
-	}).current;
+	}));
 	const createCloudTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -808,7 +808,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			previous.some((value, index) => (index === 0 || value !== "") && value !== identity[index]);
 		if (isCloudProject) previousCloudIdentity.current = identity;
 		if (identityChanged) {
-			for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
+			setAgentDrafts({});
 			cloudCredentialScopes.current = {};
 		}
 		let credentialChanged = false;
@@ -817,7 +817,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const previousScope = cloudCredentialScopes.current[selectedAgent];
 			credentialChanged = previousScope !== undefined && previousScope !== scope;
 			cloudCredentialScopes.current[selectedAgent] = scope;
-			if (credentialChanged) delete agentDrafts[selectedAgent];
+			if (credentialChanged) {
+				setAgentDrafts((current) => {
+					if (!Object.prototype.hasOwnProperty.call(current, selectedAgent)) return current;
+					const next = { ...current };
+					delete next[selectedAgent];
+					return next;
+				});
+			}
 		}
 		if (!identityChanged && !credentialChanged) return;
 		setModel("");
@@ -827,7 +834,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setEffortTouched(false);
 		setFastMode(false);
 		setAutoCompactWindow(undefined);
-	}, [agentDrafts, cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
+	}, [cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
 	// Local picks name this computer's models, which a Cloud worker may not run,
 	// and Cloud picks name the account's, which this computer may not. Moving
 	// between a local and a Cloud project parks the picks of the project left,
@@ -854,8 +861,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const ownAgent = entered !== undefined && entered.agent === selectedAgent;
 		const keepModel = ownAgent && entered.modelTouched;
 		const keepEffort = ownAgent && entered.effortTouched;
-		for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
-		Object.assign(agentDrafts, parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents);
+		setAgentDrafts({ ...(parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents) });
 		setModel(keepModel ? entered.model : "");
 		setMode(keepModel ? entered.mode : "");
 		setModelTouched(keepModel);
@@ -1121,7 +1127,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
 	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
 	const defaultEffortSupported =
-		!modelTouched ||
+		(!modelTouched && !effortFromPreference) ||
 		!effortModel ||
 		effortModel.efforts === undefined ||
 		effortModel.efforts.includes(defaultEffortForSelectedAgent);
@@ -1467,7 +1473,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			cancelTaskPreparation(preparationAfterSubmit, hostId);
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				agentDrafts[selectedAgent] = preference;
+				setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;
@@ -1555,7 +1561,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setStatus(undefined);
 		setErrorAction(undefined);
 		setBranchOverride("");
-		if (selectedAgent) agentDrafts[selectedAgent] = rememberedPreference("agent-switch");
+		if (selectedAgent) {
+			const preference = rememberedPreference("agent-switch");
+			setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+		}
 		setAgent(value);
 		setAgentTouched(true);
 		setModel("");

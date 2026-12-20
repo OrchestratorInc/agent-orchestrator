@@ -1,7 +1,7 @@
 import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
-import { setEventsConnectionState } from "./events-connection";
+import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
@@ -719,6 +719,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				source?.close();
 				source = undefined;
 				sourceBaseUrl = baseUrl;
+				if (getEventsConnectionState() === "connected") setEventsConnectionState("idle");
 				lastFrameAt = performance.now();
 				try {
 					// Start at the newest event. Without a cursor the daemon replays the

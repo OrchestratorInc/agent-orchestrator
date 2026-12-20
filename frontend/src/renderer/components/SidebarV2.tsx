@@ -204,7 +204,8 @@ import { isProjectBotWorkspace, ProjectOrchestratorsRail, useOpenProjectBotView,
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
-import { isNewChatLocation, isNewChatPathname, openNewTask, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
