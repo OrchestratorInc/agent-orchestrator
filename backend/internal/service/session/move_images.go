@@ -58,7 +58,10 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 	if err != nil {
 		return MoveTranscript{}, err
 	}
-	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	if os.Remove(f.Name()) != nil {
+		defer func() { _ = os.Remove(f.Name()) }()
+	}
+	defer func() { _ = f.Close() }()
 	const maxSourceBytes = 1 << 30
 	id, err = t.WriteCloudTranscript(ctx, rec, project, &transcriptWriter{ctx, f, maxSourceBytes}, maxSourceBytes)
 	if err != nil {

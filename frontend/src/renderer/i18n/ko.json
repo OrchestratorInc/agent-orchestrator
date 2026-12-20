@@ -7110,7 +7110,7 @@
 	"move.warnSidecar": "서브에이전트 기록과 저장된 도구 출력이 이동하지 않았습니다({{reason}}). 이 컴퓨터에 남습니다.",
 	"move.warnInterface": "Orchestrator Cloud는 채팅에서 {{agent}}를 실행할 수 없어 세션이 그곳의 터미널에서 계속됩니다.",
 	"move.sidecarTooLarge": "서브에이전트 기록과 저장된 도구 출력이 Orchestrator Cloud의 업로드 한도를 넘어 이 컴퓨터에 남습니다.",
-	"move.warnImages": "클라우드 업로드 한도에 맞추기 위해 오래된 이미지는 이 컴퓨터에 남겼습니다. 대화 텍스트는 모두 이동했습니다.",
+	"move.warnImages": "클라우드 업로드 한도에 맞추기 위해 오래된 이미지는 이 컴퓨터에 남겼습니다.",
 	"move.summaryExistingTrimmed": "오래된 이미지를 제외한 대화와 함께 이 세션을 <project>{{project}}</project> 클라우드 프로젝트로 이동합니다. 이 컴퓨터에서는 보관 처리됩니다.",
 	"move.summaryNewTrimmed": "오래된 이미지를 제외한 대화와 함께 이 세션을 새 <project>{{project}}</project> 클라우드 프로젝트로 이동합니다. 이 컴퓨터에서는 보관 처리됩니다.",
 	"move.summaryExisting": "이 세션과 전체 대화가 Cloud 프로젝트 <project>{{project}}</project>(으)로 이동합니다. 이 컴퓨터에서는 보관됩니다.",

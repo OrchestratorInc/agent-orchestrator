@@ -24,27 +24,10 @@ var (
 
 func imageMarker(f *os.File, start, end int64, path string) string {
 	claude := claudeContent.MatchString(path)
-	if !claude && !codexContent.MatchString(path) && path != "/payload/images" {
+	if !claude && !codexContent.MatchString(path) {
 		return ""
 	}
 	r := io.NewSectionReader(f, start, end-start)
-	if path == "/payload/images" {
-		var urls []string
-		if json.NewDecoder(r).Decode(&urls) != nil {
-			return ""
-		}
-		kept := urls[:0]
-		for _, url := range urls {
-			if !inlineImage(url) {
-				kept = append(kept, url)
-			}
-		}
-		if len(kept) == len(urls) {
-			return ""
-		}
-		marker, _ := json.Marshal(kept)
-		return string(marker)
-	}
 	var block struct {
 		Type     string
 		Source   struct{ Type, Data string }
@@ -90,6 +73,30 @@ func FitCloudImages(ctx context.Context, f *os.File, maxRaw int64, compress func
 		switch tok.Kind() {
 		case '{', '[':
 			starts = append(starts, end-1)
+			if tok.Kind() == '[' && dec.StackPointer() == "/payload/images" {
+				kept, pending := false, false
+				for dec.PeekKind() != ']' {
+					before := dec.InputOffset()
+					value, err := dec.ReadValue()
+					if err != nil {
+						return 0, ErrTooLarge
+					}
+					start := dec.InputOffset() - int64(len(value))
+					if pending {
+						images[len(images)-1].end = start
+					}
+					var url string
+					if json.Unmarshal(value, &url) != nil || !inlineImage(url) {
+						kept, pending = true, false
+						continue
+					}
+					if kept {
+						start = before
+					}
+					images = append(images, embeddedImage{start: start, end: dec.InputOffset()})
+					pending = !kept
+				}
+			}
 		case '}', ']':
 			start := starts[len(starts)-1]
 			starts = starts[:len(starts)-1]

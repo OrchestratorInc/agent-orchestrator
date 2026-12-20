@@ -7092,7 +7092,7 @@
 	"move.warnSidecar": "子智能体记录和保存的工具输出没有移动（{{reason}}）。它们保留在这台电脑上。",
 	"move.warnInterface": "Orchestrator Cloud 无法在聊天中运行 {{agent}}，因此会话在那里的终端中继续。",
 	"move.sidecarTooLarge": "子智能体记录和保存的工具输出超出了 Orchestrator Cloud 的上传上限，因此保留在这台电脑上。",
-	"move.warnImages": "为满足云端上传大小限制，较早的图片留在了这台电脑上。所有对话文本均已移至云端。",
+	"move.warnImages": "为满足云端上传大小限制，较早的图片留在了这台电脑上。",
 	"move.summaryExistingTrimmed": "此会话及其对话（不含较早的图片）将移至你的云项目 <project>{{project}}</project>，并在这台电脑上归档。",
 	"move.summaryNewTrimmed": "此会话及其对话（不含较早的图片）将移至新的云项目 <project>{{project}}</project>，并在这台电脑上归档。",
 	"move.summaryExisting": "此会话及其完整对话将移到你的 Cloud 项目 <project>{{project}}</project>。它在这台电脑上会被归档。",

@@ -302,7 +302,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			if (moved.completeError) {
 				// The session runs in Cloud; recording that here is retried until it lands.
 				useUnfinishedMoveStore.getState().add({
-					kind: "complete", host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
+					kind: "complete", imagesOmitted: cloudRequest.imagesOmitted, host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
 				});
 			}
 			setResult(moved);

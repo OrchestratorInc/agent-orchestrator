@@ -7335,7 +7335,7 @@
 	"move.warnSidecar": "Les transcriptions des sous-agents et la sortie enregistrée des outils n'ont pas été déplacées ({{reason}}). Elles restent sur cet ordinateur.",
 	"move.warnInterface": "Orchestrator Cloud ne peut pas exécuter {{agent}} dans le chat : la session continue donc dans son terminal.",
 	"move.sidecarTooLarge": "Les transcriptions des sous-agents et la sortie enregistrée des outils dépassent la limite d'envoi d'Orchestrator Cloud ; elles restent donc sur cet ordinateur.",
-	"move.warnImages": "Pour respecter la limite d’envoi vers le cloud, les images les plus anciennes sont restées sur cet ordinateur. Tout le texte de la conversation a été transféré.",
+	"move.warnImages": "Pour respecter la limite d’envoi vers le cloud, les images les plus anciennes sont restées sur cet ordinateur.",
 	"move.summaryExistingTrimmed": "Cette session et sa conversation, sauf les images les plus anciennes, passent dans votre projet Cloud <project>{{project}}</project>. La session est archivée sur cet ordinateur.",
 	"move.summaryNewTrimmed": "Cette session et sa conversation, sauf les images les plus anciennes, passent dans un nouveau projet Cloud <project>{{project}}</project>. La session est archivée sur cet ordinateur.",
 	"move.summaryExisting": "Cette session et toute sa conversation passent dans votre projet Cloud <project>{{project}}</project>. Elle est archivée sur cet ordinateur.",
