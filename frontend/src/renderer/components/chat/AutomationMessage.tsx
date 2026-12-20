@@ -470,32 +470,45 @@ export function pullRequestFeedbackOf(item: ConversationItem): PullRequestRef | 
 	return feedbackOf(item)?.pr;
 }
 
-/** Whether two PR feedback messages belong on the same line: merge conflicts stay on their own line, and a changes-requested review without inline comments stays separate from a lone CI failure so neither is hidden from the heading. */
-function canShareFeedbackLine(kinds: readonly PullRequestAutomation["kind"][], next: PullRequestAutomation["kind"]): boolean {
-	if (next === "mergeConflict") return kinds.every((kind) => kind === "mergeConflict");
-	if (kinds.includes("mergeConflict")) return false;
-	const hasComments = kinds.includes("reviewComments") || next === "reviewComments";
-	const hasReview = kinds.includes("changesRequested") || next === "changesRequested";
-	const hasCI = kinds.includes("ciFailing") || next === "ciFailing";
-	return !(hasReview && hasCI && !hasComments);
-}
-
 /**
  * A PR's feedback messages that came back to back, keyed by message id. The
  * daemon sends each comment and review as its own message, so a review round
  * arrives as a burst; its first message maps to the whole burst and draws it
  * as one line, and every later one maps to null and draws nothing. A lone
- * message maps to itself.
+ * message maps to itself. Merge conflicts stay on their own line, and a
+ * changes-requested review without inline comments stays separate from failing
+ * CI so neither is hidden from the heading.
  */
 export function pullRequestBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
 	let kinds: PullRequestAutomation["kind"][] = [];
 	let pr: PullRequestRef | undefined;
+	const emit = (group: ConversationMessage[]) => {
+		if (group.length === 0) return;
+		bursts.set(group[0]!.id, group);
+		for (const message of group.slice(1)) bursts.set(message.id, null);
+	};
 	const close = () => {
 		if (run.length > 0) {
-			bursts.set(run[0]!.id, run);
-			for (const message of run.slice(1)) bursts.set(message.id, null);
+			const hasComments = kinds.includes("reviewComments");
+			const hasReview = kinds.includes("changesRequested");
+			const hasCI = kinds.includes("ciFailing");
+			if (hasReview && hasCI && !hasComments) {
+				let chunk: ConversationMessage[] = [];
+				let chunkKind: PullRequestAutomation["kind"] | undefined;
+				for (let i = 0; i < run.length; i++) {
+					if (chunkKind && kinds[i] !== chunkKind) {
+						emit(chunk);
+						chunk = [];
+					}
+					chunk.push(run[i]!);
+					chunkKind = kinds[i];
+				}
+				emit(chunk);
+			} else {
+				emit(run);
+			}
 		}
 		run = [];
 		kinds = [];
@@ -504,7 +517,8 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 	for (const item of items) {
 		const feedback = feedbackOf(item);
 		if (item?.kind === "message" && feedback) {
-			if (pr && (!samePullRequest(pr, feedback.pr) || !canShareFeedbackLine(kinds, feedback.kind))) close();
+			const mergeConflictBoundary = (feedback.kind === "mergeConflict") !== (kinds[0] === "mergeConflict");
+			if (pr && (!samePullRequest(pr, feedback.pr) || mergeConflictBoundary)) close();
 			run.push(item);
 			kinds.push(feedback.kind);
 			pr = feedback.pr;
@@ -986,8 +1000,9 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	}, [open]);
 	const last = entries.at(-1);
 	if (!last) return null;
-	// The newest message carries the PR's current title and link.
+	// The newest message carries the PR's current title, while preserving the newest valid PR URL across entries.
 	const { pr } = last.feedback;
+	const prUrl = entries.findLast(({ feedback }) => Boolean(forgeURL(feedback.pr.url)))?.feedback.pr.url ?? pr.url;
 	// The newest instant: a forge time and a delivery time differ in their fractional seconds, so strings do not sort.
 	const at = entries.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
 	const comments = entries.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
@@ -1010,7 +1025,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	};
 	// Hover lightens the line's text, never a fill behind it.
 	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
-	const prLink = <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />;
+	const prLink = <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
 	const failIcon = <CircleX aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-exited" />;
 	let heading: ReactNode;
 	if (comments.length > 0 || checks.length > 0) {
@@ -1121,8 +1136,8 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 						{opened ? (
 							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks.
 							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-								{reviewBodies.map((review, index) => <FeedbackComment key={`review-${index}`} comment={review} prUrl={pr.url} />)}
-								{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={pr.url} />)}
+								{reviewBodies.map((review, index) => <FeedbackComment key={`review-${index}`} comment={review} prUrl={prUrl} />)}
+								{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={prUrl} />)}
 								{checks.length > 0 ? (
 									<ul className="flex flex-col gap-0.5 p-2">
 										{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}

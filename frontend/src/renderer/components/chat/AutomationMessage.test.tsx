@@ -269,7 +269,7 @@ describe("drawing AO's automation messages", () => {
 		const review = screen.getByTestId("pull-request-feedback");
 		expect(review).toHaveTextContent("whoisasx requested changes on #6974");
 		await userEvent.click(within(review).getByRole("button", { name: /whoisasx requested changes on #6974/ }));
-		expect(review).toHaveTextContent("Please split the migration into its own commit.");
+		expect(review).toHaveTextContent("The migration IDs collide with shipped migrations.");
 		cleanup();
 
 		draw(mergeConflict);
@@ -574,10 +574,25 @@ describe("drawing PR feedback", () => {
 		expect(lines[0]).toHaveTextContent("1 comment from illegalcall and whoisasx on #6974");
 		expect(lines[1]).toHaveTextContent("Merge conflicts on #6974");
 		await userEvent.click(within(lines[0]!).getByRole("button", { name: /1 comment from illegalcall and whoisasx/ }));
-		expect(lines[0]).toHaveTextContent("Please split the migration into its own commit.");
+		expect(lines[0]).toHaveTextContent("The migration IDs collide with shipped migrations.");
 		expect(lines[0]).toHaveTextContent("A failed turn-on does not undo what it started.");
 		await userEvent.click(within(lines[0]!).getByRole("button", { name: "ThisComputerAccess.tsx:97" }));
 		expect(openLinkInSystemBrowser).toHaveBeenLastCalledWith(`${URL}/files`);
+		cleanup();
+
+		// A changes-requested review followed by CI and then inline comments still merges into one line,
+		// while changes-requested + CI without inline comments stays two separate lines.
+		const checks = message(ciFailing, { id: "m4", sequence: 4 });
+		expect(pullRequestBursts([review, checks, inline]).get("m2")).toEqual([review, checks, inline]);
+		const reviewAndCI = pullRequestBursts([review, checks]);
+		expect(reviewAndCI.get("m2")).toEqual([review]);
+		expect(reviewAndCI.get("m4")).toEqual([checks]);
+
+		// Preserves an earlier entry's PR URL when a later entry in the burst omits url.
+		const ciNoUrl = message(ciFailing.replace(`\nPR: ${URL}`, ""), { id: "m5", sequence: 5 });
+		const withFallbackUrl = pullRequestBursts([inline, ciNoUrl]);
+		render(<TooltipProvider><AutomationMessage message={inline} burst={withFallbackUrl.get("m1")} fallback={<p>card</p>} /></TooltipProvider> as ReactElement);
+		expect(within(screen.getByTestId("pull-request-feedback")).getByRole("link", { name: "#6974" })).toHaveAttribute("href", URL);
 	});
 
 	it("says feedback the agent has not been sent yet waits for its turn, and gives a sent one its time", () => {
