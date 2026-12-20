@@ -346,6 +346,7 @@ export function AutomationsView() {
 	const projectFilterName = projectOptions.find((option) => option.id === projectId)?.name ?? projectName(projectId);
 
 	const remoteFailed = remote.some((host) => host.error);
+	const pendingOnSelected = (mutation: { isPending: boolean; variables?: { id: string; hostId?: HostId } }) => mutation.isPending && mutation.variables?.id === selected?.local?.id && mutation.variables?.hostId === selected?.hostId;
 	const emptyShown = !query.isLoading && !query.error && !hasAutomations;
 
 	return (
@@ -475,9 +476,9 @@ export function AutomationsView() {
 					onClose={closeDetails} onEdit={() => setCloudEditTarget({ ...selected.cloud! })} onDelete={() => setDeleteTarget(selected)} onError={setActionError}
 					onToggle={(enabled) => updateCloud.mutateAsync({ id: selected.cloud!.id, body: { enabled } })} />
 			) : selected?.local ? (
-				<AutomationDetails key={selected.key} item={selected.local} hostId={selected.hostId} hostLabel={selected.hostId && hostDisplayName(selected.hostId)} projectName={projectName(selected.projectId, selected.hostId)} busy={update.isPending}
+				<AutomationDetails key={selected.key} item={selected.local} hostId={selected.hostId} hostLabel={selected.hostId && hostDisplayName(selected.hostId)} projectName={projectName(selected.projectId, selected.hostId)} busy={pendingOnSelected(update)}
 					onClose={closeDetails} onEdit={selected.hostId ? undefined : () => setEditTarget(selected.local ?? null)} onDelete={() => setDeleteTarget(selected)} onToggle={(enabled) => toggle(selected.local!, enabled, selected.hostId)}
-					runNowPending={runNow.isPending} onRunNow={() => void runAutomationNow(selected.local!, selected.hostId)} />
+					runNowPending={pendingOnSelected(runNow)} onRunNow={() => void runAutomationNow(selected.local!, selected.hostId)} />
 			) : null}
 			</main>
 			<AutomationFormDialog initialTemplateId={createDraft?.template} open={Boolean(createDraft)} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudAccountId={cloud.accountId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { if (!open) { setCreateDraft(null); createCloud.reset(); } }} onSubmit={async (input) => {
