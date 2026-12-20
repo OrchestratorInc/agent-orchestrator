@@ -3138,11 +3138,6 @@ function SessionsSectionHeader({
 	);
 }
 
-/** The blue dot after a row's time while the session has a reply that hasn't been opened. */
-function UnreadDot({ session }: { session: WorkspaceSession }) {
-	return useSessionUnread(session) ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null;
-}
-
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project,
 	avatarUrl,
