@@ -396,8 +396,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 	const popover = shownComment && shownRange ? <ShownCommentPopover comment={shownComment} key={shownId} queue={queue} range={shownRange} /> : null;
 	// Text the file no longer has: the note still opens, at the bottom of the view.
 	const lost = shownComment && !shownRange && shownComment.place.kind === "selection" ? <UnplacedNoteBox comment={shownComment} key={shownComment.id} queue={queue} /> : null;
-	if (!container || pins.length === 0) return popover ?? lost;
-	const marks = createPortal(
+	const marks = container && pins.length > 0 ? createPortal(
 		<div className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				// The filled button's stylesheet sets position: relative, beating an absolute class: a wrapper holds the place.
@@ -418,11 +417,11 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 					</Button>
 				</span>
 			))}
-			{popover}
 		</div>,
 		container,
-	);
-	return <>{marks}{lost}</>;
+	) : null;
+	// Apart from the pins, so it stays open as it is when the last of them scrolls away.
+	return <>{marks}{popover}{lost}</>;
 }
 
 /** A note with no place on the page, opened from the chat box or the thread list: its box floats at the bottom of the view. */

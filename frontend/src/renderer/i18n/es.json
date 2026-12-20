@@ -4972,6 +4972,7 @@
 	"artifacts.share.unpublishInvited_many": "El enlace dejará de funcionar para todos los que lo tengan, incluidas las {{count}} personas que invitaste. Las páginas ya abiertas dejarán de funcionar al recargarlas.",
 	"artifacts.share.unpublishInvited_other": "El enlace dejará de funcionar para todos los que lo tengan, incluidas las {{count}} personas que invitaste. Las páginas ya abiertas dejarán de funcionar al recargarlas.",
 	"artifacts.share.unpublishAgain": "Al volver a publicar se crea un enlace nuevo y tendrás que invitar a las personas de nuevo.",
+	"artifacts.share.unpublishComments": "Los comentarios de la página publicada dejarán de estar disponibles, aunque vuelvas a publicarla.",
 	"artifacts.share.unpublishedDescription": "El enlace anterior ya no funciona y la copia subida se ha eliminado. Haz clic en Publicar para crear un enlace privado nuevo.",
 	"artifacts.share.unpublishedDescriptionPublic": "El enlace anterior ya no funciona y la copia subida se ha eliminado. Haz clic en Publicar para crear un enlace nuevo.",
 	"artifacts.share.people.title": "Personas con acceso",

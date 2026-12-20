@@ -4,7 +4,7 @@ import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIden
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
-import { LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
@@ -110,6 +110,7 @@ export function ArtifactFileView({
 	const local = !noFeedback && !published && !commentsElsewhere;
 	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name: artifactName, onSent, path, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
+	const hasThreads = local && queue.threads.length > 0;
 	// Comment mode, from the header's Comments button: a click picks a block of the page.
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === queue.key) && local;
 	const stopPicking = useCallback(() => useArtifactCommentsStore.getState().setPicking(null), []);
@@ -124,6 +125,7 @@ export function ArtifactFileView({
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [mediaDrawn, setMediaDrawn] = useState(false);
+	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);
 	// The Send bar sits under the scrolling content, so the zoom never scales or moves it.
 	const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
 	const [editing, setEditing] = useState(initialEditing && !readOnly);
@@ -177,16 +179,20 @@ export function ArtifactFileView({
 
 	return (
 		<div className={cn("relative flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
-			{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
-			{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
-			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
-				{/* Room under the last lines for the threads bar, which floats over the file. */}
-				<div className={cn("h-full origin-top-left", local && queue.threads.length > 0 && "pb-16")} ref={contentRef}>
-					<LocalMediaCommentsContext.Provider value={local ? queue : null}>
-					<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
-					<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
-					</LocalMediaDrawnContext.Provider>
-					</LocalMediaCommentsContext.Provider>
+			<div className="relative flex min-h-0 flex-1 flex-col" ref={setMediaBoxLayer}>
+				{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
+				{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
+				<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
+					{/* Room under the last lines for the threads bar, which floats over the file: the box grows with a document, or its padding would add nothing. */}
+					<div className={cn("origin-top-left", hasThreads && !fileMediaKind(path) ? "min-h-full" : "h-full", hasThreads && "pb-16")} ref={contentRef}>
+						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
+						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
+						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
+						<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
+						</LocalMediaDrawnContext.Provider>
+						</LocalMediaCommentsContext.Provider>
+						</LocalMediaBoxLayerContext.Provider>
+					</div>
 				</div>
 			</div>
 			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}

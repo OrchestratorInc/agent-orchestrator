@@ -729,7 +729,8 @@ describe("ArtifactFileView", () => {
 		renderWithQuery(<ArtifactFileView artifactName="logo.svg" path="logo.svg" rawUrl={RAW_URL} sessionId="sess-media" />);
 		const picture = (await screen.findByTestId("svg-note-view")).querySelector("img")!;
 		act(() => useArtifactCommentsStore.getState().setShown({ key, id }));
-		expect(within(screen.getByTestId("svg-note-view")).getByTestId("local-thread-card")).toBeInTheDocument();
+		// Beside the drawing's scroller, which zooms and clips what is in it.
+		expect(screen.getByTestId("local-thread-card").parentElement?.parentElement).toBe(scrollContainer().parentElement);
 		expect(screen.getAllByTestId("local-thread-card")).toHaveLength(1);
 
 		fireEvent.error(picture);
@@ -746,6 +747,9 @@ describe("ArtifactFileView", () => {
 		expect(content).not.toHaveClass("pb-16");
 		act(() => void addNote(key, { sessionId: "sess-room", path: "room.md", name: "room.md" }, { kind: "file" }, "Tighten it"));
 		await waitFor(() => expect(content).toHaveClass("pb-16"));
+		// A box held to the view's height would keep the padding under its first screen, not under the last line.
+		expect(content).toHaveClass("min-h-full");
+		expect(content).not.toHaveClass("h-full");
 	});
 
 	it("offers no send bar for an artifact's notes, and adds only written boxes when asked to send them all", async () => {

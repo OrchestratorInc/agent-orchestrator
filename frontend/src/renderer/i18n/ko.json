@@ -4830,6 +4830,7 @@
 	"artifacts.share.unpublishInvited_one": "초대한 {{count}}명을 포함해 링크를 가진 모든 사람이 더 이상 열 수 없습니다. 이미 열려 있는 페이지도 새로 고치면 작동하지 않습니다.",
 	"artifacts.share.unpublishInvited_other": "초대한 {{count}}명을 포함해 링크를 가진 모든 사람이 더 이상 열 수 없습니다. 이미 열려 있는 페이지도 새로 고치면 작동하지 않습니다.",
 	"artifacts.share.unpublishAgain": "다시 게시하면 새 링크가 만들어지며 사람들을 다시 초대해야 합니다.",
+	"artifacts.share.unpublishComments": "게시된 페이지의 댓글은 다시 게시해도 더 이상 볼 수 없습니다.",
 	"artifacts.share.unpublishedDescription": "이전 링크는 더 이상 작동하지 않으며 업로드된 사본은 삭제되었습니다. 게시를 클릭하면 새 비공개 링크가 만들어집니다.",
 	"artifacts.share.unpublishedDescriptionPublic": "이전 링크는 더 이상 작동하지 않으며 업로드된 사본은 삭제되었습니다. 게시를 클릭하면 새 링크가 만들어집니다.",
 	"artifacts.share.people.title": "액세스 권한이 있는 사용자",

@@ -1307,6 +1307,7 @@ function SharePanel({
 						{heading(t("artifacts.share.unpublishTitle"))}
 						{status(invited > 0 ? t("artifacts.share.unpublishInvited", { count: invited }) : t("artifacts.share.unpublishDescription"))}
 						{invited > 0 ? status(t("artifacts.share.unpublishAgain")) : null}
+						{pageTakesThreads ? status(t("artifacts.share.unpublishComments")) : null}
 						{footer(
 							null,
 							<>

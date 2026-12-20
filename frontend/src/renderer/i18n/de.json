@@ -4830,6 +4830,7 @@
 	"artifacts.share.unpublishInvited_one": "Der Link funktioniert dann für niemanden mehr, der ihn hat, auch nicht für die eingeladene Person. Bereits geöffnete Seiten funktionieren nach dem Neuladen nicht mehr.",
 	"artifacts.share.unpublishInvited_other": "Der Link funktioniert dann für niemanden mehr, der ihn hat, auch nicht für die {{count}} eingeladenen Personen. Bereits geöffnete Seiten funktionieren nach dem Neuladen nicht mehr.",
 	"artifacts.share.unpublishAgain": "Erneutes Veröffentlichen erstellt einen neuen Link, und du musst die Personen erneut einladen.",
+	"artifacts.share.unpublishComments": "Kommentare auf der veröffentlichten Seite sind dann nicht mehr verfügbar, auch nicht nach erneutem Veröffentlichen.",
 	"artifacts.share.unpublishedDescription": "Der alte Link funktioniert nicht mehr und die hochgeladene Kopie ist gelöscht. Klicke auf Veröffentlichen, um einen neuen privaten Link zu erstellen.",
 	"artifacts.share.unpublishedDescriptionPublic": "Der alte Link funktioniert nicht mehr und die hochgeladene Kopie ist gelöscht. Klicke auf Veröffentlichen, um einen neuen Link zu erstellen.",
 	"artifacts.share.people.title": "Personen mit Zugriff",

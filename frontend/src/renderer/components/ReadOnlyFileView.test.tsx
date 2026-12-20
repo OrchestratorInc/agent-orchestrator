@@ -29,6 +29,7 @@ vi.mock("../lib/host-clients", () => {
 		subscribeConnectedHosts: () => () => undefined,
 	};
 });
+const annotationLists: unknown[] = [];
 vi.mock("@pierre/diffs/react", () => ({
 	File: ({ edit, editStateKey, file, lineAnnotations, onEditChange, options, renderAnnotation, renderGutterUtility, selectedLines }: {
 		edit?: boolean;
@@ -40,7 +41,7 @@ vi.mock("@pierre/diffs/react", () => ({
 		renderAnnotation?: (line: { lineNumber: number; metadata?: unknown }) => ReactNode;
 		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number }) => ReactNode;
 		selectedLines?: { start: number; end: number } | null;
-	}) => (
+	}) => (annotationLists.push(lineAnnotations),
 		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
 				if (!element || element.shadowRoot) return;
@@ -165,6 +166,21 @@ describe("ReadOnlyFileView", () => {
 		expect(screen.getAllByRole("textbox").map((box)=>(box as HTMLTextAreaElement).value)).toEqual(["fix A","fix B"]);
 		view.rerender(<ReadOnlyFileView annotation={model([second])} detail={detail} scope="uncommitted" sessionId="sess-1" source={{kind:"artifact",rawUrl:"http://x/app.ts"}}/>);
 		expect(screen.getAllByRole("textbox").map((box)=>(box as HTMLTextAreaElement).value)).toEqual(["fix B"]);
+		view.unmount();
+	});
+	it("gives the code view the same list of boxes until one opens or closes, as a new list redraws its rows mid-drag", () => {
+		const first = { path: "app.ts", side: "file" as const, line: 1, lineKind: "context" as const, lineText: "one();", scope: "uncommitted" as const, surface: "focused" as const };
+		const one = [first];
+		const two = [first, { ...first, line: 3, lineText: "three();" }];
+		const detail = baseDetail({ path: "app.ts", content: "one();\ntwo();\nthree();\n" });
+		const shown = (targets: typeof one) => <ReadOnlyFileView annotation={annotation({ add: vi.fn(), targets })} detail={detail} scope="uncommitted" sessionId="sess-1" source={{ kind: "artifact", rawUrl: "http://x/app.ts" }} />;
+		const view = render(shown(one));
+		const before = annotationLists.at(-1);
+		expect(before).toHaveLength(1);
+		view.rerender(shown(one));
+		expect(annotationLists.at(-1)).toBe(before);
+		view.rerender(shown(two));
+		expect(annotationLists.at(-1)).toHaveLength(2);
 		view.unmount();
 	});
 	it("consumes a requested source line once per request key", async () => {

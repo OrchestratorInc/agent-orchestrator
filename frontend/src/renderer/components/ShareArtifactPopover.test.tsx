@@ -408,6 +408,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
 		expect(screen.getByText("The link stops working for everyone who has it, including the 2 people you invited. Pages already open stop working when refreshed.")).toBeTruthy();
 		expect(screen.getByText("Publishing again makes a new link, and you'll need to invite people again.")).toBeTruthy();
+		expect(screen.getByText("Any comments on the published page will no longer be available, even if you publish again.")).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(unpublish).not.toHaveBeenCalled();
 		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
@@ -423,6 +424,14 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		publishSpy.mockResolvedValue({ status: "published", replaced: false, share: { ...share, id: "new" } });
 		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish" }));
 		await waitFor(() => expect(publishSpy).toHaveBeenCalledWith({ ...cloudFile, baseUrl: "https://cp.test", fingerprint: "fp-1", access: "restricted" }));
+	});
+
+	it("says nothing of comments when unpublishing a file that takes none", async () => {
+		stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+		await openPopover({ ...cloudFile, path: "report.pdf" }, "report.pdf", "Published");
+		await userEvent.click(await screen.findByRole("button", { name: "Unpublish" }));
+		expect(screen.getByText("Unpublish this link?")).toBeTruthy();
+		expect(screen.queryByText(/Any comments on the published page/)).toBeNull();
 	});
 
 	it("says the link still works when unpublishing fails", async () => {

@@ -2,7 +2,7 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { fileReferenceSource } from "../lib/file-reference-source";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useFileAnnotationReveal } from "./diffs/useFileAnnotationReveal";
 import { useTranslation } from "react-i18next";
@@ -173,6 +173,18 @@ export function ReadOnlyFileView({
 		revealRequestedLine();
 		annotationReveal.reveal();
 	});
+	const activeTargets = useMemo(
+		() => annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null),
+		[annotation.targets, detail.path],
+	);
+	// The same list until a box opens or closes: Pierre redraws its rows for a new one, which would drop a selection being dragged.
+	// A range's box opens under its last line, and each carries its target's key: two can open under the same line.
+	const lineAnnotations = useMemo<LineAnnotation<string>[] | undefined>(
+		() => activeTargets.length > 0
+			? activeTargets.map((target) => ({ lineNumber: target.endLine ?? (target.line as number), metadata: fileAnnotationKey(target) }))
+			: undefined,
+		[activeTargets],
+	);
 	if (detail.binary) {
 		if (detail.imageMediaType) {
 			return (
@@ -193,13 +205,6 @@ export function ReadOnlyFileView({
 	if (detail.contentTruncated) {
 		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
 	}
-	const activeTargets = annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null);
-	// A box on a range of lines opens under its last line.
-	const boxLine = (target: (typeof activeTargets)[number]) => target.endLine ?? (target.line as number);
-	// Each box carries its target's key: two can open under the same line.
-	const lineAnnotations: LineAnnotation<string>[] | undefined = activeTargets.length > 0
-		? activeTargets.map((target) => ({ lineNumber: boxLine(target), metadata: fileAnnotationKey(target) }))
-		: undefined;
 	const file: FileContents = {
 		name: detail.path,
 		contents: detail.content,

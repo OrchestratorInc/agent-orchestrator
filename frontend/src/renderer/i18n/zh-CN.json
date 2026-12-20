@@ -4812,6 +4812,7 @@
 	"artifacts.share.unpublishInvited_one": "所有拥有此链接的人都将无法再打开它，包括你邀请的 {{count}} 人。已打开的页面刷新后也将无法使用。",
 	"artifacts.share.unpublishInvited_other": "所有拥有此链接的人都将无法再打开它，包括你邀请的 {{count}} 人。已打开的页面刷新后也将无法使用。",
 	"artifacts.share.unpublishAgain": "再次发布会生成新链接，你需要重新邀请他人。",
+	"artifacts.share.unpublishComments": "已发布页面上的评论将无法再查看，即使再次发布也是如此。",
 	"artifacts.share.unpublishedDescription": "旧链接已失效，上传的副本已删除。点击“发布”可创建新的私密链接。",
 	"artifacts.share.unpublishedDescriptionPublic": "旧链接已失效，上传的副本已删除。点击“发布”可创建新链接。",
 	"artifacts.share.people.title": "有访问权限的人",

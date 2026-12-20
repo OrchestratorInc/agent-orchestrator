@@ -4972,6 +4972,7 @@
 	"artifacts.share.unpublishInvited_many": "O link deixa de funcionar para todos que o têm, incluindo as {{count}} pessoas que você convidou. Páginas já abertas deixam de funcionar ao atualizar.",
 	"artifacts.share.unpublishInvited_other": "O link deixa de funcionar para todos que o têm, incluindo as {{count}} pessoas que você convidou. Páginas já abertas deixam de funcionar ao atualizar.",
 	"artifacts.share.unpublishAgain": "Publicar de novo cria um link novo, e você precisará convidar as pessoas novamente.",
+	"artifacts.share.unpublishComments": "Os comentários da página publicada não estarão mais disponíveis, mesmo que você publique de novo.",
 	"artifacts.share.unpublishedDescription": "O link antigo não funciona mais e a cópia enviada foi excluída. Clique em Publicar para criar um novo link privado.",
 	"artifacts.share.unpublishedDescriptionPublic": "O link antigo não funciona mais e a cópia enviada foi excluída. Clique em Publicar para criar um novo link.",
 	"artifacts.share.people.title": "Pessoas com acesso",

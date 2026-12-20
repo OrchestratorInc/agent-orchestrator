@@ -4695,6 +4695,7 @@
 	"artifacts.share.unpublishInvited_one": "Bağlantı, davet ettiğiniz kişi dahil ona sahip olan herkes için çalışmayı durdurur. Açık sayfalar yenilendiğinde çalışmayı durdurur.",
 	"artifacts.share.unpublishInvited_other": "Bağlantı, davet ettiğiniz {{count}} kişi dahil ona sahip olan herkes için çalışmayı durdurur. Açık sayfalar yenilendiğinde çalışmayı durdurur.",
 	"artifacts.share.unpublishAgain": "Yeniden yayımladığınızda yeni bir bağlantı oluşturulur ve kişileri yeniden davet etmeniz gerekir.",
+	"artifacts.share.unpublishComments": "Yayımlanan sayfadaki yorumlara, yeniden yayımlasanız bile artık erişilemez.",
 	"artifacts.share.unpublishedDescription": "Eski bağlantı artık çalışmıyor ve yüklenen kopya silindi. Yeni bir özel bağlantı oluşturmak için Yayımla'ya tıklayın.",
 	"artifacts.share.unpublishedDescriptionPublic": "Eski bağlantı artık çalışmıyor ve yüklenen kopya silindi. Yeni bir bağlantı oluşturmak için Yayımla'ya tıklayın.",
 	"artifacts.share.people.title": "Erişimi olan kişiler",

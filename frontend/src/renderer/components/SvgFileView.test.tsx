@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useArtifactCommentQueue } from "../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { LocalMediaBoxLayerContext, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import { SvgFileView } from "./SvgFileView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -55,6 +56,28 @@ describe("SvgFileView", () => {
 		expect(screen.getByTestId("artifact-note-box")).toBeInTheDocument();
 		view.rerender(<WithNotes notes path="other.svg" />);
 		expect(screen.queryByTestId("artifact-note-box")).not.toBeInTheDocument();
+	});
+
+	it("puts the comment box on the layer around the zoomed drawing, under the mark where it is on screen", () => {
+		vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(10);
+		vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(10);
+		vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (this.dataset.testid === "layer") return new DOMRect(0, 50, 400, 400);
+			if (this.hasAttribute("data-selection-target")) return new DOMRect(100, 150, 20, 20);
+			return new DOMRect(0, 0, 1200, 1200);
+		});
+		function Zoomed() {
+			const [layer, setLayer] = useState<HTMLElement | null>(null);
+			return <div data-testid="layer" ref={setLayer}><LocalMediaBoxLayerContext.Provider value={layer}><WithNotes notes /></LocalMediaBoxLayerContext.Provider></div>;
+		}
+		render(<Zoomed />);
+		startNote("logo.svg");
+		const card = screen.getByTestId("local-media-comment-card");
+		expect(card.parentElement).toBe(screen.getByTestId("layer"));
+		// The mark ends at 120 in the layer, and the box keeps an 8 px gap.
+		expect(card).toHaveStyle({ top: "128px" });
 	});
 
 	it("shows the plain picture where notes are off, as for a saved version", () => {

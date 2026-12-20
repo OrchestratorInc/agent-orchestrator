@@ -4972,6 +4972,7 @@
 	"artifacts.share.unpublishInvited_many": "Le lien cessera de fonctionner pour tous ceux qui l’ont, y compris les {{count}} personnes invitées. Les pages déjà ouvertes cesseront de fonctionner une fois actualisées.",
 	"artifacts.share.unpublishInvited_other": "Le lien cessera de fonctionner pour tous ceux qui l’ont, y compris les {{count}} personnes invitées. Les pages déjà ouvertes cesseront de fonctionner une fois actualisées.",
 	"artifacts.share.unpublishAgain": "Publier à nouveau crée un nouveau lien, et vous devrez inviter les personnes à nouveau.",
+	"artifacts.share.unpublishComments": "Les commentaires de la page publiée ne seront plus disponibles, même si vous la publiez à nouveau.",
 	"artifacts.share.unpublishedDescription": "L’ancien lien ne fonctionne plus et la copie envoyée est supprimée. Cliquez sur Publier pour créer un nouveau lien privé.",
 	"artifacts.share.unpublishedDescriptionPublic": "L’ancien lien ne fonctionne plus et la copie envoyée est supprimée. Cliquez sur Publier pour créer un nouveau lien.",
 	"artifacts.share.people.title": "Personnes ayant accès",

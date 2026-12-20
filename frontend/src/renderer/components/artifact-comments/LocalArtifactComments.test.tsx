@@ -197,6 +197,30 @@ describe("LocalArtifactCommentMarks", () => {
 		});
 		expect(screen.queryByRole("button", { name: /1/ })).not.toBeInTheDocument();
 	});
+
+	it("keeps the open thread and the reply being written when the last pin scrolls away", async () => {
+		let textTop = 200;
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(40, textTop, 120, 16));
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.dataset.testid ? new DOMRect(0, 0, 400, 400) : new DOMRect(0, 0, 0, 0);
+		});
+		act(() => {
+			useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "selection", quote: "Ship on Friday." }, body: "Say which Friday" });
+		});
+		render(<PdfLikeView />);
+		await userEvent.click(await screen.findByRole("button", { name: /1/ }));
+		const reply = await screen.findByRole("textbox");
+		await userEvent.type(reply, "The 4th");
+		textTop = -100;
+		await act(async () => {
+			screen.getByTestId("pages").dispatchEvent(new Event("scroll"));
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+		});
+		expect(document.querySelector("[data-artifact-note-pin]")).toBeNull();
+		expect(screen.getByRole("textbox")).toBe(reply);
+		expect(reply).toHaveFocus();
+		expect(reply).toHaveValue("The 4th");
+	});
 });
 
 describe("revealRange", () => {

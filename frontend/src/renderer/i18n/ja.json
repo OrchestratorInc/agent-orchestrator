@@ -4830,6 +4830,7 @@
 	"artifacts.share.unpublishInvited_one": "招待した {{count}} 人を含め、リンクを持っている全員がアクセスできなくなります。すでに開いているページも再読み込みすると表示されなくなります。",
 	"artifacts.share.unpublishInvited_other": "招待した {{count}} 人を含め、リンクを持っている全員がアクセスできなくなります。すでに開いているページも再読み込みすると表示されなくなります。",
 	"artifacts.share.unpublishAgain": "もう一度公開すると新しいリンクが作成され、ユーザーを招待し直す必要があります。",
+	"artifacts.share.unpublishComments": "公開ページのコメントは、もう一度公開しても利用できなくなります。",
 	"artifacts.share.unpublishedDescription": "以前のリンクは使えなくなり、アップロードしたコピーは削除されました。「公開」をクリックすると新しい非公開リンクを作成できます。",
 	"artifacts.share.unpublishedDescriptionPublic": "以前のリンクは使えなくなり、アップロードしたコピーは削除されました。「公開」をクリックすると新しいリンクを作成できます。",
 	"artifacts.share.people.title": "アクセスできるユーザー",
