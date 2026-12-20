@@ -43,7 +43,11 @@ func createsPR(command string) bool {
 	}
 	found := false
 	functions := make(map[string]*syntax.Stmt)
-	visited := make(map[*syntax.Stmt]bool)
+	active := make(map[*syntax.Stmt]bool)
+	// Revisit calls after redefinitions, but bound expansion of branching
+	// function graphs. This is a static hint, not a shell interpreter.
+	remainingCalls := 256
+	var positional []*syntax.Word
 	var visit func(syntax.Node) bool
 	visit = func(n syntax.Node) bool {
 		if found {
@@ -60,13 +64,25 @@ func createsPR(command string) bool {
 				return true
 			}
 			if body := functions[args[0].Lit()]; body != nil {
-				// Visit each definition at most once, including recursive calls.
-				if !visited[body] {
-					visited[body] = true
+				if !active[body] && remainingCalls > 0 {
+					remainingCalls--
+					active[body] = true
+					outer := positional
+					positional = args[1:]
 					syntax.Walk(body, visit)
+					positional = outer
+					delete(active, body)
 				}
 			} else {
-				found = prCreatingCommand.MatchString(command[args[0].Pos().Offset():args[len(args)-1].End().Offset()])
+				last := args[len(args)-1]
+				call := command[args[0].Pos().Offset():last.End().Offset()]
+				// A transparent wrapper such as gh() { command gh "$@"; }
+				// forwards the original argument boundaries, not shell text to run.
+				if len(positional) > 0 && command[last.Pos().Offset():last.End().Offset()] == `"$@"` {
+					call = command[args[0].Pos().Offset():last.Pos().Offset()] +
+						command[positional[0].Pos().Offset():positional[len(positional)-1].End().Offset()]
+				}
+				found = prCreatingCommand.MatchString(call)
 			}
 		}
 		return !found
