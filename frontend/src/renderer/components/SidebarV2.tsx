@@ -928,6 +928,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		storageKey: "ao-sidebar-w",
 		defaultWidth: SIDEBAR_DEFAULT_WIDTH,
 		min: sidebarMinWidth,
+		cacheMinDuringDrag: true,
 		max: SIDEBAR_MAX_WIDTH,
 		edge: "right",
 		reclampOnWindowResize: true,
@@ -944,11 +945,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		if (!footerStripShown) return;
 		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
 		if (!strip) return;
-		const recheck = () => {
-			if (strip.scrollWidth > strip.clientWidth + 0.5) reclampSidebarWidth();
-		};
-		recheck();
-		const observer = new MutationObserver(recheck);
+		if (strip.scrollWidth > strip.clientWidth + 0.5) reclampSidebarWidth();
+		const observer = new MutationObserver(reclampSidebarWidth);
 		observer.observe(strip, { childList: true });
 		return () => observer.disconnect();
 	}, [footerStripShown, reclampSidebarWidth]);

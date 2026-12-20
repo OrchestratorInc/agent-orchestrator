@@ -977,6 +977,7 @@ export const Sidebar = memo(function Sidebar({
 		storageKey: "ao-sidebar-w",
 		defaultWidth: SIDEBAR_DEFAULT_WIDTH,
 		min: getSidebarMinWidth,
+		cacheMinDuringDrag: true,
 		max: SIDEBAR_MAX_WIDTH,
 		edge: "right",
 		reclampOnWindowResize: true,
