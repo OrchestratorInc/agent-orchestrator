@@ -69,10 +69,23 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	useEffect(() => onPausedChangeRef.current?.(paused), [paused]);
 	const viewportHeight = document.documentElement.clientHeight;
 	const area = panel ?? { top: 0, bottom: viewportHeight, topInset: 36 };
-	const top = Math.max(area.topInset + INSET_PX, notice ? Math.round(notice.bottom - area.top) + 8 : 0);
+	const toolbarClearance = Math.max(area.topInset + INSET_PX, notice ? Math.round(notice.bottom - area.top) + 8 : 0);
 	const peek = hovered ? HOVER_PEEK_PX : PEEK_PX;
 	const peeking = Math.min(ordered.length - 1, MAX_PEEKING);
 	const frontHeight = ordered.length ? (heights[ordered[0].id] ?? 48) : 0;
+	const details = panel?.quickDetails;
+	const below = details ? Math.max(toolbarClearance, Math.ceil(details.bottom - area.top) + INSET_PX) : 0;
+	const fitsBelow = details && area.bottom - area.top - below >= Math.max(120, frontHeight + peeking * HOVER_PEEK_PX + INSET_PX);
+	const top = fitsBelow ? below : toolbarClearance;
+	const direction = fitsBelow ? "right" : "left";
+	let frameLeft = panel?.left ?? 0;
+	let position: CSSProperties | undefined;
+	if (details && fitsBelow) {
+		position = { left: details.left - frameLeft, width: details.right - details.left };
+	} else if (details && details.left >= 240) {
+		frameLeft = Math.min(frameLeft, details.left - 240);
+		position = { width: Math.min(360, details.left - frameLeft - 2 * INSET_PX) };
+	}
 	let offset = 0;
 	const placed = ordered.map((item, index) => {
 		const y = open ? offset : Math.min(index, MAX_PEEKING) * peek;
@@ -82,7 +95,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const fullHeight = open ? offset - GAP_PX : frontHeight + peeking * peek;
 	const space = area.bottom - area.top - INSET_PX - top;
 	// Closed, the deck swipes away as one; open, each card swipes on its own.
-	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: "left" });
+	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction });
 	const room = Math.max(frontHeight, space);
 	const scrolls = open && fullHeight > room;
 	const deckHeight = scrolls ? room : fullHeight;
@@ -90,11 +103,11 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 
 	return (
 		<div className="pointer-events-none fixed isolate z-[calc(var(--z-overlay)+1)] overflow-hidden"
-			style={panel ? { left: panel.left, top: panel.top, width: panel.right - panel.left, height: panel.bottom - panel.top, borderRadius: panel.radius } : { inset: 0 }}>
+			style={panel ? { left: frameLeft, top: panel.top, width: panel.right - frameLeft, height: panel.bottom - panel.top, borderRadius: panel.radius } : { inset: 0 }}>
 			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
 				className="toast-stack pointer-events-auto absolute left-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
-				style={{ WebkitAppRegion: "no-drag", height: deckHeight, top } as CSSProperties}
+				style={{ WebkitAppRegion: "no-drag", height: deckHeight, top, ...position } as CSSProperties}
 				onPointerEnter={() => setHovered(true)}
 				onPointerLeave={() => {
 					setHovered(false);
@@ -140,7 +153,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 						// Closed, every card behind takes the front card's height, so the edges peek out evenly.
 						const height = behind ? frontHeight : heights[item.id];
 						return (
-							<ToastSlot key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1}
+							<ToastSlot direction={direction} key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1}
 								style={{ zIndex: ordered.length - index, transform: `translate3d(0, ${y}px, 0) scale(${scale})` }}
 								onHeight={(height) => setHeights((current) => (current[item.id] === height ? current : { ...current, [item.id]: height }))} />
 						);
@@ -151,7 +164,8 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	);
 }
 
-function ToastSlot({ item, front, behind, hidden, height, swipe, style, onHeight }: {
+function ToastSlot({ direction, item, front, behind, hidden, height, swipe, style, onHeight }: {
+	direction: "left" | "right";
 	item: ToastItem;
 	front: boolean;
 	behind: boolean;
@@ -186,12 +200,13 @@ function ToastSlot({ item, front, behind, hidden, height, swipe, style, onHeight
 		<div ref={slotRef} data-behind={behind || undefined} data-hidden={hidden || undefined}
 			className={cn("toast-slot absolute inset-x-0 top-0 origin-bottom", behind && "pointer-events-none")}
 			style={style} aria-hidden={behind || undefined} inert={behind || undefined}>
-			<ToastCard key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} />
+			<ToastCard direction={direction} key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} />
 		</div>
 	);
 }
 
-function ToastCard({ item, muted, front, height, swipe }: {
+function ToastCard({ direction, item, muted, front, height, swipe }: {
+	direction: "left" | "right";
 	item: ToastItem;
 	muted: boolean;
 	front: boolean;
@@ -202,7 +217,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 	const ref = useRef<HTMLElement>(null);
 	// Opaque all the way out, like the agent update notice: the card floats over
 	// the chat, and the frame's clip is what hides it.
-	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "left" });
+	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction });
 	const error = item.tone === "error";
 	const action = item.action;
 	// Compact, the action is the × itself: pressing it acknowledges the notice.

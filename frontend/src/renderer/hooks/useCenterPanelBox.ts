@@ -3,18 +3,17 @@ import type { ViewportRect } from "./useLiveBrowserViewportRect";
 
 const PANEL_SELECTOR = ".center-panel-surface";
 const DETAILS_SELECTOR = '[data-slot="quick-details-card"][data-state="expanded"]:not([inert])';
-const MIN_TOAST_AREA_WIDTH = 240;
-const MIN_TOAST_AREA_HEIGHT = 120;
 const TOPBAR_SELECTOR = ".workspace-topbar-container";
 
 /** The panel's rect and corner radius, and how far a top bar laid out along
  * its top edge reaches into it (0 without one). */
-export type CenterPanelBox = ViewportRect & { radius: string; topInset: number };
+export type CenterPanelBox = ViewportRect & { radius: string; topInset: number; quickDetails?: Pick<ViewportRect, "left" | "right" | "bottom"> };
 
 function sameBox(a: CenterPanelBox | null, b: CenterPanelBox | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
-	return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.radius === b.radius && a.topInset === b.topInset;
+	return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.radius === b.radius && a.topInset === b.topInset &&
+		a.quickDetails?.left === b.quickDetails?.left && a.quickDetails?.right === b.quickDetails?.right && a.quickDetails?.bottom === b.quickDetails?.bottom;
 }
 
 /**
@@ -23,7 +22,7 @@ function sameBox(a: CenterPanelBox | null, b: CenterPanelBox | null): boolean {
  * to sit inside the panel and be clipped by its edge, without being rendered
  * inside it (Electron drag regions follow DOM order).
  */
-export function useCenterPanelBox(avoidQuickDetails = false): CenterPanelBox | null {
+export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | null {
 	const [box, setBox] = useState<CenterPanelBox | null>(null);
 	useLayoutEffect(() => {
 		let observed: Element[] = [];
@@ -54,18 +53,13 @@ export function useCenterPanelBox(avoidQuickDetails = false): CenterPanelBox | n
 					next.topInset = Math.max(next.topInset, Math.round(rect.bottom - next.top));
 				}
 			}
-			if (next && avoidQuickDetails) {
+			if (next && trackQuickDetails) {
 				for (const details of document.querySelectorAll(DETAILS_SELECTOR)) {
 					const rect = details.getBoundingClientRect();
 					if (!rect.width || !rect.height || rect.right <= next.left || rect.left >= next.right || rect.bottom <= next.top || rect.top >= next.bottom) continue;
-					if (rect.left - next.left >= MIN_TOAST_AREA_WIDTH) {
-						next.right = rect.left;
-					} else if (next.bottom - rect.bottom >= MIN_TOAST_AREA_HEIGHT) {
-						next.topInset = Math.max(next.topInset, Math.ceil(rect.bottom - next.top));
-					} else if (rect.left >= MIN_TOAST_AREA_WIDTH) {
-						next.left = rect.left - MIN_TOAST_AREA_WIDTH;
-						next.right = rect.left;
-					}
+					if (rect.left < next.left || rect.right > next.right) continue;
+					next.quickDetails = { left: rect.left, right: rect.right, bottom: rect.bottom };
+					break;
 				}
 			}
 			setBox((current) => (sameBox(current, next) ? current : next));
@@ -77,7 +71,7 @@ export function useCenterPanelBox(avoidQuickDetails = false): CenterPanelBox | n
 		// Panels and bars mount and unmount with routes; only a changed set is observed.
 		const sync = () => {
 			syncFrame = 0;
-			const selectors = avoidQuickDetails ? [PANEL_SELECTOR, TOPBAR_SELECTOR, DETAILS_SELECTOR] : [PANEL_SELECTOR, TOPBAR_SELECTOR];
+			const selectors = trackQuickDetails ? [PANEL_SELECTOR, TOPBAR_SELECTOR, DETAILS_SELECTOR] : [PANEL_SELECTOR, TOPBAR_SELECTOR];
 			const found = [...document.querySelectorAll(selectors.join(", "))];
 			if (found.length === observed.length && found.every((element, index) => element === observed[index])) return;
 			resizeObserver.disconnect();
@@ -94,7 +88,7 @@ export function useCenterPanelBox(avoidQuickDetails = false): CenterPanelBox | n
 		mutationObserver.observe(document.body, {
 			childList: true,
 			subtree: true,
-			...(avoidQuickDetails && { attributeFilter: ["data-state", "inert"] }),
+			...(trackQuickDetails && { attributeFilter: ["data-state", "inert"] }),
 		});
 		window.addEventListener("resize", scheduleMeasure);
 		// The shell animates its inset (sidebar, fullscreen), which moves a panel
@@ -112,6 +106,6 @@ export function useCenterPanelBox(avoidQuickDetails = false): CenterPanelBox | n
 			window.removeEventListener("resize", scheduleMeasure);
 			document.removeEventListener("transitionend", onTransitionEnd);
 		};
-	}, [avoidQuickDetails]);
+	}, [trackQuickDetails]);
 	return box;
 }

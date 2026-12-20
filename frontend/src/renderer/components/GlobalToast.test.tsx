@@ -111,7 +111,7 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
-	it("opens below the toolbar and leaves Quick Details clear", () => {
+	it("aligns the deck directly beneath expanded Quick Details", () => {
 		const panel = document.createElement("div");
 		panel.className = "center-panel-surface";
 		panel.getBoundingClientRect = () => new DOMRect(240, 8, 720, 780);
@@ -129,9 +129,9 @@ describe("GlobalToast", () => {
 			showGlobalToast("First", undefined, { durationMs: 0 });
 			showGlobalToast("Second", undefined, { durationMs: 0 });
 			render(<GlobalToast />);
-			expect(deck()).toHaveClass("left-3");
-			expect(deck().parentElement?.style.width).toBe("294px");
-			expect(deck().style.top).toBe("52px");
+			expect(deck().style.left).toBe("294px");
+			expect(deck().style.width).toBe("296px");
+			expect(deck().style.top).toBe("322px");
 			expect(screen.getByText("First").closest(".toast-slot")).toHaveClass("origin-bottom");
 		} finally {
 			panel.remove();
