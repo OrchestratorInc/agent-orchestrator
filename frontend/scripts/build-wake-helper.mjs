@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, copyFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,6 @@ export function buildWakeHelper({ arch = process.arch, platform = process.platfo
   const result = run("xcrun", [...args, "-module-cache-path", cache, "-o", output], { stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`macOS wake helper compilation failed (${result.status})`);
-  copyFileSync(path.join(frontend, "native/wake-helper/THIRD_PARTY_NOTICES.md"), path.join(path.dirname(output), "THIRD_PARTY_NOTICES.md"));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
