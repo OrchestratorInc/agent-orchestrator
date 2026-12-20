@@ -2,9 +2,10 @@ import { useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
-import { repositoryOwnerAvatar } from "../lib/repository-avatar";
+import { clientForHost } from "../lib/host-clients";
+import { type CanonicalGitHubRepo, isGitHubRepository, repositoryOwnerAvatar } from "../lib/repository-avatar";
 import { useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, isScratchpadWorkspace, type WorkspaceSummary } from "../types/workspace";
 
 // Avatar URL -> the image as a data URL, so a launch paints known avatars with
 // no network request.
@@ -65,26 +66,60 @@ function loadAsDataUrl(url: string): Promise<string | null> {
 // Refreshed once per launch, so an owner's new avatar replaces the cached one.
 const refreshedUrls = new Set<string>();
 
-// The image source for each local project's repository owner avatar, keyed by
-// project id. Cached images come from localStorage on first render, so the
-// sidebar paints them instantly; project details then confirm the owner and
-// refresh the cache in the background. A failed refresh keeps the cached
-// image. Empty when the setting is off.
+/**
+ * The key useProjectAvatars returns a project's avatar under: its id, or for a
+ * remote host's project the host and id, since two machines can each have a
+ * project with the same id.
+ */
+export function projectAvatarKey(project: Pick<WorkspaceSummary, "id" | "hostId">): string {
+	return project.hostId ? `${project.hostId}\u0000${project.id}` : project.id;
+}
+
+// Whether a query has an answer to draw from: a failed refetch clears
+// isSuccess but keeps the last good data, which beats the stored URL.
+function answered(query: { isSuccess: boolean; dataUpdatedAt: number } | undefined): boolean {
+	return Boolean(query && (query.isSuccess || query.dataUpdatedAt > 0));
+}
+
+// A Cloud project's repository: its own main one, or a workspace's first.
+function cloudRepository(project: WorkspaceSummary): string | undefined {
+	return project.repo || project.workspaceRepos?.[0]?.repo || undefined;
+}
+
+// The image source for each project's repository owner avatar, keyed by
+// projectAvatarKey. Local and remote-host projects take their origin from the
+// daemon that owns them; a Cloud project takes its own repository URL, and
+// this daemon resolves a github.com owner the same way, so both draw GitHub's
+// id-based avatar. Cached images come from localStorage on first render, so
+// the sidebar paints them instantly, offline too; project details then confirm
+// the owner and refresh the cache in the background. A failed refresh keeps
+// the cached image. Empty when the setting is off.
 export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<string, string> {
 	const enabled = useUiStore((state) => state.projectAvatars);
 	const [cache, setCache] = useState(readCache);
 	const [knownUrls] = useState(() => readStrings(urlsKey));
+	// Scratchpads have no repository and draw their own icon.
 	const projects = useMemo(
-		() => workspaces.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.kind !== STANDALONE_PROJECT_KIND),
+		() => workspaces.filter((workspace) => !isScratchpadWorkspace(workspace)),
 		[workspaces],
 	);
+	const localProjects = useMemo(() => projects.filter((project) => project.kind !== CLOUD_PROJECT_KIND), [projects]);
+	const cloudProjects = useMemo(() => projects.flatMap((project) => {
+		if (project.kind !== CLOUD_PROJECT_KIND) return [];
+		const repo = cloudRepository(project);
+		return repo ? [{ project, repo }] : [];
+	}), [projects]);
+	const githubRepos = useMemo(
+		() => [...new Set(cloudProjects.map(({ repo }) => repo).filter(isGitHubRepository))],
+		[cloudProjects],
+	);
 	const details = useQueries({
-		queries: projects.map((project) => ({
-			queryKey: ["project", project.id],
+		queries: localProjects.map((project) => ({
+			queryKey: project.hostId ? ["project", project.hostId, project.id] : ["project", project.id],
 			enabled,
 			staleTime: 30_000,
 			queryFn: async () => {
-				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", {
+				const { data, error } = await (project.hostId ? clientForHost(project.hostId) : apiClient).GET("/api/v1/projects/{id}", {
 					params: { path: { id: project.id } },
 				});
 				if (error) throw apiErrorException(error);
@@ -93,15 +128,29 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 			},
 		})),
 	});
+	const canonicalRepos = useQueries({
+		queries: githubRepos.map((repo) => ({
+			queryKey: ["github-repository", repo],
+			enabled,
+			// The daemon caches each answer for hours; offline, the last image stays.
+			staleTime: 30 * 60_000,
+			retry: false,
+			queryFn: async () => {
+				const { data, error } = await apiClient.GET("/api/v1/github/repository", { params: { query: { url: repo } } });
+				if (error) throw apiErrorException(error);
+				return data;
+			},
+		})),
+	});
 	const urls = useMemo(() => {
 		const map = new Map<string, string>();
-		projects.forEach((project, index) => {
+		const keepKnown = (key: string) => {
+			const known = knownUrls[key];
+			if (known) map.set(key, known);
+		};
+		localProjects.forEach((project, index) => {
 			const query = details[index];
-			if (!query?.isSuccess) {
-				const known = knownUrls[project.id];
-				if (known) map.set(project.id, known);
-				return;
-			}
+			if (!answered(query)) return keepKnown(projectAvatarKey(project));
 			const detail = query.data;
 			const ownRepo = detail && "repo" in detail && typeof detail.repo === "string" && detail.repo ? detail.repo : undefined;
 			const repo = ownRepo ?? project.workspaceRepos?.[0]?.repo;
@@ -111,21 +160,35 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 				? { repo: detail.canonicalRepo, ownerAvatarUrl: detail.canonicalOwnerAvatarUrl }
 				: undefined;
 			const avatar = repo ? repositoryOwnerAvatar(repo, canonical) : null;
-			if (avatar) map.set(project.id, avatar.url);
+			if (avatar) map.set(projectAvatarKey(project), avatar.url);
 		});
+		for (const { project, repo } of cloudProjects) {
+			let canonical: CanonicalGitHubRepo | undefined;
+			if (isGitHubRepository(repo)) {
+				const query = canonicalRepos[githubRepos.indexOf(repo)];
+				if (!answered(query)) {
+					keepKnown(projectAvatarKey(project));
+					continue;
+				}
+				canonical = query.data?.repo ? { repo: query.data.repo, ownerAvatarUrl: query.data.ownerAvatarUrl } : undefined;
+			}
+			const avatar = repositoryOwnerAvatar(repo, canonical);
+			if (avatar) map.set(projectAvatarKey(project), avatar.url);
+		}
 		return map;
-	}, [details, knownUrls, projects]);
+	}, [canonicalRepos, cloudProjects, details, githubRepos, knownUrls, localProjects]);
 	const urlKey = [...new Set(urls.values())].sort().join("\n");
-	const settled = details.every((query) => !query.isPending);
+	const settled = details.every((query) => !query.isPending) && canonicalRepos.every((query) => !query.isPending);
 	const urlsJson = JSON.stringify(Object.fromEntries(urls));
+	const projectIdsKey = projects.map(projectAvatarKey).join("\n");
 	useEffect(() => {
 		if (!enabled || !settled) return;
-		try {
-			window.localStorage.setItem(urlsKey, urlsJson);
-		} catch {
-			// A full localStorage only costs the instant first paint.
-		}
-	}, [enabled, settled, urlsJson]);
+		// Several surfaces each pass their own projects, so only this call's
+		// projects are replaced and the rest keep their last URL.
+		const stored = readStrings(urlsKey);
+		for (const projectId of projectIdsKey.split("\n")) delete stored[projectId];
+		writeStrings(urlsKey, { ...stored, ...(JSON.parse(urlsJson) as Record<string, string>) });
+	}, [enabled, projectIdsKey, settled, urlsJson]);
 
 	useEffect(() => {
 		if (!enabled) return;
@@ -137,9 +200,10 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 				if (!src) return;
 				setCache((previous) => {
 					if (previous[url] === src) return previous;
-					// Keep only avatars still in use, so removed projects drop out.
+					// Keep only avatars some project still uses, so removed projects drop out.
+					const inUse = new Set([...current, ...Object.values(readStrings(urlsKey))]);
 					const next: AvatarCache = { [url]: src };
-					for (const [key, value] of Object.entries(previous)) if (current.has(key) && key !== url) next[key] = value;
+					for (const [key, value] of Object.entries({ ...readCache(), ...previous })) if (inUse.has(key) && key !== url) next[key] = value;
 					writeStrings(cacheKey, next);
 					return next;
 				});
@@ -150,7 +214,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 	return useMemo(() => {
 		const map = new Map<string, string>();
 		if (!enabled) return map;
-		for (const [projectId, url] of urls) map.set(projectId, cache[url] ?? url);
+		for (const [key, url] of urls) map.set(key, cache[url] ?? url);
 		return map;
 	}, [cache, enabled, urls]);
 }

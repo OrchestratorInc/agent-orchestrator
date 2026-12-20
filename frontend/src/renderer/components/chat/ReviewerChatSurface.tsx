@@ -30,7 +30,7 @@ export function ReviewerChatSurface({
 }) {
 	const { t } = useTranslation();
 	const { snapshot, isLoading, error, hasOlder, isLoadingOlder, loadOlder } = useReviewerConversation(reviewId, hostId);
-	const catalog = useReviewerConversationModels(reviewId, Boolean(snapshot && snapshot.controller.state !== "stopped"), hostId);
+	const catalog = useReviewerConversationModels(reviewId, Boolean(snapshot && snapshot.controller.state !== "stopped") && !hostUnreachable, hostId);
 	const commands = useReviewerConversationCommands(reviewId, hostId);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
@@ -41,19 +41,20 @@ export function ReviewerChatSurface({
 	if (isLoading)
 		return (
 			<Centered>
-				<Loader2 className="size-4 animate-spin" />
+				<Loader2 className="size-icon-md animate-spin" />
 				{t("inspector.loadingSession")}
 			</Centered>
 		);
 	if (error || !snapshot)
 		return (
 			<Centered>
-				<AlertTriangle className="size-4 text-destructive" />
+				<AlertTriangle className="size-icon-md text-destructive" />
 				{hostUnreachable && error ? t("remote.hostOffline") : error ?? t("shell.couldNotLoadSessions")}
 			</Centered>
 		);
 	return (
 		<ChatWorkspace
+			primarySessionSurface={false}
 			annotationNavigationRequest={annotationNavigation.request}
 			onAnnotationNavigationHandled={annotationNavigation.handled}
 			uiSessionId={hostId ? sessionUiKey(reviewId, hostId) : undefined}

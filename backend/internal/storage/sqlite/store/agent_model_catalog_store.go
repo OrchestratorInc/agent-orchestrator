@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -21,7 +20,7 @@ func (s *Store) GetAgentModelCatalog(ctx context.Context, agentID, projectID str
 		return ports.CachedAgentModelCatalog{}, false, nil
 	}
 	if err != nil {
-		return ports.CachedAgentModelCatalog{}, false, fmt.Errorf("get agent model catalog %s: %w", agentID, err)
+		return ports.CachedAgentModelCatalog{}, false, errors.Errorf("get agent model catalog %s: %w", agentID, err)
 	}
 	return cachedAgentModelCatalog(row), true, nil
 }
@@ -31,7 +30,7 @@ func (s *Store) GetAgentModelCatalog(ctx context.Context, agentID, projectID str
 func (s *Store) ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]ports.CachedAgentModelCatalog, error) {
 	rows, err := s.qr.ListAgentModelCatalogsByAgent(ctx, agentID)
 	if err != nil {
-		return nil, fmt.Errorf("list agent model catalogs %s: %w", agentID, err)
+		return nil, errors.Errorf("list agent model catalogs %s: %w", agentID, err)
 	}
 	records := make([]ports.CachedAgentModelCatalog, 0, len(rows))
 	for _, row := range rows {
@@ -45,7 +44,7 @@ func (s *Store) ListAgentModelCatalogsByAgent(ctx context.Context, agentID strin
 func (s *Store) ListAgentModelCatalogs(ctx context.Context) ([]ports.CachedAgentModelCatalog, error) {
 	rows, err := s.qr.ListAgentModelCatalogs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list agent model catalogs: %w", err)
+		return nil, errors.Errorf("list agent model catalogs: %w", err)
 	}
 	records := make([]ports.CachedAgentModelCatalog, 0, len(rows))
 	for _, row := range rows {
@@ -85,7 +84,7 @@ func (s *Store) UpsertAgentModelCatalog(ctx context.Context, record ports.Cached
 		RetryAt:          nullableTime(record.RetryAt),
 		Generation:       record.Generation,
 	}); err != nil {
-		return fmt.Errorf("upsert agent model catalog %s: %w", record.AgentID, err)
+		return errors.Errorf("upsert agent model catalog %s: %w", record.AgentID, err)
 	}
 	return nil
 }

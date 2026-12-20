@@ -11,7 +11,8 @@ export type SetupMode = "lan" | "tailscale";
 // nothing rather than a raw translation key.
 export function reasonMessage(reason: string, t: TFunction): string | undefined {
 	switch (reason) {
-		case "no_cli":
+		case "not_installed":
+		case "not_running":
 		case "no_magicdns":
 			return t("mobile.securePairing.noCli");
 		case "no_certs":

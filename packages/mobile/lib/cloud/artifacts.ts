@@ -4,10 +4,15 @@ import { resolveArtifactReference } from "../artifactPageInliner";
 import { isSafeArtifactPath, parseArtifacts, sortArtifacts } from "../artifacts";
 import type { ArtifactsBackend, ArtifactSource } from "../artifactsBackend";
 import { parseVersion, parseVersionSummaries } from "../artifactVersions";
+import { loadShareRecords, recordedShareId, rememberShareLinks, shareRecordsGeneration } from "../artifactShareLinks";
 import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
 import { cloudErrorMessage } from "./errors";
+import { request } from "../request";
+import { AoError } from "../../../shared/telemetry/ao-error";
+
+const ARTIFACT_FILE_TIMEOUT_MS = 30_000;
 
 // A cloud session's artifacts, as the desktop shows them (useCloudArtifacts,
 // CloudArtifactFrame): the control plane lists them, and their files load
@@ -133,26 +138,29 @@ async function inCloudWords<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The session's files with the public link of each one its creator published,
- * as the gallery and the viewer's menus show a machine file's (shareUrl).
+ * The session's files with the link of each one its creator published, as
+ * the gallery and the viewer's menus show a machine file's (shareUrl).
  * Cloud keeps no record of which file a link came from (the desktop keeps
- * its own), so a link is a file's when it names the file's name and the
- * sha256 of the version on screen, as the desktop publishes it (the file's
- * last path segment). A file committed again since keeps no link here: the
- * link still serves the version it was published at.
+ * its own), so a link is a file's when this phone recorded it (`recorded`,
+ * kept however often the file changes since), or when it names the file's
+ * name and the sha256 of the version on screen, as the desktop publishes it
+ * (the file's last path segment). `shareId` names the link either way.
  */
-export function withCloudShareLinks(artifacts: readonly CloudArtifact[], shares: readonly CloudArtifactShare[]): Array<CloudArtifact & { shareUrl?: string }> {
-	const links = new Map<string, string>();
-	for (const share of shares) {
-		if (share.revokedAt) continue;
-		const url = share.viewerUrl ?? share.contentUrl;
-		if (url) links.set(`${share.sha256}\n${share.name}`, url);
-	}
-	if (!links.size) return [...artifacts];
+export function withCloudShareLinks(
+	artifacts: readonly CloudArtifact[],
+	shares: readonly CloudArtifactShare[],
+	recorded: (artifact: CloudArtifact) => string | undefined = () => undefined,
+): Array<CloudArtifact & { shareUrl?: string; shareAccess?: "anyone" | "restricted"; shareId?: string }> {
+	const active = shares.filter((share) => !share.revokedAt && (share.viewerUrl ?? share.contentUrl));
+	if (!active.length) return [...artifacts];
+	const byId = new Map(active.map((share) => [share.id, share]));
+	const byVersion = new Map(active.map((share) => [`${share.sha256}\n${share.name}`, share]));
 	return artifacts.map((artifact) => {
+		const id = recorded(artifact);
 		const name = artifact.path.split("/").pop() || artifact.name;
-		const url = artifact.sha256 ? links.get(`${artifact.sha256}\n${name}`) ?? links.get(`${artifact.sha256}\n${artifact.name}`) : undefined;
-		return url ? { ...artifact, shareUrl: url } : artifact;
+		const share = (id ? byId.get(id) : undefined)
+			?? (artifact.sha256 ? byVersion.get(`${artifact.sha256}\n${name}`) ?? byVersion.get(`${artifact.sha256}\n${artifact.name}`) : undefined);
+		return share ? { ...artifact, shareUrl: (share.viewerUrl ?? share.contentUrl)!, shareAccess: share.access ?? "anyone", shareId: share.id } : artifact;
 	});
 }
 
@@ -176,35 +184,48 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	renew(): void;
 }): ArtifactsBackend {
 	const urlOf = (path: string, at = root) => isSafeArtifactPath(path) ? `${at}${escapedPath(path)}` : undefined;
-	/** One file's bytes; a refused load asks once for fresh access and tries again with it. */
-	const fetchFile = async (path: string, signal?: AbortSignal): Promise<Response> => {
+	/**
+	 * One file, read by `read` inside the request's deadline (a stalled body
+	 * gives up with it); a refused load asks once for fresh access and tries
+	 * again with it.
+	 */
+	const fetchFile = async <T,>(path: string, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> => {
 		const url = urlOf(path);
-		if (!url) throw new Error("This artifact's path can't be opened.");
-		let response = await fetch(url, { signal });
-		if (response.status === 401 || response.status === 403) {
+		if (!url) throw new AoError("CLOUD_ARTIFACT_PATH_INVALID", "This artifact's path can't be opened.");
+		const load = (at: string) => request(at, { signal, timeoutMs: ARTIFACT_FILE_TIMEOUT_MS }, async (response) => {
+			if (response.status === 401 || response.status === 403) return { refused: true as const };
+			if (response.status === 404) throw new AoError("CLOUD_ARTIFACT_GONE", "That file is no longer in this session's artifacts.");
+			if (!response.ok) throw new AoError("CLOUD_ARTIFACT_SEND_FAILED", `Orchestrator Cloud couldn't send this file (${response.status}).`);
+			return { refused: false as const, value: await read(response) };
+		});
+		let loaded = await load(url);
+		if (loaded.refused) {
 			const fresh = await cloudArtifactAccess(client, orgId, sessionId, { renew: true });
-			response = await fetch(urlOf(path, fresh.root)!, { signal });
+			loaded = await load(urlOf(path, fresh.root)!);
+			if (loaded.refused) throw new AoError("CLOUD_ARTIFACT_REFUSED", "Orchestrator Cloud refused this file.");
 		}
-		if (response.status === 404) throw new Error("That file is no longer in this session's artifacts.");
-		if (!response.ok) throw new Error(`Orchestrator Cloud couldn't send this file (${response.status}).`);
-		return response;
+		return loaded.value;
 	};
+	const readText = (response: Response) => response.text();
 	const imageSource = (path: string, version?: string): ArtifactSource | undefined => {
 		const url = urlOf(path);
 		// The version (its modified time) is what makes a rewritten image load again.
 		return url ? { uri: version ? `${url}?v=${encodeURIComponent(version)}` : url } : undefined;
 	};
 	const assetLoader: ArtifactAssetLoader = {
-		text: (path) => fetchFile(path).then((response) => response.text()).catch(() => undefined),
+		text: (path) => fetchFile(path, readText).catch(() => undefined),
 		dataUri: async (path, maxBytes) => {
 			try {
-				const response = await fetchFile(path);
-				const declared = Number(response.headers.get("content-length"));
-				if (declared > maxBytes) {
-					void response.body?.cancel().catch(() => {});
-					return { uri: "", bytes: declared };
-				}
-				const blob = await response.blob();
+				const read = await fetchFile(path, async (response) => {
+					const declared = Number(response.headers.get("content-length"));
+					if (declared > maxBytes) {
+						void response.body?.cancel().catch(() => {});
+						return { declared };
+					}
+					return { blob: await response.blob() };
+				});
+				if (!read.blob) return { uri: "", bytes: read.declared };
+				const blob = read.blob;
 				if (blob.size > maxBytes) return { uri: "", bytes: blob.size };
 				const uri = await new Promise<string>((resolve, reject) => {
 					const reader = new FileReader();
@@ -218,22 +239,33 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			}
 		},
 	};
+	// Not the signed prefix: a renewed one reads the same files, and caches keep them.
+	const key = JSON.stringify(["cloud", client.baseUrl, orgId]);
 	return {
-		// Not the signed prefix: a renewed one reads the same files, and caches keep them.
-		key: JSON.stringify(["cloud", client.baseUrl, orgId]),
+		key,
 		cloud: true,
 		canChange,
 		// Only the session's creator publishes its files, so only their list looks for links.
 		list: (_sessionId, signal) => inCloudWords(async () => {
-			const [{ artifacts }, shares] = await Promise.all([
+			// An account signing out mid-list must not have its links remembered afterwards.
+			const since = shareRecordsGeneration();
+			const [{ artifacts }, shares, records] = await Promise.all([
 				client.listSessionArtifacts(orgId, sessionId, signal),
 				canChange ? readShareLinks(client, signal) : Promise.resolve([]),
+				canChange ? loadShareRecords() : Promise.resolve({}),
 			]);
-			return sortArtifacts(parseArtifacts(withCloudShareLinks(artifacts, shares)));
+			// Links matched in the person's own Cloud list.
+			const currentPaths = new Set(artifacts.map((artifact) => artifact.path));
+			const linked = withCloudShareLinks(artifacts, shares, (artifact) => recordedShareId(records, key, sessionId, artifact, currentPaths));
+			// One found by its version is remembered, so it stays the file's once the file changes.
+			const found = linked.flatMap((artifact) => artifact.shareId && recordedShareId(records, key, sessionId, artifact, currentPaths) !== artifact.shareId ? [{ path: artifact.path, shareId: artifact.shareId }] : []);
+			if (found.length) void rememberShareLinks(key, sessionId, found, since);
+			return sortArtifacts(parseArtifacts(linked, { verifiedLinks: true }));
 		}),
-		text: async (_sessionId, path, signal) => (await fetchFile(path, signal)).text(),
+		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
+		bytes: (_sessionId, path, signal) => fetchFile(path, (response) => response.arrayBuffer(), signal),
 		// As written: Cloud writes no theme into a page.
-		page: async (_sessionId, path, signal) => (await fetchFile(path, signal)).text(),
+		page: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		imageSource: (_sessionId, path, version) => imageSource(path, version),
 		webSource: (_sessionId, path) => {
 			const uri = urlOf(path);

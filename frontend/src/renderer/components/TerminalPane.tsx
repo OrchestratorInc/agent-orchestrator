@@ -1,3 +1,5 @@
+import { CloudErrorDetails } from "./CloudErrorDetails";
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw } from "@/components/app-icons";
 import {
@@ -38,14 +40,18 @@ import {
 import { cn } from "../lib/utils";
 import { useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useRestoreSession } from "../hooks/useRestoreSession";
+import { usePendingMove, useSessionMovedTo } from "../hooks/useSessionMovedTo";
+import { LOCAL_HOST } from "../lib/hosts";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import { useShellTerminals } from "../hooks/useShellTerminals";
 import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attachments";
+import { cloudLifecycleStage, isCloudPausedStage } from "../lib/cloud-lifecycle";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
-import { terminalResetNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
+import { terminalResetNonce, terminalStallNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
+import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
 // xterm and its WebGL addon (~700 KB) load on first terminal render instead of
@@ -59,8 +65,13 @@ export function preloadXtermTerminal(): void {
 	void loadXtermTerminal().catch(() => undefined);
 }
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
+import { MovedHereNote } from "./MovedHereNote";
+import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
 import { Button } from "./ui/button";
+import { EndedShellTerminal } from "./EndedShellTerminal";
+import { FailedShellTerminal } from "./FailedShellTerminal";
+import type { HostId } from "../lib/hosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
 
@@ -86,8 +97,12 @@ type TerminalPaneProps = {
 	switchingLabel?: string;
 	/** Focus the terminal when an in-flight controller asks for human input. */
 	focusRequested?: boolean;
+	/** Ignore standalone SGR dim in this login terminal across theme changes. */
+	suppressLoginDim?: boolean;
 	/** Observe attachment state without taking ownership of the terminal lifecycle. */
 	onTerminalStateChange?: (state: TerminalSessionState) => void;
+	/** Open a web link from a standalone terminal that has no session Browser owner. */
+	onLinkOpen?: (uri: string) => void;
 	/** Cloud agent screen has painted nonblank terminal content. */
 	onTerminalContentReadyChange?: (ready: boolean) => void;
 	/** One-shot input initiated by an explicit UI action. */
@@ -163,7 +178,9 @@ function terminalPropsMatch(left: TerminalPaneProps, right: TerminalPaneProps): 
 		left.booting === right.booting &&
 		left.switchingLabel === right.switchingLabel &&
 		left.focusRequested === right.focusRequested &&
+		left.suppressLoginDim === right.suppressLoginDim &&
 		left.onTerminalStateChange === right.onTerminalStateChange &&
+		left.onLinkOpen === right.onLinkOpen &&
 		left.onTerminalContentReadyChange === right.onTerminalContentReadyChange &&
 		left.inputRequest === right.inputRequest &&
 		left.onInputRequestResult === right.onInputRequestResult &&
@@ -172,16 +189,26 @@ function terminalPropsMatch(left: TerminalPaneProps, right: TerminalPaneProps): 
 	);
 }
 
+// `resetNonce` and `stallNonce` arrive as parameters on purpose. React Compiler
+// memoizes this call on its arguments, so a nonce fetched from the store in here
+// would be frozen between renders for as long as the pane's target stays the
+// same object, and a bump would never reach a cache key. The pane subscribes to
+// both and passes their current values in.
 function cacheDescriptor(
 	session: WorkspaceSession | undefined,
 	terminalTarget: TerminalTarget | undefined,
-	terminalGeneration?: string,
+	terminalGeneration: string | undefined,
+	resetNonce: number,
+	stallNonce: number,
 ): TerminalCacheDescriptor | null {
 	if (terminalTarget?.kind === "shell") {
 		if (!terminalTargetBelongsToSession(terminalTarget, session?.id)) return null;
 		const ownerKey = `shell:${session?.id ?? "standalone"}:${terminalTarget.handleId}`;
+		// Keyed on the shell's own handle: a write-stall rebuild replaces the
+		// wedged shell, and only it. A standalone shell has no session, and the
+		// session's agent terminal is not implicated by a stalled shell.
 		return {
-			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}`,
+			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${stallNonce}`,
 			generation: terminalTarget.generation,
 			handleId: terminalTarget.handleId,
 			kind: "shell",
@@ -203,7 +230,6 @@ function cacheDescriptor(
 	// while `generation` stays the raw value the workspace reconcile loop compares
 	// against session.terminalGeneration — so a restore does not look like a
 	// generation change that would dispose the fresh terminal on the next render.
-	const nonce = terminalResetNonce(session.id);
 	// The worker epoch is deliberately NOT in the cache key. A fresh cloud session
 	// attaches optimistically before its worker is up, when the epoch is still
 	// unknown; the moment the worker comes online the polled epoch flips from
@@ -212,8 +238,10 @@ function cacheDescriptor(
 	// reconcile loop instead disposes a worker terminal when its epoch moves
 	// BETWEEN two known values (a genuine re-provision), and a restore rebuilds via
 	// the nonce, so the key only needs the restore nonce to force a clean re-mint.
+	// The stall nonce is keyed by this terminal's own handle: a write-stall
+	// rebuild remounts the agent terminal that stalled and nothing else.
 	return {
-		cacheKey: `${ownerKey}|handle:${handleId}|reset:${nonce}`,
+		cacheKey: `${ownerKey}|handle:${handleId}|reset:${resetNonce}|stall:${stallNonce}`,
 		generation,
 		handleId,
 		kind: "worker",
@@ -289,6 +317,9 @@ function CachedTerminalPortal({
 	onFatal: (cacheKey: string, message: string) => void;
 	onTerminalReady: (cacheKey: string, terminal: AttachableTerminal) => void;
 }) {
+	// CachedTerminalEntry fields (activationPhase, activationId, terminal) are mutated in
+	// place on a stable entry object; keep React Compiler from collapsing effect deps to `entry`.
+	"use no memo";
 	const handleFatal = useCallback(
 		(message: string) => onFatal(entry.cacheKey, message),
 		[entry.cacheKey, onFatal],
@@ -304,7 +335,11 @@ function CachedTerminalPortal({
 		if (!active || entry.activationPhase !== "visible" || !terminal) return;
 		// Fit and scroll after the host is visible. This retains the cache's
 		// settled viewport behavior without putting a blank frame in front of it.
-		void terminal.prepareForActivation();
+		// A rejection must not go silent: the pane would look healthy while the
+		// viewport was never fitted.
+		void terminal.prepareForActivation().catch((error) => {
+			console.warn("Terminal activation preparation failed", error);
+		});
 		// Returning to a tab is a focus handoff: the terminal was blurred when it
 		// was parked, so ask it to take the caret back (issue #6140). The guard
 		// inside keeps this from stealing focus from dialogs or other controls.
@@ -392,7 +427,14 @@ export function TerminalCacheProvider({
 			// of the cached one whose cursor still points at the dead epoch's replay
 			// position. Without this the rebuilt mux dials `after=<stale>` and the new
 			// epoch (which replays from 0) never sends output, so the pane never opens.
-			const factoryKey = `${paneSession.id}:${kind}:${identity}:${terminalResetNonce(paneSession.id)}`;
+			// A write-stall rebuild mounts an empty xterm. Keying on that terminal's
+			// stall nonce hands it a factory with a fresh cursor, so the replay
+			// repaints the pane instead of resuming past its own history.
+			const stallHandle =
+				terminalTarget?.kind === "shell" || terminalTarget?.kind === "reviewer"
+					? terminalTarget.handleId
+					: paneSession.terminalHandleId;
+			const factoryKey = `${paneSession.id}:${kind}:${identity}:${terminalResetNonce(paneSession.id)}:${terminalStallNonce(stallHandle)}`;
 			const cached = cloudMuxFactoriesRef.current.get(factoryKey);
 			if (cached) return cached;
 			const sessionId = paneSession.id;
@@ -405,18 +447,12 @@ export function TerminalCacheProvider({
 			// terminal settles instead of flickering. A different pane gets a
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
-			const shellHandle = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-			const factory = () => {
-				// A shell a command cue opened types the cue's command once it is
-				// up. It is taken when the connection is made, not when this
-				// factory is, so a command queued after the tab rendered still goes.
-				const input = shellHandle ? takeCloudShellInput(shellHandle) : undefined;
-				return createCloudTerminalMux({
+			const factory = () =>
+				createCloudTerminalMux({
 					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
 					terminalId: reviewerTerminalID,
 					cursor,
-					initialInput: input,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
 					// no agent-ready SSE wait (#4960 flashed the workspace shell only
@@ -431,7 +467,6 @@ export function TerminalCacheProvider({
 						return response.ticket;
 					},
 				});
-			};
 			cloudMuxFactoriesRef.current.set(factoryKey, factory);
 			return factory;
 		},
@@ -682,6 +717,7 @@ export function TerminalCacheProvider({
 			const shell = shells.get(entry.handleId);
 			if (
 				!shell ||
+				shell.endedAt ||
 				shell.createdAt !== entry.generation ||
 				shell.sessionId !== entry.sessionId
 			) {
@@ -805,7 +841,9 @@ export function TerminalPane({
 	booting,
 	switchingLabel,
 	focusRequested,
+	suppressLoginDim,
 	onTerminalStateChange,
+	onLinkOpen,
 	onTerminalContentReadyChange,
 	inputRequest,
 	onInputRequestResult,
@@ -819,19 +857,41 @@ export function TerminalPane({
 			: ({ kind: "worker" } satisfies TerminalTarget);
 	const isOptimisticShell =
 		terminalTarget.kind === "shell" && terminalTarget.handleId.startsWith("pending-shell:");
+	const shellHostId = session?.hostId as HostId | undefined;
+	const shellTerminalsQuery = useShellTerminals(shellHostId);
+	const endedShell =
+		terminalTarget.kind === "shell"
+			? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.endedAt)
+			: undefined;
+	const failedShell = isOptimisticShell
+		? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.openError !== undefined)
+		: undefined;
 	const cache = useContext(TerminalCacheContext);
 	// Subscribe to this session's terminal-reset nonce so a restore (which bumps
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
-	// a fresh mount against the new worker epoch. Reading through the store hook is
-	// what makes the bump reactive; cacheDescriptor/resolveCreateMux read the same
-	// value non-reactively. Placed above the early returns so the hook order is
-	// stable regardless of the render path.
-	useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
-	const terminalKey =
-		terminalTarget?.kind === "reviewer" || terminalTarget?.kind === "shell"
+	// a fresh mount against the new worker epoch. Placed above the early returns
+	// so the hook order is stable regardless of the render path. The value is
+	// handed to cacheDescriptor as a parameter rather than read from the store
+	// in there: React Compiler memoizes that call on its arguments, so only an
+	// argument can carry a bump into a cache key.
+	const resetNonce = useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
+	// Same for the stall nonce of the handle this pane attaches by, which a
+	// write-stall rebuild bumps for that terminal alone. It is also part of the
+	// non-cached AttachedTerminal key (remote-worker and reviewer panes bypass
+	// the retained cache), so the rebuild replaces those terminals too.
+	const terminalHandleId =
+		terminalTarget.kind === "reviewer" || terminalTarget.kind === "shell"
 			? terminalTarget.handleId
-			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}`;
+			: (session?.terminalHandleId ?? "");
+	const stallNonce = useTerminalResetStore((state) => state.stallNonces[terminalHandleId] ?? 0);
+	const terminalKey =
+		terminalTarget.kind === "reviewer" || terminalTarget.kind === "shell"
+			? `${terminalTarget.handleId}:${stallNonce}`
+			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}:${stallNonce}`;
 
+	if (endedShell) {
+		return <EndedShellTerminal hostId={shellHostId} shell={endedShell} />;
+	}
 	if (!window.ao) {
 		// A standalone shell has no agent and no branch, so it previews as a plain
 		// prompt rather than borrowing the session's agent transcript.
@@ -887,6 +947,8 @@ export function TerminalPane({
 	// rather than surfacing a separate loading state or attaching xterm to a
 	// handle that cannot exist yet.
 	if (isOptimisticShell) {
+		// Its create request failed: say why, rather than an empty surface.
+		if (failedShell) return <FailedShellTerminal hostId={shellHostId} shell={failedShell} />;
 		return (
 			<div
 				aria-label={t("terminal.shellAria")}
@@ -909,13 +971,15 @@ export function TerminalPane({
 		booting,
 		switchingLabel,
 		focusRequested,
+		suppressLoginDim,
 		onTerminalStateChange,
+		onLinkOpen,
 		onTerminalContentReadyChange,
 		inputRequest,
 		onInputRequestResult,
 		createMux,
 	};
-	const descriptor = cacheDescriptor(session, terminalTarget, terminalGeneration);
+	const descriptor = cacheDescriptor(session, terminalTarget, terminalGeneration, resetNonce, stallNonce);
 	// The retained cache validates shells against the local daemon's shell list.
 	// A caller-owned transport may belong to another host.
 	if (cache && descriptor && !createMux) {
@@ -943,7 +1007,9 @@ export function TerminalPane({
 			onChangeFontSize={onChangeFontSize}
 			onToggleFullscreen={onToggleFullscreen}
 			focusRequested={focusRequested}
+			suppressLoginDim={suppressLoginDim}
 			onTerminalStateChange={onTerminalStateChange}
+			onLinkOpen={onLinkOpen}
 			onTerminalContentReadyChange={onTerminalContentReadyChange}
 			inputRequest={inputRequest}
 			onInputRequestResult={onInputRequestResult}
@@ -1082,15 +1148,29 @@ function bannerText(
 	state: TerminalSessionState,
 	t: TFunction,
 	hasAttached: boolean,
-	isCloud: boolean,
+	cloud: { hasConnectingCover: boolean; paused: boolean } | undefined,
 	error?: string,
 ): string | undefined {
-	// Cloud only: before the first successful open (the sandbox worker is still
-	// coming up), the centered connecting cover owns the "Connecting" message, so
-	// suppress the top-left banner entirely to avoid a second overlapping loader.
-	// A local terminal keeps its original "disconnected — reattaching" wording.
+	if (state === "connecting") {
+		// A Cloud shell tab's first attach can wait on its sandbox waking. An agent
+		// pane's centered cover owns this message, and a local terminal shows none.
+		if (!cloud || cloud.hasConnectingCover) return undefined;
+		// A paused session refuses the attach until it is woken, as below.
+		if (cloud.paused) return t("terminal.cloudPausedReconnect");
+		return t("terminal.cloudConnecting");
+	}
 	if (state === "reattaching") {
-		return isCloud && !hasAttached ? undefined : t("terminal.reattaching");
+		// A local terminal keeps its original "disconnected — reattaching" wording.
+		if (!cloud) return t("terminal.reattaching");
+		// Before the first successful open, an agent pane's centered connecting
+		// cover owns the "Connecting" message, so no second overlapping loader. A
+		// shell tab has no such cover and speaks here.
+		if (!hasAttached && cloud.hasConnectingCover) return undefined;
+		// A Cloud terminal is not broken while its sandbox is paused or coming up:
+		// it reconnects once the worker is up again, so say that instead of
+		// "disconnected".
+		if (cloud.paused) return t("terminal.cloudPausedReconnect");
+		return hasAttached ? t("terminal.cloudReconnecting") : t("terminal.cloudConnecting");
 	}
 	if (state === "error") return t("terminal.error", { error: error ?? t("terminal.connectionFailed") });
 	return undefined;
@@ -1109,7 +1189,9 @@ function AttachedTerminal({
 	booting,
 	switchingLabel,
 	focusRequested,
+	suppressLoginDim,
 	onTerminalStateChange,
+	onLinkOpen,
 	onTerminalContentReadyChange,
 	inputRequest,
 	onInputRequestResult,
@@ -1122,6 +1204,7 @@ function AttachedTerminal({
 	onFatal?: (message: string) => void;
 	onTerminalReady?: (terminal: AttachableTerminal) => void;
 }) {
+	useTelemetrySurface("terminal", isVisible);
 	const { t } = useTranslation();
 	const { baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudBaseUrlRef = useRef(cloudBaseUrl);
@@ -1158,7 +1241,7 @@ function AttachedTerminal({
 	const lastInputRequestIdRef = useRef<number | null>(null);
 	const [initFailed, setInitFailed] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
-	const [restoreError, setRestoreError] = useState<string | undefined>();
+	const [restoreError, setRestoreError] = useState<{ message: string; detail?: string } | undefined>();
 	const [restoreUnavailable, setRestoreUnavailable] = useState(false);
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
@@ -1246,8 +1329,14 @@ function AttachedTerminal({
 		}
 		if (!replayPaintPending || !terminal) return;
 		let current = true;
-		void terminal.prepareForActivation().then(() => {
+		// Lift the cover even when preparation rejects. The cover is opaque, so a
+		// stuck one hides a working terminal behind a permanent blank surface.
+		const lift = () => {
 			if (current) setReplayPaintPending(false);
+		};
+		void terminal.prepareForActivation().then(lift, (error) => {
+			console.warn("Terminal replay paint preparation failed", error);
+			lift();
 		});
 		return () => {
 			current = false;
@@ -1276,13 +1365,21 @@ function AttachedTerminal({
 	// A Cloud session shared from another organization is the sharer's to
 	// restore; a guest's restore would go to this machine's daemon.
 	const sharedCloudSession = session?.cloud?.shared === true;
+	// The control plane refused to restore this Cloud session for its data
+	// retention: the strip says so instead of offering Restore again.
+	const contentExpired = useSessionContentExpired(session?.cloud ? session.id : undefined) && !isSessionActive;
 	// A standalone shell is never restorable: there is no session row to restore.
 	const canRestoreSession =
 		terminalTarget?.kind !== "reviewer" &&
 		terminalTarget?.kind !== "shell" &&
 		session !== undefined &&
 		!isSessionActive &&
-		!sharedCloudSession;
+		!sharedCloudSession &&
+		!contentExpired &&
+		// A session that moved to Orchestrator Cloud, or a Cloud one that moved to
+		// another computer, continues there; it is not restored here.
+		!session.movedTo &&
+		!session.cloud?.movedAway;
 
 	const handleReady = useCallback((handle: AttachableTerminal) => {
 		setTerminal(handle);
@@ -1315,10 +1412,10 @@ function AttachedTerminal({
 				return;
 			}
 			if (result.status === "error") {
-				setRestoreError(result.message);
+				setRestoreError({ message: result.message, detail: result.detail });
 			}
 		} catch (err) {
-			setRestoreError(err instanceof Error ? err.message : t("terminal.unableRestore"));
+			setRestoreError({ message: err instanceof Error ? err.message : t("terminal.unableRestore") });
 		} finally {
 			setIsRestoring(false);
 		}
@@ -1332,9 +1429,15 @@ function AttachedTerminal({
 		// before FitAddon has measured its real slot makes full-screen worker TUIs
 		// redraw once at 80×24 and again at the actual grid. Settle that first fit
 		// before attaching so the daemon receives only the authoritative size.
-		void terminal.prepareForActivation().then(() => {
+		// Attach even if preparation fails: a settled-fit error must cost one
+		// redraw at the wrong grid, never the whole session's output.
+		const attachNow = () => {
 			if (!current) return;
 			detach = attach(terminal);
+		};
+		void terminal.prepareForActivation().then(attachNow, (error) => {
+			console.warn("Terminal activation preparation failed", error);
+			attachNow();
 		});
 		return () => {
 			current = false;
@@ -1360,7 +1463,17 @@ function AttachedTerminal({
 		Boolean(error?.includes("WebSocket cannot connect"));
 	const banner = isCloudConnectError
 		? undefined
-		: bannerText(state, t, hasAttached, Boolean(attachSession?.cloud), error);
+		: bannerText(
+			state,
+			t,
+			hasAttached,
+			// The pane's own session, not attachSession: a shell tab attaches without
+			// one, which made every Cloud shell read as local here.
+			session?.cloud
+				? { hasConnectingCover: Boolean(attachSession?.cloud), paused: isCloudPausedStage(cloudLifecycleStage(session)) }
+				: undefined,
+			error,
+		);
 	const showEmptyState = !handleId;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.
@@ -1372,6 +1485,9 @@ function AttachedTerminal({
 	// disconnected: an open timeout lifts it, the backoff reconnect would
 	// otherwise pull it straight back down, and the "reattaching" banner already
 	// explains that window better than a blank overlay does.
+	// A session on another computer replays over the network, which takes long
+	// enough to read as a blank pane, so its cover says Connecting as Cloud's does.
+	const onOtherComputer = Boolean(session?.hostId) && session?.hostId !== LOCAL_HOST;
 	const showReplayCover =
 		Boolean(handleId) &&
 		(!replaySettled || replayPaintPending) &&
@@ -1416,7 +1532,7 @@ function AttachedTerminal({
 	// never reports "exited" there, so without this the strip — and the resume
 	// action on it — stays hidden in exactly the state that needs it (#3875).
 	const showEndedStatePreview =
-		state === "exited" || canRestoreSession || (terminalTarget?.kind === "worker" && sessionAgentExited(session));
+		state === "exited" || canRestoreSession || contentExpired || (terminalTarget?.kind === "worker" && sessionAgentExited(session));
 	const isCloudConnecting =
 		Boolean(attachSession?.cloud) &&
 		!isCloudConnectError &&
@@ -1431,6 +1547,9 @@ function AttachedTerminal({
 	if (hasVisibleContent || state === "exited" || state === "error") switchingHeldRef.current = undefined;
 	const coverLabel = switchingLabel ?? switchingHeldRef.current;
 	const switchingCover = Boolean(coverLabel) && !hasVisibleContent && state !== "exited" && state !== "error";
+	// A move stops the agent first, which leaves an empty terminal; say what is happening instead.
+	const move = useMoveStore((store) => (session ? store.moves[moveKey(session.hostId, session.id)] : undefined));
+	const movingLabel = move?.phase === "moving" && terminalTarget?.kind === "worker" ? t("moveSession.moving", { host: move.targetLabel }) : undefined;
 	// A Cloud session's socket also closes for a pause, a handoff or a reviewer
 	// whose verdict is still landing, so the strip shows there only for an end
 	// the control plane recorded: the agent process gone in a live session, or
@@ -1441,11 +1560,13 @@ function AttachedTerminal({
 	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
 
 	return (
-		<div className="terminal-surface flex h-full min-h-0 flex-col" data-testid="session-terminal">
+		<div className="terminal-surface flex h-full min-h-0 flex-col" data-telemetry-surface="terminal" data-testid="session-terminal">
 			{showEndedState && (
 				<TerminalEndedStrip
 					canRestore={canRestoreSession}
-					error={restoreError}
+					contentExpired={contentExpired}
+					error={contentExpired ? undefined : restoreError?.message}
+					errorDetail={contentExpired ? undefined : restoreError?.detail}
 					isRestoring={isRestoring}
 					onRestore={restoreSession}
 					session={session}
@@ -1468,11 +1589,12 @@ function AttachedTerminal({
 					droppedFileMaxBytes={saveCloudDrop && cloudAttachmentMaxBytes !== undefined ? Math.min(cloudAttachmentMaxBytes, MAX_CLOUD_CP_BINARY_BYTES) : undefined}
 					fontSize={fontSize}
 					focusRequested={focusRequested}
+					suppressLoginDim={suppressLoginDim}
 					isFullscreen={isFullscreen}
 					isVisible={isVisible}
 					onChangeFontSize={onChangeFontSize}
 					onError={handleInitError}
-					onLinkOpen={handleLinkOpen}
+					onLinkOpen={onLinkOpen ?? handleLinkOpen}
 					onSessionLinkOpen={handleSessionLinkOpen}
 					onReady={handleReady}
 					onVisibleContent={() => setHasVisibleContent(true)}
@@ -1487,10 +1609,10 @@ function AttachedTerminal({
 				/>
 				</Suspense>
 				</LazyChunkBoundary>
-				{(showEmptyState || booting || switchingCover) && (
+				{(showEmptyState || booting || switchingCover || movingLabel) && (
 					<div className="terminal-surface absolute inset-0 grid place-items-center font-mono text-control">
 						{session ? (
-							<TerminalBootStatus subject={session.kind === "orchestrator" ? "orchestrator" : "agent"} label={coverLabel} />
+							<TerminalBootStatus subject={session.kind === "orchestrator" ? "orchestrator" : "agent"} label={movingLabel ?? coverLabel} />
 						) : (
 							<div className="text-center">
 								<div className="text-terminal">{"Orchestrator"}</div>
@@ -1508,7 +1630,7 @@ function AttachedTerminal({
 					</div>
 				)}
 				{showReplayCover && !isCloudConnecting && (
-					<ReplayCover message={attachSession?.cloud ? t("terminal.connecting") : undefined} />
+					<ReplayCover message={attachSession?.cloud || onOtherComputer ? t("terminal.connecting") : undefined} />
 				)}
 				{isCloudConnectError && <CloudConnectError onRetry={handleRetry} />}
 				{banner && !showEndedState && (
@@ -1550,7 +1672,7 @@ function CloudConnectError({ onRetry }: { onRetry: () => void }) {
 					size="sm"
 					variant="secondary"
 				>
-					<RotateCcw className="size-3" aria-hidden="true" />
+					<RotateCcw className="size-icon-xs" aria-hidden="true" />
 					{t("terminal.cloudConnectRetry")}
 				</Button>
 			</div>
@@ -1574,7 +1696,10 @@ function ReplayCover({ message }: { message?: string }) {
 }
 
 type TerminalEndedStripProps = {
+	errorDetail?: string;
 	canRestore: boolean;
+	/** The control plane refused to restore the session for its data retention. */
+	contentExpired?: boolean;
 	error?: string;
 	isRestoring: boolean;
 	onRestore: () => void;
@@ -1583,13 +1708,29 @@ type TerminalEndedStripProps = {
 	variant: "reviewer" | "session" | "shell";
 };
 
-function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
+function TerminalEndedStrip({ canRestore: restorable, contentExpired, error, errorDetail, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
 	const { t } = useTranslation();
 	const reviewDelivered = variant === "reviewer" && reviewStatus === "delivered";
 	const terminated = variant === "session" && session && !sessionIsActive(session);
+	// A session that moved to another computer is refused here; point there instead.
+	const movedTo = useSessionMovedTo(terminated ? session : undefined);
+	const move = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)] : undefined));
+	const moving = move?.phase === "moving" || move?.phase === "done" ? move.targetLabel : undefined;
+	const canRestore = restorable && !movedTo;
 	const agentExited = variant === "session" && sessionAgentExited(session);
+	// A move that did not finish keeps the agent from resuming; offer the two ways out instead.
+	const pendingMove = usePendingMove(agentExited && !moving ? session : undefined);
+	// The move banner above the session shows a move in progress.
+	if (moving) return null;
 	const startupFailed = variant === "session" && session?.provisionState === "failed";
-	const heading = reviewDelivered
+	const movedToCloud = variant === "session" && Boolean(session?.movedTo);
+	const heading = pendingMove
+		? t("moveSession.pendingHeading", { host: pendingMove.label })
+		: movedTo
+		? t("moveSession.movedHeading", { host: movedTo.label })
+		: movedToCloud
+		? t("move.movedToCloud")
+		: reviewDelivered
 		? t("terminal.reviewCompleted")
 		: startupFailed
 			? t("terminal.startupFailed")
@@ -1598,8 +1739,12 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 				: agentExited
 					? t("terminal.agentExited")
 					: t("terminal.ended");
-	const message = reviewDelivered
+	const message = movedTo
+		? t("moveSession.movedMessage", { sessionId: movedTo.sessionId })
+		: reviewDelivered
 		? t("terminal.reviewerCompleted")
+		: contentExpired
+		? t("restoreUnavailable.contentExpired")
 		: canRestore
 		? t("terminal.restoreToContinue")
 		: variant === "reviewer"
@@ -1615,17 +1760,38 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 					<div
 						className={cn(
 							"font-mono text-caption font-medium uppercase tracking-wide-md",
-							terminated || startupFailed ? "text-destructive" : "text-muted-foreground",
+							(terminated && !movedTo) || startupFailed ? "text-destructive" : "text-muted-foreground",
 						)}
 					>
 						{heading}
 					</div>
-					<div className="mt-0.5 text-xs text-muted-foreground">
-						{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
-					</div>
+					{movedToCloud && session ? (
+						<MovedToCloudNote session={session} className="mt-0.5" />
+					) : variant === "session" && session?.cloud?.movedAway ? (
+						<MovedHereNote session={session} className="mt-0.5" />
+					) : (
+						<div className="mt-0.5 text-xs text-muted-foreground">
+							{pendingMove ? t("moveSession.pendingBody") : startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+						</div>
+					)}
 				</div>
-				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
-				{variant === "session" && session ? <ResumeAgentControl session={session} /> : null}
+				{error && <div className="max-w-content-max text-xs text-destructive"><div>{error}</div><CloudErrorDetails detail={errorDetail} /></div>}
+				{variant === "session" && session && !movedTo && !pendingMove ? <ResumeAgentControl session={session} /> : null}
+				{pendingMove ? (
+					<>
+						<Button type="button" variant="secondary" disabled={!pendingMove.finish} onClick={pendingMove.finish}>
+							{t("moveSession.finish")}
+						</Button>
+						<Button type="button" variant="ghost" disabled={pendingMove.keeping} onClick={() => void pendingMove.keepHere()}>
+							{t("moveSession.keepHere")}
+						</Button>
+					</>
+				) : null}
+				{movedTo?.open ? (
+					<Button type="button" variant="secondary" onClick={movedTo.open}>
+						{t("moveSession.open")}
+					</Button>
+				) : null}
 				{canRestore && (
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -1633,11 +1799,11 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 								<Button
 									type="button"
 									aria-label={t("terminal.restoreSession")}
-									disabled={isRestoring}
+									loading={isRestoring} loadingLabel={t("shell.restoringSession")}
 									onClick={onRestore}
 									variant="secondary"
 								>
-									<RotateCcw className={cn("size-icon-base", isRestoring && "animate-spin")} aria-hidden="true" />
+									<RotateCcw className="size-icon-md" aria-hidden="true" />
 									{t("terminal.restoreSession")}
 								</Button>
 							</span>

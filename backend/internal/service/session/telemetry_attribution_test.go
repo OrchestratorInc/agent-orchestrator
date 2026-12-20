@@ -78,6 +78,7 @@ func TestSpawnCreatedByAndSurface(t *testing.T) {
 		{"orchestrator ao spawn", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "orch-1"}, domain.RequestSurfaceCLI, domain.SessionCreatedByOrchestrator},
 		{"worker ao spawn", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "work-1"}, domain.RequestSurfaceCLI, domain.SessionCreatedByAutomation},
 		{"schedule", ports.SpawnConfig{Kind: domain.KindWorker, AutomationRunID: &run}, "", domain.SessionCreatedByScheduled},
+		{"run now", ports.SpawnConfig{Kind: domain.KindWorker, AutomationRunID: &run, ManualStart: true}, "", domain.SessionCreatedByUser},
 		{"tracker intake", ports.SpawnConfig{Kind: domain.KindWorker, CreatedBy: domain.SessionCreatedByAutomation}, "", domain.SessionCreatedByAutomation},
 	}
 	for _, tc := range cases {

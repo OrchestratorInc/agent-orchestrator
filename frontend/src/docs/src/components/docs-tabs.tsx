@@ -12,15 +12,18 @@ export function Tabs({ items, children }: { items?: string[]; children: ReactNod
   const labels = items ?? tabs.map((tab, index) => tab.props.value ?? `Tab ${index + 1}`);
 
   return (
-    <div className="my-6 overflow-hidden rounded-xl border border-border bg-muted/25">
-      <div className="flex flex-wrap gap-1 border-b border-border bg-background p-1.5">
+    <div className="my-6 overflow-hidden rounded-[var(--radius-control)] border border-[var(--docs-line)]">
+      <div className="flex flex-wrap gap-1 border-b border-[var(--docs-line)] bg-[var(--docs-fill)] p-1">
         {labels.map((label, index) => (
           <button
             key={label}
             type="button"
             onClick={() => setActive(index)}
-            className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
-              index === active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            aria-pressed={index === active}
+            className={`h-[var(--size-control-md)] rounded-[var(--radius-md)] px-2.5 text-[0.8125rem] ${
+              index === active
+                ? "bg-[var(--color-interactive-active)] text-foreground"
+                : "text-muted-foreground hover:bg-[var(--color-interactive-hover)] hover:text-foreground"
             }`}
           >
             {label}
