@@ -106,7 +106,7 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
 vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
-import { pullRequestLabel, WorkerListRow } from "./worker-list-row";
+import { pullRequestLabel, WorkerListRow, WorkerRowBody } from "./worker-list-row";
 import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
 import { workerContextActions } from "./worker-action-model";
@@ -453,11 +453,25 @@ describe("archived workers", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("keeps an archived match read-only inside search results", () => {
+	// Search used to list live and archived matches together, so a finished
+	// worker read as a running one. Archived matches sit under Archive, open.
+	it("keeps an archived match read-only under Archive in search results, folded until tapped", () => {
 		let renderer!: ReactTestRenderer;
+		// The board's Archive is open; the search's own Archive still starts folded.
 		act(() => { renderer = create(board([live, archivedA], "polish")); });
-		const rows = renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[];
-		expect(rows.map((row) => row.kind)).toEqual(["header", "session", "archived"]);
+		const kinds = () => (renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[]).map((row) => row.kind);
+		const archive = () => renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive"))!;
+		expect(kinds()).toEqual(["header", "session", "archive"]);
+		// Folded, it has searched nothing, so it shows no count.
+		expect(archive().props.accessibilityLabel).toBe("Archive");
+		expect(archive().props.accessibilityState).toEqual({ expanded: false });
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive", "archived"]);
+		expect(archive().props.accessibilityLabel).toBe("Archive, 1 session");
+		expect(archive().props.accessibilityState).toEqual({ expanded: true });
+		// Folding it keeps the live matches and hides only the archived ones.
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive"]);
 		act(() => renderer.unmount());
 	});
 
@@ -573,6 +587,9 @@ describe("a machine that pages its archive", () => {
 	const archivedIds = (renderer: ReactTestRenderer) => rows(renderer).filter((row) => row.kind === "archived").map((row) => row.session!.id);
 	const archiveHeader = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive,"))!;
+	// A search's Archive before it is opened: no count, since it has searched nothing.
+	const searchArchive = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
 	const answer = async (page: { sessions: unknown[]; nextCursor: string | null }) => {
 		await act(async () => { archivePages.requests.shift()!.resolve(page); });
 	};
@@ -737,10 +754,22 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("reads every page while searching so an archived match can be found", async () => {
+	it("reads none of the archive while searching until its Archive is opened", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "archived")); });
+		act(() => { renderer.update(board([live], source(3), "archive")); });
+		expect(archivePages.requests).toHaveLength(0);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive"]);
+		act(() => renderer.unmount());
+	});
+
+	it("reads every page once a search opens its Archive, so an archived match can be found", async () => {
+		archivePages.requests.length = 0;
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([live], source(3), "archived")); });
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await answer({ sessions: [arch("a3", 3), arch("a2", 2)], nextCursor: "after-a2" });
 		expect(archivePages.requests).toEqual([expect.objectContaining({ cursor: "after-a2" })]);
@@ -755,11 +784,12 @@ describe("a machine that pages its archive", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "only-in-the-archive")); });
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
 		const retry = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Retry loading archived sessions");
 		expect(retry).toBeTruthy();
-		expect(rows(renderer).map((row) => row.kind)).toEqual(["header", "archive-status"]);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive", "archive-status"]);
 		act(() => { retry!.props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		act(() => renderer.unmount());
@@ -793,24 +823,89 @@ describe("an unread worker row", () => {
 	};
 	const flat = (style: unknown) => Object.assign({}, ...([style].flat(Infinity).filter(Boolean) as object[]));
 
-	it("fills its ring, sets its title in semibold, and says Unread", () => {
+	const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
+	const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
+	const dots = (r: ReactTestRenderer) => r.root.findAllByProps({ testID: "worker-unread-dot" }).length;
+
+	it("puts a dot before its time, sets title and time at full strength, and says Unread", () => {
 		const h = handlers();
 		const unread = render({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
 		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		// The lead ring stays the quiet ring: the dot by the time is the one mark.
 		const ring = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style);
-		expect(ring(unread).backgroundColor).toBeDefined();
-		expect(ring(read).backgroundColor).toBeUndefined();
-		const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
-		expect(title(unread).fontWeight).toBe("600");
-		expect(title(read).fontWeight).not.toBe("600");
-		const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
-		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "secondary" });
+		expect(ring(unread).backgroundColor).toBeUndefined();
+		expect(title(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
+		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
 		expect(time(read).fontWeight).not.toBe("600");
 		expect(time(read).color).toBe("faint");
 		const label = (r: ReactTestRenderer) => r.root.findByType("RowInteraction" as never).props.accessibilityLabel as string;
 		expect(label(unread)).toContain("Unread");
 		expect(label(read)).not.toContain("Unread");
 		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("steps a read row back to a regular grey title when it asks nothing of the person", () => {
+		const h = handlers();
+		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(title(read)).toMatchObject({ fontWeight: "400", color: "secondary" });
+		act(() => read.unmount());
+	});
+
+	it("keeps a read row at full strength while it works or needs the person", () => {
+		const h = handlers();
+		for (const over of [{ status: "working" }, { status: "needs_input" }] as Partial<DashboardSession>[]) {
+			const read = render({ ...over, unread: false, replyAt: "2026-12-15T10:00:00Z" }, h);
+			expect(title(read)).toMatchObject({ fontWeight: "500", color: "primary" });
+			act(() => read.unmount());
+		}
+	});
+
+	it("keeps its dot where a picker hides the time or puts a check in its place", () => {
+		const unread = { ...session, status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" } as DashboardSession;
+		const read = { ...session, status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" } as DashboardSession;
+		const body = (props: Parameters<typeof WorkerRowBody>[0]) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerRowBody {...props} />); });
+			return renderer;
+		};
+		const check = createElement("Check");
+		const rows = [
+			body({ session: unread, showAge: false }),
+			body({ session: unread, trailing: check }),
+			body({ session: read, showAge: false }),
+			body({ session: read, trailing: check }),
+		];
+		expect(rows.map(dots)).toEqual([1, 1, 0, 0]);
+		// The check still takes the time's place.
+		expect(rows[1].root.findAllByType("Check" as never)).toHaveLength(1);
+		expect(rows[1].root.findAllByProps({ testID: "worker-updated" })).toHaveLength(0);
+		act(() => rows.forEach((r) => r.unmount()));
+	});
+
+	it("keeps its dot while the worker is renamed", () => {
+		const h = handlers();
+		const editing = (over: Partial<DashboardSession>) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming nowBucket={1} {...h} />); });
+			return renderer;
+		};
+		const unread = editing({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" });
+		const read = editing({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" });
+		expect(unread.root.findAllByProps({ accessibilityLabel: "Worker name" }).length).toBeGreaterThan(0);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("draws a row as before where the machine keeps no read state", () => {
+		const h = handlers();
+		const renderer = render({ status: "idle", unread: undefined }, h);
+		expect(dots(renderer)).toBe(0);
+		expect(title(renderer)).toMatchObject({ fontWeight: "500", color: "primary" });
+		expect(time(renderer).color).toBe("faint");
+		act(() => renderer.unmount());
 	});
 
 	it("marks itself read or unread from the menu, and never archives", () => {

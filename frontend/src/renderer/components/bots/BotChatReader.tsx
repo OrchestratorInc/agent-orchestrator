@@ -1,6 +1,8 @@
-import { type DragEvent, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
+import { botBubbleColorVar } from "../../lib/bot-palette";
 import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
@@ -44,16 +46,17 @@ export type BotChatReaderProps = {
 export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
+	// A host's chat reads through the host's own address; without it the chat shows as offline.
+	const { baseUrl: hostBase } = useHostConnection(hostId);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
-		if (!bot.orchestrator) return;
 		const updated = Date.parse(home.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
-	}, [bot.orchestrator, home, markRead]);
+	}, [home, markRead]);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
-		welcomeHeading: bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title")),
+		welcomeHeading: bot.objective || t("orchestratorView.pageTitle"),
 		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />,
 		welcomePrompts: false,
 		composerTray: <BotRepoTray bot={bot} />,
@@ -77,7 +80,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 					{/* Every message goes straight to the bot: none waits in a queue. */}
 					<SendsDirectly.Provider value>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
-						<div className="contents" data-testid="bot-chat-no-drag" onDragStart={keepInPlace}>
+						<div className="contents" data-testid="bot-chat-no-drag" data-bot-bubbles={style === "bubbles" && botBubbleColorVar(bot.color) ? "" : undefined} style={{ "--bot-bubble": botBubbleColorVar(bot.color) } as CSSProperties} onDragStart={keepInPlace}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
@@ -86,6 +89,8 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 								key={home.id}
 								session={home}
 								hostId={hostId}
+								assetBaseUrl={hostBase}
+								daemonReady={hostId ? Boolean(hostBase) : undefined}
 								{...chat}
 								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}

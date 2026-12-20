@@ -89,6 +89,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
+						authorize: async () => ({ granted: true }),
 						onEvent: unsubscribe,
 					},
 					app: {
@@ -161,6 +162,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onFullScreen: () => () => undefined,
 					isFocused: async () => true,
 					onFocused: () => () => undefined,
+					dragStart: () => undefined,
+					dragMove: () => undefined,
+					dragEnd: () => undefined,
 				},
 				theme: {
 					set: async () => undefined,
@@ -1202,6 +1206,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
+						authorize: async () => ({ granted: true }),
 						onEvent: unsubscribe,
 					},
 					app: {
@@ -1274,6 +1279,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onFullScreen: () => () => undefined,
 					isFocused: async () => true,
 					onFocused: () => () => undefined,
+					dragStart: () => undefined,
+					dragMove: () => undefined,
+					dragEnd: () => undefined,
 				},
 				theme: {
 					set: async () => undefined,

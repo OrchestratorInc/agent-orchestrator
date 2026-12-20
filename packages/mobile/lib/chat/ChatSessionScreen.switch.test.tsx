@@ -91,8 +91,8 @@ vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warnin
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
 vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+vi.mock("../store", () => {
+	const snapshot = () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
@@ -106,8 +106,14 @@ vi.mock("../store", () => ({
 		setWorkerPinned: vi.fn(),
 		setWorkerRead: fixtures.setWorkerRead,
 		kill: vi.fn(),
-	}),
-}));
+		waitForConnection: vi.fn(),
+	});
+	return {
+		useApp: snapshot,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof snapshot>) => T) => selector(snapshot()),
+		useAppSnapshot: () => snapshot,
+	};
+});
 vi.mock("../session/useInterfaceTransition", async () => ({
 	...(await vi.importActual<typeof import("../session/interfaceTransition")>("../session/interfaceTransition")),
 	useInterfaceTransition: () => fixtures.interfaceSwitch,

@@ -122,6 +122,7 @@ type fakeConversation struct {
 	sendCalls          int
 	turnSeq            int
 	sendErr            error
+	inputErr           error
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -363,6 +364,12 @@ func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.
 	defer f.mu.Unlock()
 	f.resolved[id] = d
 	return nil
+}
+
+func (f *fakeConversation) ResolveInput(context.Context, string, ports.ChatInputResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inputErr
 }
 
 func (f *fakeConversation) Close() error {
@@ -3257,7 +3264,7 @@ func newHarnessWithConversationAndStore(
 	conv ports.ChatConversation,
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 ) *harness {
-	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessCodex)
+	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessClaudeCode)
 }
 
 func newHarnessForHarness(t *testing.T, agentHarness domain.AgentHarness) *harness {
@@ -4057,6 +4064,40 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	}
 }
 
+// A late answer for a stopped controller keeps its history write but must not
+// make the session read Active again after it was reported Exited.
+func TestUndeliveredAnswerAfterStopLeavesSessionExited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: "provider-turn-1",
+		ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Which?"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+
+	_ = h.conv.Close()
+	h.ctrl.Wait()
+
+	h.conv.mu.Lock()
+	h.conv.inputErr = ports.ErrChatReplyUnconfirmed
+	h.conv.mu.Unlock()
+	err := h.ctrl.ResolveInput(ctx, "q1", ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}})
+	if !errors.Is(err, ports.ErrChatReplyUnconfirmed) {
+		t.Fatalf("ResolveInput after stop = %v", err)
+	}
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityActive && signal.Event == "chat.input.resolved" {
+			t.Fatalf("stopped session reported active again: %+v", signal)
+		}
+	}
+}
+
 func TestProviderResolutionKeepsWaitingInputUntilFinalApproval(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -4840,7 +4881,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }
@@ -7497,10 +7539,11 @@ func (s *recordingCleanupStore) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	keepHeldQueue bool,
 	now time.Time,
 ) (bool, error) {
 	s.called <- struct{}{}
-	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, now)
+	return s.Store.CleanupOwnedControllerWork(ctx, session, conversationID, generation, keepHeldQueue, now)
 }
 
 func (s *failingProjectStore) ProjectProviderEvent(

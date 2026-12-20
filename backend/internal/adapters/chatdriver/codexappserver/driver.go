@@ -176,6 +176,7 @@ func capabilities() ports.ChatCapabilities {
 		ports.ChatCapabilityFork:     true,
 		ports.ChatCapabilityRename:   true,
 		ports.ChatCapabilitySkills:   true,
+		ports.ChatCapabilityImages:   true,
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
@@ -970,11 +971,13 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly, noFileEdits boo
 }
 
 // noFileEditsApproval is the posture of an orchestrator that writes only its
-// artifacts, in every mode: the read-only sandbox, and on-request approvals the
-// user answers (never Codex's own reviewer), so each patch reaches AO, which
-// applies it only inside the artifacts folder, and any escalation reaches the user.
+// artifacts, in every mode: the read-only sandbox, and untrusted approvals the
+// user answers (never Codex's own reviewer). Every patch reaches AO, which
+// applies it only inside the artifacts folder, and so does every command
+// Codex does not know to be read-only, which AO runs only when an orchestrator
+// may (orchestratorshell): the sandbox alone would let a network write through.
 func noFileEditsApproval() (policy, sandbox, reviewer string) {
-	return "on-request", "read-only", "user"
+	return "untrusted", "read-only", "user"
 }
 
 // writableDir is the one folder an orchestrator that may not edit files writes:

@@ -185,6 +185,6 @@ export function useSessionScmSummary(
 			};
 		},
 		retry: 1,
-		...(hostId ? { refetchInterval: 15_000 } : {}),
+		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
 	});
 }

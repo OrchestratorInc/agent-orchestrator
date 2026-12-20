@@ -400,6 +400,10 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	backdrop-filter: blur(var(--blur-overlay));
 }
 
+@utility dialog-overlay-no-drag {
+	-webkit-app-region: no-drag;
+}
+
 /* Diagnostics updates both its graphs and the board behind it. Blur the app
  * surface rather than sampling it through a backdrop filter, which flickers
  * in the translucent Electron shell. The portalled dialog stays sharp. */
@@ -484,6 +488,10 @@ html[data-modal-handoff] .dialog-overlay,
 
 @utility w-command-palette {
 	width: min(var(--size-command-palette), calc(100vw - var(--space-8)));
+}
+
+@utility min-w-menu-trigger {
+	min-width: max(11rem, var(--radix-dropdown-menu-trigger-width));
 }
 
 @utility max-h-command-palette-list {
@@ -1045,6 +1053,92 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Vertical section caps resolve against the actual sidebar space between chrome. */
 .sidebar-sections-container {
 	container-type: size;
+}
+
+/* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
+ * is dragged both wrappers are display: contents, so the sections stay rows of
+ * the grid above and share it as before. Once dragged, Orchestrators takes at
+ * most the saved height and Sessions the rest; neither drops below a header and
+ * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
+ * component), against the real sidebar space (100cqh), as the window resizes. */
+.sidebar-sections-split,
+.sidebar-sections-split__rest {
+	display: contents;
+}
+
+.sidebar-sections-split[data-split="custom"] {
+	--sidebar-section-min: 72px;
+	display: flex;
+	min-height: 0;
+	flex-direction: column;
+}
+
+.sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
+	flex: none;
+	max-height: max(
+		var(--sidebar-section-min),
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+	);
+}
+
+.sidebar-sections-split[data-split="custom"] > .sidebar-sections-split__rest {
+	display: grid;
+	min-height: 0;
+	flex: 0 1 auto;
+	grid-template-columns: minmax(0, 1fr);
+	grid-auto-rows: minmax(0, auto);
+	align-content: start;
+}
+
+/* The divider: a 9px hit strip with negative margins, so it takes no room,
+ * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
+ * (::before) shows while the pointer is anywhere over the sidebar; over the
+ * strip itself, the cursor turns to row-resize and the pane split grip
+ * (::after) shows. Everything shows at once, with no fade. */
+.sidebar-section-divider {
+	position: relative;
+	z-index: 1;
+	height: 9px;
+	margin-top: -4.5px;
+	margin-bottom: -4.5px;
+	flex: none;
+	cursor: row-resize;
+	touch-action: none;
+}
+
+.sidebar-section-divider:focus-visible {
+	outline: none;
+}
+
+.sidebar-section-divider::before,
+.sidebar-section-divider::after {
+	content: "";
+	position: absolute;
+	left: var(--space-2);
+	right: var(--space-2);
+	pointer-events: none;
+	opacity: 0;
+}
+
+.sidebar-section-divider::before {
+	top: 4px;
+	height: 1px;
+	background: var(--color-border);
+}
+
+.sidebar-section-divider::after {
+	top: 3.5px;
+	height: 2px;
+	background: linear-gradient(to right, transparent, color-mix(in oklch, var(--foreground) 30%, transparent), transparent);
+}
+
+[data-slot="sidebar-container"]:hover .sidebar-section-divider::before,
+.sidebar-section-divider:focus-visible::before,
+.sidebar-section-divider[data-dragging]::before,
+.sidebar-section-divider:hover::after,
+.sidebar-section-divider:focus-visible::after,
+.sidebar-section-divider[data-dragging]::after {
+	opacity: 1;
 }
 
 /* Session actions are portaled into the center pane. Make their responsive
@@ -1803,7 +1897,8 @@ textarea,
 		[data-slot="select-item"],
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
-		[data-sidebar="menu-sub-button"]
+		[data-sidebar="menu-sub-button"],
+		a.chat-agent-card[href]
 	) {
 		cursor: default;
 	}
@@ -1831,12 +1926,15 @@ textarea,
 		[data-slot="dropdown-menu-item"],
 		[data-sidebar="menu-button"],
 		[data-sidebar="menu-sub-button"],
-		[data-pointer-control]
+		[data-pointer-control],
+		a.chat-agent-card[href]
 	):not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"]) {
 		cursor: pointer;
 	}
 
-	a[href]:not([aria-disabled="true"]) {
+	/* Links in text always point; a link drawn as a control (a worker's card in a
+	   bot's chat) follows the pointer setting above, like a button. */
+	a[href]:not([aria-disabled="true"], .chat-agent-card) {
 		cursor: pointer;
 	}
 }
@@ -2926,6 +3024,18 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 	);
 }
 
+.edge-fade[data-fade-start][data-fade-start-offset] {
+	mask-image: linear-gradient(
+		var(--edge-fade-direction),
+		#000,
+		#000 var(--edge-fade-start-offset),
+		transparent var(--edge-fade-start-offset),
+		#000 calc(var(--edge-fade-start-offset) + var(--edge-fade-start)),
+		#000 calc(100% - var(--edge-fade-end)),
+		transparent
+	);
+}
+
 /* Over opaque surfaces (the default non-translucent window), large scroll
    containers that host live animations (.chat-scroll-viewport, sidebar section
    scrollers) paint lightweight top/bottom gradient caps instead of wrapping the
@@ -2960,7 +3070,7 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-inst
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--start,
 html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
-	top: 0;
+	top: var(--edge-fade-start-offset, 0px);
 	height: var(--edge-fade-start-size, var(--edge-fade-size, 24px));
 	background: linear-gradient(to bottom, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
 }
@@ -3308,6 +3418,11 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 /* ── Global resize state (sidebar / inspector drag) ─────────────────────── */
+@property --ao-sidebar-w {
+	syntax: "*";
+	inherits: false;
+}
+
 /* No grip is painted on resize handles — DO NOT restore
    `body.is-resizing-x [data-slot="resize-handle"]::after` (rejected chrome). */
 body.is-resizing-x {
@@ -3545,6 +3660,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 
 	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row) {
 		--nav-row-reach: 2px;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):first-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		top: 0;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):last-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		bottom: 0;
 	}
 
 	/* A project's list sits 4px under its row and ends 4px above the next
@@ -4648,15 +4771,182 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: var(--color-raised);
 }
 
-/* In a chat drawn as bubbles each side's bubble is rounder. The agent's is
-   round at every corner; the user's has one tight corner, top right. */
-.chat-reply-bubble {
-	border-radius: 16px;
+/* A bot's question in its chat: a card in the reply bubble's fill and line,
+   wider than a bubble so its options read as a list. One fixed width, so the
+   card stays the same size as it moves from one question to the next. */
+.chat-question-card {
+	width: min(78%, 560px);
+	border-radius: var(--radius-chat-bubble);
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
 }
 
-[data-bubble-turn] .cursor-chat-human-message,
-[data-orchestrator-v2-intro] .cursor-chat-human-message {
-	border-radius: 16px 4px 16px 16px;
+:root[data-theme="light"] .chat-question-card {
+	background: var(--color-raised);
+}
+
+/* An option of a question card: a quiet row inside the bot's bubble. */
+.chat-question-option {
+	background: color-mix(in oklch, var(--foreground) 5%, transparent);
+}
+
+button.chat-question-option:not(:disabled):hover {
+	background: color-mix(in oklch, var(--foreground) 9%, transparent);
+}
+
+/* The pick: a soft wash of the accent, with a tick at the row's end (BotQuestionCard). */
+.chat-question-option[data-checked],
+button.chat-question-option[data-checked]:not(:disabled):hover {
+	background: color-mix(in oklch, var(--color-logo-accent) 26%, transparent);
+}
+
+/* Under a bot's panel, the Summary sections that follow it (Artifacts, the
+   account) read like the panel's own: the same small heading, and the same
+   30px from one list to the next heading. Session Summaries are unchanged. */
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] {
+	margin-top: -2px;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-testid="inspector-section"] [data-inspector-section-label] {
+	font-size: var(--text-xs);
+	line-height: var(--text-xs--line-height);
+	font-weight: 500;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) > [data-inspector-footer] {
+	margin-top: 14px;
+}
+
+[role="tabpanel"]:has(> [data-bot-panel]) [data-session-account-label] {
+	font-weight: 500;
+}
+
+/* In a chat drawn as bubbles both sides follow one corner rule: a bubble on its
+   own has --radius-chat-bubble at every corner (the class on it, chatBubble.ts);
+   bubbles in a row from the same side tighten the corners where they meet to
+   4px, on that side's edge, so the row reads as one group. Cards (questions,
+   started agents, setup) take the same radius, and what sits in them (their
+   rows) takes it less the card's padding. */
+
+/* In a bubble chat both sides share one spacing, measured from the bubble's
+   edge to the text's ink: about 12px at the sides, 11.5px above the tallest
+   letters and 9px below the lowest. A table bubble keeps its own padding. */
+html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="table"]),
+html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message,
+html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
+	padding: 5.5px 11px 5px;
+}
+
+/* The bot's bubbles, within one reply (marked on the bubble) and from one reply
+   to the next (a reply that ends on a bubble, then one that starts on one). */
+.chat-reply-bubble[data-bubble-join-above],
+[data-bubble-stack] > [data-bubble-ends] + [data-bubble-starts]:not([data-bubble-user]) [data-bubble-row]:first-child > .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+.chat-reply-bubble[data-bubble-join-below],
+[data-bubble-stack] > [data-bubble-ends]:has(+ [data-bubble-starts]:not([data-bubble-user])) [data-bubble-row]:last-child > .chat-reply-bubble {
+	border-bottom-left-radius: 4px;
+}
+
+/* A bot's setup greeting and its lines after it, a run of bubbles before its replies. */
+[data-bot-setup-stack] > .chat-reply-bubble + .chat-reply-bubble {
+	border-top-left-radius: 4px;
+}
+
+[data-bot-setup-stack] > .chat-reply-bubble:has(+ .chat-reply-bubble) {
+	border-bottom-left-radius: 4px;
+}
+
+/* The user's: a message with no time stamp between it and the one above. */
+[data-bubble-stack] > [data-bubble-user] + [data-bubble-user][data-bubble-starts] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-stack] > [data-bubble-user]:has(+ [data-bubble-user][data-bubble-starts]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-bottom-right-radius: 4px;
+}
+
+/* Each message the person sends opens its own turn, so a run of them (sent
+   while the bot is busy) is a run of turns, not of siblings in one stack. The
+   turns sit 2px apart (ChatWorkspace's bubbleRowGapAbove), and where the second
+   is marked data-bubble-joined the corners where they meet tighten as above. */
+[data-bubble-joined] > [data-bubble-stack]:first-child > [data-bubble-user]:first-child :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-top-right-radius: 4px;
+}
+
+[data-bubble-turn]:has(+ [data-bubble-joined]) > [data-bubble-stack] > :nth-last-child(1 of [data-bubble-user]) :is(.cursor-chat-human-message, [data-chat-focus-bubble]) {
+	border-bottom-right-radius: 4px;
+}
+
+/* Bubbles in a row sit 2px apart. The gap is the rows' own padding (with a
+   matching negative margin, so nothing moves), so the pointer passing from one
+   bubble to the next never leaves a row and the hover actions do not flicker. */
+[data-bubble-turn] [data-bubble-row],
+[data-bubble-turn] [data-bubble-user] {
+	padding-block: 1px;
+	margin-block: -1px;
+}
+
+/* The pieces of one reply sit as close as its bubbles do. */
+[data-bubble-turn] [data-bubble-parts] {
+	row-gap: 2px;
+}
+
+/* Everything one side says in a row (bubbles, cards, a question) sits 2px
+   apart; the gap opens back to 10px where the other side takes over. A user
+   message carries 2px of its own padding above, so it takes 2px less. */
+[data-bubble-stack] {
+	row-gap: 2px;
+}
+
+[data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) {
+	margin-top: 8px;
+}
+
+[data-bubble-stack] > :not([data-bubble-user]) + [data-bubble-user] {
+	margin-top: 6px;
+}
+
+/* The live row under a reply is just one more bot bubble: the same 2px as the
+   rest, not the pull-up it takes to meet the plain chat's 10px gap. With
+   nothing to show (the reply is streaming) it takes no room at all: left in the
+   flow at 0px it still took its gap and margin, so the turn came up 4px short
+   under the reply and grew back when the row left, nudging the view. */
+[data-bubble-stack] > [data-turn-live-row] {
+	margin-top: 0;
+}
+
+/* The user's bubble breaks its lines evenly, so the longest one is not far past
+   the rest and the bubble (shrunk to it, chatBubble.ts) sits close round its
+   text. A reply wraps plainly throughout: balanced only once it stopped
+   streaming, its lines re-broke and the bubble changed shape the moment it was done. */
+[data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]):not([data-bubble-streaming]) {
+	text-wrap: balance;
+}
+
+/* In a bot's chat the person's own bubble takes the bot's colour, with white
+   text. The palette's colours share one lightness, so the same 18% darkening
+   gives every one of them the same contrast against white (about 5:1). A queued
+   message keeps its dashed outline. */
+:root:root [data-bot-bubbles] [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
+/* A message sent while the bot worked is drawn by its own bubble. */
+:root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
+	color: #fff;
+	box-shadow: none;
+	border-color: transparent;
+}
+
+/* A question card is a big round box, so at the 2px a line of bubbles sits
+   apart it read as stuck to the message next to it. The cards of a turn sit
+   10px apart, and 10px from the bubble above and below (the 2px row gap plus
+   8px of their own). A card straight after the user's message keeps that
+   message's own gap. */
+[data-bubble-stack] > :has(> .chat-question-card),
+[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
+	row-gap: 10px;
+	margin-block: 8px;
 }
 
 /* A table that stands as its own piece of a reply keeps only the gap between
@@ -4669,19 +4959,47 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	margin-bottom: 0;
 }
 
+/* Inside its bubble a table has no box of its own: rows on the bubble's fill,
+   text at the bubble's size, a line under the header and between rows. Scoped
+   this tightly so it outranks the chat's own table frame and header fill. */
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] [data-no-swipe-nav] {
+	border: 0;
+	border-radius: 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table {
+	font-size: inherit;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] thead,
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table th {
+	background: transparent;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table th {
+	color: var(--foreground);
+	padding: 0 16px 8px 0;
+	border-bottom-color: var(--color-border-strong);
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table td {
+	padding: 10px 16px 10px 0;
+}
+
+[data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-part="table"] .chat-md table tr:last-child td {
+	border-bottom: 0;
+	padding-bottom: 2px;
+}
+
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
-	border-radius: 16px;
-	background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+	border-radius: var(--radius-chat-bubble);
+	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
 	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .chat-agent-card:hover {
 	background: color-mix(in srgb, var(--foreground) 11%, var(--background));
-}
-
-.chat-agent-card-tile {
-	background: color-mix(in oklch, var(--color-text-primary) 8%, transparent);
 }
 
 :root[data-theme="light"] .chat-agent-card {
@@ -4692,117 +5010,42 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* Under a message just sent, taking no room: "Delivered" comes in at once and
-   stays until the agent starts on it. */
-.chat-receipt-wait {
-	animation: chat-receipt-wait 120ms ease-out both;
-}
-
-@keyframes chat-receipt-wait {
+/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
+   will sit, from the corner nearest its sender: the bot's top left, the
+   user's top right. It does not rise: the view's own glide to the end (shared
+   with every chat) brings it into sight, and a rise on top of that read as two
+   motions at once. */
+@keyframes chat-bubble-in {
 	from {
 		opacity: 0;
-		transform: translateY(-3px);
+		transform: scale(0.96);
 	}
 }
 
-/* "Read" takes Delivered's place where it stands, holds, then goes. */
-.chat-receipt-read {
-	opacity: 0;
-	animation: chat-receipt-read 1.8s ease-out both;
+.chat-reply-enter {
+	transform-origin: 0 0;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-@keyframes chat-receipt-read {
-	0% {
-		opacity: 0;
-	}
-	7%,
-	80% {
-		opacity: 1;
-	}
-	100% {
-		opacity: 0;
-	}
-}
-
-/* The typing bubble eases in from the bot's side, as one does in a phone's chat. */
-.bot-typing-enter {
-	transform-origin: 0 100%;
-	animation: chat-bubble-pop 250ms cubic-bezier(0.23, 1, 0.32, 1) both;
-}
-
-/* A bubble arriving in a bubbles chat: it rises a little and grows from its own corner. */
-@keyframes chat-bubble-pop {
-	from {
-		opacity: 0;
-		transform: translateY(10px) scale(0.96);
-	}
-}
-
-/* The user's own message arrives the same way, from its corner on the right. */
 [data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 100%;
-	animation: chat-bubble-pop 320ms cubic-bezier(0.23, 1, 0.32, 1) both;
+	transform-origin: 100% 0;
+	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-/* The typing bubble steps away and comes back where it stands, keeping its room. */
-.bot-typing-presence {
-	transform-origin: 0 100%;
-	transition:
-		opacity 180ms var(--ease-out),
-		transform 180ms var(--ease-out);
-}
-
-.bot-typing-presence[data-away] {
-	opacity: 0;
-	transform: scale(0.9);
-	pointer-events: none;
-}
-
-/* The dots a bot shows while it has nothing to say yet: bright, each lifting in turn. */
-.bot-typing-dot {
-	width: 7px;
-	height: 7px;
-	border-radius: 9999px;
-	background: var(--foreground);
-	opacity: 0.35;
-	animation: bot-typing-dot-lift 1.2s cubic-bezier(0.23, 1, 0.32, 1) infinite;
-}
-
-.bot-typing-dot:nth-child(2) {
-	animation-delay: 0.15s;
-}
-
-.bot-typing-dot:nth-child(3) {
-	animation-delay: 0.3s;
-}
-
-@keyframes bot-typing-dot-lift {
-	0%,
-	60%,
-	100% {
-		opacity: 0.35;
-		transform: translateY(0);
-	}
-	30% {
-		opacity: 1;
-		transform: translateY(-4px);
-	}
+/* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
+   type and vertical padding with none at the sides, so the line is as tall as a
+   line of reply (the padding rule above) and the words start by the face. */
+.bot-working-label.bot-working-label.chat-bubble {
+	padding: 5.5px 0 5px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-receipt-wait,
-	.chat-receipt-read,
-	.bot-typing-enter,
-	.bot-typing-dot {
+	.chat-reply-enter {
 		animation: none;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.bot-typing-presence {
-		transition: none;
-	}
-
 	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}
@@ -4998,6 +5241,23 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	color: var(--color-chat-user-bubble-foreground);
 }
 
+/* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
+   faint tint of it: the chips' page colours do not read on the bubble's fill. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
+	background: color-mix(in oklch, currentColor 10%, transparent);
+	color: inherit;
+}
+
+/* A pull request's state colour is made for the page: on the bubble it leans
+   toward the bubble's text, so open, merged and closed still read. */
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
+:root [data-orchestrator-v2-intro] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
+	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
+}
+
 :root[data-theme="light"] .cursor-chat-activity-panel {
 	background: color-mix(in srgb, var(--color-bg-tertiary) 66%, transparent);
 	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
@@ -5045,6 +5305,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .chat-prompt-spacer {
 	flex-shrink: 0;
 	pointer-events: none;
+}
+
+.chat-scroll-track {
+	cursor: pointer;
 }
 
 .chat-scroll-marker {
@@ -5756,6 +6020,19 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .session-inspector__toolbar > .files-panel__topbar-host {
 	width: 100%;
 	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__unified-toolbar {
+	width: 100%;
+}
+
+.session-inspector__toolbar--browser .browser-panel__address-bar {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.session-inspector__toolbar--browser .browser-panel__url-wrap {
+	max-width: none;
 }
 
 /* In browser mode, center the address field in the space between the tabs and
@@ -10000,6 +10277,15 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	pointer-events: none;
 }
 
+/* Clear the split-panel plate over a live native browser so raised overlays never blank it. */
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"])::before {
+	background: transparent;
+}
+
+html[data-native-browser-composition="true"][data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]:has(.browser-panel[data-browser-native-page="live"]) .session-inspector__toolbar {
+	background-color: var(--split-panel-fill);
+}
+
 /* Each split panel draws its own border above content (like .center-panel-surface::after)
  * so opaque chat, terminal, or file surfaces cannot paint over the rounded edge. */
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-unsettled] > [data-panel]:first-child::after,
@@ -10521,6 +10807,163 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	.toast-body,
 	.toast-slot[data-behind] .toast-body,
 	.toast-card {
+		transition: none;
+	}
+}
+
+@keyframes media-viewer-in {
+	from {
+		opacity: 0;
+		scale: 0.94;
+	}
+	to {
+		opacity: 1;
+		scale: 1;
+	}
+}
+
+.media-viewer-stage {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.75rem;
+	animation: media-viewer-in var(--duration-normal) var(--ease-out);
+}
+
+.media-viewer-image-frame {
+	overflow: hidden;
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-settings-dialog);
+}
+
+.media-viewer-image {
+	display: block;
+	max-height: calc(100svh - 10rem);
+	max-width: calc(100vw - 8rem);
+	object-fit: contain;
+	transform-origin: center;
+}
+
+.media-viewer-video {
+	height: calc(100svh - 10rem);
+	width: min(64rem, calc(100vw - 8rem));
+	overflow: hidden;
+	border-radius: var(--radius-xl);
+	background-color: rgb(0 0 0);
+	box-shadow: var(--shadow-settings-dialog);
+}
+
+[data-has-minimap] .media-viewer-image {
+	max-width: calc(100vw - 18rem);
+}
+
+[data-has-minimap] .media-viewer-video {
+	width: min(64rem, calc(100vw - 18rem));
+}
+
+.media-viewer-nav-prev {
+	position: fixed;
+	left: 1.25rem;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 10;
+}
+
+.media-viewer-nav-next {
+	position: fixed;
+	right: 6.25rem;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 10;
+}
+
+.media-viewer-fallback {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.75rem;
+	min-height: 16rem;
+	min-width: min(24rem, calc(100vw - 8rem));
+	max-width: min(32rem, calc(100vw - 8rem));
+	padding: 2rem;
+	border-radius: var(--radius-xl);
+	border: 1px solid var(--border);
+	background-color: var(--solid-bg-secondary, var(--popover));
+	box-shadow: var(--shadow-settings-dialog);
+}
+
+.media-viewer-caption {
+	max-width: calc(100vw - 8rem);
+}
+
+[data-has-minimap] .media-viewer-caption {
+	max-width: calc(100vw - 18rem);
+}
+
+.media-viewer-minimap {
+	position: fixed;
+	right: 1.25rem;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 10;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.375rem;
+	max-height: calc(100svh - 4rem);
+	overflow-y: auto;
+	padding: 0.375rem;
+	scrollbar-width: none;
+}
+
+.media-viewer-minimap::-webkit-scrollbar {
+	display: none;
+}
+
+.media-viewer-thumb {
+	position: relative;
+	display: inline-flex;
+	height: 2.75rem;
+	width: 3.75rem;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	border-radius: var(--radius-sm);
+	border: 1px solid color-mix(in oklab, var(--foreground) 18%, transparent);
+	background-color: color-mix(in oklch, var(--solid-secondary, var(--secondary)) 75%, transparent);
+	opacity: 0.65;
+	transition: opacity var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.media-viewer-thumb:hover,
+.media-viewer-thumb:focus-visible {
+	opacity: 1;
+}
+
+.media-viewer-thumb[aria-current="true"] {
+	opacity: 1;
+	border-color: var(--ring);
+	box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
+}
+
+.media-viewer-thumb-play {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+	background-color: rgb(0 0 0 / 0.28);
+	color: var(--foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.media-viewer-stage {
+		animation: none;
+	}
+	.media-viewer-thumb {
 		transition: none;
 	}
 }

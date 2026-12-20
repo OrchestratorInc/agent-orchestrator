@@ -1,6 +1,9 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { claimArtifactFind, registerArtifactFindRoot } from "../../lib/artifact-find-focus";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
+import * as dictationUpgrade from "./DictationUpgradeDialog";
+import { dictationClient } from "../../lib/dictation-client";
+import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
@@ -38,6 +41,7 @@ import {
 	placeLexicalCaret,
 	placeLexicalCaretAtEnd,
 	placeLexicalCaretInLine,
+	selectFirstLineText,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
 	clearLexicalEditor,
@@ -3081,6 +3085,35 @@ describe("attachments", () => {
 		expect(field.textContent).toBe("");
 	});
 
+	it("attaches clipboard-history image items without dropping their accompanying text", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		const image = png("history.png");
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+				getData: (type: string) => type === "text/plain" ? "inspect this" : "",
+			},
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledWith(
+			[expect.objectContaining({ name: "history.png", mimeType: "image/png" })],
+			expect.anything(),
+		));
+		await waitFor(() => expect(composerWireText(field)).toContain("inspect this"));
+	});
+
+	it("keeps the selected draft text when an image is attached", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		await typeInComposer(field, "keep this draft");
+		await selectFirstLineText(field);
+		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toContain("keep this draft");
+	});
+
 	it("places a pasted image inline at the caret and drops it with its attachment", async () => {
 		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
 		const { onSend, field } = renderComposer({ onStageAttachments: stage });
@@ -4366,6 +4399,160 @@ describe("unsent message strip", () => {
 		expect(readChatSessionDraft("unsent-observed").unsent).toBeUndefined();
 		expect(onSend).not.toHaveBeenCalled();
 	});
+});
+
+
+describe("sending a dictated message", () => {
+	beforeEach(() => {
+		const chooser = vi.spyOn(dictationUpgrade, "useDictationUpgrade").mockReturnValue({
+			requestStart: async (start) => start(),
+			dialog: <></>,
+		});
+		return () => chooser.mockRestore();
+	});
+	it("shows dictated words only when each recording finishes, in order across restarts", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previous = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const view = render(<ChatComposer onSend={vi.fn()} />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			const field = screen.getByLabelText("Message the agent");
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "text", text: "First sentence." });
+			expect(composerWireText(field)).toBe("");
+			emit({ type: "text", text: "First sentence. Second sentence." });
+			expect(composerWireText(field)).toBe("");
+			emit({ type: "end", text: "First sentence. Second sentence." });
+			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "text", text: "Third sentence." });
+			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
+			emit({ type: "end", text: "Third sentence." });
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
+			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("fills the empty box with a placeholder while listening and while finishing", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
+		const previous = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const view = render(<ChatComposer onSend={vi.fn()} />);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			act(() => { for (const listener of listeners) listener({ type: "listening" }); });
+			expect(screen.getByText("Start speaking")).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
+			expect(await screen.findByText("Transcribing…")).toBeInTheDocument();
+			expect(screen.queryByText("Start speaking")).not.toBeInTheDocument();
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("ignores Enter pressed in another control while dictating, and still sends from the composer", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
+		const previous = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const onSend = vi.fn();
+		const view = render(<><input aria-label="Elsewhere" /><ChatComposer onSend={onSend} /></>);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			act(() => { for (const listener of listeners) listener({ type: "listening" }); });
+			fireEvent.keyDown(screen.getByLabelText("Elsewhere"), { key: "Enter" });
+			expect(stop).not.toHaveBeenCalled();
+			expect(onSend).not.toHaveBeenCalled();
+			fireEvent.keyDown(window, { key: "Enter" });
+			expect(stop).toHaveBeenCalledTimes(1);
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); stop.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("waits for final corrections and sends once after repeated submission", async () => {
+		const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previousDeveloperMode = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const onSend = vi.fn();
+		const view = render(<ChatComposer onSend={onSend} />);
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			act(() => {
+				for (const listener of listeners) {
+					listener({ type: "listening" });
+					listener({ type: "text", text: "Change forty" });
+				}
+			});
+			const form = screen.getByLabelText("Message the agent").closest("form");
+			if (!form) throw new Error("Composer form missing");
+			fireEvent.submit(form);
+			fireEvent.submit(form);
+			expect(stop).toHaveBeenCalledTimes(1);
+			expect(onSend).not.toHaveBeenCalled();
+			await act(async () => {
+				for (const listener of listeners) listener({ type: "end", text: "Change 42." });
+			});
+			await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith("Change 42."));
+		} finally {
+			view.unmount();
+			platform.mockRestore();
+			subscription.mockRestore();
+			stop.mockRestore();
+			start.mockRestore();
+			useUiStore.setState({ developerMode: previousDeveloperMode, dictation: previousDictation });
+		}
+	});
+
+it("Escape restores the draft and cancels a send waiting for dictation", async () => {
+ const listeners = new Set<(event: DictationEvent) => void>();
+ const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+ const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+ const stop = vi.spyOn(dictationClient, "stop").mockResolvedValue();
+ const cancel = vi.spyOn(dictationClient, "cancel").mockResolvedValue();
+ const previous = useUiStore.getState().developerMode;
+ const previousDictation = useUiStore.getState().dictation;
+ useUiStore.setState({ developerMode: true, dictation: true });
+ const onSend = vi.fn();
+ const view = render(<ChatComposer onSend={onSend} />);
+ try {
+  const field = screen.getByLabelText("Message the agent");
+  await typeInComposer(field, "Keep my draft");
+  expect(composerWireText(field)).toBe("Keep my draft");
+  await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+  act(() => { for (const listener of listeners) { listener({ type: "listening" }); listener({ type: "text", text: "Discard these words" }); } });
+  expect(field).toHaveAttribute("contenteditable", "false");
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(stop).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(field).toHaveTextContent("Keep my draft"));
+  expect(field).not.toHaveTextContent("Discard these words");
+  expect(cancel).toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+ } finally {
+  view.unmount();subscription.mockRestore();start.mockRestore();stop.mockRestore();cancel.mockRestore();useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+ }
+});
 });
 
 describe("queue hint while a send waits for its turn", () => {

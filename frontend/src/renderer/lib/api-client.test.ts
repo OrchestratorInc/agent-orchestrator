@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	eventStreamBaseUrl,
+	mediaBaseUrl,
 	apiClient,
 	apiErrorDetails,
 	apiErrorMessage,
@@ -610,4 +611,20 @@ describe("apiErrorDetails", () => {
 			expect(apiErrorDetails(error)).toBeUndefined();
 		},
 	);
+});
+
+// Chat media loads at low priority; on the API host it queued behind every request.
+describe("mediaBaseUrl", () => {
+	afterEach(() => setApiDaemonStatus({ state: "stopped" }));
+
+	it("moves the loopback daemon to its own media host while it serves [::1]", () => {
+		expect(mediaBaseUrl("http://127.0.0.1:3001/", true)).toBe("http://ao-media.localhost:3001");
+		expect(mediaBaseUrl("http://127.0.0.1:3001", false)).toBe("http://127.0.0.1:3001");
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		expect(mediaBaseUrl("http://127.0.0.1:3001")).toBe("http://ao-media.localhost:3001");
+	});
+
+	it("leaves remote hosts alone", () => {
+		expect(mediaBaseUrl("https://box-a.example.ts.net:8443/", true)).toBe("https://box-a.example.ts.net:8443");
+	});
 });
