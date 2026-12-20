@@ -263,13 +263,21 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		if (!summaries || summaries.length === 0) return undefined;
 		const byUrl = summaries.find((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url));
 		if (byUrl) return byUrl;
+		const byNumber = summaries.filter((summary) => summary.number === pr.number);
+		if (byNumber.length !== 1) return undefined;
+		const candidate = byNumber[0];
 		const prRepo = prRepositoryFromUrl(pr.url)?.toLowerCase();
-		const byNumber = summaries.filter((summary) => {
-			if (summary.number !== pr.number) return false;
-			const summaryRepo = (summary.repo || prRepositoryFromUrl(summary.htmlUrl || summary.url))?.toLowerCase();
-			return !prRepo || !summaryRepo || prRepo === summaryRepo;
-		});
-		return byNumber.length === 1 ? byNumber[0] : undefined;
+		const candidateRepo = (candidate.repo || prRepositoryFromUrl(candidate.htmlUrl || candidate.url))?.toLowerCase();
+		if (prRepo && candidateRepo && prRepo !== candidateRepo) return undefined;
+		try {
+			const prHost = pr.url ? new URL(pr.url).host.toLowerCase() : "";
+			const candidateUrl = candidate.htmlUrl || candidate.url;
+			const candidateHost = candidateUrl ? new URL(candidateUrl).host.toLowerCase() : "";
+			if (prHost && candidateHost && prHost !== candidateHost) return undefined;
+		} catch {
+			// Non-URL inputs keep the repo check above.
+		}
+		return candidate;
 	};
 	// Re-renders when a PR with no checks reported stops counting as starting them.
 	usePRNoChecksClock(scmSummary.data?.prs ?? NO_PR_SUMMARIES);

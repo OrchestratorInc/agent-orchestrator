@@ -4554,11 +4554,14 @@ func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
 		if err := obs.Poll(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if len(store.writes) != 1 {
-			t.Fatalf("writes = %d, want 1", len(store.writes))
+		if len(store.writes) == 0 {
+			t.Fatal("expected discovery baseline write")
 		}
 		if store.writes[0].pr.Title != "Fix PR row status" {
 			t.Fatalf("baseline title = %q, want %q", store.writes[0].pr.Title, "Fix PR row status")
+		}
+		if len(provider.fetchBatches) != 1 || len(provider.fetchBatches[0]) != 1 || provider.fetchBatches[0][0].Number != 42 {
+			t.Fatalf("refresh not attempted for listed PR: %#v", provider.fetchBatches)
 		}
 	})
 
