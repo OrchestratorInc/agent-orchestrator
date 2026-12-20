@@ -2601,15 +2601,27 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
+	const cloudSplitEnabled = Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId);
+	const cloudSplitVisible = mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
+	const cloudSplitTarget = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		cloudSplitTarget.current = cloudSplitEnabled && cloudSplitVisible ? uiSessionId : null;
+		return () => { cloudSplitTarget.current = null; };
+	}, [cloudSplitEnabled, cloudSplitVisible, uiSessionId]);
+
 	useCloudSessionEventListener({
 		baseUrl: cloudCpBaseUrl,
 		orgId: session?.cloud?.orgId,
 		sessionId,
-		enabled: Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId),
+		enabled: cloudSplitEnabled,
 		onEvent: (event) => {
-			const visible = !document.hidden && mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
-			const split = takeCloudPaneSplit(event, sessionId, visible);
-			if (split) splitNewTerminalRef.current(split.side, undefined, split.requestId);
+			const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
+			if (!split) return;
+			void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then((claimed) => {
+				if (!claimed || document.hidden || cloudSplitTarget.current !== uiSessionId) return;
+				if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
+				splitNewTerminalRef.current(split.side, undefined, split.requestId);
+			}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
 		},
 	});
 

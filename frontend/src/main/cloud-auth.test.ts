@@ -381,6 +381,19 @@ describe("native WorkOS authentication", () => {
     });
   });
 
+  it("grants a Cloud pane split to only one renderer per session and request", () => {
+    const claim = mocks.ipcHandle.mock.calls.find(
+      ([channel]) => channel === "cloud:claimPaneSplit",
+    )?.[1] as (event: unknown, sessionId: string, requestId: string) => boolean;
+    const requestId = "a58fcec9-a677-448e-a510-4ce9862a7110";
+    const first = { sender: { id: 1 } };
+    const second = { sender: { id: 2 } };
+    expect(claim(first, "session-a", requestId)).toBe(true);
+    expect(claim(second, "session-a", requestId)).toBe(false);
+    expect(claim(second, "session-b", requestId)).toBe(true);
+    expect(claim(second, "session-a", "94ee6f94-4d25-4296-9e13-4a54cbbec11f")).toBe(true);
+  });
+
   it("requires an AO Cloud session before starting provider login", async () => {
     const handler = mocks.ipcHandle.mock.calls.find(
       ([channel]) => channel === "cloud:connectProviderAuth",

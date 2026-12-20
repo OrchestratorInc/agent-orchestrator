@@ -1207,6 +1207,8 @@ const api = {
 	},
 	cloud: {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
+		claimPaneSplit: (sessionId: string, requestId: string) =>
+			ipcRenderer.invoke("cloud:claimPaneSplit", sessionId, requestId) as Promise<boolean>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,

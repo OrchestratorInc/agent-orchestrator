@@ -1123,6 +1123,15 @@ export function installCloudIPC(
 ): void {
   notifyRenderersFn = notifyRenderers;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
+  const paneClaims = new Set<string>();
+  ipcMain.handle("cloud:claimPaneSplit", (_event, sessionId: unknown, requestId: unknown) => {
+    if (typeof sessionId !== "string" || !sessionId || typeof requestId !== "string" || requestId.length !== 36) return false;
+    const key = JSON.stringify([sessionId, requestId]);
+    if (paneClaims.has(key)) return false;
+    paneClaims.add(key);
+    setTimeout(() => paneClaims.delete(key), 60_000);
+    return true;
+  });
   ipcMain.handle("cloud:signIn", async () => {
     if (!workos) {
       await dialog.showMessageBox({
