@@ -98,6 +98,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao agent default set":                      {},
 	"ao agent default standalone":               {},
 	"ao agent ls":                               {},
+	"ao report log":                             {},
 	"ao automation":                             {},
 	"ao automation create":                      {},
 	"ao automation delete":                      {},

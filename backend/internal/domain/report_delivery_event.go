@@ -2,8 +2,10 @@ package domain
 
 import "time"
 
+// ReportDeliveryCause classifies why a report delivery transitioned states.
 type ReportDeliveryCause string
 
+// Report delivery transition causes.
 const (
 	DeliveryCauseEmitted        ReportDeliveryCause = "emitted"
 	DeliveryCauseClaimed        ReportDeliveryCause = "claimed"
@@ -17,6 +19,7 @@ const (
 	DeliveryCauseBackfill       ReportDeliveryCause = "backfill"
 )
 
+// ReportDeliveryEvent records one append-only state transition in a report's delivery log.
 type ReportDeliveryEvent struct {
 	ID         int64
 	ReportID   string
@@ -29,6 +32,7 @@ type ReportDeliveryEvent struct {
 	OccurredAt time.Time
 }
 
+// ReportDeliveryEventFilter narrows queries over the report delivery event log.
 type ReportDeliveryEventFilter struct {
 	ReportID  string
 	SessionID SessionID
@@ -36,6 +40,7 @@ type ReportDeliveryEventFilter struct {
 	Limit     int
 }
 
+// StuckReportDeliveryGroup aggregates stuck or failed reports sharing a project, recipient, and cause.
 type StuckReportDeliveryGroup struct {
 	ProjectID      ProjectID
 	SessionID      SessionID
@@ -51,6 +56,7 @@ type StuckReportDeliveryGroup struct {
 	Terminal       bool
 }
 
+// ReportDeliverySummary summarizes report delivery states over a rolling window.
 type ReportDeliverySummary struct {
 	WindowDays   int
 	Total        int64

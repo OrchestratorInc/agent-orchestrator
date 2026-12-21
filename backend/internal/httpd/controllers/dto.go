@@ -113,6 +113,7 @@ type ListReportsQuery struct {
 	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
 }
 
+// StuckReportDeliveryGroupResponse describes one grouped stuck or failed report delivery issue.
 type StuckReportDeliveryGroupResponse struct {
 	ProjectID      string   `json:"projectId"`
 	SessionID      string   `json:"sessionId"`
@@ -128,6 +129,7 @@ type StuckReportDeliveryGroupResponse struct {
 	Terminal       bool     `json:"terminal"`
 }
 
+// ReportDeliverySummaryResponse summarizes report delivery counts over a rolling window.
 type ReportDeliverySummaryResponse struct {
 	WindowDays   int   `json:"windowDays"`
 	Total        int64 `json:"total"`
@@ -138,11 +140,13 @@ type ReportDeliverySummaryResponse struct {
 	Abandoned    int64 `json:"abandoned"`
 }
 
+// ListStuckReportDeliveriesResponse returns grouped stuck deliveries and a rolling summary.
 type ListStuckReportDeliveriesResponse struct {
 	Groups  []StuckReportDeliveryGroupResponse `json:"groups"`
 	Summary ReportDeliverySummaryResponse      `json:"summary"`
 }
 
+// ReportDeliveryEventResponse describes one append-only report delivery state transition.
 type ReportDeliveryEventResponse struct {
 	ID         int64     `json:"id"`
 	ReportID   string    `json:"reportId"`
@@ -155,6 +159,7 @@ type ReportDeliveryEventResponse struct {
 	OccurredAt time.Time `json:"occurredAt"`
 }
 
+// ListReportDeliveryEventsQuery filters report delivery log queries.
 type ListReportDeliveryEventsQuery struct {
 	ReportID  string `query:"reportId,omitempty" description:"Filter delivery events to one report id."`
 	SessionID string `query:"sessionId,omitempty" description:"Filter delivery events to one worker session id."`
@@ -162,6 +167,7 @@ type ListReportDeliveryEventsQuery struct {
 	Limit     int    `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum number of recent delivery events to return (default 100, max 500)."`
 }
 
+// ListReportDeliveryEventsResponse wraps chronological report delivery transition events.
 type ListReportDeliveryEventsResponse struct {
 	Events []ReportDeliveryEventResponse `json:"events"`
 }

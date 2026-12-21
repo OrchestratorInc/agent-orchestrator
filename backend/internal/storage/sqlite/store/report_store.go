@@ -734,6 +734,7 @@ func (s *Store) AbandonReportsFrom(ctx context.Context, id domain.SessionID, sta
 	return nil
 }
 
+// ListStuckReportCandidates returns failed reports and pending or claimed reports past delivery thresholds.
 func (s *Store) ListStuckReportCandidates(ctx context.Context, attemptThreshold int64, overdueCutoff, ageCutoff time.Time) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListStuckReportCandidates(ctx, gen.ListStuckReportCandidatesParams{
 		AttemptThreshold: attemptThreshold,
@@ -750,6 +751,7 @@ func (s *Store) ListStuckReportCandidates(ctx context.Context, attemptThreshold 
 	return out, nil
 }
 
+// GetReportDeliverySummary aggregates report delivery state counts since the given cutoff.
 func (s *Store) GetReportDeliverySummary(ctx context.Context, since time.Time, windowDays int) (domain.ReportDeliverySummary, error) {
 	rows, err := s.qr.ListReportDeliveryStateCountsSince(ctx, since.UTC())
 	if err != nil {
@@ -774,6 +776,7 @@ func (s *Store) GetReportDeliverySummary(ctx context.Context, since time.Time, w
 	return summary, nil
 }
 
+// ListReportDeliveryEvents returns matching report delivery events in chronological order.
 func (s *Store) ListReportDeliveryEvents(ctx context.Context, filter domain.ReportDeliveryEventFilter) ([]domain.ReportDeliveryEvent, error) {
 	limit := filter.Limit
 	if limit <= 0 {

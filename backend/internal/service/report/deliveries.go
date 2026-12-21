@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+// Stuck-delivery detection thresholds and delivery log query bounds.
 const (
 	StuckAttemptThreshold            int64 = 10
 	StuckAgeThreshold                      = time.Hour
@@ -29,6 +30,7 @@ type projectSessionsReader interface {
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 }
 
+// ListStuckDeliveries returns grouped stuck or failed report deliveries and a rolling summary.
 func (s *Service) ListStuckDeliveries(ctx context.Context) ([]domain.StuckReportDeliveryGroup, domain.ReportDeliverySummary, error) {
 	if s == nil || s.store == nil {
 		return nil, domain.ReportDeliverySummary{}, errors.New("report: store is required")
@@ -51,6 +53,7 @@ func (s *Service) ListStuckDeliveries(ctx context.Context) ([]domain.StuckReport
 	return GroupStuckDeliveries(rows, recipients, now), summary, nil
 }
 
+// ListDeliveryEvents returns chronological report delivery transition events matching filter.
 func (s *Service) ListDeliveryEvents(ctx context.Context, filter domain.ReportDeliveryEventFilter) ([]domain.ReportDeliveryEvent, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("report: store is required")
@@ -101,6 +104,7 @@ type stuckGroupKey struct {
 	terminal   bool
 }
 
+// GroupStuckDeliveries aggregates stuck and failed reports by project, recipient, cause, and terminal state.
 func GroupStuckDeliveries(rows []domain.ReportRecord, projectRecipients map[domain.ProjectID]string, now time.Time) []domain.StuckReportDeliveryGroup {
 	if len(rows) == 0 {
 		return []domain.StuckReportDeliveryGroup{}
@@ -178,6 +182,7 @@ func GroupStuckDeliveries(rows []domain.ReportRecord, projectRecipients map[doma
 	return groups
 }
 
+// ClassifyDeliveryCause maps a report's last delivery error into a stable cause class.
 func ClassifyDeliveryCause(row domain.ReportRecord) string {
 	lower := strings.ToLower(strings.TrimSpace(row.LastError))
 	switch {
