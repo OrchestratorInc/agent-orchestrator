@@ -34,6 +34,7 @@ import {
 	PASTE_COMMAND,
 	SKIP_DOM_SELECTION_TAG,
 	TextNode,
+	UNDO_COMMAND,
 	type BaseSelection,
 	type EditorConfig,
 	type EditorState,
@@ -137,6 +138,8 @@ export type ComposerEditorHandle = {
 	dictate(text: string): void;
 	/** Ends the dictated run: kept as ordinary text, or removed. */
 	endDictation(keep: boolean): void;
+	/** Undoes the last history step, which is the whole dictated run while it is the latest. */
+	undo(): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
 	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
@@ -287,6 +290,14 @@ class DictationLetterNode extends TextNode {
 
 	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
 		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
+	}
+
+	createDOM(config: EditorConfig): HTMLElement {
+		const dom = super.createDOM(config);
+		// Still being recognized: the final transcript replaces these with plain text.
+		dom.setAttribute("data-dictation-pending", "true");
+		dom.classList.add("text-muted-foreground");
+		return dom;
 	}
 }
 
@@ -803,6 +814,17 @@ function $caretBoundary(editor: LexicalEditor): { atStart: boolean; atEnd: boole
 	};
 }
 
+/** The text just after the selection's focus, on its line. */
+function $textAfterCaret(selection: RangeSelection): string {
+	const { focus } = selection;
+	const node = focus.getNode();
+	return $isTextNode(node)
+		? node.getTextContent().slice(focus.offset) || (node.getNextSibling()?.getTextContent() ?? "")
+		: $isElementNode(node)
+			? (node.getChildAtIndex(focus.offset)?.getTextContent() ?? "")
+			: "";
+}
+
 /** True when the character before the point would run into an inserted chip's text. */
 function $joinsPreviousWord(point: RangeSelection["anchor"]): boolean {
 	const node = point.getNode();
@@ -812,6 +834,40 @@ function $joinsPreviousWord(point: RangeSelection["anchor"]): boolean {
 			? (node.getChildAtIndex(point.offset - 1)?.getTextContent() ?? "")
 			: "";
 	return /\S$/.test(before);
+}
+
+/** Scripts that run words together, so text beside them takes no word space. */
+const NO_WORD_SEPARATOR = /[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]/;
+
+/**
+ * Whether a space keeps `right` a separate word from `left`. Accented Latin
+ * letters are ordinary words, and scripts without word separators (CJK, Thai)
+ * are never split, so intentional spacing there is left alone.
+ */
+function $needsWordSpace(left: string, right: string): boolean {
+	if (!left || !right || /\s$/.test(left) || /^\s/.test(right)) return false;
+	if (/^[.,!?;:)\]}]/.test(right)) return false;
+	return !NO_WORD_SEPARATOR.test(left.slice(-1)) && !NO_WORD_SEPARATOR.test(right.slice(0, 1));
+}
+
+/** The text just before and after a dictated run, leaving out its own letters. */
+function $runSurroundings(run: { anchor: NodeKey; keys: NodeKey[] }): { before: string; after: string } | undefined {
+	const anchor = $getNodeByKey(run.anchor);
+	const parent = anchor?.getParent();
+	if (!anchor || !$isElementNode(parent)) return undefined;
+	const own = new Set(run.keys);
+	let before = "";
+	let after = "";
+	let seen = false;
+	for (const child of parent.getChildren()) {
+		if (child.is(anchor)) {
+			seen = true;
+			continue;
+		}
+		if (!seen) before += child.getTextContent();
+		else if (!own.has(child.getKey())) after += child.getTextContent();
+	}
+	return { before, after };
 }
 
 function $reserveImages(): string | undefined {
@@ -925,6 +981,7 @@ function $caretOffset(): number | undefined {
 	return $isRangeSelection(selection) ? $pointOffset(selection.focus) : undefined;
 }
 
+/** Where a node starts in $serializeComposer's text. */
 function $nodeOffset(target: LexicalNode): number | undefined {
 	let offset = 0;
 	for (const paragraph of $getRoot().getChildren()) {
@@ -1108,7 +1165,7 @@ const EditorBridge = forwardRef<
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
 	/** The dictated letters, after an empty anchor node. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 	const trackCaretRef = useRef(Boolean(trackCaret));
@@ -1490,19 +1547,27 @@ const EditorBridge = forwardRef<
 							selection = $getSelection();
 						}
 						if (!$isRangeSelection(selection)) return;
-						const { anchor } = selection;
-						const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
 						// Holds the run's place; it stays empty.
 						const anchorNode = new DictationLetterNode("");
 						selection.insertNodes([anchorNode]);
-						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
+						run = { anchor: anchorNode.getKey(), keys: [], text: "", original };
 						dictation.current = run;
 					}
+					// Once the user moves the caret out of the run, the words no longer follow it.
 					const follow = !continuing || $selectionInDictation($getSelection(), run);
-					const letters = Array.from(run.prefix + text);
+					const around = $runSurroundings(run) ?? { before: "", after: "" };
+					const body = text.trim();
+					// The words keep their distance from what is already on either side.
+					const shown = `${$needsWordSpace(around.before, body) ? " " : ""}${body}${$needsWordSpace(body, around.after) ? " " : ""}`;
+					const letters = Array.from(shown);
+					run.text = body;
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
-					if (!last) return;
+					if (!last) {
+						// The draft was replaced under the run: its words no longer have a place.
+						run.lost = true;
+						return;
+					}
 					const keys: NodeKey[] = [];
 					letters.forEach((letter, index) => {
 						let node = nodes[index];
@@ -1533,12 +1598,14 @@ const EditorBridge = forwardRef<
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
 					const selection = $getSelection();
+					// The words go where the caret is now, unless it is still in the run.
 					const moved = !$selectionInDictation(selection, run);
-					if (text && $isRangeSelection(selection) && (moved || !anchor)) {
-						const body = run.prefix && text.startsWith(run.prefix) ? text.slice(run.prefix.length) : text;
+					if (run.text && anchor && $isRangeSelection(selection) && moved && !run.lost) {
 						const start = selection.isBackward() ? selection.focus : selection.anchor;
-						const prefix = $joinsPreviousWordAfterCleanup(start, run) && !/^\s/.test(body) ? " " : "";
-						selection.insertText(prefix + body);
+						const prefix = $joinsPreviousWordAfterCleanup(start, run) && !/^\s/.test(run.text) ? " " : "";
+						const after = selection.isCollapsed() ? $textAfterCaret(selection) : "";
+						const suffix = /^[\p{L}\p{N}]/u.test(after) && $needsWordSpace(run.text, after) ? " " : "";
+						selection.insertText(prefix + run.text + suffix);
 					} else if (text && anchor) {
 						const plain = $createTextNode(text);
 						anchor.insertAfter(plain);
@@ -1548,6 +1615,10 @@ const EditorBridge = forwardRef<
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
 				editor.setEditable(editable);
 				flushPendingRef.current();
+			},
+			undo: () => {
+				editor.focus();
+				editor.update(() => editor.dispatchCommand(UNDO_COMMAND, undefined), { discrete: true });
 			},
 			insertReference: (path, display, wire) => {
 				editor.update(() => {

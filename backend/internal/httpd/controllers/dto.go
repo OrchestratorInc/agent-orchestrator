@@ -5744,9 +5744,9 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model or cancels its installation.
+// DictationRequest changes a catalog model, releases it, or cancels its installation.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
 	Model  string `json:"model,omitempty"`
 }
 

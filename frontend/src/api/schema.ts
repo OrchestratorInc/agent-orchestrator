@@ -10735,6 +10735,7 @@ export interface components {
             downloadBytes: number;
             id: string;
             installed: boolean;
+            languageControl: boolean;
             languages?: string[];
             license?: string;
             name: string;
@@ -10742,13 +10743,18 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel";
+            action: "install" | "select" | "delete" | "cancel" | "unload";
             model?: string;
         };
         DictationStatus: {
+            arch: string;
+            compute: string;
             error: string;
             installing: string;
+            loaded: boolean;
             models: components["schemas"]["DictationModel"][];
+            platform: string;
+            platformReason: string;
             preparing: boolean;
             /** Format: int64 */
             progressDone: number;
@@ -10757,6 +10763,7 @@ export interface components {
             recording: boolean;
             selected: string;
             stage: string;
+            supported: boolean;
         };
         DomainActivity: {
             /** Format: date-time */
@@ -22812,7 +22819,10 @@ export interface operations {
     };
     streamDictation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                language?: null | string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
