@@ -5,7 +5,7 @@ import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
-import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
+import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -69,6 +69,9 @@ import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
 import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
+import { useOrchestratorPresentation } from "../lib/orchestrator/useOrchestratorPresentation";
+import { askOrchestrator } from "../lib/orchestrator/askOrchestrator";
+import { AskTargetSwitch } from "../lib/orchestrator/AskTargetSwitch";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
@@ -224,6 +227,13 @@ function SpawnPage() {
 	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
+	// On a V2 machine a project is its orchestrator: New task asks it by default,
+	// and it decides who does the work. Starting a worker directly stays one tap away.
+	const pickedProject = !cloudSelected && projectId ? projects.find((item) => item.id === projectId) : undefined;
+	const askTarget = useOrchestratorPresentation(cloudSelected ? null : selectedHostId, pickedProject?.name ?? "", pickedProject?.identity);
+	const [startWorker, setStartWorker] = useState(false);
+	const askable = Boolean(pickedProject) && askTarget.kind === "orchestrator";
+	const asking = askable && !startWorker;
 	// Only a session the plan pays for is the plan's to stop: Coder the
 	// organization runs free still starts on Free.
 	const cloudProjectProvider = cloudState.projects.find((item) => item.id === projectId)?.config.sandboxProvider;
@@ -1143,6 +1153,10 @@ function SpawnPage() {
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async (prompt: string) => {
+		if (asking) {
+			await onAsk(prompt);
+			return;
+		}
 		if (!selectedHostId || (!config && !cloudSelected)) {
 			setError("Choose a connected machine before starting this task.");
 			return;
@@ -1292,6 +1306,43 @@ function SpawnPage() {
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
+	const onAsk = async (prompt: string) => {
+		if (!config || !selectedHostId || !projectId || askTarget.kind !== "orchestrator") return;
+		if (pickingAttachments.current) {
+			setAttachmentError("Wait for attachments to finish loading.");
+			return;
+		}
+		setBusy(true);
+		holding.current = true;
+		setError(null);
+		try {
+			const files = attachmentsRef.current.map(({ data, bytes: _bytes, ...file }) => ({ ...file, readData: async () => data }));
+			const result = await askOrchestrator(config, { projectId, text: prompt.trim(), files, clientMessageId: `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
+			holding.current = false;
+			if (result.kind === "project") {
+				// Its agent can't chat: it is a project here, and the task starts a worker.
+				setStartWorker(true);
+				setError(`${askTarget.name} can't take messages in Chat. Start a worker instead.`);
+				setBusy(false);
+				return;
+			}
+			startedDraft.current = { prompt, attachments: attachmentsRef.current };
+			void draftSaver.cancel().then(() => clearSpawnDraft()).catch(() => {});
+			rememberLastProject(selectedHostId, projectId);
+			if (!navigation.isFocused()) {
+				setBusy(false);
+				return;
+			}
+			haptics.success();
+			router.replace({ pathname: "/session/[id]", params: { id: result.sessionId, projectId, hostId: selectedHostId } });
+		} catch (e) {
+			holding.current = false;
+			haptics.error();
+			setError(e instanceof Error && e.message ? e.message : spawnErrorCopy(e));
+			setBusy(false);
+		}
+	};
+
 	const unlistedProject = projectId && projectId !== STANDALONE_PROJECT && projectId !== NEW_CLOUD_PROJECT && !projects.some((item) => item.id === projectId)
 		? [{ id: projectId, label: projectId, icon: "folder" as const }]
 		: [];
@@ -1326,6 +1377,7 @@ function SpawnPage() {
 					</View> : null}
 				</View> : null}
 
+				{askable && askTarget.kind === "orchestrator" ? <AskTargetSwitch name={askTarget.name} look={askTarget.look} asking={asking} onChange={(next) => setStartWorker(!next)} disabled={busy} /> : null}
 				<SpawnComposerControls
 					hosts={hostOptions}
 					hostId={selectedHostId}
@@ -1368,7 +1420,7 @@ function SpawnPage() {
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
 					onLoadSkills={loadSkills}
-					placeholder={harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
+					placeholder={asking ? `Ask ${askTarget.name}…` : harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
 						onRemove={edited((key: string) => {

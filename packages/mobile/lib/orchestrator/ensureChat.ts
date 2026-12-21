@@ -40,3 +40,22 @@ export function ensureChatStep(answer: EnsureChatAnswer): EnsureChatStep {
 /** How often to ask again, and for how long, before saying it is taking too long. */
 export const ENSURE_CHAT_POLL_MS = 1_000;
 export const ENSURE_CHAT_GIVE_UP_MS = 90_000;
+
+/**
+ * Asks until the orchestrator's chat is ready, and answers its session, or
+ * `project` when its agent cannot chat. Throws with the machine's reason when it
+ * fails, or when it is still not ready after `giveUpMs`.
+ */
+export async function waitForOrchestratorChat(
+	ask: () => Promise<EnsureChatAnswer>,
+	{ pollMs = ENSURE_CHAT_POLL_MS, giveUpMs = ENSURE_CHAT_GIVE_UP_MS, sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now = Date.now } = {},
+): Promise<{ kind: "open"; sessionId: string } | { kind: "project" }> {
+	const giveUpAt = now() + giveUpMs;
+	for (;;) {
+		const step = ensureChatStep(await ask());
+		if (step.kind === "open" || step.kind === "project") return step;
+		if (step.kind === "fail") throw new Error(step.message);
+		if (now() > giveUpAt) throw new Error("The orchestrator is taking a while to open in Chat. Try again in a moment.");
+		await sleep(pollMs);
+	}
+}
