@@ -8,13 +8,18 @@ const h = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as WorkspaceSumm
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => h.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: h.workspaces }) }));
 vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mode }));
-vi.mock("./bots/BotMascot", () => ({ BotMascot: ({ color }: { color: string }) => <span data-testid="mascot" data-color={color} /> }));
+vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map(), projectAvatarKey: (p: { id: string }) => p.id }));
+vi.mock("./bots/BotMascot", () => ({ BotMascot: ({ color }: { color: string }) => <span data-testid="row-icon" data-kind="mascot" data-color={color} /> }));
+vi.mock("./ProjectIcon", () => ({ ProjectIcon: () => <span data-testid="row-icon" data-kind="project" /> }));
 
 const session = (id: string, kind: "worker" | "orchestrator", at: string): WorkspaceSession =>
 	({ id, workspaceId: "p", title: id, provider: "claude-code", kind, status: "idle", createdAt: at, updatedAt: at, prs: [] }) as unknown as WorkspaceSession;
 
 const project = (id: string, sessions: WorkspaceSession[], extra: Partial<WorkspaceSummary> = {}): WorkspaceSummary =>
 	({ id, name: id, path: `/repo/${id}`, sessions, ...extra }) as WorkspaceSummary;
+
+const bot = (id: string, name: string, color: string) => project(id, [], { identity: { name, color } } as Partial<WorkspaceSummary>);
+const kinds = () => screen.getAllByTestId("row-icon").map((icon) => icon.getAttribute("data-kind"));
 
 /** n projects, each with its orchestrator, newest first by index. */
 const orchestratorProjects = (n: number) => Array.from({ length: n }, (_, i) =>
@@ -35,27 +40,41 @@ describe("HomeRecents", () => {
 			project("agent-1", [session("agent-1-orchestrator", "orchestrator", "2026-12-21T00:00:00Z")], { standaloneAgent: true }),
 		];
 		render(<HomeRecents />);
-		expect(screen.getAllByTestId("mascot")).toHaveLength(1);
+		expect(screen.getAllByTestId("row-icon")).toHaveLength(1);
 		expect(screen.getByText("proj-orch")).toBeInTheDocument();
 		expect(screen.queryByText("proj-workers")).not.toBeInTheDocument();
 		expect(screen.queryByText("agent-1")).not.toBeInTheDocument();
 	});
 
-	it("shows the orchestrator's name and coloured mascot", () => {
-		h.workspaces = [project("proj-0", [], { identity: { name: "Bot Ada", color: "violet" } } as Partial<WorkspaceSummary>)];
+	it("V2: a bot shows its name and coloured mascot", () => {
+		h.mode = "v2";
+		h.workspaces = [bot("proj-0", "Bot Ada", "violet")];
 		render(<HomeRecents />);
 		expect(screen.getByText("Bot Ada")).toBeInTheDocument();
-		expect(screen.getByTestId("mascot")).toHaveAttribute("data-color", "violet");
+		expect(screen.getByTestId("row-icon")).toHaveAttribute("data-kind", "mascot");
+		expect(screen.getByTestId("row-icon")).toHaveAttribute("data-color", "violet");
+	});
+
+	it("V1: no mascots; the project's avatar and name, and only projects with an orchestrator session", () => {
+		h.workspaces = [
+			{ ...orchestratorProjects(1)[0], identity: { name: "Bot Ada", color: "violet" } } as WorkspaceSummary,
+			bot("bot-only", "Bot Bee", "blue"),
+		];
+		render(<HomeRecents />);
+		expect(kinds()).toEqual(["project"]);
+		expect(screen.getByText("proj-0")).toBeInTheDocument();
+		expect(screen.queryByText("Bot Ada")).not.toBeInTheDocument();
+		expect(screen.queryByText("bot-only")).not.toBeInTheDocument();
 	});
 
 	it("shows 3 by default, and Show more expands in place to at most 10", () => {
 		h.workspaces = orchestratorProjects(12);
 		render(<HomeRecents />);
-		expect(screen.getAllByTestId("mascot")).toHaveLength(3);
+		expect(screen.getAllByTestId("row-icon")).toHaveLength(3);
 		for (const name of ["proj-0", "proj-1", "proj-2"]) expect(screen.getByText(name)).toBeInTheDocument();
 		expect(screen.queryByText("proj-3")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-		expect(screen.getAllByTestId("mascot")).toHaveLength(10);
+		expect(screen.getAllByTestId("row-icon")).toHaveLength(10);
 		expect(screen.queryByText("proj-10")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
 	});
@@ -77,7 +96,7 @@ describe("HomeRecents", () => {
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-0" } });
 		unmount();
 		h.mode = "v2";
-		h.workspaces = [project("proj-0", [], { identity: { name: "Bot", color: "blue" } } as Partial<WorkspaceSummary>)];
+		h.workspaces = [bot("proj-0", "Bot", "blue")];
 		render(<HomeRecents />);
 		fireEvent.click(screen.getByText("Bot"));
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-0" }, search: {} });
