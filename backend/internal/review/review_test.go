@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -1662,6 +1664,96 @@ func TestSwitchReviewerKeepsDefaultReviewerInheritanceWhenSavingConfig(t *testin
 	}
 	if selected != domain.ReviewerOpenCode || selectedConfig.Model != "claude-3.7" {
 		t.Fatalf("selection after project reviewer change = (%q, %+v), want inherited opencode config", selected, selectedConfig)
+	}
+}
+
+func TestSwitchReviewerCompletedIdleReviewerEmitsCDC(t *testing.T) {
+	ctx := context.Background()
+	st := newSQLiteReviewStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	worker := liveWorker()
+	worker.AutoReviewEnabled = true
+	worker.ReviewerHarness = domain.ReviewerCodex
+	worker.CreatedAt = now
+	worker.UpdatedAt = now
+	seedReviewWorker(t, st, worker)
+
+	if err := st.UpsertReview(ctx, domain.Review{
+		ID:                    "rev-codex",
+		SessionID:             worker.ID,
+		ProjectID:             worker.ProjectID,
+		Harness:               domain.ReviewerCodex,
+		PRURL:                 "https://github.com/o/r/pull/1",
+		ReviewerHandleID:      "codex-pane",
+		ReviewerActivityState: domain.ActivityIdle,
+		InterfaceMode:         domain.ReviewerInterfaceTUI,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+	}); err != nil {
+		t.Fatalf("UpsertReview: %v", err)
+	}
+	if err := st.InsertReviewRun(ctx, domain.ReviewRun{
+		ID:        "run-completed",
+		ReviewID:  "rev-codex",
+		SessionID: worker.ID,
+		Harness:   domain.ReviewerCodex,
+		PRURL:     "https://github.com/o/r/pull/1",
+		TargetSHA: "sha1",
+		Status:    domain.ReviewRunCompleted,
+		Verdict:   domain.VerdictApproved,
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("InsertReviewRun: %v", err)
+	}
+
+	beforeSeq, err := st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatalf("LatestSeq: %v", err)
+	}
+
+	launcher := &fakeLauncher{alive: true}
+	eng := New(Deps{
+		Store:    st,
+		Sessions: st,
+		PRs:      prAt("sha1"),
+		Projects: st,
+		Launcher: launcher,
+		Clock:    func() time.Time { return now.Add(time.Minute) },
+	})
+
+	res, err := eng.SwitchReviewer(ctx, worker.ID, domain.ReviewerClaudeCode, domain.AgentConfig{})
+	if err != nil {
+		t.Fatalf("SwitchReviewer: %v", err)
+	}
+	if !launcher.destroyed || launcher.destroyedHandle != "codex-pane" {
+		t.Fatalf("expected old reviewer pane destroyed, got %+v", launcher)
+	}
+	if res.ReviewerHandleID != "" || len(res.ActiveReviewers) != 0 {
+		t.Fatalf("post-switch reviews = %+v, want cleared handle and no active reviewers", res)
+	}
+
+	events, err := st.EventsAfter(ctx, beforeSeq, 100)
+	if err != nil {
+		t.Fatalf("EventsAfter: %v", err)
+	}
+	var sawConfigChanged, sawHandleCleared bool
+	for _, ev := range events {
+		if ev.SessionID != string(worker.ID) || ev.Type != cdc.EventSessionUpdated {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+			t.Fatalf("unmarshal CDC payload: %v", err)
+		}
+		if payload["reviewerConfigChanged"] == true && payload["reviewerHarness"] == string(domain.ReviewerClaudeCode) {
+			sawConfigChanged = true
+		}
+		if payload["reviewSurface"] == true && payload["reviewId"] == "rev-codex" && payload["reviewerHandleId"] == "" {
+			sawHandleCleared = true
+		}
+	}
+	if !sawConfigChanged || !sawHandleCleared {
+		t.Fatalf("SwitchReviewer CDC events = %+v; want reviewerConfigChanged (%v) and cleared reviewSurface (%v)", events, sawConfigChanged, sawHandleCleared)
 	}
 }
 
