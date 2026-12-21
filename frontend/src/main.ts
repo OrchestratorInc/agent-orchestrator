@@ -261,7 +261,6 @@ import { createProjectBrowserTemporaryLookup } from "./main/browser-project-poli
 import { defaultBrowserProfileName } from "./main/browser-default-profile-name";
 import { BrowserHistoryStore } from "./main/browser-history-store";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
-import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
@@ -549,12 +548,6 @@ let daemonStartPromise: Promise<DaemonStatus> | null = null;
 let daemonStartAutoRestartIntent: DaemonAutoRestartIntent | undefined;
 let daemonStartEpoch = 0;
 let daemonStatus: DaemonStatus = { state: "stopped" };
-const awakeDownloads = createAwakeDownloadBridge({
- baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
- // Electron net.fetch adds browser metadata without Origin, which the daemon rejects.
- request: (url, init) => fetch(url, init),
-});
-app.once("will-quit", () => awakeDownloads.dispose());
 
 let daemonAttachmentGeneration = 0;
 let daemonOutput = "";
@@ -1688,7 +1681,7 @@ async function createWindowInternal(): Promise<void> {
 			downloadsDirectory: app.getPath("downloads"),
 			historyPath: path.join(desktopDataDir, "browser-downloads.json"),
 			shell,
-			notify: (state) => { awakeDownloads.update(state); shellWebContents.send("browser:downloadsChanged", state); },
+			notify: (state) => shellWebContents.send("browser:downloadsChanged", state),
 		}),
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		openInUserBrowser: (url) => userBrowser.open(url),

@@ -436,7 +436,7 @@ func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agen
 	return nil
 }
 
-func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string, awake ...domain.AwakeAgentTarget) (RestoreResult, error) {
+func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string) (RestoreResult, error) {
 	if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
@@ -452,7 +452,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 		ws.Branch = ""
 	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
-		generation, awake...)
+		generation)
 }
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {

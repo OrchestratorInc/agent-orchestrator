@@ -279,7 +279,6 @@ type sessionLifecycle interface {
 	RefreshReposFiles(ctx context.Context) error
 	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
-	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
 	HibernateIdleSubagents(ctx context.Context) error

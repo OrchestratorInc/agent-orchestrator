@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
@@ -17,43 +15,13 @@ import (
 // AwakeService defines loopback-only desktop wake operations.
 type AwakeService interface {
 	Status() domain.AwakeState
-	ObserveStatus(context.Context) domain.AwakeState
 	Start(context.Context, domain.StartAwakeRequest) error
-	End(context.Context, string) error
-	Extend(context.Context, string, int) error
 	StopAll(context.Context) error
 	Resume(context.Context) error
-	Recover(context.Context) error
-	ClearHistory(context.Context) error
-	UpdateSettings(context.Context, domain.AwakeSettings) error
-	UpdateRules(context.Context, []domain.AwakeRule) error
-	Downloads([]string) error
-	AuthorizeLowPower(context.Context) error
-	RevokeLowPower(context.Context) error
 }
 
 // AwakeController serves desktop wake routes.
 type AwakeController struct{ Svc AwakeService }
-
-// AwakeIDParam identifies a wake request in a route.
-type AwakeIDParam struct {
-	AwakeID string `path:"awakeId"`
-}
-
-// ExtendAwakeRequest adds time to a finite request.
-type ExtendAwakeRequest struct {
-	DurationSeconds int `json:"durationSeconds"`
-}
-
-// AwakeRulesRequest replaces activation rules.
-type AwakeRulesRequest struct {
-	Rules []domain.AwakeRule `json:"rules"`
-}
-
-// AwakeDownloadsRequest reports active AO download identities.
-type AwakeDownloadsRequest struct {
-	ActiveIDs []string `json:"activeIds"`
-}
 
 func (c *AwakeController) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
@@ -110,24 +78,6 @@ func (c *AwakeController) Start(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// End ends one owned request.
-func (c *AwakeController) End(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		c.reply(w, r, c.Svc.End(r.Context(), chi.URLParam(r, "awakeId")))
-	}
-}
-
-// Extend extends a finite request.
-func (c *AwakeController) Extend(w http.ResponseWriter, r *http.Request) {
-	if !c.available(w, r) {
-		return
-	}
-	var body ExtendAwakeRequest
-	if c.decode(w, r, &body) {
-		c.reply(w, r, c.Svc.Extend(r.Context(), chi.URLParam(r, "awakeId"), body.DurationSeconds))
-	}
-}
-
 // Stop releases this adapter's wake ownership.
 func (c *AwakeController) Stop(w http.ResponseWriter, r *http.Request) {
 	if c.available(w, r) {
@@ -139,73 +89,5 @@ func (c *AwakeController) Stop(w http.ResponseWriter, r *http.Request) {
 func (c *AwakeController) Resume(w http.ResponseWriter, r *http.Request) {
 	if c.available(w, r) {
 		c.reply(w, r, c.Svc.Resume(r.Context()))
-	}
-}
-
-// Settings updates desktop wake settings.
-func (c *AwakeController) Settings(w http.ResponseWriter, r *http.Request) {
-	if !c.available(w, r) {
-		return
-	}
-	var body domain.AwakeSettings
-	if c.decode(w, r, &body) {
-		c.reply(w, r, c.Svc.UpdateSettings(r.Context(), body))
-	}
-}
-
-// Rules replaces activation rules.
-func (c *AwakeController) Rules(w http.ResponseWriter, r *http.Request) {
-	if !c.available(w, r) {
-		return
-	}
-	var body AwakeRulesRequest
-	if c.decode(w, r, &body) {
-		c.reply(w, r, c.Svc.UpdateRules(r.Context(), body.Rules))
-	}
-}
-
-// Downloads updates typed download heartbeats.
-func (c *AwakeController) Downloads(w http.ResponseWriter, r *http.Request) {
-	if !c.available(w, r) {
-		return
-	}
-	var body AwakeDownloadsRequest
-	if c.decode(w, r, &body) {
-		c.reply(w, r, c.Svc.Downloads(body.ActiveIDs))
-	}
-}
-
-// Recover ends requests and restores journaled effects.
-func (c *AwakeController) Recover(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		c.reply(w, r, c.Svc.Recover(r.Context()))
-	}
-}
-
-// ClearHistory removes ended sessions while preserving replay protection.
-func (c *AwakeController) ClearHistory(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		c.reply(w, r, c.Svc.ClearHistory(r.Context()))
-	}
-}
-
-// Observe reads fresh host conditions.
-func (c *AwakeController) Observe(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		envelope.WriteJSON(w, http.StatusOK, c.Svc.ObserveStatus(r.Context()))
-	}
-}
-
-// AuthorizeLowPower opens a user-initiated macOS authorization prompt.
-func (c *AwakeController) AuthorizeLowPower(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		c.reply(w, r, c.Svc.AuthorizeLowPower(r.Context()))
-	}
-}
-
-// RevokeLowPower disables automation and requests explicit permission removal.
-func (c *AwakeController) RevokeLowPower(w http.ResponseWriter, r *http.Request) {
-	if c.available(w, r) {
-		c.reply(w, r, c.Svc.RevokeLowPower(r.Context()))
 	}
 }
