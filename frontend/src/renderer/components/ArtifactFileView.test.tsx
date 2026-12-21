@@ -29,6 +29,13 @@ vi.mock("./MarkdownEditor", () => ({
 		<textarea aria-label="Markdown source" onChange={(event) => onChange(event.target.value)} value={value} />
 	),
 }));
+const linkComments = vi.hoisted(() => ({
+	list: vi.fn(),
+	create: vi.fn(),
+}));
+vi.mock("../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: { listArtifactShareComments: linkComments.list, createArtifactShareThread: linkComments.create }, ready: true, baseUrl: "https://cp.test", userId: "u-1" }),
+}));
 vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
 vi.mock("./ReadOnlyFileView", () => ({
 	ReadOnlyFileView: ({ detail }: { detail: { binary: boolean; content: string; contentTruncated: boolean; size: number } }) => (
@@ -341,7 +348,7 @@ describe("ArtifactFileView", () => {
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
-	it("offers no feedback for an archived session's artifact, by button or by selection", async () => {
+	it("takes no new comments on an artifact its session did not register, by button or by selection", async () => {
 		fetchMock.mockImplementation(async () => new Response("# Plan\n\nCache the session list.", { status: 200 }));
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
@@ -363,7 +370,7 @@ describe("ArtifactFileView", () => {
 		expect(screen.queryByRole("textbox", { name: /Feedback for plan\.md/ })).not.toBeInTheDocument();
 	});
 
-	it("closes feedback already open when the artifact's session is archived, and sends nothing", async () => {
+	it("closes a comment already open when the artifact stops taking new ones, and sends nothing", async () => {
 		fetchMock.mockImplementation(async () => new Response("content", { status: 200 }));
 		postMock.mockResolvedValue({ data: { status: "ok" } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -518,12 +525,21 @@ describe("ArtifactFileView", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("leaves a published file's feedback as it was: sent straight to the agent, with no local comments", async () => {
+	it("adds a published file's comment to its link, with the selected text in its anchor and body, and keeps nothing on this computer", async () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
-		postMock.mockResolvedValue({ data: { status: "ok" } });
+		const snapshot = { version: 3, currentVersion: 3, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [] };
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v3-all\"", snapshot });
+		linkComments.create.mockImplementation(async (_link: string, body: { anchor: unknown; body: string; clientId: string; version: number }) => ({
+			id: "t1", version: body.version, status: "open", anchor: body.anchor, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: body.clientId, author: { id: "u-1", name: "Me" }, body: body.body, createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}));
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
-		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" published rawUrl={RAW_URL} sessionId="sess-1" />);
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ name: "plan.md", unsupported: false, fingerprint: `9:${Date.parse("2026-12-21T00:00:00Z")}`, contentMatches: true });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ shares: [{ id: "share-1", slug: "plan-link", name: "plan.md", contentUrl: "https://plan-link.share.test/", contentType: "text/markdown", size: 9, sha256: "a1", createdAt: "", updatedAt: "" }], limit: 3, used: 1, unlimited: false, privateLinks: true });
+
+		renderWithQuery(<ArtifactFileView artifact={{ version: "2026-12-21T00:00:00Z", publishedFile: { sessionId: "sess-1", path: "plan.md", projectId: "p-1" } }} artifactName="plan.md" path="plan.md" publishedSlug="plan-link" rawUrl={RAW_URL} sessionId="sess-1" />);
+		await waitFor(() => expect(linkComments.list).toHaveBeenCalledWith("plan-link", expect.objectContaining({ allVersions: true })));
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const range = document.createRange();
@@ -533,14 +549,65 @@ describe("ArtifactFileView", () => {
 		fireEvent.pointerUp(paragraph);
 
 		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
-		expect(screen.queryByTestId("artifact-note-box")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Send to the agent" })).not.toBeInTheDocument();
 		await userEvent.type(textbox, "Use a TTL");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		fireEvent.keyDown(textbox, { key: "Enter" });
 
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(postMock.mock.calls[0][1].body.message as string).toContain("Use a TTL");
-		expect(useArtifactCommentsStore.getState().pending).toEqual({});
+		await waitFor(() => expect(linkComments.create).toHaveBeenCalledTimes(1));
+		expect(linkComments.create).toHaveBeenCalledWith("plan-link", expect.objectContaining({
+			version: 3, body: "> Cache the session list.\n\nUse a TTL", anchor: expect.objectContaining({ path: "body", quote: "Cache the session list.", excerpt: "Cache the session list." }),
+		}));
+		expect(postMock).not.toHaveBeenCalled();
+		expect(notesOn("sess-1", "plan.md")).toBeUndefined();
+	});
+
+	it("shows an unregistered published file's threads from its link, to send, and opens no new comment", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		const thread = {
+			id: "t1", version: 1, status: "open", anchor: { path: "body", tag: "body", textHash: "e3b0c44298fc1c14", excerpt: "" }, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-2", name: "Sam" }, body: "Add a summary", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		};
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [thread] } });
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="plan.md" noFeedback path="plan.md" publishedSlug="plan-link" rawUrl={RAW_URL} readOnly sessionId="sess-1" />);
+		expect(await screen.findByTestId("local-threads-footer")).toBeInTheDocument();
+		const paragraph = await screen.findByText("Cache the session list.");
+		const range = document.createRange();
+		range.selectNodeContents(paragraph);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		fireEvent.pointerUp(paragraph);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByRole("textbox", { name: /Feedback for plan\.md/ })).not.toBeInTheDocument();
+		// Its session is live: the threads it has still go to the agent.
+		expect(screen.getByRole("button", { name: "Send 1 in chat" })).toBeEnabled();
+	});
+
+	it("takes new comments on an archived session's artifact, and sends none", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+		renderWithQuery(<ArtifactFileView artifactName="old.md" canSend={false} path="old.md" rawUrl={RAW_URL} readOnly sessionId="sess-old" />);
+		const paragraph = await screen.findByText("Cache the session list.");
+		const range = document.createRange();
+		range.selectNodeContents(paragraph);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		fireEvent.pointerUp(paragraph);
+		await userEvent.type(await screen.findByRole("textbox", { name: "Feedback for old.md · selected text" }), "Use a TTL");
+		await userEvent.click(screen.getByRole("button", { name: "Add comment to the file" }));
+		expect(await screen.findByRole("button", { name: "Send 1 in chat" })).toBeDisabled();
+		expect(notesOn("sess-old", "old.md")).toEqual([{ place: { kind: "selection", quote: "Cache the session list." }, feedback: "Use a TTL" }]);
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps an unregistered artifact's own comments, to read, resolve and send", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		useArtifactCommentsStore.getState().addThread(artifactCommentsKey("sess-kept", "scratch.md"), { sessionId: "sess-kept", path: "scratch.md", name: "scratch.md" }, { place: { kind: "file" }, body: "Old note" });
+		renderWithQuery(<ArtifactFileView artifactName="scratch.md" noFeedback path="scratch.md" rawUrl={RAW_URL} readOnly sessionId="sess-kept" />);
+		expect(await screen.findByRole("button", { name: "Send 1 in chat" })).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		expect(await screen.findByText("Old note")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Add feedback" })).not.toBeInTheDocument();
 	});
 
 	it("keeps added comments on the file, oldest first, with no bar on the file and nothing sent", async () => {
@@ -756,10 +823,22 @@ describe("ArtifactFileView", () => {
 		const base = { targets, status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: (target: unknown) => drafts.get(target) ?? "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
 		render(<FileAnnotationSendBar annotation={{ ...base, add }} surface="focused" />);
 		expect(screen.queryByTestId("file-feedback-bar")).not.toBeInTheDocument();
-		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, send: vi.fn() };
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn(), version: "v1" };
 		const { result } = renderHook(() => useQueuedArtifactAnnotation(base, queue));
 		await act(() => result.current.submit());
 		expect(add.mock.calls.map(([, text]) => text)).toEqual(["One", "Two"]);
+	});
+
+	it("says which version of the file a comment box was opened on, though the file changed since", () => {
+		const target = { path: "notes.txt", side: "file" as const, quote: "Old line", surface: "focused" as const };
+		const add = vi.fn();
+		const base = { targets: [], status: "idle" as const, statusFor: () => "idle" as const, error: "", begin: vi.fn(), draftFor: () => "", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(async () => {}) };
+		const queue = { key: "k", owner: { sessionId: "s", hostId: undefined, artifactId: undefined, path: "p", name: "p" }, comments: [], threads: [], add, addAt: vi.fn(), canSend: true, checkedLines: new Set<string>(), noFeedback: false, published: null, send: vi.fn(), setResolved: vi.fn() };
+		const { result, rerender } = renderHook(({ version }) => useQueuedArtifactAnnotation(base, { ...queue, version }), { initialProps: { version: "v1" } });
+		act(() => result.current.begin(target));
+		rerender({ version: "v2" });
+		act(() => result.current.add!(target, "Why?"));
+		expect(add).toHaveBeenCalledExactlyOnceWith(target, "Why?", "note", "v1");
 	});
 
 	it("copies text selected in the rendered artifact with the copy shortcut while the composer has focus", async () => {
@@ -931,6 +1010,20 @@ describe("ArtifactFileView", () => {
 		expect(firstColumn()).toEqual(["beta", "alpha"]);
 		await userEvent.click(screen.getByRole("button", { name: "count" }));
 		expect(count).toHaveAttribute("aria-sort", "none");
+	});
+
+	it("keeps the cells of a row picked in a CSV artifact apart", async () => {
+		fetchMock.mockResolvedValue(new Response("place,name,count\n3,pretend  plum,9\n", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="usage.csv" path="usage.csv" rawUrl={RAW_URL} sessionId="sess-1" />);
+		const cell = await screen.findByRole("cell", { name: "9" });
+		commentMode("sess-1", "usage.csv");
+		await userEvent.click(cell);
+
+		await userEvent.type(await screen.findByRole("textbox", { name: "Feedback for usage.csv · selected text" }), "Recount");
+		await userEvent.click(screen.getByRole("button", { name: "Add comment to the file" }));
+		await waitFor(() => expect(notesOn("sess-1", "usage.csv")).toEqual([{ place: { kind: "selection", quote: "3\tpretend plum\t9" }, feedback: "Recount" }]));
 	});
 
 	it("adds a note on a table cell selected in a CSV artifact", async () => {

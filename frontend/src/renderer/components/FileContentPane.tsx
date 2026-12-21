@@ -168,7 +168,7 @@ export function FileContentPane({
 	const annotation = useMemo<FileAnnotationModel>(() => feedbackOff
 		? { ...annotationProp, targets: [], begin: () => {}, submit: async () => {} }
 		: annotationProp, [annotationProp, feedbackOff]);
-	// A comment already open on the file when its session is archived is closed.
+	// A comment already open on a file that no longer takes new ones is closed.
 	// Memory panes share the annotation store by path, so never let a memory
 	// pane cancel an open workspace comment on a same-named file.
 	useEffect(() => {
@@ -454,6 +454,8 @@ export function FileContentPane({
 	const fileName = filePathBasename(path);
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
+	// How many lines the file has, drawn or not: a comment on a later one is on a line since deleted.
+	const lineCount = displayDetail.contentTruncated || displayDetail.binary ? undefined : displayDetail.content.replace(/\n$/, "").split("\n").length;
 	const editable = source.kind !== "snapshot" && source.kind !== "local" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
 	const effectiveMode =
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
@@ -713,7 +715,7 @@ export function FileContentPane({
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
 			<EditProvider createEditor={createReviewEditor}>
-			<div className="contents" data-artifact-find-content="" data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
+			<div className="contents" data-artifact-find-content="" data-file-line-count={lineCount} data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
 			{sendBar}

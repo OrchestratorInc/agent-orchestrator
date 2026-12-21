@@ -13553,7 +13553,11 @@ export interface components {
             pageFiles?: {
                 [key: string]: string;
             };
+            /** @description For an HTML page, its own SHA-256 when published. */
+            pageSha256?: string;
             shareId: string;
+            /** @description For an HTML page, the SHA-256 of the copy its link was given, which may be rewritten to load copied libraries. */
+            uploadedSha256?: string;
             /** @description The link's address while it is active. */
             url?: string;
         };

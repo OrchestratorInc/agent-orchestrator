@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
-import { PICKED_ELEMENT_PREFIX } from "./artifact-comments/comment-place-label";
+import { PICKED_ELEMENT_PREFIX } from "../../shared/artifact-comments";
 import { placeBeside, useArtifactOverlay, windowArtifactOverlay } from "./artifact-comments/artifact-overlay";
 
 const HIGHLIGHT_NAME = "artifact-selection";
@@ -145,7 +145,8 @@ export function ArtifactSelectionAsk({
 			if (selection && !selection.isCollapsed && selection.rangeCount > 0 && container.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
 			// Its text, as the page has it, so the comment's pin finds it again; a block with
 			// no text (an image) is told by what it is instead.
-			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim();
+			const parts = block instanceof HTMLTableRowElement ? [...block.cells] : [block];
+			const quote = parts.map((part) => (part.textContent ?? "").replace(/\s+/g, " ").trim()).join("\t").trim();
 			const element = quote ? undefined : describeElement(block);
 			const blockRange = document.createRange();
 			if (quote) blockRange.selectNodeContents(block);
