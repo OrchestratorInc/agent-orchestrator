@@ -21,6 +21,8 @@ CONSTANTS
     Transitions,
     \* A new switch waits for the previous worker to finish before it arms.
     WaitForPreviousWorker,
+    \* A switch is visible to that wait from before it arms, not from after.
+    RegisterBeforeArming,
     MaxSends,
     MaxCrashes
 
@@ -66,21 +68,35 @@ Start(t) ==
     /\ worker' = [worker EXCEPT ![t] = "arming"]
     /\ UNCHANGED <<policy, fence, source, target, busy, killed, refused, sends, crashes>>
 
-(* launchInterfaceTransition: give up if already cancelled, else fence.    *)
-Arm(t) ==
+(* The worker a new switch can see in the manager's map and wait for.      *)
+Registered(u) ==
+    \/ worker[u] \notin {"none", "arming", "checking", "fencing", "done"}
+    \/ RegisterBeforeArming /\ worker[u] \in {"checking", "fencing"}
+
+(* launchInterfaceTransition, before the fence: wait for the last worker.  *)
+Claim(t) ==
     /\ worker[t] = "arming"
-    /\ WaitForPreviousWorker =>
-        \A u \in Transitions \ {t} : worker[u] \in {"none", "arming", "done"}
-    /\ IF ~Active(t)
-       THEN /\ worker' = [worker EXCEPT ![t] = "done"]
-            /\ UNCHANGED <<phase, fence, refused>>
-       ELSE IF fence \in {"open", policy[t]}
+    /\ WaitForPreviousWorker => \A u \in Transitions \ {t} : ~Registered(u)
+    /\ worker' = [worker EXCEPT ![t] = "checking"]
+    /\ UNCHANGED <<policy, phase, fence, source, target, busy, killed, refused, sends, crashes>>
+
+(* Give up if the switch was cancelled while it waited.                    *)
+Check(t) ==
+    /\ worker[t] = "checking"
+    /\ worker' = [worker EXCEPT ![t] = IF Active(t) THEN "fencing" ELSE "done"]
+    /\ UNCHANGED <<policy, phase, fence, source, target, busy, killed, refused, sends, crashes>>
+
+(* ArmHandoff waits for a send in progress, so a cancel can land after the *)
+(* check and before the fence. The worker then arms a cancelled switch.    *)
+Arm(t) ==
+    /\ worker[t] = "fencing"
+    /\ IF fence \in {"open", policy[t]}
        THEN /\ fence' = policy[t]
             /\ worker' = [worker EXCEPT ![t] = "preflight"]
             /\ UNCHANGED <<phase, refused>>
-       ELSE /\ phase' = [phase EXCEPT ![t] = "failed"]
+       ELSE /\ phase' = [phase EXCEPT ![t] = IF Active(t) THEN "failed" ELSE @]
             /\ worker' = [worker EXCEPT ![t] = "done"]
-            /\ refused' = TRUE
+            /\ refused' = (refused \/ Active(t))
             /\ UNCHANGED fence
     /\ UNCHANGED <<policy, source, target, busy, killed, sends, crashes>>
 
@@ -185,7 +201,7 @@ Crash ==
     /\ UNCHANGED <<policy, killed, refused, sends>>
 
 Step(t) ==
-    \/ Arm(t) \/ Preflight(t) \/ Begin(t) \/ Quiesce(t) \/ CommitStop(t)
+    \/ Claim(t) \/ Check(t) \/ Arm(t) \/ Preflight(t) \/ Begin(t) \/ Quiesce(t) \/ CommitStop(t)
     \/ StopSource(t) \/ StartTarget(t) \/ Abort(t)
 
 Next ==
@@ -200,8 +216,8 @@ Spec ==
 
 TypeOK ==
     /\ fence \in {"open"} \cup Policies
-    /\ worker \in [Transitions -> {"none", "arming", "preflight", "begin", "quiesce",
-                                   "commit", "stop", "start", "abort", "done"}]
+    /\ worker \in [Transitions -> {"none", "arming", "checking", "fencing", "preflight",
+                                   "begin", "quiesce", "commit", "stop", "start", "abort", "done"}]
 
 OneActiveTransition == Cardinality({t \in Transitions : Active(t)}) <= 1
 

@@ -39,11 +39,11 @@ These must report no error. They model the code with every fix below in place.
 | `ChatTurnDispatch.cfg`        | 5,886           | seconds         |
 | `ChatTurnDispatch_Persistent.cfg` | 7,464       | seconds         |
 | `ChatTurnDispatch_Deferred.cfg` | 2,979         | seconds         |
-| `InterfaceTransition.cfg`     | 72,224          | seconds         |
+| `InterfaceTransition.cfg`     | 97,040          | seconds         |
 | `SessionTransfer.cfg`         | 1,665           | seconds         |
 
 These must report a violation. Each switches one fix off, which is how `main` behaved at
-`3de35e8ca8`. Every one was reproduced with a failing Go test before it was called a bug,
+`3de35e8ca8`; `InterfaceTransition_CancelWhileArming` switches off half of one. Every one was reproduced with a failing Go test before it was called a bug,
 and each fix is its own pull request.
 
 | Configuration                            | Violated                      | What happens                                                                             |
@@ -55,6 +55,7 @@ and each fix is its own pull request.
 | `ChatTurnDispatch_DeferredCancelledRequest.cfg` | `QueuedHasTrigger`     | The same with a deferred driver; the message stays queued                                |
 | `InterfaceTransition_LateAbort.cfg`      | `NoAcceptedWorkKilled`        | A cancelled switch reopens Chat during the next one; a message accepted then is lost     |
 | `InterfaceTransition_RefusedSwitch.cfg`  | `NotRefusedByCancelledSwitch` | A new switch fails because the cancelled one still fences Chat                           |
+| `InterfaceTransition_CancelWhileArming.cfg` | `NoAcceptedWorkKilled`     | The next switch waits, but cannot see a cancelled one that is still arming; same loss    |
 | `SessionTransfer_RepeatedPrepare.cfg`    | `NeverLiveOnBothHosts`        | A move repeated with its id fails to prepare and resumes here while it runs there        |
 
 ## Limits
