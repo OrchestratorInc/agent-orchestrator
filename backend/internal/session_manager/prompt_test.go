@@ -298,7 +298,7 @@ func TestBuildSystemPrompt_AutomationWorkerPreservesWorkerReports(t *testing.T) 
 		for _, want := range []string{
 			"## Worker Reports",
 			"Report meaningful progress to Orchestrator:",
-			"ao report --needs-input --note <text>",
+			"ao report --needs-input --note <question>",
 			"ao report --stuck --note <text>",
 			"ao report --done --note <text>",
 			"send your final report (`ao report --done`)",

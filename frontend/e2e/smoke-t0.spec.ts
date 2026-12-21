@@ -161,12 +161,13 @@ test("renderer: board state rehydrates after a renderer relaunch @T0 @DMN", asyn
 test("renderer: board renders all status columns @T0 @BRD", async ({ page }) => {
 	await page.goto("/#/projects/ao-demo");
 	const columns = page.getByTestId("board-column");
-	await expect(columns).toHaveCount(4);
-	// Left→right delivery flow: building → validating → in review → ready.
-	await expect(columns.nth(0)).toContainText("Building");
+	await expect(columns).toHaveCount(5);
+	// Left→right delivery flow: working → validating → needs attention → ready to merge → finished.
+	await expect(columns.nth(0)).toContainText("Working");
 	await expect(columns.nth(1)).toContainText("Validating");
-	await expect(columns.nth(2)).toContainText("In review");
-	await expect(columns.nth(3)).toContainText("Ready");
+	await expect(columns.nth(2)).toContainText("Needs attention");
+	await expect(columns.nth(3)).toContainText("Ready to merge");
+	await expect(columns.nth(4)).toContainText("Finished");
 });
 
 // #2483 BRD-012.

@@ -8205,7 +8205,7 @@ func TestSystemPrompt_AutomationWorkerIncludesWorkerReportsWithoutOrchestrator(t
 	if err != nil {
 		t.Fatalf("buildSystemPrompt automation: %v", err)
 	}
-	for _, want := range []string{"## Worker Reports", "ao report --done --note <text>", "ao report --needs-input --note <text>"} {
+	for _, want := range []string{"## Worker Reports", "ao report --done --note <text>", "ao report --needs-input --note <question>"} {
 		if !strings.Contains(autoPrompt, want) {
 			t.Fatalf("automation worker prompt missing %q:\n%s", want, autoPrompt)
 		}
