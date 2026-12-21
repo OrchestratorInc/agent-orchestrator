@@ -835,6 +835,22 @@ func TestDefaultSignInFollowsTheAccountNewSessionsStartOn(t *testing.T) {
 	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s1"] != c {
 		t.Fatalf("new task = %q %v, want %q", store.bindings["s1"], err, c)
 	}
+	now := time.Now()
+	svc.now = func() time.Time { return now }
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 while unusable default reading is still fresh")
+	}
+	now = now.Add(freshFor + time.Second)
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev != 0 {
+		t.Fatalf("DefaultAccountRevision = %d after unusable default reading expired, want 0", rev)
+	}
+	claude.signedInAs[filepath.Join(root, "claude", b)] = "b@example.com"
+	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s2"] != b {
+		t.Fatalf("new task after default re-sign-in = %q %v, want %q", store.bindings["s2"], err, b)
+	}
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 after expired default re-signed in")
+	}
 }
 
 func TestDefaultAccountRevisionTracksEndpointPolicyChanges(t *testing.T) {

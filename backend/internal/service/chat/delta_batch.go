@@ -214,7 +214,7 @@ func pumpProviderEvents(
 			}
 			pendingUsage = append(pendingUsage, event)
 			if len(pendingUsage) >= deltaRunMaxEvents {
-				if !flushUsage() {
+				if !flushAll() {
 					return false
 				}
 			}
@@ -319,12 +319,6 @@ func (c *Controller) projectUsageBatch(ctx context.Context, batch []ports.ChatEv
 			return nil
 		}
 		return c.store.RecordUsage(txCtx, c.conversation.ID, merged)
-	}
-	if !slices.ContainsFunc(batch, func(event ports.ChatEvent) bool { return event.ProviderEventID != "" }) {
-		last := batch[len(batch)-1]
-		return c.archive(ctx, last, func(txCtx context.Context) error {
-			return applyBatch(txCtx, batch)
-		})
 	}
 	for i, head := range batch {
 		projected, err := c.archive(ctx, head, func(txCtx context.Context) error {

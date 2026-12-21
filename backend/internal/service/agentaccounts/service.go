@@ -121,8 +121,9 @@ type Service struct {
 	loginConfirmed func(domain.AgentAccount, time.Time)
 	keyCheck       KeyCheck
 	uiLogin        UILogin
-	customEndpoint func(domain.AgentAccountProvider) bool
-	endpointPolicy map[domain.AgentAccountProvider]bool
+	customEndpoint    func(domain.AgentAccountProvider) bool
+	endpointPolicy    map[domain.AgentAccountProvider]bool
+	defaultByProvider map[domain.AgentAccountProvider]string
 
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
@@ -1078,11 +1079,23 @@ func (s *Service) SetLoginConfirmed(confirmed func(domain.AgentAccount, time.Tim
 // DefaultAccountRevision returns a monotonic token that changes whenever the
 // account selected for a new default-account session may change.
 func (s *Service) DefaultAccountRevision(harness domain.AgentHarness) uint64 {
-	if p, ok := domain.AgentAccountProviderFor(harness); ok {
-		_, rev := s.observeEndpointPolicy(p)
-		return rev
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok {
+		return s.defaultRevision.Load() + 1
 	}
-	return s.defaultRevision.Load() + 1
+	active, rev := s.observeEndpointPolicy(p)
+	if !active && s.defaultReadingExpired(p) {
+		return 0
+	}
+	return rev
+}
+
+func (s *Service) defaultReadingExpired(p domain.AgentAccountProvider) bool {
+	s.mu.Lock()
+	def := s.defaultByProvider[p]
+	r := s.readings[def]
+	s.mu.Unlock()
+	return r.knownUnusable() && s.now().Sub(r.at) > freshFor
 }
 
 func (s *Service) bumpDefaultRevision() {
@@ -1092,6 +1105,7 @@ func (s *Service) bumpDefaultRevision() {
 func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
 	s.bumpDefaultRevision()
 	s.mu.Lock()
+	delete(s.defaultByProvider, p)
 	changed := s.defaultChanged
 	s.mu.Unlock()
 	if changed != nil {
@@ -1135,6 +1149,12 @@ func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAc
 	if err != nil {
 		return domain.AgentAccount{}, nil, err
 	}
+	s.mu.Lock()
+	if s.defaultByProvider == nil {
+		s.defaultByProvider = map[domain.AgentAccountProvider]string{}
+	}
+	s.defaultByProvider[p] = def
+	s.mu.Unlock()
 	account, err := s.find(ctx, def)
 	if err != nil {
 		return domain.AgentAccount{}, nil, err

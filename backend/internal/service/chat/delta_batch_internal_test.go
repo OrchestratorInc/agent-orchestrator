@@ -516,6 +516,29 @@ func TestPumpDefersUsageBehindOpeningDelta(t *testing.T) {
 		})
 	})
 
+	t.Run("event-limit usage flush projects earlier text delta first", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			queued := make(chan ports.ChatEvent, deltaRunMaxEvents+4)
+			queued <- messageDelta("msg", steadyStateSeed)
+			queued <- messageDelta("msg", " tail")
+			for range deltaRunMaxEvents {
+				queued <- ports.ChatEvent{Kind: ports.ChatEventUsage}
+			}
+			close(queued)
+			var units [][]ports.ChatEvent
+			if pumpProviderEvents(queued, nil, 50*time.Millisecond, func(unit []ports.ChatEvent) bool {
+				units = append(units, unit)
+				return unit[0].Kind != ports.ChatEventUsage
+			}) {
+				t.Fatal("pump reported clean end after usage failure")
+			}
+			assertWrites(t, units,
+				fmt.Sprintf(`message.delta msg %q`, steadyStateSeed+" tail"),
+				`usage  ""`,
+			)
+		})
+	})
+
 	t.Run("usage projection failure stops pump before later barrier event", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			queued := make(chan ports.ChatEvent, 4)
