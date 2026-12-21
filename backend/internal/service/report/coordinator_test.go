@@ -110,6 +110,25 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	}
 }
 
+func TestCoordinatorInterruptsOnceForSeveralStuckWorkers(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	for _, worker := range []domain.SessionID{"worker-1", "worker-2"} {
+		stuck := reportAt("stuck-"+string(worker), worker, now, now, "cannot continue")
+		stuck.State = domain.ReportStuck
+		store.add(stuck)
+	}
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.interrupts) != 1 || len(delivery.submissions) != 1 {
+		t.Fatalf("interrupts = %v, submissions = %v, want one of each", delivery.interrupts, delivery.submissions)
+	}
+}
+
 func TestCoordinatorBusyOrchestratorDoesNotHoldUpOtherProjects(t *testing.T) {
 	// Project p's orchestrator composer holds the operator's unsent draft, so its
 	// earliest-due batch is refused. It must back off instead of staying first in

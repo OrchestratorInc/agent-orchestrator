@@ -2324,6 +2324,18 @@ func (s *Service) Interrupt(ctx context.Context, id domain.SessionID) error {
 	return controller.Interrupt(ctx)
 }
 
+// InterruptKeepingQueue cancels a session's in-flight turn and leaves the messages queued behind it.
+func (s *Service) InterruptKeepingQueue(ctx context.Context, id domain.SessionID) error {
+	if _, err := s.requireChatSession(ctx, id); err != nil {
+		return err
+	}
+	controller, err := s.Controller(id)
+	if err != nil {
+		return err
+	}
+	return controller.InterruptKeepingQueue(ctx)
+}
+
 // InterruptTurn cancels a session's in-flight turn only while it is still the
 // turn the user pressed Stop on. See Controller.InterruptTurn.
 func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {

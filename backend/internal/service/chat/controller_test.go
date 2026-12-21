@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -5110,6 +5111,62 @@ func TestInterruptCancelsWhatIsQueuedBehindTheTurn(t *testing.T) {
 	}
 	if got := h.conv.sentTexts(); len(got) != 1 {
 		t.Fatalf("provider received %v; stop must not release the queue", got)
+	}
+}
+
+func TestInterruptKeepingQueue(t *testing.T) {
+	stop := func(h *harness) error { return h.svc.Interrupt(context.Background(), testSession) }
+	keep := func(h *harness) error { return h.svc.InterruptKeepingQueue(context.Background(), testSession) }
+	for name, tc := range map[string]struct {
+		interruptErr error
+		calls        []func(*harness) error
+		completes    bool
+		sendsQueue   bool
+	}{
+		"sends the queue":                        {calls: []func(*harness) error{keep}, completes: true, sendsQueue: true},
+		"user stops just before":                 {calls: []func(*harness) error{stop, keep}, completes: true},
+		"user stops just after":                  {calls: []func(*harness) error{keep, stop}, completes: true},
+		"provider had already ended the turn":    {interruptErr: ports.ErrChatNoActiveTurn, calls: []func(*harness) error{keep}, sendsQueue: true},
+		"interrupt fails and the turn completes": {interruptErr: errors.New("provider unreachable"), calls: []func(*harness) error{keep}, completes: true, sendsQueue: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &lateCompletionConversation{newFakeConversation(), tc.interruptErr}
+			h := newHarnessWithConversation(t, provider)
+			ctx := context.Background()
+			for _, text := range []string{"running", "first", "second"} {
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text}); err != nil {
+					t.Fatalf("send %s: %v", text, err)
+				}
+				if text == "running" {
+					provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+				}
+			}
+			for _, call := range tc.calls {
+				if err := call(h); tc.interruptErr == nil && err != nil {
+					t.Fatalf("interrupt: %v", err)
+				}
+			}
+			if tc.completes {
+				state := domain.TurnStateInterrupted
+				if tc.interruptErr != nil {
+					state = domain.TurnStateCompleted
+				}
+				provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: state})
+			}
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.State == domain.TurnStateQueued })
+			})
+			got := provider.sentTexts()
+			if !tc.sendsQueue {
+				if len(got) != 1 {
+					t.Fatalf("sent %q, want the queue cancelled", got)
+				}
+				return
+			}
+			if len(got) != 2 || !regexp.MustCompile(`"first".*"second"`).MatchString(got[1]) || strings.Count(got[1], `"first"`)+strings.Count(got[1], `"second"`) != 2 {
+				t.Fatalf("sent %q, want each queued message once and in order", got)
+			}
+		})
 	}
 }
 

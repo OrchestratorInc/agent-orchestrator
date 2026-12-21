@@ -4,13 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type reportDeliverySession struct {
@@ -153,5 +161,169 @@ func TestReportSemanticDeliveryMarksAHarnessWithoutAcceptanceAsUnsupported(t *te
 	sessions.sendErr = fmt.Errorf("%w: %w", sessionmanager.ErrSemanticAcceptanceUnsupported, sessionmanager.ErrPromptSubmissionUnobserved)
 	if _, err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
 		t.Fatalf("Submit error = %v, want an unobserved prompt left as unacknowledged", err)
+	}
+}
+
+type wakeConversation struct {
+	events     chan ports.ChatEvent
+	heard      chan string
+	sent       int
+	interrupts atomic.Int32
+}
+
+func (*wakeConversation) ProviderConversationID() string { return "thread" }
+func (*wakeConversation) Capabilities() ports.ChatCapabilities {
+	return ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}
+}
+func (c *wakeConversation) SendTurn(_ context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	c.sent++
+	c.heard <- msg.Text
+	return ports.ChatTurnRef{ProviderTurnID: fmt.Sprintf("provider-turn-%d", c.sent)}, nil
+}
+func (c *wakeConversation) Interrupt(context.Context, string) error { c.interrupts.Add(1); return nil }
+func (*wakeConversation) ResolveRequest(context.Context, string, ports.ChatDecision) error {
+	return nil
+}
+func (c *wakeConversation) Events() <-chan ports.ChatEvent { return c.events }
+func (c *wakeConversation) Close() error                   { close(c.events); return nil }
+
+type wakeDriver struct{ conversation *wakeConversation }
+
+func (wakeDriver) Harness() domain.AgentHarness { return domain.HarnessCodex }
+func (d wakeDriver) Probe(context.Context) (ports.ChatCapabilities, error) {
+	return d.conversation.Capabilities(), nil
+}
+func (d wakeDriver) Start(context.Context, ports.ChatStartConfig) (ports.ChatConversation, error) {
+	return d.conversation, nil
+}
+func (d wakeDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	return d.conversation, nil
+}
+func (d wakeDriver) Driver(domain.AgentHarness) (ports.ChatDriver, error) { return d, nil }
+func (wakeDriver) SupportsChat(domain.AgentHarness) bool                  { return true }
+
+type wakeHarness struct {
+	*reportsvc.Coordinator
+	store        *sqlite.Store
+	chat         *chatsvc.Service
+	conversation *wakeConversation
+	orchestrator domain.SessionID
+	worker       domain.SessionID
+	at           time.Time
+	paused       bool
+}
+
+func newWakeHarness(t *testing.T) *wakeHarness {
+	t.Helper()
+	ctx := context.Background()
+	h := &wakeHarness{
+		store:        sqlitetest.MustOpen(t),
+		conversation: &wakeConversation{events: make(chan ports.ChatEvent), heard: make(chan string, 8)}, at: time.Now().UTC(),
+	}
+	if err := h.store.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: h.at}); err != nil {
+		t.Fatal(err)
+	}
+	h.orchestrator, h.worker = h.session(t, domain.KindOrchestrator), h.session(t, domain.KindWorker)
+	h.chat = chatsvc.New(chatsvc.Options{Store: h.store, Sessions: h.store, NewID: uuid.NewString, Drivers: wakeDriver{h.conversation}})
+	if _, err := h.chat.Start(ctx, chatsvc.StartConfig{SessionID: h.orchestrator, ProjectID: "proj", Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	manager := sessionmanager.New(sessionmanager.Deps{Store: h.store, Chat: chatLauncher{svc: h.chat}})
+	h.Coordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
+		Store: h.store, Now: func() time.Time { return h.at },
+		Held:     func(context.Context, domain.ProjectID) bool { return h.paused },
+		Delivery: reportSemanticDelivery{chat: h.chat, sessions: manager, store: h.store},
+	})
+	return h
+}
+
+func (h *wakeHarness) session(t *testing.T, kind domain.SessionKind) domain.SessionID {
+	t.Helper()
+	rec, err := h.store.CreateSession(context.Background(), domain.SessionRecord{
+		ProjectID: "proj", Kind: kind, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.at}, CreatedAt: h.at, UpdatedAt: h.at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.ID
+}
+
+func (h *wakeHarness) report(t *testing.T, id string, state domain.ReportState) {
+	t.Helper()
+	if _, err := h.store.CreateReport(context.Background(), domain.ReportRecord{
+		ID: id, SessionID: h.worker, ProjectID: "proj", State: state, Note: "note of " + id,
+		CreatedAt: h.at, AvailableAt: h.at, DeliveryState: domain.ReportPending, RepeatCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *wakeHarness) nextHeard(t *testing.T) string {
+	t.Helper()
+	select {
+	case text := <-h.conversation.heard:
+		return text
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent got nothing")
+		return ""
+	}
+}
+
+func TestStuckReportKeepsWhatIsQueuedForTheOrchestrator(t *testing.T) {
+	ctx := context.Background()
+	h := newWakeHarness(t)
+	runDue := func() {
+		t.Helper()
+		if _, err := h.RunDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(text string) {
+		t.Helper()
+		if _, err := h.chat.Send(ctx, h.orchestrator, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := func(turn string, state domain.TurnState) {
+		h.conversation.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn, TurnState: state}
+	}
+	send("user work")
+	h.nextHeard(t)
+	h.conversation.events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"}
+	h.report(t, "queued", domain.ReportCheckpoint)
+	runDue()
+	send("typed while busy")
+
+	h.report(t, "stuck", domain.ReportStuck)
+	runDue()
+	if got := h.conversation.interrupts.Load(); got != 1 {
+		t.Fatalf("interrupts = %d, want 1", got)
+	}
+	end("provider-turn-1", domain.TurnStateInterrupted)
+	text, last := h.nextHeard(t), -1
+	for _, want := range []string{"typed while busy", "note of queued", "note of stuck"} {
+		at := strings.Index(text, want)
+		if at <= last || strings.Count(text, want) != 1 {
+			t.Fatalf("agent got %q, want each message once, the stuck report last", text)
+		}
+		last = at
+	}
+
+	h.at = h.at.Add(reportsvc.ReportInterruptWindow)
+	end("provider-turn-2", domain.TurnStateCompleted)
+	h.report(t, "stuck again", domain.ReportStuck)
+	runDue()
+	if text := h.nextHeard(t); strings.Count(text, "note of stuck again") != 1 || strings.Contains(text, "typed while busy") {
+		t.Fatalf("agent got %q, want only the new stuck report", text)
+	}
+
+	h.at = h.at.Add(reportsvc.ReportInterruptWindow)
+	before := h.conversation.interrupts.Load()
+	h.report(t, "stuck while paused", domain.ReportStuck)
+	h.paused = true
+	runDue()
+	if h.conversation.interrupts.Load() != before {
+		t.Fatal("a paused orchestrator was interrupted")
 	}
 }

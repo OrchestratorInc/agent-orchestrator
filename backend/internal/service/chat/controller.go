@@ -376,8 +376,9 @@ type Controller struct {
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
-	// handoffStoppingTurn is set before the provider is asked to stop, and kept if the switch is cancelled.
-	handoffStoppingTurn string
+	// stoppedKeepingQueue is a turn AO stops without the user pressing Stop. It is set before the provider
+	// is asked, and kept if a switch is cancelled.
+	stoppedKeepingQueue string
 	branchHandoffDone   chan struct{}
 	// keepQueuedThroughHandoff is set when an idle provider switch found queued
 	// messages waiting on a failed turn's queue hold. They go on with the chat, so
@@ -3582,7 +3583,7 @@ func (c *Controller) interruptForHandoff(ctx context.Context) error {
 		return nil
 	}
 	c.mu.Lock()
-	c.handoffStoppingTurn = turn
+	c.stoppedKeepingQueue = turn
 	c.mu.Unlock()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
@@ -3630,6 +3631,11 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	return c.InterruptTurn(ctx, "")
 }
 
+// InterruptKeepingQueue stops the in-flight turn when the user did not press Stop: queued messages go next.
+func (c *Controller) InterruptKeepingQueue(ctx context.Context) error {
+	return c.interruptTurn(ctx, "", true)
+}
+
 // InterruptTurn is Interrupt aimed at the turn the user pressed Stop on.
 //
 // A Stop is aimed at the turn the user saw running, but it can land after that
@@ -3640,6 +3646,10 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 // ErrTurnAlreadyStopped, without reaching the provider. An empty expectedTurnID keeps the untargeted behaviour
 // for internal callers (handoffs, provider switches) that mean "the current turn".
 func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) error {
+	return c.interruptTurn(ctx, expectedTurnID, false)
+}
+
+func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, keepQueue bool) error {
 	var aimed domain.ConversationTurn
 	if expectedTurnID != "" {
 		// Answer the common stale case before cancelling forks or withdrawing steers
@@ -3692,7 +3702,10 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			return err
 		}
 	}
-	cutoff := c.now()
+	var cutoff time.Time
+	if !keepQueue {
+		cutoff = c.now()
+	}
 	c.mu.Lock()
 	turn := c.pendingTurnID
 	if expectedTurnID != "" && target.State == domain.TurnStateQueued && target.ProviderTurnID != turn {
@@ -3704,7 +3717,9 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		restoreSteering()
 		return ErrNoActiveTurn
 	}
-	if turn != "" {
+	if turn != "" && keepQueue {
+		c.stoppedKeepingQueue = turn
+	} else if turn != "" {
 		// Publish the queue cutoff before releasing sendMu. A completion can then
 		// win the provider race, but it cannot drain pre-Stop work as if Stop had
 		// never happened.
@@ -3786,9 +3801,11 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		}
 		// The interrupt did not happen, so the queue it was going to cancel is
 		// still the user's to send, and the turn can still be steered.
-		c.mu.Lock()
-		c.cancelQueuedAt = time.Time{}
-		c.mu.Unlock()
+		if !keepQueue {
+			c.mu.Lock()
+			c.cancelQueuedAt = time.Time{}
+			c.mu.Unlock()
+		}
 		restoreSteering()
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
@@ -3848,7 +3865,10 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	}
 
 	c.mu.Lock()
-	c.cancelQueuedAt = cutoff
+	// Without a cutoff there is nothing to cancel, and a Stop pressed meanwhile keeps its own.
+	if !cutoff.IsZero() {
+		c.cancelQueuedAt = cutoff
+	}
 	if c.pendingTurnID == targetProviderTurnID {
 		c.pendingTurnID = ""
 	}
@@ -5060,13 +5080,13 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		// the queue so it cannot cascade through the same outage (issue #4861). A
 		// prompt the host's watchdog failed for silence is not an outage: the
 		// provider never answered, so the queued messages get their own turns.
-		// A turn a switch stopped is not one either: if the switch was cancelled,
-		// messages sent since then are waiting only for this turn to end.
+		// A turn AO stopped is not one either, such as for a switch that was then
+		// cancelled: the queue is waiting only for this turn to end.
 		c.mu.Lock()
-		stoppedForHandoff := c.handoffStoppingTurn != "" && c.handoffStoppingTurn == event.ProviderTurnID
+		stoppedByAO := c.stoppedKeepingQueue != "" && c.stoppedKeepingQueue == event.ProviderTurnID
 		c.mu.Unlock()
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
-			(stoppedForHandoff && settledTurnState(event) == domain.TurnStateInterrupted) ||
+			(stoppedByAO && settledTurnState(event) == domain.TurnStateInterrupted) ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
