@@ -1780,6 +1780,7 @@ type DelegateTaskResponse struct {
 	OK             bool             `json:"ok"`
 	WorkerID       domain.SessionID `json:"workerId"`
 	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	Session        *SessionView     `json:"session,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
@@ -2541,15 +2542,6 @@ type CodexAccountSwitchResponse struct {
 	CompletedAt            *time.Time              `json:"completedAt,omitempty"`
 }
 
-// AgentReadinessSnapshot is one normalized harness readiness view.
-type AgentReadinessSnapshot = domain.AgentReadinessSnapshot
-
-// AgentInstallationObservation is the normalized binary-presence observation.
-type AgentInstallationObservation = domain.AgentInstallationObservation
-
-// AgentAuthenticationObservation is the normalized authentication observation.
-type AgentAuthenticationObservation = domain.AgentAuthenticationObservation
-
 // AgentModelsQuery reads a model catalog. Catalogs are device-wide: a project
 // ID is accepted for compatibility and ignored; only a cloud credential scope
 // caches separately.
@@ -2574,12 +2566,6 @@ type AgentModelsRefreshQuery struct {
 
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
-
-// AgentModelInfo is one selectable model or agent-owned mode.
-type AgentModelInfo = ports.AgentModelInfo
-
-// AgentInfo is one supported or installed agent entry.
-type AgentInfo = agentsvc.Info
 
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.

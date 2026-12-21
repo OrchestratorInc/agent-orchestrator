@@ -3490,9 +3490,8 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-/* Published on `.session-split` by SessionQuickDetails (useAncestorFlag) so
- * streamed chat insertions do not pay an ancestor `:has()` check. */
-.session-split[data-quick-details-sliding] [data-session-content] {
+.session-split > [data-panel]:has(~ [data-quick-details-slide])[data-session-content],
+.session-split > [data-panel]:has(~ [data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
