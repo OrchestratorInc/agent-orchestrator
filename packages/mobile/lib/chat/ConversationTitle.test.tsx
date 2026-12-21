@@ -45,7 +45,7 @@ describe("ConversationTitle", () => {
 		const element = ConversationTitle({ title: "QA", subtitle: "app", harness: "claude-code", face: "teal.tuner" }) as unknown as Element;
 		const [lead] = childrenOf(element);
 		expect(lead.type).toBe("OrchestratorFace");
-		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 24 });
+		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 36 });
 	});
 
 	it("names a worker's V2 orchestrator under the title, and opens it on a tap", () => {

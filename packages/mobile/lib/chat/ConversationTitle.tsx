@@ -14,6 +14,8 @@ import { fontScaleCap, space, type } from "../tokens";
 const BAR_CHROME = 180;
 const MAX_TITLE_WIDTH = 260;
 const DOT = 7;
+/** A V2 orchestrator's face: as tall as the title's two lines, so it reads as the chat's avatar. */
+const FACE = 36;
 
 /** The agent's state in a word: the dot shows it, screen readers hear this. */
 export function conversationStateLabel(state: string): string {
@@ -67,7 +69,7 @@ export function ConversationTitle({
 	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state);
 	// The lead mark and the two lines, as the bar's direct children either way.
 	const body = [
-		face ? <OrchestratorFace key="mark" look={face} size={24} /> : <AgentLogo key="mark" harness={harness} size={22} />,
+		face ? <OrchestratorFace key="mark" look={face} size={FACE} /> : <AgentLogo key="mark" harness={harness} size={22} />,
 		<View key="copy" style={styles.copy}>
 			{/* Capped: past them the title grew out of the bar into the status bar. */}
 			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
