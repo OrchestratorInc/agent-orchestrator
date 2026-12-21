@@ -643,6 +643,24 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
+	it("moves the highlight only on expansion and returns it to the session on selection", async () => {
+		const user = userEvent.setup();
+		mockParams.projectId = project.id;
+		mockParams.sessionId = session.id;
+		const other = { ...workspace, id: "proj-2", name: "Project Two" };
+		renderSidebar({ workspaces: [project, other], expandedProjectIds: [project.id] });
+		const active = () => document.querySelector("[data-active-project]")?.getAttribute("data-project-id");
+		const toggle = screen.getByRole("button", { name: "Toggle Project Two sessions" });
+		expect(active()).toBe(project.id);
+		await user.click(toggle);
+		expect(active()).toBe(other.id);
+		await user.click(toggle);
+		expect(active()).toBe(other.id);
+		expect(navigateMock).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Open fix login" }));
+		expect(active()).toBe(project.id);
+	});
+
 	it("keeps a project's menu shown at rest only in the Detailed density", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 		const item = () => document.querySelector<HTMLElement>('li[data-project-id="proj-1"]')!;

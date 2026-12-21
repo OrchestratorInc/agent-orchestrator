@@ -586,6 +586,10 @@ function useSelection() {
 	const pathname = useRouterState({
 		select: (state) => state.location.pathname,
 	});
+	const [highlightedGroup, setHighlightedGroup] = useState<string>();
+	useLayoutEffect(() => {
+		setHighlightedGroup(undefined);
+	}, [pathname, params.hostId, params.projectId, params.sessionId]);
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
@@ -602,6 +606,7 @@ function useSelection() {
 	);
 	const goSession = useCallback(
 		(projectId: string, sessionId: string) => {
+			setHighlightedGroup(undefined);
 			if (projectId === STANDALONE_WORKSPACE_ID) {
 				void navigate({ to: "/sessions/$sessionId", params: { sessionId } });
 				return;
@@ -614,6 +619,8 @@ function useSelection() {
 		[navigate],
 	);
 	return useMemo(() => ({
+		highlightedGroup,
+		setHighlightedGroup,
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
@@ -637,7 +644,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [highlightedGroup, goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1504,7 +1511,10 @@ export const SidebarV2 = memo(function SidebarV2({
 														activeProjectId: selection.activeRemoteHostId === hostId ? selection.activeRemoteProjectId : undefined,
 														activeSessionId: selection.activeRemoteHostId === hostId ? selection.activeRemoteSessionId : undefined,
 													goProject: (projectId) => { onOpenRemoteProject(hostId, projectId); return undefined; },
-														goSession: (projectId, sessionId) => { void remoteNavigate(sessionNavigateTarget(projectId, sessionId, hostId)); },
+														goSession: (projectId, sessionId) => {
+															selection.setHighlightedGroup(undefined);
+															void remoteNavigate(sessionNavigateTarget(projectId, sessionId, hostId));
+														},
 														goSettings: (projectId) => onConfigureRemoteProject(hostId, projectId),
 													};
 													return <ProjectItem
@@ -1799,7 +1809,11 @@ const ProjectItem = memo(function ProjectItem({
 	// A Cloud standalone agent (here, one shared with the person) is one
 	// session: it has no board, orchestrator or project settings to offer.
 	const isAgent = workspace.standaloneAgent === true;
+	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const activeProjectMatches = selection.activeProjectId === workspace.id;
+	const highlighted = selection.highlightedGroup === undefined
+		? activeProjectMatches || botViewActive
+		: selection.highlightedGroup === projectKey;
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId;
@@ -1812,7 +1826,6 @@ const ProjectItem = memo(function ProjectItem({
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [isSpawning, setIsSpawning] = useState(false);
-	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
@@ -2273,7 +2286,7 @@ const ProjectItem = memo(function ProjectItem({
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
-					data-active-project={activeProjectMatches || botViewActive ? "" : undefined}
+					data-active-project={highlighted ? "" : undefined}
 					data-project-drop-target=""
 					data-project-id={workspace.id}
 					data-remote-project-row={workspace.hostId ? "" : undefined}
@@ -2448,6 +2461,7 @@ const ProjectItem = memo(function ProjectItem({
 									}
 									onToggle={workspace.standaloneAgent ? onProjectClick : () => {
 										if (consumeDragClick(workspace.id)) return;
+										if (!expanded) selection.setHighlightedGroup(projectKey);
 										toggleDisclosure();
 									}}
 									telemetryId="sidebar.project_row"
@@ -3336,6 +3350,7 @@ function ScratchpadSection({
 	// Shut, like a project's group; remembered across launches.
 	const [collapsed, setCollapsed] = useState(() => localStorage.getItem(NO_PROJECT_COLLAPSED_KEY) === "1");
 	const toggleCollapsed = () => {
+		if (collapsed) selection.setHighlightedGroup(STANDALONE_WORKSPACE_ID);
 		setCollapsed((current) => {
 			const next = !current;
 			try {
@@ -3353,6 +3368,9 @@ function ScratchpadSection({
 	const startingTitle = useUiStore((state) => visibleSessions.length === 0 ? state.startingStandaloneTitle : undefined);
 	const activeSessionId = selection.activeSessionId;
 	const activeInGroup = activeSessionId && visibleSessions.some((session) => session.id === activeSessionId) ? activeSessionId : undefined;
+	const highlighted = selection.highlightedGroup === undefined
+		? Boolean(activeInGroup || startingTitle)
+		: selection.highlightedGroup === STANDALONE_WORKSPACE_ID;
 	useLayoutEffect(() => {
 		if (startingTitle || activeInGroup) setCollapsed(false);
 	}, [activeInGroup, startingTitle]);
@@ -3415,7 +3433,7 @@ function ScratchpadSection({
 				// Open, it ends with the same room as an open project group.
 				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-1.5 py-1.5" : "mb-1",
 			)}
-			data-active-project={activeInGroup || startingTitle ? "" : undefined}
+			data-active-project={highlighted ? "" : undefined}
 			data-scratchpad-section=""
 		>
 			<SectionBody open={Boolean(startingTitle) || listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
