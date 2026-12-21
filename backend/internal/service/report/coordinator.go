@@ -1231,11 +1231,6 @@ func (b PreparedBatch) RenderByWorker() string {
 	return out.String()
 }
 
-// SessionLabel is how a wake names a report's worker.
-func SessionLabel(r domain.ReportRecord) string {
-	return reportSessionLink(r)
-}
-
 func reportDisplayNameOrID(r domain.ReportRecord) string {
 	if name := strings.TrimSpace(r.SessionDisplayName); name != "" {
 		return name
