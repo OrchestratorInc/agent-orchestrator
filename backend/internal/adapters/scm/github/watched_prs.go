@@ -25,6 +25,8 @@ const (
 // FetchWatchedPRs reads what PR watches need of up to ports.MaxWatchedPRBatch PRs, in one request, plus at most
 // maxWatchedContextPages more for PRs with over 100 checks. One PR that cannot be read does not fail the others. spend
 // is told the cost of every response, the first included, and is asked before each further request; nil allows none.
+// When a check page fails, no further request is made and the PRs read so far are returned with the error; the PR whose
+// checks are incomplete keeps its CI unknown.
 func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
 	data, missing, err := p.watchedQuery(ctx, refs, watchedPRFields)
 	if err != nil {
@@ -33,14 +35,13 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 	more := spend != nil && spend(watchAllowance(data))
 	out := make(ports.WatchedPRs, len(refs))
 	pages := maxWatchedContextPages
+	var pageErr error
 	for i, ref := range refs {
 		pr, ok := watchedPRNode(data, i)
 		switch {
 		case ok:
 			if state, _ := pr["state"].(string); state == "OPEN" && more {
-				if more, err = p.readRemainingWatchedContexts(ctx, ref, pr, &pages, spend); err != nil {
-					return nil, err
-				}
+				more, pageErr = p.readRemainingWatchedContexts(ctx, ref, pr, &pages, spend)
 			}
 			out[ref.Key()] = watchedPR(pr)
 		case missing[watchedAlias(i)]:
@@ -49,7 +50,7 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 			out[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRUnreadable}
 		}
 	}
-	return out, nil
+	return out, pageErr
 }
 
 // readRemainingWatchedContexts appends the check contexts past the first page to pr while pages last and spend allows

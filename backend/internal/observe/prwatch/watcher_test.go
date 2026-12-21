@@ -51,10 +51,12 @@ func (s *fakeStore) CloseOrchestratorFollowUp(_ context.Context, id string, stat
 }
 
 type fakeProvider struct {
-	prs         ports.WatchedPRs
-	threads     ports.WatchedPRThreads
-	allowance   ports.WatchAllowance
-	err         error
+	prs       ports.WatchedPRs
+	threads   ports.WatchedPRThreads
+	allowance ports.WatchAllowance
+	err       error
+	// pageErr is a failed check page: what the first request read comes back with it.
+	pageErr     error
 	batches     [][]domain.PRWatchRef
 	threadReads int
 	earlier     ports.WatchedPRThreads
@@ -69,7 +71,7 @@ func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchR
 		return nil, p.err
 	}
 	spend(p.allowance)
-	return p.prs, nil
+	return p.prs, p.pageErr
 }
 
 func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
@@ -321,5 +323,22 @@ func TestPRWatchMultiPageThreadsMustAgreeTwice(t *testing.T) {
 	}
 	if outcome := f.store.find("w").Outcome; !strings.Contains(outcome, "101 review threads") || !strings.Contains(outcome, "before acting") {
 		t.Fatalf("outcome = %q, want it to ask for a check before acting", outcome)
+	}
+}
+
+func TestPRWatchKeepsWhatWasReadWhenACheckPageFails(t *testing.T) {
+	ref, _ := domain.ParsePRWatchRef("acme/web#1")
+	f := newFixture(t)
+	f.provider.pageErr = errors.New("502 on a check page")
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "head", ReviewRequestID: "req"}
+	baseline, err := f.watcher.Baseline(t.Context(), ref)
+	if err != nil || !strings.Contains(baseline, `"head":"head"`) {
+		t.Fatalf("baseline = %q, %v; want the head read before the failed page", baseline, err)
+	}
+	f.watch("w", ref.Key(), domain.PRWatchClosed)
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "head", Merged: true}
+	f.pass(time.Hour)
+	if f.matched != 1 {
+		t.Fatal("a merged PR was not judged because a check page failed")
 	}
 }

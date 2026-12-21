@@ -81,20 +81,18 @@ func TestFetchWatchedPRsReadsChecksPastTheFirstPage(t *testing.T) {
 			if got := fake.callsTo(http.MethodPost, "/graphql"); got != tc.wantCalls {
 				t.Fatalf("GraphQL calls = %d, want %d", got, tc.wantCalls)
 			}
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("a failed check page was not returned")
-				}
-				return
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
 			}
-			if err != nil {
-				t.Fatal(err)
+			if got := prs[ref.Key()]; got.Read != ports.WatchedPRFound || got.HeadSHA != "head" {
+				t.Fatalf("PR = %+v, want what the first request read kept", got)
 			}
 			if got := prs[ref.Key()].CI; got != tc.want {
 				t.Fatalf("CI = %q, want %q", got, tc.want)
 			}
-			if len(spent) != tc.wantCalls {
-				t.Fatalf("spend saw %d responses, want every one of %d", len(spent), tc.wantCalls)
+			// A failed request has no cost to report.
+			if answered := tc.wantCalls - map[bool]int{true: 1}[tc.pageFails]; len(spent) != answered {
+				t.Fatalf("spend saw %d responses, want every one of %d", len(spent), answered)
 			}
 		})
 	}

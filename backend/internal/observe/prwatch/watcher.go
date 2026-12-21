@@ -151,7 +151,10 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, 
 	prs, err := w.d.Provider.FetchWatchedPRs(ctx, []domain.PRWatchRef{ref}, w.spender(ctx, now))
 	if err != nil {
 		w.pause(err, now)
-		return "", err
+		// A failed check page still leaves the PR's head and review request, which is all a baseline needs.
+		if prs == nil {
+			return "", err
+		}
 	}
 	pr := prs[ref.Key()]
 	if pr.Read != ports.WatchedPRFound || pr.HeadSHA == "" {
@@ -193,14 +196,18 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	prs, err := w.d.Provider.FetchWatchedPRs(ctx, refs, w.spender(ctx, now))
 	if err != nil {
 		w.pause(err, now)
-		return err
+		if prs == nil {
+			return err
+		}
+		// A failed check page leaves the rest of what was read usable; the pause keeps thread reads for later.
 	}
+	readErr := err
 	for _, ref := range refs {
 		w.lookedAt[ref.Key()] = now
 	}
 
 	threads, err := w.threads(ctx, batch, prs, now)
-	errs := []error{err}
+	errs := []error{readErr, err}
 	matched := false
 	for _, t := range batch {
 		read, ok := threads[t.ref.Key()]
