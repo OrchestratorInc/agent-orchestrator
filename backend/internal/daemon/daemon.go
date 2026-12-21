@@ -691,6 +691,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
 	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
+	chatSvc.SetUrgentWriteNotifier(cdcPipe.NotifyUrgentWrite)
 	// A PR nudge queued behind a long turn is checked against the stored PR
 	// facts again right before it is delivered, so a resolved thread or a
 	// merged/closed PR does not reach the agent as stale feedback (#9596).
@@ -1726,6 +1727,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
+		ChatDeltas:         chatSvc.SubscribeChatDeltas,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,

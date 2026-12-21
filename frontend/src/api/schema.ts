@@ -22779,6 +22779,8 @@ export interface operations {
             query?: {
                 /** @description Replay events after a non-negative sequence, or use latest to start at the current head. Last-Event-ID overrides latest on reconnect. */
                 after?: null | string;
+                /** @description Set to 1 to also stream live assistant chat_delta frames without advancing the CDC cursor. */
+                deltas?: null | string;
             };
             header?: never;
             path?: never;
