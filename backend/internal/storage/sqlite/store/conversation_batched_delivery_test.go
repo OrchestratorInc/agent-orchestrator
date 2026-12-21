@@ -39,6 +39,9 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 	if err := s.CompleteQueuedBatch(ctx, conversation, []string{batch[1].TurnID}, "p-lead", "", histClock.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if got := searchMessageIDs(t, s, "report"); len(got) != 1 || got[0] != "message-report-1" {
+		t.Fatalf("search for batched prompt = %v, want [message-report-1]", got)
+	}
 
 	// A row with no detail at all, as a provider's reasoning step can be, must not
 	// break reading the steers.
