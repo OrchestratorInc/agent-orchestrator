@@ -1520,7 +1520,7 @@ describe("resolveCloudAuthDir", () => {
 
 describe("the sign-in redirect each build sends", () => {
   const PRODUCTION_CLIENT = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
-  // The baked default, which belongs to the staging WorkOS environment.
+  // The staging WorkOS environment's client.
   const STAGING_CLIENT = "client_01KZ3VRKC374HS91XGRDPT3671";
   const WEBSITE_PAGE = "https://orchestrator.inc/app/auth/return/";
   const CONTROL_PLANE_PAGE = "https://api.aoagents.dev/app/auth/return";
@@ -1528,10 +1528,10 @@ describe("the sign-in redirect each build sends", () => {
 
   it.each([
     ["a release build (stable, nightly, preview) on the production client", true, PRODUCTION_CLIENT, WEBSITE_PAGE],
-    ["a packaged build on the baked staging client", true, STAGING_CLIENT, CONTROL_PLANE_PAGE],
+    ["a packaged build on the staging client", true, STAGING_CLIENT, CONTROL_PLANE_PAGE],
     ["a packaged build on any other client", true, "client_someone_else", CONTROL_PLANE_PAGE],
     ["a development build on the production client", false, PRODUCTION_CLIENT, LOOPBACK],
-    ["a development build on the baked staging client", false, STAGING_CLIENT, LOOPBACK],
+    ["a development build on the staging client", false, STAGING_CLIENT, LOOPBACK],
   ])("%s", (_name, isPackaged, clientId, redirect) => {
     expect(resolveCloudAuthRedirect({}, isPackaged, clientId)).toBe(redirect);
     // The control plane a build talks to plays no part in it.

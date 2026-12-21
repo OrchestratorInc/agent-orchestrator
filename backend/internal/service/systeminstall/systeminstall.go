@@ -474,7 +474,10 @@ type Service struct {
 	// updateWhileRunningDisabled forces every update to wait for sessions.
 	updateWhileRunningDisabled bool
 	// managedRoot holds AO's versioned harness installs; "" turns them off.
-	managedRoot string
+	managedRoot                string
+	managedReleasesPrunedEmpty bool
+	managedReleasesPrunedAt    time.Time
+	now                        func() time.Time
 	// releases tracks the managed release each session launch runs.
 	releases ManagedReleaseStore
 	// invalidateBinary makes a harness adapter resolve its executable again.

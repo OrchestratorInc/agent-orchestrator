@@ -61,7 +61,7 @@ import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-high
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
-import { ChatEntrance, isChatQuiet } from "./chat-entrance";
+import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
@@ -136,7 +136,6 @@ const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
-const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
 
 export const SETTLED_MARKDOWN_CACHE_MAX_CHARS = 500_000;
@@ -581,7 +580,10 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 		return () => setMounted(false);
 	}, []);
 	const quiet = isChatQuiet(gate);
-	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
+	const needsKatex =
+		((text.includes("```") || text.includes("~~~")) && MATH_FENCE.test(text)) ||
+		(math && (text.includes("$") || text.includes("\\(") || text.includes("\\[")));
+	const katex = useKatex(needsKatex);
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
 		const typeset = new Map<string, string>();
@@ -625,7 +627,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}

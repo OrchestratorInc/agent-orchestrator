@@ -214,6 +214,7 @@ type conversation struct {
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
 	sessionLost       bool
+	staleAOMCP        bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
 	splitModelVariant func(string) (string, SessionOption, bool)
@@ -470,6 +471,7 @@ var _ ports.ChatProviderHibernator = (*conversation)(nil)
 var _ ports.ChatLiveReconnector = (*conversation)(nil)
 var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
 var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
+var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
 var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
@@ -748,6 +750,12 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 	}
 	c.proc.gate.Open()
 	return nil
+}
+
+func (c *conversation) NeedsEndpointRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.staleAOMCP
 }
 
 // SendTurn prepares the long-lived ACP prompt request. AO's controller starts it
@@ -2384,6 +2392,13 @@ func (c *conversation) IdleTimeout() time.Duration {
 }
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	busy := c.closed || c.prepared != nil || c.activeTurn != "" || len(c.pending) > 0 || len(c.pendingInputs) > 0
+	id := c.sessionID
+	c.mu.Unlock()
+	if busy {
+		return false, nil
+	}
 	if c.providerCycleActive(time.Now()) {
 		// The agent is working on its own; hibernating would kill that work.
 		return false, nil
@@ -2391,9 +2406,6 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.hibernationCheck == nil {
 		return !c.backgroundObserved.Active(time.Now(), staleBackgroundTask), nil
 	}
-	c.mu.Lock()
-	id := c.sessionID
-	c.mu.Unlock()
 	return c.hibernationCheck(ctx, c.conn, acpsdk.SessionId(id))
 }
 
