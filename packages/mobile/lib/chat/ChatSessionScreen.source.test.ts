@@ -145,6 +145,12 @@ describe("ao://sessions links in the conversation", () => {
 		expect(body).toContain(`router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: ${host} } });`);
 		expect(body.indexOf("artifactLink(url)")).toBeLessThan(body.indexOf("openGitHub("));
 	});
+
+	it("tells the artifact viewer which organization a shared Cloud chat's artifact link lives in", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(openLink.indexOf("const artifact = artifactLink(url);"), openLink.indexOf("}, ["));
+		expect(body).toMatch(/if \(isShared && orgId\) rememberSessionOrg\(artifact\.sessionId, orgId\);\s*router\.push\(\{ pathname: "\/artifact\/\[sessionId\]"/);
+	});
 });
 
 describe("the composer and the keyboard", () => {

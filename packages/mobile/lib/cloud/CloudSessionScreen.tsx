@@ -64,7 +64,7 @@ import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
-import { useCloudSessionOrg } from "./sessionOrg";
+import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
@@ -739,6 +739,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		}
 		const artifact = artifactLink(url);
 		if (artifact) {
+			if (isShared && orgId) rememberSessionOrg(artifact.sessionId, orgId);
 			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
 			return;
 		}
