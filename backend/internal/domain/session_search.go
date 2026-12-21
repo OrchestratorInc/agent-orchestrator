@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"hash/fnv"
 	"sort"
 	"strconv"
@@ -1235,39 +1236,32 @@ func SessionSearchActivityPaths(detail string) []string {
 		if rest == "" || rest[0] != '"' {
 			continue
 		}
-		rest = rest[1:]
-		var value strings.Builder
+		end := -1
 		escaped := false
-		closed := false
-		for i := 0; i < len(rest); i++ {
-			character := rest[i]
+		for i := 1; i < len(rest); i++ {
 			if escaped {
-				switch character {
-				case 'n':
-					value.WriteByte('\n')
-				case 't':
-					value.WriteByte('\t')
-				default:
-					value.WriteByte(character)
-				}
 				escaped = false
 				continue
 			}
-			if character == '\\' {
+			if rest[i] == '\\' {
 				escaped = true
 				continue
 			}
-			if character == '"' {
-				rest = rest[i+1:]
-				closed = true
+			if rest[i] == '"' {
+				end = i
 				break
 			}
-			value.WriteByte(character)
 		}
-		if !closed {
+		if end < 0 {
 			return paths
 		}
-		if path := strings.TrimSpace(value.String()); path != "" {
+		raw := rest[:end+1]
+		rest = rest[end+1:]
+		var decoded string
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+			continue
+		}
+		if path := strings.TrimSpace(decoded); path != "" {
 			paths = append(paths, path)
 		}
 	}

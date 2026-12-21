@@ -899,7 +899,7 @@ func stampFingerprint(stamp domain.SessionSearchConversationStamp) string {
 // sweep re-index every conversation once, even though none of them changed.
 // Without it, a change to how documents are built would only reach sessions
 // that happen to receive a new message. Bump it when those documents change.
-const indexFormatVersion = 6
+const indexFormatVersion = 7
 
 // stampValue renders the stamp a pass compared, or the empty string when the
 // pass had none (a backfill, which reads everything anyway).

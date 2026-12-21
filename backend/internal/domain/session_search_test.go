@@ -522,6 +522,53 @@ func TestSessionSearchTitlePrefersTheDisplayName(t *testing.T) {
 	}
 }
 
+func TestSessionSearchActivityPaths(t *testing.T) {
+	cases := []struct {
+		name   string
+		detail string
+		want   []string
+	}{
+		{
+			name:   "unicode escapes and surrogate pairs",
+			detail: `{"files":[{"path":"docs/R\u0026D.md"},{"path":"docs/\u003ca\u003e.md"},{"path":"docs/a\u2028b\u2029c.md"},{"path":"docs/\ud83d\ude80.md"},{"path":"docs/\ud834\udd1e.md"}]}`,
+			want:   []string{"docs/R&D.md", "docs/<a>.md", "docs/a\u2028b\u2029c.md", "docs/🚀.md", "docs/𝄞.md"},
+		},
+		{
+			name:   "standard json escapes",
+			detail: `{"files":[{"path":"dir\/sub\\file\"name.txt"}]}`,
+			want:   []string{`dir/sub\file"name.txt`},
+		},
+		{
+			name:   "unpaired surrogate falls back to replacement rune",
+			detail: `{"files":[{"path":"docs/\ud83d.md"}]}`,
+			want:   []string{"docs/\ufffd.md"},
+		},
+		{
+			name:   "truncated after first path keeps decoded first path",
+			detail: `{"files":[{"path":"docs/R\u0026D.md","patch":"@@ -1,500 +1,500 @@ truncated`,
+			want:   []string{"docs/R&D.md"},
+		},
+		{
+			name:   "truncated mid-path keeps earlier paths and stops",
+			detail: `{"files":[{"path":"docs/R\u0026D.md"},{"path":"docs/unterminated`,
+			want:   []string{"docs/R&D.md"},
+		},
+		{
+			name:   "skips non-string path value",
+			detail: `{"files":[{"path":null},{"path":"docs/R\u0026D.md"}]}`,
+			want:   []string{"docs/R&D.md"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := domain.SessionSearchActivityPaths(tc.detail)
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func containsWord(haystack, needle string) bool {
 	for _, field := range splitFields(haystack) {
 		if field == needle {

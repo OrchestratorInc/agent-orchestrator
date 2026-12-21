@@ -680,3 +680,128 @@ func TestSweepReindexesAnEditInTheSameSecond(t *testing.T) {
 		t.Fatalf("an edit in the same second was not re-indexed")
 	}
 }
+
+func TestFileChangePathDecodesJSONUnicodeEscapes(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	ctx := context.Background()
+	session := seedChatSession(t, f.store, "proj", "sess-escaped-path", "conv-escaped-path")
+	appendUserMessage(t, f.store, session, "conv-escaped-path", "msg-1", "turn-1", "update the docs")
+	addActivity(t, f.store, "conv-escaped-path", "turn-1", domain.ConversationActivity{
+		ID:     "file-1",
+		Kind:   domain.ActivityKindFileChange,
+		Status: domain.ActivityStatusCompleted,
+		Detail: []byte(`{"files":[` +
+			`{"path":"docs/R\u0026D.md"},` +
+			`{"path":"docs/tag\u003cv1\u003e.md"},` +
+			`{"path":"docs/line\u2028sep.md"},` +
+			`{"path":"docs/para\u2029sep.md"},` +
+			`{"path":"docs/launch-\ud83d\ude80.md"}` +
+			`]}`),
+	})
+	if _, err := f.svc.IndexAll(ctx); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	for _, query := range []string{
+		"docs/R&D.md",
+		"path:docs/R&D.md",
+		"path:docs/tag<v1>.md",
+		"path:docs/launch-🚀.md",
+	} {
+		if got := sessionIDs(search(t, f.svc, query).Results); strings.Join(got, ",") != ids(session) {
+			t.Fatalf("%s = %v, want %s", query, got, session.ID)
+		}
+	}
+	for _, mangled := range []string{"Ru0026D", "u003c", "u2028", "u2029", "ud83d"} {
+		if got := search(t, f.svc, mangled).Results; len(got) != 0 {
+			t.Fatalf("mangled escape %q still matched: %s", mangled, describe(got))
+		}
+	}
+	paths, err := f.store.SessionSearchTouchedPaths(ctx, "conv-escaped-path")
+	if err != nil {
+		t.Fatalf("SessionSearchTouchedPaths: %v", err)
+	}
+	wantPaths := []string{
+		"docs/R&D.md",
+		"docs/tag<v1>.md",
+		"docs/line\u2028sep.md",
+		"docs/para\u2029sep.md",
+		"docs/launch-🚀.md",
+	}
+	if strings.Join(paths, "|") != strings.Join(wantPaths, "|") {
+		t.Fatalf("touched paths = %q, want %q", paths, wantPaths)
+	}
+}
+
+func TestUpgradeReindexesWronglyIndexedEscapedPath(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	ctx := context.Background()
+	session := seedChatSession(t, f.store, "proj", "sess-upgrade-path", "conv-upgrade-path")
+	appendUserMessage(t, f.store, session, "conv-upgrade-path", "msg-1", "turn-1", "edit notes")
+	addActivity(t, f.store, "conv-upgrade-path", "turn-1", domain.ConversationActivity{
+		ID:     "file-1",
+		Kind:   domain.ActivityKindFileChange,
+		Status: domain.ActivityStatusCompleted,
+		Detail: []byte(`{"files":[{"path":"docs/R\u0026D.md"}]}`),
+	})
+	if _, err := f.svc.IndexAll(ctx); err != nil {
+		t.Fatalf("initial IndexAll: %v", err)
+	}
+
+	// Simulate an index written by v6 before the escape fix: the activity doc
+	// holds the mangled path and the source row carries the matching v6 stamp.
+	sourceKey := sessionsearch.ChatSourceKey(string(session.ID))
+	source, ok, err := f.store.GetSessionSearchSource(ctx, sourceKey)
+	if err != nil || !ok {
+		t.Fatalf("GetSessionSearchSource: ok=%v err=%v", ok, err)
+	}
+	_, stampRest, hasColon := strings.Cut(source.Stamp, ":")
+	if !hasColon {
+		t.Fatalf("unexpected stamp format %q", source.Stamp)
+	}
+	if err := f.store.UpsertSessionSearchDocs(ctx, []domain.SessionSearchDoc{{
+		SourceKey: sourceKey,
+		DocKey:    "activity:file-1",
+		SessionID: string(session.ID),
+		ProjectID: string(session.ProjectID),
+		Harness:   string(session.Harness),
+		Kind:      domain.SessionSearchKindPath,
+		MessageID: "msg-1",
+		Seq:       2,
+		Paths:     "docs/Ru0026D.md",
+		Body:      "docs/Ru0026D.md",
+		CreatedAt: testNow,
+		IndexedAt: testNow,
+	}}); err != nil {
+		t.Fatalf("seed stale v6 doc: %v", err)
+	}
+	source.Stamp = "v6:" + stampRest
+	source.Fingerprint = "stale-v6-fingerprint"
+	if err := f.store.UpsertSessionSearchSource(ctx, source); err != nil {
+		t.Fatalf("seed stale v6 source: %v", err)
+	}
+
+	if got := search(t, f.svc, "path:docs/R&D.md").Results; len(got) != 0 {
+		t.Fatalf("pre-upgrade search unexpectedly matched: %s", describe(got))
+	}
+	if got := sessionIDs(search(t, f.svc, "Ru0026D").Results); strings.Join(got, ",") != ids(session) {
+		t.Fatalf("pre-upgrade stale path missing: %v", got)
+	}
+
+	written, err := f.svc.Sweep(ctx)
+	if err != nil {
+		t.Fatalf("upgrade Sweep: %v", err)
+	}
+	if written == 0 {
+		t.Fatalf("upgrade Sweep wrote 0 docs; stale v6 source was skipped")
+	}
+	if got := sessionIDs(search(t, f.svc, "path:docs/R&D.md").Results); strings.Join(got, ",") != ids(session) {
+		t.Fatalf("after upgrade: path:docs/R&D.md = %v, want %s", got, session.ID)
+	}
+	if got := search(t, f.svc, "Ru0026D").Results; len(got) != 0 {
+		t.Fatalf("after upgrade: stale Ru0026D still matched: %s", describe(got))
+	}
+	if again, err := f.svc.Sweep(ctx); err != nil || again != 0 {
+		t.Fatalf("second Sweep wrote %d (err %v), want 0", again, err)
+	}
+}
