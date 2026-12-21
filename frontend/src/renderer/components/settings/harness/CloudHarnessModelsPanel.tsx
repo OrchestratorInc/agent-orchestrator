@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
-import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw, Search } from "@/components/app-icons";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
@@ -10,6 +10,8 @@ import { Button } from "../../ui/button";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
 
 const MODELS_PAGE_SIZE = 10;
+// A list read this recently is not read again when the tab opens.
+const OPEN_REFRESH_AFTER_MS = 5_000;
 
 /** The models Cloud runs for a harness, laid out like the local Models tab.
  * Cloud pickers list them all, so there is nothing to switch off here. */
@@ -24,10 +26,19 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	const { t } = useTranslation();
 	// Always asked once logged in: Cloud's answer, not a fixed list, says whether
 	// it keeps a list for this harness, so a harness it starts listing shows up.
-	const { catalog, gap, loading } = useCloudModelCatalog({
+	const { catalog, gap, loading, isFetching, query } = useCloudModelCatalog({
 		orgId, agent: agentId, enabled: connected,
 		readAgainAfterMs: agentId === "agy" ? REFRESHED_CATALOG_READS_AFTER_OPEN_MS : undefined,
 	});
+	const refetch = query.refetch;
+	// Opening the tab reads a list held from earlier again (the warmer's, or one
+	// read before a provider released models), not one that has just arrived.
+	const hasCatalog = catalog !== undefined;
+	const fetchedAt = useRef(query.dataUpdatedAt);
+	fetchedAt.current = query.dataUpdatedAt;
+	useEffect(() => {
+		if (hasCatalog && Date.now() - fetchedAt.current > OPEN_REFRESH_AFTER_MS) void refetch({ cancelRefetch: false });
+	}, [agentId, hasCatalog, refetch]);
 	const [page, setPage] = useState(0);
 	const [modelSearch, setModelSearch] = useState("");
 	useEffect(() => { setPage(0); setModelSearch(""); }, [agentId]);
@@ -55,7 +66,14 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	const visibleModels = models.slice(pageStart, pageStart + MODELS_PAGE_SIZE);
 	return <div className="flex min-h-0 flex-1 flex-col gap-3">
 		<div className="shrink-0 space-y-0.5">
-			<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.models.title")}</h3>
+			<div className="flex items-center justify-between gap-2">
+				<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.models.title")}</h3>
+				<Button type="button" size="icon-sm" variant="ghost" disabled={isFetching}
+					aria-label={isFetching ? t("settings.models.refreshing") : t("settings.models.refresh")}
+					onClick={() => void refetch()}>
+					{isFetching ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+				</Button>
+			</div>
 			{/* Whose list this is: Cloud's generic one until it has seen the account's, and the default account's among several. */}
 			{catalog?.source === "release" ? <p className="text-xs leading-4 text-settings-muted">{t("settings.harness.cloud.modelsReleaseList", { agent })}</p> : null}
 			{multiAccount && catalog ? <p className="text-xs leading-4 text-settings-muted">{t("settings.harness.cloud.modelsDefaultAccount")}</p> : null}

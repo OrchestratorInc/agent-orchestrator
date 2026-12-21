@@ -1984,6 +1984,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}
+			// Cloud's list changes when the provider releases models, with nothing here to notice: let a person ask again.
+			alwaysShowRefresh={cloudCatalogAgent}
 			allowNativeSelection={isCloudProject}
 			footer={cloudModelSource}
 			modelHint={orchestratorModelHint}

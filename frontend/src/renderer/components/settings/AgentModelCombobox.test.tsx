@@ -493,6 +493,16 @@ describe("AgentModelCombobox", () => {
 		await waitFor(() => expect(screen.getByRole("menuitem", { name: "Refresh models" })).not.toHaveAttribute("aria-disabled"));
 	});
 
+	it("keeps refresh visible beside a listed catalog when asked to", async () => {
+		const onRefresh = vi.fn();
+		renderCombobox([{ id: "listed", label: "Listed model" }], { allowCustom: false, onRefresh, alwaysShowRefresh: true });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		expect(screen.getByRole("menuitem", { name: "Listed model" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		expect(onRefresh).toHaveBeenCalledOnce();
+	});
+
 	it("shows refresh when the catalog is empty", async () => {
 		const onRefresh = vi.fn();
 		renderCombobox([], { allowCustom: false, onRefresh });

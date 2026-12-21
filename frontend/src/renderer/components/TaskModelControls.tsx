@@ -55,12 +55,15 @@ export function TaskModelPicker({
 	onModelChange,
 	onModeChange,
 	onRefresh,
+	alwaysShowRefresh = false,
 	showFollowAgentAction,
 	allowNativeSelection = false,
 	footer,
 	modelHint,
 }: TaskComposerModelControl & {
 	onRefresh?: () => Promise<void>;
+	/** Shows the refresh button at all times, for a list read from Cloud that a person may want read again. */
+	alwaysShowRefresh?: boolean;
 	showFollowAgentAction: boolean;
 	hostId?: string;
 	/** Offer the native default as a choice and any model ID, as a cloud task can run them. */
@@ -129,6 +132,7 @@ export function TaskModelPicker({
 			modelHint={modelHint}
 			agentLabel={agentLabel}
 			onRefresh={onRefresh}
+			alwaysShowRefresh={alwaysShowRefresh}
 			refreshing={catalog?.refreshState === "queued" || catalog?.refreshState === "refreshing"}
 			refreshError={catalog?.refreshError}
 			retryAt={catalog?.retryAt}

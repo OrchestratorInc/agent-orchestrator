@@ -68,6 +68,7 @@ export function AgentModelCombobox({
 	customModelEntry,
 	agentLabel,
 	onRefresh,
+	alwaysShowRefresh = false,
 	refreshing = false,
 	refreshError,
 	retryAt,
@@ -101,6 +102,8 @@ export function AgentModelCombobox({
 	customModelEntry?: AgentModelCatalog["customModelEntry"];
 	agentLabel?: string;
 	onRefresh?: () => void | Promise<void>;
+	/** Keeps the refresh button beside the search, not only when no model matches. */
+	alwaysShowRefresh?: boolean;
 	refreshing?: boolean;
 	refreshError?: string;
 	retryAt?: string | null;
@@ -299,7 +302,7 @@ export function AgentModelCombobox({
 	};
 	const refreshBusy = refreshing || refreshingLocal;
 	const showManualRefresh = Boolean(
-		onRefresh && (concreteModels.length === 0 || (normalizedSearch !== "" && rankedModels.length === 0)),
+		onRefresh && (alwaysShowRefresh || concreteModels.length === 0 || (normalizedSearch !== "" && rankedModels.length === 0)),
 	);
 	const runRefresh = () => {
 		if (!onRefresh || refreshBusy) return;
