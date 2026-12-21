@@ -130,7 +130,9 @@ tls_only() { # url
 }
 fetch() { # url output
 	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
-	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1" || return
+	# With --retry, macOS 27's curl exits 0 on an HTTP error such as a 404, but writes no file.
+	[ -s "$2" ]
 }
 exists() { # url: a HEAD request, nothing downloaded
 	# shellcheck disable=SC2046 # as in fetch

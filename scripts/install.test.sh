@@ -477,6 +477,15 @@ ln -s "$stub_bundle" "$root/rel/latest/download/ao-host-$tos-$tarch.tar.gz"
 if AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/api.out" 2>&1; then fail "installed with no checksum"; fi
 grep -q "did not answer with its checksum" "$root/api.out" || { cat "$root/api.out"; fail "unanswered-API message"; }
 pass "an unanswered release API is reported as such"
+# macOS 27's curl exits 0 on an HTTP error when --retry is set, leaving no file.
+mkdir -p "$root/zerocurl"
+printf '#!/bin/sh\n/usr/bin/curl "$@" || exit 0\n' > "$root/zerocurl/curl"
+chmod +x "$root/zerocurl/curl"
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed with no checksum (curl exits 0)"; fi
+grep -q "did not answer with its checksum" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-checksum message (curl exits 0)"; }
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/norel" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed a missing package (curl exits 0)"; fi
+grep -q "could not download" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-package message (curl exits 0)"; }
+pass "a failed download is noticed even when curl exits 0"
 
 # 23. A download cut off partway runs nothing: the body only runs from main's last line.
 size="$(wc -c < "$installer" | tr -d ' ')"
