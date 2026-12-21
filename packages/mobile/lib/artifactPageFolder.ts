@@ -66,10 +66,16 @@ export function localArtifactPage({ backend, sessionId, path, version, versionOf
 		try {
 			const page = await (html ? html() : backend.page(sessionId, path));
 			const files: Record<string, string> = {};
-			const loader = folderLoader(backend, sessionId, partial, versionOf, files);
+			const build: FolderBuild = { files, copies: new Map(), incomplete: false };
+			const loader = folderLoader(backend, sessionId, partial, versionOf, build);
 			const result = await inlineArtifactPage(page, path, loader, sessionId, LOCAL_PAGE_LIMITS);
-			const manifest: PageManifest = { v: 1, html: result.html, files };
-			new File(partial, PAGE_MANIFEST).writeSync(JSON.stringify(manifest));
+			dropUnusedCopies(build, result.html);
+			// A page missing a file it could not fetch just now (cut off, offline) is
+			// shown but not kept as whole: with no manifest the next open builds it again.
+			if (!build.incomplete) {
+				const manifest: PageManifest = { v: 1, html: result.html, files };
+				new File(partial, PAGE_MANIFEST).writeSync(JSON.stringify(manifest));
+			}
 			// Renamed into place once whole: an interrupted build never leaves a page
 			// that names files it does not have.
 			const target = new Directory(parent, entry.name);
@@ -100,16 +106,44 @@ function keptPage(name: string, versionOf: (path: string) => string | undefined)
 	}
 }
 
+/** What a page's build has gathered: each file's version, the copies made, and whether any file failed for now. */
+type FolderBuild = {
+	/** The version of each file the page was built from, for the manifest. */
+	files: Record<string, string>;
+	/** Each copy made in the folder, by the path it was copied from. */
+	copies: Map<string, File>;
+	/** A file could not be fetched just now (as opposed to missing, refused or too large). */
+	incomplete: boolean;
+};
+
+/** Whether a failed read is the machine's answer about the file (missing, refused), not a failure to reach it. */
+function settledFailure(cause: unknown): boolean {
+	// An HTTP status on the error (ApiError, Cloud's errors): 4xx is the file's answer, 5xx a passing failure.
+	const status = (cause as { status?: unknown } | null)?.status;
+	return typeof status === "number" && status >= 400 && status < 500;
+}
+
 /**
  * Copies the files a page links into its folder, by the platform's download,
  * and names each copy for the page to load. A file the machine says is over
  * the limit is not downloaded; one that turns out over it is deleted.
  * Stylesheets and scripts are small text, read and written into the page.
+ * Every file read is recorded with its version, so the kept page is built
+ * again when any of them changes.
  */
-function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Directory, versionOf: (path: string) => string | undefined, files: Record<string, string>): ArtifactAssetLoader {
-	const text = backend.assetLoader(sessionId).text;
+function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Directory, versionOf: (path: string) => string | undefined, build: FolderBuild): ArtifactAssetLoader {
+	const loader = backend.assetLoader(sessionId);
 	return {
-		text,
+		text: async (path) => {
+			try {
+				const body = await loader.text(path);
+				if (body !== undefined) build.files[path] = versionOf(path) ?? "";
+				return body;
+			} catch (cause) {
+				if (!settledFailure(cause)) build.incomplete = true;
+				return undefined;
+			}
+		},
 		asset: async (path, maxBytes) => {
 			try {
 				const declared = backend.size ? await backend.size(sessionId, path) : undefined;
@@ -123,14 +157,30 @@ function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Dire
 					copy.delete();
 					return { uri: "", bytes };
 				}
-				files[path] = versionOf(path) ?? "";
+				build.files[path] = versionOf(path) ?? "";
+				build.copies.set(path, copy);
 				return { uri: name, bytes, local: true };
-			} catch {
-				// Missing, refused or cut off: the page keeps the reference as written.
+			} catch (cause) {
+				// Missing or refused: the page keeps the reference as written. Cut off or
+				// unreachable: the same, and the page is built again on the next open.
+				if (!settledFailure(cause)) build.incomplete = true;
 				return undefined;
 			}
 		},
 	};
+}
+
+/**
+ * Deletes the copies the finished page does not use: files downloaded side by
+ * side that together went past the page's budget are left out of the page,
+ * and their copies should not stay in its folder.
+ */
+function dropUnusedCopies(build: FolderBuild, html: string): void {
+	for (const [path, copy] of build.copies) {
+		if (html.includes(copy.name)) continue;
+		try { copy.delete(); } catch { /* removed with the folder */ }
+		delete build.files[path];
+	}
 }
 
 /**
@@ -172,8 +222,8 @@ export function localPageFile(page: LocalPage, html: string): string | undefined
 	}
 }
 
-/** Keeps a page's folder through eviction while a viewer shows it. */
-function holdFolder(folder: string): () => void {
+/** Keeps a page's folder through eviction while a viewer shows it; returns its release. */
+export function holdFolder(folder: string): () => void {
 	const name = new Directory(folder).name;
 	shown.set(name, (shown.get(name) ?? 0) + 1);
 	return () => {
