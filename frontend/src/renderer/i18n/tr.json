@@ -6781,6 +6781,7 @@
 	"settings.secrets.templateInvalid": "Başlığı adlandırın ve değerine {value} ifadesini bir kez koyun.",
 	"settings.secrets.param": "Sorgu parametresi",
 	"settings.secrets.paramRequired": "Sorgu parametresini adlandırın.",
+	"settings.secrets.methodsInvalid": "Yalnızca şunlara izin ver: {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Nereye gidebileceğini değiştirmek için değeri yeniden gir.",
 	"settings.secrets.rateLimitInvalid": "Dakikada 1 ile {{max}} istek arasında bir sınır gir.",
 	"settings.secrets.username": "Kullanıcı adı",

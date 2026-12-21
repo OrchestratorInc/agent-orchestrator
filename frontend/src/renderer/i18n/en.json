@@ -6914,6 +6914,7 @@
 	"settings.secrets.templateInvalid": "Name the header and put {value} once in its value.",
 	"settings.secrets.param": "Query parameter",
 	"settings.secrets.paramRequired": "Name the query parameter.",
+	"settings.secrets.methodsInvalid": "Allow only {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Enter the value again to change where it can go.",
 	"settings.secrets.rateLimitInvalid": "Enter a rate limit from 1 to {{max}} requests a minute.",
 	"settings.secrets.username": "Username",

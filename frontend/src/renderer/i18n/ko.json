@@ -6846,6 +6846,7 @@
 	"settings.secrets.templateInvalid": "헤더 이름을 입력하고 값에 {value}를 한 번만 넣으세요.",
 	"settings.secrets.param": "쿼리 매개변수",
 	"settings.secrets.paramRequired": "쿼리 매개변수 이름을 입력하세요.",
+	"settings.secrets.methodsInvalid": "{{methods}}만 허용할 수 있습니다.",
 	"settings.secrets.valueRequiredToWiden": "값이 갈 수 있는 곳을 바꾸려면 값을 다시 입력하세요.",
 	"settings.secrets.rateLimitInvalid": "분당 1~{{max}}개의 요청으로 속도 제한을 입력하세요.",
 	"settings.secrets.username": "사용자 이름",

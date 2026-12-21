@@ -6846,6 +6846,7 @@
 	"settings.secrets.templateInvalid": "Gib den Header an und setze {value} genau einmal in seinen Wert.",
 	"settings.secrets.param": "Query-Parameter",
 	"settings.secrets.paramRequired": "Gib den Query-Parameter an.",
+	"settings.secrets.methodsInvalid": "Erlaube nur {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Gib den Wert erneut ein, um zu ändern, wohin er gehen darf.",
 	"settings.secrets.rateLimitInvalid": "Gib ein Limit von 1 bis {{max}} Anfragen pro Minute ein.",
 	"settings.secrets.username": "Benutzername",

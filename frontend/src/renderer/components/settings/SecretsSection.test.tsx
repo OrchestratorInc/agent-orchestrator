@@ -139,6 +139,25 @@ describe("SecretsSection", () => {
 		expect(mocks.updateSecret.mock.calls[0][4]).toMatchObject({ mode: "machine", value: "sk-live-again" });
 	});
 
+	it("refuses a method the secret proxy does not route", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.updateSecret.mockResolvedValue(secret());
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		const methods = within(dialog).getByLabelText("Allowed methods");
+		await user.type(methods, "get, TRACE");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Allow only GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS.");
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
+		await user.clear(methods);
+		await user.type(methods, "get, post");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][4]).toMatchObject({ methods: ["GET", "POST"] });
+	});
+
 	it("refuses a rate limit outside 1 to 600 instead of saving another", async () => {
 		const user = userEvent.setup();
 		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });

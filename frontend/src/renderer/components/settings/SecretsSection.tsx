@@ -2,7 +2,7 @@ import { Pencil, Plus, Trash2 } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { CloudCpSecret, CloudCpSecretInjection, CloudCpSecretMode, CloudCpSecretScope } from "../../lib/cloud-cp";
+import type { CloudCpSecret, CloudCpSecretInjection, CloudCpSecretMode, CloudCpSecretScope, CloudCpUpdateSecretRequest } from "../../lib/cloud-cp";
 import { CloudCpError } from "../../lib/cloud-cp";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -51,6 +51,10 @@ type Draft = {
 
 const listOf = (text: string) => text.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
 const MAX_RATE_LIMIT = 600;
+type SecretMethod = NonNullable<CloudCpUpdateSecretRequest["methods"]>[number];
+const METHODS: readonly SecretMethod[] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const isMethod = (method: string): method is SecretMethod => (METHODS as readonly string[]).includes(method);
+const methodsOf = (text: string) => listOf(text).map((method) => method.toUpperCase());
 
 /** Whether host is one of hosts: exactly, or a subdomain of a *.domain entry (never the domain itself). */
 function hostAllowed(hosts: string[], host: string) {
@@ -108,7 +112,7 @@ export function secretInput(draft: Draft) {
 		...(draft.value ? { value: draft.value } : {}),
 		mode: draft.mode,
 		hosts: proxy ? listOf(draft.hosts).map((host) => host.toLowerCase()) : [],
-		methods: proxy ? listOf(draft.methods).map((method) => method.toUpperCase()) : [],
+		methods: proxy ? methodsOf(draft.methods).filter(isMethod) : [],
 		...(injection ? { injection } : {}),
 		file: !proxy && draft.file,
 		rateLimitPerMinute: Number.isFinite(rateLimitOf(draft.rateLimit)) ? rateLimitOf(draft.rateLimit) : 60,
@@ -268,6 +272,7 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 		if (draft.mode === "proxy" && listOf(draft.hosts).length === 0) return t("settings.secrets.hostsRequired");
 		if (draft.mode === "proxy" && draft.injection === "header" && (draft.header.trim() === "" || draft.template.split("{value}").length !== 2)) return t("settings.secrets.templateInvalid");
 		if (draft.mode === "proxy" && draft.injection === "query" && draft.param.trim() === "") return t("settings.secrets.paramRequired");
+		if (draft.mode === "proxy" && !methodsOf(draft.methods).every(isMethod)) return t("settings.secrets.methodsInvalid", { methods: METHODS.join(", ") });
 		const rateLimit = rateLimitOf(draft.rateLimit);
 		if (draft.mode === "proxy" && !(rateLimit >= 1 && rateLimit <= MAX_RATE_LIMIT)) return t("settings.secrets.rateLimitInvalid", { max: MAX_RATE_LIMIT });
 		if (!creating && draft.value === "" && draftWidensSecret(secret, draft)) return t("settings.secrets.valueRequiredToWiden");

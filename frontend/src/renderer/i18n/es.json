@@ -7055,6 +7055,7 @@
 	"settings.secrets.templateInvalid": "Indica el encabezado y pon {value} una sola vez en su valor.",
 	"settings.secrets.param": "Parámetro de consulta",
 	"settings.secrets.paramRequired": "Indica el parámetro de consulta.",
+	"settings.secrets.methodsInvalid": "Permite solo {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Vuelve a introducir el valor para cambiar adónde puede ir.",
 	"settings.secrets.rateLimitInvalid": "Introduce un límite de 1 a {{max}} solicitudes por minuto.",
 	"settings.secrets.username": "Usuario",

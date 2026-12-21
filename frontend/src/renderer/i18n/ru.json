@@ -7173,6 +7173,7 @@
 	"settings.secrets.templateInvalid": "Укажите заголовок и поставьте {value} в его значение ровно один раз.",
 	"settings.secrets.param": "Параметр запроса",
 	"settings.secrets.paramRequired": "Укажите параметр запроса.",
+	"settings.secrets.methodsInvalid": "Разрешите только {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Введите значение ещё раз, чтобы изменить, куда оно может отправляться.",
 	"settings.secrets.rateLimitInvalid": "Введите лимит от 1 до {{max}} запросов в минуту.",
 	"settings.secrets.username": "Имя пользователя",

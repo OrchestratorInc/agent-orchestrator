@@ -6846,6 +6846,7 @@
 	"settings.secrets.templateInvalid": "ヘッダー名を指定し、値に {value} を 1 回だけ入れてください。",
 	"settings.secrets.param": "クエリパラメーター",
 	"settings.secrets.paramRequired": "クエリパラメーター名を指定してください。",
+	"settings.secrets.methodsInvalid": "{{methods}} のみ許可できます。",
 	"settings.secrets.valueRequiredToWiden": "送信先を変更するには値を再入力してください。",
 	"settings.secrets.rateLimitInvalid": "レート制限は 1 分あたり 1〜{{max}} リクエストで入力してください。",
 	"settings.secrets.username": "ユーザー名",

@@ -6828,6 +6828,7 @@
 	"settings.secrets.templateInvalid": "请填写请求头名称，并在其值中只放一次 {value}。",
 	"settings.secrets.param": "查询参数",
 	"settings.secrets.paramRequired": "请填写查询参数名称。",
+	"settings.secrets.methodsInvalid": "只能允许 {{methods}}。",
 	"settings.secrets.valueRequiredToWiden": "要更改它可以去往的位置，请重新输入值。",
 	"settings.secrets.rateLimitInvalid": "请输入每分钟 1 到 {{max}} 个请求的速率限制。",
 	"settings.secrets.username": "用户名",

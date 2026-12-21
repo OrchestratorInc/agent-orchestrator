@@ -7055,6 +7055,7 @@
 	"settings.secrets.templateInvalid": "Nommez l'en-tête et placez {value} une seule fois dans sa valeur.",
 	"settings.secrets.param": "Paramètre de requête",
 	"settings.secrets.paramRequired": "Nommez le paramètre de requête.",
+	"settings.secrets.methodsInvalid": "Autorisez uniquement {{methods}}.",
 	"settings.secrets.valueRequiredToWiden": "Saisissez à nouveau la valeur pour changer où elle peut aller.",
 	"settings.secrets.rateLimitInvalid": "Saisissez une limite de 1 à {{max}} requêtes par minute.",
 	"settings.secrets.username": "Nom d'utilisateur",
