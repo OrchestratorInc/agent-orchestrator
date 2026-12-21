@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fails on lint findings that the current tree adds over its base commit.
+// Fails on lint findings that the current tree adds over its base commit, and on every finding of a ZERO_TOLERANCE rule.
 // npm run lint:<name>  (config: lint/<name>.oxlintrc.json, base: AO_LINT_BASE or the merge-base with origin/main)
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
@@ -17,6 +17,7 @@ if (!paths.length || !existsSync(config)) {
 	console.error("Usage: node scripts/lint-ratchet.mjs <name> <repo path>..., where lint/<name>.oxlintrc.json exists");
 	process.exit(2);
 }
+const ZERO_TOLERANCE = new Set(["react-hooks(rules-of-hooks)"]);
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 << 20 }).trim();
 
 function lint(tree) {
@@ -61,10 +62,11 @@ const after = lint(root);
 let added = 0;
 for (const [key, findings] of after) {
 	const [file, code] = key.split("\t");
-	const was = Math.max(before.get(key)?.length ?? 0, before.get(`${renamed.get(file)}\t${code}`)?.length ?? 0);
+	const strict = ZERO_TOLERANCE.has(code);
+	const was = strict ? 0 : Math.max(before.get(key)?.length ?? 0, before.get(`${renamed.get(file)}\t${code}`)?.length ?? 0);
 	if (findings.length <= was) continue;
 	added += findings.length - was;
-	console.error(`\n${file}  ${code}: ${findings.length} (base ${was})`);
+	console.error(`\n${file}  ${code}: ${findings.length} (${strict ? "none allowed" : `base ${was}`})`);
 	for (const finding of findings) {
 		const span = finding.labels?.[0]?.span;
 		console.error(`  ${file}:${span?.line ?? 1}:${span?.column ?? 1}  ${finding.message}`);
@@ -72,7 +74,7 @@ for (const [key, findings] of after) {
 }
 const total = [...after.values()].reduce((sum, findings) => sum + findings.length, 0);
 if (added > 0) {
-	console.error(`\nlint:${name}: ${added} new finding(s) since ${base.slice(0, 10)}. Fix them, or suppress one with "oxlint-disable-next-line <rule> -- <reason>".`);
+	console.error(`\nlint:${name}: ${added} finding(s) not allowed (compared with ${base.slice(0, 10)}). Fix them, or suppress one with "oxlint-disable-next-line <rule> -- <reason>".`);
 	process.exit(1);
 }
 console.log(`lint:${name}: no new findings since ${base.slice(0, 10)} (${total} existing).`);
