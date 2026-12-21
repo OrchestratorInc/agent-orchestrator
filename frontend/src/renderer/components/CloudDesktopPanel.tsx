@@ -878,14 +878,18 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 							</TooltipTrigger>
 							<TooltipContent>{t("cloudDesktop.refreshFrame")}</TooltipContent>
 						</Tooltip>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button aria-label={t("cloudDesktop.downloadScreenshot")} onClick={() => void handleScreenshot()} size="icon-sm" type="button" variant="ghost">
-									<Camera aria-hidden="true" className="size-icon-sm" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("cloudDesktop.downloadScreenshot")}</TooltipContent>
-						</Tooltip>
+						{/* Screenshot downloads are editors-only on the control plane; a
+						    read-only viewer (canControl false) watches live only. */}
+						{canControl ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button aria-label={t("cloudDesktop.downloadScreenshot")} data-testid="cloud-desktop-screenshot-btn" onClick={() => void handleScreenshot()} size="icon-sm" type="button" variant="ghost">
+										<Camera aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>{t("cloudDesktop.downloadScreenshot")}</TooltipContent>
+							</Tooltip>
+						) : null}
 						<Button
 							data-testid="cloud-desktop-select-btn"
 							onClick={toggleSelectMode}
