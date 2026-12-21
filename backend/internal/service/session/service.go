@@ -507,8 +507,7 @@ type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr dom
 // by another session.
 func (s *Service) SetPRMovedNotifier(notify PRMovedNotifier) { s.prMoved = notify }
 
-// SetAutoReviewDisabledObserver is told when a session's automatic review is
-// turned off, so a paused automatic review starts over when it is turned on.
+// SetAutoReviewDisabledObserver wires the auto-review-disabled callback.
 func (s *Service) SetAutoReviewDisabledObserver(observe func(domain.SessionID)) {
 	s.autoReviewDisabled = observe
 }
