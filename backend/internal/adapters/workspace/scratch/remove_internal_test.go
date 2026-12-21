@@ -78,6 +78,53 @@ func TestRemovePreservesFileWrittenIntoListedDirectoryAfterScan(t *testing.T) {
 	}
 }
 
+func TestRemovePreservesBotRecordReplacedBeforeQueueing(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, botRecord)
+	const record = `{"repos":[],"files":[]}`
+	writeFile(t, path, record)
+	bot := readBotOwnership(root)
+	tmp := filepath.Join(root, "replacement")
+	writeFile(t, tmp, record)
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	file, ok := bot.homeFile(path)
+	if !ok {
+		t.Fatal("bot record not recognized")
+	}
+	contents := scratchContents{files: []managedFile{file}}
+	if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("replacement lost: %v", err)
+	}
+}
+
+func TestRemovePreservesRewrittenBotFiles(t *testing.T) {
+	for _, name := range []string{botRecord, "REPOS.md", "OBJECTIVE.md"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, botRecord), `{"repos":[],"files":[],"reposFile":true,"objectiveFile":true}`)
+			writeFile(t, filepath.Join(root, "REPOS.md"), "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n")
+			writeFile(t, filepath.Join(root, "OBJECTIVE.md"), "# Objective\n\nTest\nOrchestrator keeps this file current. Do not edit it.\n")
+			contents, err := scanScratchContents(root, false, true)
+			if err != nil || contents.userWork {
+				t.Fatalf("scan: userWork=%v, err=%v", contents.userWork, err)
+			}
+			path := filepath.Join(root, name)
+			writeFile(t, path, "user notes")
+			if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "user notes" {
+				t.Fatalf("rewrite lost: %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestErrorOriginStack(t *testing.T) {
 	_, err := New(Options{})
 	errorstest.RequireOriginStack(t, err, "adapters/workspace/scratch")

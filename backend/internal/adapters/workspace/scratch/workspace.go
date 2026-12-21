@@ -3,6 +3,7 @@ package scratch
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -161,13 +162,37 @@ type scratchContents struct {
 }
 
 type managedFile struct {
-	path string
-	info fs.FileInfo
+	path     string
+	info     fs.FileInfo
+	verified string
 }
 
 const botRecord = ".ao-owned.json"
 
+func readBotFile(path string) (managedFile, bool) {
+	const limit = 64 * 1024
+	entry, err := os.Lstat(path)
+	if err != nil || !entry.Mode().IsRegular() {
+		return managedFile{}, false
+	}
+	f, err := os.Open(path) //nolint:gosec // only fixed names in the validated workspace are read
+	if err != nil {
+		return managedFile{}, false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(entry, info) {
+		return managedFile{}, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return managedFile{}, false
+	}
+	return managedFile{path: path, info: info, verified: string(data)}, true
+}
+
 type botOwnership struct {
+	record        managedFile
 	Repos         []string `json:"repos"`
 	Files         []string `json:"files"`
 	ReposFile     bool     `json:"reposFile,omitempty"`
@@ -175,7 +200,8 @@ type botOwnership struct {
 }
 
 func readBotOwnership(root string) *botOwnership {
-	raw, ok := hookutil.ReadMarkerFile(filepath.Join(root, botRecord))
+	record, ok := readBotFile(filepath.Join(root, botRecord))
+	raw := record.verified
 	var owned botOwnership
 	if !ok || json.Unmarshal([]byte(raw), &owned) != nil || owned.Repos == nil || owned.Files == nil {
 		return nil
@@ -185,25 +211,29 @@ func readBotOwnership(root string) *botOwnership {
 	if err != nil || string(encoded) != raw {
 		return nil
 	}
+	owned.record = record
 	return &owned
 }
 
-func (o *botOwnership) ownsHomeFile(path string) bool {
+func (o *botOwnership) homeFile(path string) (managedFile, bool) {
 	if o == nil {
-		return false
+		return managedFile{}, false
+	}
+	if path == o.record.path {
+		return o.record, true
+	}
+	file, ok := readBotFile(path)
+	if !ok {
+		return managedFile{}, false
 	}
 	switch filepath.Base(path) {
-	case botRecord:
-		return true
 	case "REPOS.md":
-		content, ok := hookutil.ReadMarkerFile(path)
-		return o.ReposFile && ok && strings.HasPrefix(content, "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n")
+		return file, o.ReposFile && strings.HasPrefix(file.verified, "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n")
 	case "OBJECTIVE.md":
-		content, ok := hookutil.ReadMarkerFile(path)
-		return o.ObjectiveFile && ok && strings.HasPrefix(content, "# Objective\n\n") &&
-			strings.Contains(content, "\nOrchestrator keeps this file current. Do not edit it.\n")
+		return file, o.ObjectiveFile && strings.HasPrefix(file.verified, "# Objective\n\n") &&
+			strings.Contains(file.verified, "\nOrchestrator keeps this file current. Do not edit it.\n")
 	}
-	return false
+	return managedFile{}, false
 }
 
 // scanScratchContents classifies everything under root. Agent adapters write
@@ -245,8 +275,9 @@ func scanScratchContents(root string, releaseAgentState, retired bool) (scratchC
 		if retired && dir == root {
 			switch name {
 			case botRecord, "REPOS.md", "OBJECTIVE.md":
-				if entry.Type().IsRegular() && bot.ownsHomeFile(fullPath) {
-					return contents.addFile(fullPath)
+				if file, ok := bot.homeFile(fullPath); ok && entry.Type().IsRegular() {
+					contents.files = append(contents.files, file)
+					return nil
 				}
 				contents.userWork = true
 				return filepath.SkipAll
@@ -334,6 +365,12 @@ func (c scratchContents) remove(root string) error {
 		}
 		if !os.SameFile(current, file.info) || current.Mode().Type() != file.info.Mode().Type() {
 			return errors.Errorf("scratch workspace: preserve replaced %q: %w", file.path, ports.ErrWorkspaceDirty)
+		}
+		if file.verified != "" {
+			fresh, ok := readBotFile(file.path)
+			if !ok || !os.SameFile(fresh.info, file.info) || fresh.verified != file.verified {
+				return errors.Errorf("scratch workspace: preserve changed %q: %w", file.path, ports.ErrWorkspaceDirty)
+			}
 		}
 		if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Errorf("scratch workspace: remove AO file %q: %w", file.path, err)
