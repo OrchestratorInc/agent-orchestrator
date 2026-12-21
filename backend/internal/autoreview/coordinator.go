@@ -265,7 +265,6 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		}
 		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
-	c.clearTriggerFailures(id)
 	if result.SkipReason != "" {
 		c.recordDecision(id, eval.fingerprint, Decision{
 			Code:        result.SkipReason,
@@ -274,6 +273,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		})
 		return Result{Reason: result.SkipReason}, nil
 	}
+	c.clearTriggerFailures(id)
 	if !result.Created {
 		reason := triggerResultReason(eval.prs, result, eval.harness)
 		c.recordDecision(id, eval.fingerprint, Decision{
