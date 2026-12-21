@@ -1915,42 +1915,48 @@ const ProjectItem = memo(function ProjectItem({
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
 		const scroller = header?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!activeProjectMatches || !expanded || !hasSessions || !header || !content || !scroller) return;
-		// Keep the sticky header clear while preventing session rows from painting
-		// through it. Scroll/resize only changes the clip, not the list's layout.
+		if (!highlighted || !expanded || !hasSessions || !header || !content || !scroller) return;
 		const wrapper = scroller.parentElement;
-		let lastFadeOffset: number | null = null;
-		const setFadeOffset = (next: number | null) => {
-			if (next === lastFadeOffset) return;
-			lastFadeOffset = next;
-			if (next === null) {
-				wrapper?.style.removeProperty("--edge-fade-start-offset");
-				scroller.removeAttribute("data-fade-start-offset");
-			} else {
-				wrapper?.style.setProperty("--edge-fade-start-offset", `${next}px`);
-				scroller.setAttribute("data-fade-start-offset", "");
-			}
+		const clearFade = () => {
+			wrapper?.style.removeProperty("--edge-fade-start-offset");
+			wrapper?.style.removeProperty("--edge-fade-start-size");
+			scroller.removeAttribute("data-fade-start-offset");
 		};
-		const updateClip = () => {
+		const updateFade = () => {
 			const headerRect = header.getBoundingClientRect();
-			const scrollerRect = scroller.getBoundingClientRect();
-			const covered = Math.max(0, headerRect.bottom - content.getBoundingClientRect().top);
-			content.style.clipPath = `inset(${covered}px 0 0 0)`;
-			setFadeOffset(covered > 0 && headerRect.top >= scrollerRect.top - 1 ? Math.round(headerRect.bottom - scrollerRect.top) : null);
+			const contentRect = content.getBoundingClientRect();
+			const { top, bottom } = scroller.getBoundingClientRect();
+			scroller.toggleAttribute("data-project-at-end", headerRect.top < bottom && contentRect.bottom >= bottom);
+			const covered = Math.max(0, headerRect.bottom - contentRect.top);
+			if (document.documentElement.dataset.windowTranslucent === "true") {
+				content.style.clipPath = `inset(${covered}px 0 0 0)`;
+			} else if (content.style.clipPath) {
+				content.style.removeProperty("clip-path");
+			}
+			if (!covered || headerRect.bottom <= top) {
+				if (scroller.hasAttribute("data-fade-start-offset")) clearFade();
+				return;
+			}
+			const remaining = Math.min(headerRect.height, Math.max(0, contentRect.bottom - headerRect.bottom));
+			wrapper?.style.setProperty("--edge-fade-start-offset", `${headerRect.bottom - top}px`);
+			wrapper?.style.setProperty("--edge-fade-start-size", `min(var(--edge-fade-size), ${remaining}px)`);
+			scroller.toggleAttribute("data-fade-start-offset", true);
 		};
-		updateClip();
-		scroller.addEventListener("scroll", updateClip, { passive: true });
-		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateClip);
+		updateFade();
+		scroller.addEventListener("scroll", updateFade, { passive: true });
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateFade);
+		observer?.observe(scroller);
 		observer?.observe(header);
 		observer?.observe(content);
 		if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
 		return () => {
-			scroller.removeEventListener("scroll", updateClip);
+			scroller.removeEventListener("scroll", updateFade);
 			observer?.disconnect();
 			content.style.removeProperty("clip-path");
-			setFadeOffset(null);
+			scroller.removeAttribute("data-project-at-end");
+			clearFade();
 		};
-	}, [activeProjectMatches, expanded, hasSessions, showAllSessions]);
+	}, [highlighted, expanded, hasSessions, showAllSessions]);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	const commitSessionOrder = useCallback(
@@ -2303,7 +2309,7 @@ const ProjectItem = memo(function ProjectItem({
 						ref={projectHeaderRef}
 						className={cn(
 							"group/project-row relative",
-							activeProjectMatches && "sticky top-0 z-20 group-data-[collapsible=icon]:static",
+							highlighted && expanded && hasSessions && "sticky top-0 z-20 group-data-[collapsible=icon]:static",
 						)}
 						data-project-drag-row=""
 						data-project-id={workspace.id}

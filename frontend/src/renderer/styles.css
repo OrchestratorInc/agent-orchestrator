@@ -1090,7 +1090,12 @@ html[data-window-translucent="true"] .sidebar-v2-sections {
 	background-color: var(--project-surface);
 }
 
-.sidebar-v2-projects [data-fade-start-offset]:has([data-active-project] > [data-project-drag-row].sticky) ~ .edge-fade-cap--start {
+html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-project] > [data-project-drag-row].sticky {
+	background-color: var(--project-surface);
+}
+
+.sidebar-v2-projects [data-project-at-end] ~ .edge-fade-cap--end,
+.sidebar-v2-projects [data-fade-start-offset] ~ .edge-fade-cap--start {
 	--edge-fade-surface: var(--project-surface);
 }
 
