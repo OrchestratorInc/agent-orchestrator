@@ -132,6 +132,7 @@ export function getSessionRowMarker(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	kanbanColumn?: KanbanColumn;
+	provisionState?: string;
 	scmStatus?: SessionStatus;
 	status: SessionStatus;
 	usageLimit?: SessionUsageLimit | null;
@@ -141,7 +142,7 @@ export function getSessionRowMarker(session: {
 	if (display === "Terminated" || sectionStatus === "terminated" || display === "Closed without merge") return null;
 
 	if (sessionNeedsInput(session)) return "input";
-	if (session.usageLimit) return "limit";
+	if (session.usageLimit && !isSessionRowWorking(session)) return "limit";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
 		return "attention";
@@ -212,12 +213,20 @@ export function formatSessionUsageLimit(
 	const parsed = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
 	let resetLabel = usageLimit.resetText?.trim() || "";
 	if (Number.isFinite(parsed)) {
+		const resetDate = new Date(parsed);
+		const nowDate = new Date(now);
+		const sameDay =
+			resetDate.getFullYear() === nowDate.getFullYear() &&
+			resetDate.getMonth() === nowDate.getMonth() &&
+			resetDate.getDate() === nowDate.getDate();
 		resetLabel = new Intl.DateTimeFormat(
 			language,
-			Math.abs(parsed - now) < 86_400_000
+			sameDay
 				? { hour: "numeric", minute: "2-digit" }
-				: { weekday: "short", hour: "numeric", minute: "2-digit" },
-		).format(parsed);
+				: compact
+					? { weekday: "short", hour: "numeric", minute: "2-digit" }
+					: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+		).format(resetDate);
 	} else if (compact) {
 		const wallClock = /^\d{4}-\d{2}-\d{2}\s+(\d{2}:\d{2})(?::\d{2})?$/.exec(resetLabel);
 		if (wallClock) resetLabel = wallClock[1];

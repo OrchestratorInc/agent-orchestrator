@@ -1008,13 +1008,6 @@ retryProjection:
 			s.LatestAssistantUpdate = ""
 		}
 	}
-	if s.UsageLimit != nil {
-		checkpoint.UsageLimit = s.UsageLimit
-	} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||
-		s.Event == "interrupt" || s.Event == "session-end" || s.Event == "session-start" ||
-		(s.Valid && (s.State == domain.ActivityActive || s.State == domain.ActivityExited)) {
-		checkpoint.UsageLimit = nil
-	}
 	// An explicit prompt submission or authoritative liveness probe is proof
 	// that an agent remains alive in the preserved shell. Other same-generation
 	// callbacks may have been delayed behind the process-exit report and cannot
@@ -1043,6 +1036,28 @@ retryProjection:
 		storedSubagentFacts = rec.Metadata.CodexActivityFacts
 		checkpoint.CodexActivityFacts = subagentFacts
 	}
+	// Hooks post from their own processes and are stamped when they fire, so one
+	// can reach AO after a later one: a delivered prompt's user-prompt-submit
+	// landing after the Stop that ended its turn left the session active for
+	// good (#6686). Once a signal has made the session idle, one that fired
+	// before that idle keeps its metadata but cannot change the state. The
+	// spawn's seeded idle is not a signal, so an early first hook still lands,
+	// and an exited session stays resumable.
+	lateSignal := false
+	if s.Valid && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
+		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
+		s.Timestamp.Before(rec.Activity.LastActivityAt) {
+		s.Valid, lateSignal = false, true
+	}
+	if s.SubagentID == "" && !lateSignal {
+		if s.UsageLimit != nil {
+			checkpoint.UsageLimit = s.UsageLimit
+		} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||
+			s.Event == "interrupt" || s.Event == "session-end" || s.Event == "session-start" ||
+			(s.Valid && (s.State == domain.ActivityActive || s.State == domain.ActivityExited)) {
+			checkpoint.UsageLimit = nil
+		}
+	}
 	// Event-tagged signals fold through the session's tool-flight state first:
 	// they may be suppressed (state write skipped) by the blocked-precedence
 	// rule, while their tracking side effects still land. Untagged signals
@@ -1070,19 +1085,6 @@ retryProjection:
 	var usageReactivator sessionUsageReactivator
 	if nativeSessionChanged {
 		usageReactivator = m.usageReactivator
-	}
-	// Hooks post from their own processes and are stamped when they fire, so one
-	// can reach AO after a later one: a delivered prompt's user-prompt-submit
-	// landing after the Stop that ended its turn left the session active for
-	// good (#6686). Once a signal has made the session idle, one that fired
-	// before that idle keeps its metadata but cannot change the state. The
-	// spawn's seeded idle is not a signal, so an early first hook still lands,
-	// and an exited session stays resumable.
-	lateSignal := false
-	if s.Valid && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
-		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
-		s.Timestamp.Before(rec.Activity.LastActivityAt) {
-		s.Valid, lateSignal = false, true
 	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)

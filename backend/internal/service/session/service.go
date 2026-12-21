@@ -2848,11 +2848,13 @@ func (s *Service) failedLatestTurns(ctx context.Context, records []domain.Sessio
 		errs := make(map[domain.SessionID]string, len(rows))
 		limits := make(map[domain.SessionID]*domain.SessionUsageLimit)
 		for id, row := range rows {
-			msg := row.ErrorMessage
-			if strings.TrimSpace(msg) == "" {
-				errs[id] = "the agent's turn failed without an error message"
-			} else {
-				errs[id] = msg
+			if !row.HasQueuedAfter {
+				msg := row.ErrorMessage
+				if strings.TrimSpace(msg) == "" {
+					errs[id] = "the agent's turn failed without an error message"
+				} else {
+					errs[id] = msg
+				}
 			}
 			if limit := chatTurnUsageLimit(row); limit != nil {
 				limits[id] = limit

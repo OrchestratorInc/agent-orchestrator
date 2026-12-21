@@ -3589,7 +3589,11 @@ function OrchestratorPreviewCard({
 										{workerLimit}
 									</span>
 								) : null}
-								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${workerLimitTitle ?? t(statusKey)}`}</span> : null}
+								{statusKey ? (
+									<span className="sr-only" data-orchestrator-preview-worker-status="">
+										{`, ${indicator === "limit" ? (workerLimitTitle ?? t(statusKey)) : workerLimitTitle ? `${t(statusKey)}, ${workerLimitTitle}` : t(statusKey)}`}
+									</span>
+								) : null}
 							</span>
 						);
 					})

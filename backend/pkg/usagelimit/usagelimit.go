@@ -214,7 +214,7 @@ var (
 	rateLimitPattern    = regexp.MustCompile(`(?i)\b(?:rate[_\s-]?limit(?:_error|\s+(?:reached|exceeded|hit))?|too many requests|throttl(?:ed|ing))\b`)
 	usageLimitInMessage = regexp.MustCompile(`(?i)\b(?:usage\s+limit|quota\s+(?:exceeded|exhausted|limit)|out of usage|usage credits|available quota)\b`)
 	resetWallClock      = regexp.MustCompile(`(?i)\b(?:will\s+)?resets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)`)
-	resetBareClock      = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+((?:tomorrow\s+)?(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm))`)
+	resetBareClock      = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+((?:tomorrow\s+)?(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*\([^)]+\))?)`)
 	resetAfterDuration  = regexp.MustCompile(`(?i)\b(?:(?:will\s+)?resets?\s+after|retry\s+after|try\s+again\s+in)\s+(\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:\s+\d+\s*(?:minutes?|mins?|m|seconds?|secs?|s))?)`)
 )
 

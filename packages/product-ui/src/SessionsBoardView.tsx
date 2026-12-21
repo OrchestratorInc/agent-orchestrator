@@ -81,6 +81,7 @@ export type BoardSessionStatusPresentation = {
 	className: string;
 	indicatorClassName: string;
 	label: string;
+	title?: string;
 	tone?: string;
 };
 
@@ -357,7 +358,7 @@ export function SessionCardView({
 		>
 			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
 			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
-			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
+			<span className="min-w-0 truncate" title={statusPresentation?.title ?? (statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined)}>
 				{renderedStatusLabel}
 				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
 			</span>

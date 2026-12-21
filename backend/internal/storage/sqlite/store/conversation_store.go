@@ -1240,13 +1240,16 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 	}
 	out := make(map[domain.SessionID]string, len(details))
 	for id, detail := range details {
+		if detail.HasQueuedAfter {
+			continue
+		}
 		out[id] = detail.ErrorMessage
 	}
 	return out, nil
 }
 
 // ListFailedLatestTurnDetails returns, for each of the given sessions whose
-// latest Chat turn failed, its error and timing facts for usage-limit display.
+// latest non-queued Chat turn failed, its error and timing facts for usage-limit display.
 func (s *Store) ListFailedLatestTurnDetails(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedLatestTurn, error) {
 	out := make(map[domain.SessionID]domain.FailedLatestTurn)
 	if len(ids) == 0 {
@@ -1265,6 +1268,7 @@ func (s *Store) ListFailedLatestTurnDetails(ctx context.Context, ids []domain.Se
 			ErrorMessage:       row.ErrorMessage,
 			CompletedAt:        nullTimeToTimePtr(row.CompletedAt),
 			UsageLimitResetsAt: nullTimeToTimePtr(row.UsageLimitResetsAt),
+			HasQueuedAfter:     row.HasQueuedAfter != 0,
 		}
 	}
 	return out, nil

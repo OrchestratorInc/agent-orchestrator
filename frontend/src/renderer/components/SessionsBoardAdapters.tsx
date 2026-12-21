@@ -103,6 +103,7 @@ export function toBoardSessionPresentation(
 				className: "text-warning",
 				indicatorClassName: "bg-warning",
 				label: formatSessionUsageLimit(session.usageLimit, appI18n.t, appI18n.language, { compact: true }),
+				title: formatSessionUsageLimit(session.usageLimit, appI18n.t, appI18n.language),
 				tone: "var(--color-warning)",
 			}
 		: undefined;

@@ -62,28 +62,44 @@ func (p *Plugin) DetectTerminalUsageLimit(output string, observedAt time.Time) (
 		return usagelimit.StopLimit{}, false
 	}
 	checked := 0
+	var block []string
 	for i := end - 1; i >= 0 && checked < 6; i-- {
 		trimmed := strings.TrimSpace(lines[i])
 		if trimmed == "" {
+			if len(block) > 0 {
+				break
+			}
 			continue
 		}
 		if strings.HasPrefix(trimmed, "❯") {
 			break
 		}
 		checked++
+		hasBullet := strings.HasPrefix(trimmed, "⏺")
 		candidate := trimmed
-		hasBullet := strings.HasPrefix(candidate, "⏺")
 		if hasBullet {
 			candidate = strings.TrimSpace(strings.TrimPrefix(candidate, "⏺"))
 		}
-		if !hasBullet && !strings.HasPrefix(strings.ToLower(candidate), "api error:") {
-			continue
-		}
-		if limit, ok := usagelimit.ParseStopLimit(candidate, &observedAt); ok {
-			return limit, true
+		block = append([]string{candidate}, block...)
+		if hasBullet || strings.HasPrefix(strings.ToLower(candidate), "api error:") {
+			joined := strings.Join(block, " ")
+			if isRefusalBanner(joined, observedAt) {
+				if limit, ok := usagelimit.ParseStopLimit(joined, &observedAt); ok {
+					return limit, true
+				}
+			}
+			block = nil
 		}
 	}
 	return usagelimit.StopLimit{}, false
+}
+
+func isRefusalBanner(text string, observedAt time.Time) bool {
+	if strings.HasPrefix(strings.ToLower(text), "api error:") {
+		return true
+	}
+	_, ok := usagelimit.Parse(text, &observedAt)
+	return ok
 }
 
 func isComposerRule(line string) bool {

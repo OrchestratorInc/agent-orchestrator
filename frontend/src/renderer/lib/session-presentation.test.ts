@@ -432,6 +432,7 @@ describe("session presentation", () => {
 			activity: { state: "active", lastActivityAt: "" },
 			usageLimit: { reason: "Rate limit (429)" },
 		});
+		expect(getSessionRowMarker(workingAgain)).toBeNull();
 		expect(getSessionRowIndicator(workingAgain)).toBe("working");
 	});
 });

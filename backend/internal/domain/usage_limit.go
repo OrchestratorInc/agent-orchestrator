@@ -63,10 +63,12 @@ func SessionUsageLimitFromStopLimit(limit usagelimit.StopLimit) *SessionUsageLim
 	return out
 }
 
-// FailedLatestTurn carries the latest failed Chat turn's error and limit timing
-// facts for batch session list enrichment.
+// FailedLatestTurn carries the latest non-queued failed Chat turn's error and
+// limit timing facts for batch session list enrichment. HasQueuedAfter is true
+// when a queued prompt is waiting behind that failed turn.
 type FailedLatestTurn struct {
 	ErrorMessage       string
 	CompletedAt        *time.Time
 	UsageLimitResetsAt *time.Time
+	HasQueuedAfter     bool
 }

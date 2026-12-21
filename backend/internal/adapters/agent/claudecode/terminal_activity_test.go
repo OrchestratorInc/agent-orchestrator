@@ -121,4 +121,17 @@ func TestDetectTerminalUsageLimitReads429BannerAboveIdleComposer(t *testing.T) {
 	if got, ok := plugin.DetectTerminalUsageLimit(staleScrollback, now); ok {
 		t.Fatalf("stale scrollback matched limit %+v, want false", got)
 	}
+
+	wrapped := "⏺ API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour.\n" +
+		"  Your limit will reset at 2026-12-18 14:54:31]\n\n" +
+		rule + "\n❯\n" + rule + "\n"
+	wrappedLimit, ok := plugin.DetectTerminalUsageLimit(wrapped, now)
+	if !ok || wrappedLimit.Reason != "Usage limit (429)" || wrappedLimit.ResetText != "2026-12-18 14:54:31" {
+		t.Fatalf("wrapped banner = (%+v, %v), want Usage limit (429) with reset time", wrappedLimit, ok)
+	}
+
+	prose := "⏺ Added rate limit handling.\n\n" + rule + "\n❯\n" + rule + "\n"
+	if got, ok := plugin.DetectTerminalUsageLimit(prose, now); ok {
+		t.Fatalf("assistant prose matched limit %+v, want false", got)
+	}
 }

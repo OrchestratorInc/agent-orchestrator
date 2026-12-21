@@ -236,6 +236,13 @@ func TestParseStopLimit(t *testing.T) {
 			resetAt: "2026-12-18T16:50:00Z",
 		},
 		{
+			name:      "quota refusal with non-IANA timezone preserved in resetText",
+			message:   "You've hit your limit · resets 10:20pm (PST)",
+			wantOK:    true,
+			reason:    "Usage limit reached",
+			resetText: "10:20pm (PST)",
+		},
+		{
 			name:      "quota refusal with date clock without timezone",
 			message:   "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM.",
 			wantOK:    true,
