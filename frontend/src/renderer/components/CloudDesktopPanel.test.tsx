@@ -617,6 +617,20 @@ describe("CloudDesktopPanel", () => {
 			}
 		});
 
+		it("offers the screenshot download only to someone who can control the desktop", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			renderPanel("ses-shot");
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+			const ws = FakeWebSocket.instances[0]!;
+			await screen.findByTestId("cloud-desktop-canvas");
+
+			ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: false, owner: "none", holding: false, width: 1280, height: 800 }) });
+			await waitFor(() => expect(screen.queryByTestId("cloud-desktop-screenshot-btn")).not.toBeInTheDocument());
+
+			ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }) });
+			expect(await screen.findByTestId("cloud-desktop-screenshot-btn")).toBeInTheDocument();
+		});
+
 		it("disables Start for someone the control plane says can't start the desktop", async () => {
 			vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: false, available: true, canStart: false }) }));
 			renderPanel("ses-viewer");
