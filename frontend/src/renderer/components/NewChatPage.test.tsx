@@ -626,6 +626,9 @@ describe("NewChatPage", () => {
 		await act(async () => {
 			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
 		});
+		const saved = JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local;
+		expect(saved.settings.settings).toMatchObject({ model: "gpt-6" });
+		expect(saved.settings.settings).not.toHaveProperty("reasoningEffort");
 		h.launch.mockReturnValue(new Promise<string>(() => undefined));
 		act(() => { void h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
 		await waitFor(() => expect(h.launch).toHaveBeenCalledTimes(2));

@@ -476,7 +476,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				throw Object.assign(new Error(t("newTask.unableToStart")), { code: "TASK_RETARGETED" });
 			}
 			const launch = taskRef.current;
-			const settings = saved?.settings ?? barRef.current;
+			let settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, clientRequestId: saved?.clientRequestId, dropped: saved?.dropped, projectId: target.projectId, replay, settings });
@@ -488,7 +488,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				droppedPicks: saved?.dropped,
 				onFallback: (fallback) => {
 					if (live.detached || readPendingLaunches()[hostKey]?.clientMessageId !== clientMessageId) return;
-					writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, settings, ...fallback });
+					const shown = withoutDroppedPicks(settings, fallback.dropped, launch.chatModels);
+					// Unsaved, a lost answer would retry the refused request instead of this one.
+					if (!writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, ...fallback, settings: shown })) {
+						throw Object.assign(new Error(t("newTask.unableToStart")), { name: "TaskCreateError", code: "PENDING_LAUNCH_UNSAVED" });
+					}
+					settings = shown;
+					setLaunched(shown);
 				},
 				attachments,
 			});
@@ -903,12 +909,28 @@ function readPendingLaunch(hostKey: string, scope: { sessionId: string; incarnat
 	return clientMessageId === undefined || saved.clientMessageId === clientMessageId ? saved : undefined;
 }
 
-function writePendingLaunch(hostKey: string, launch: PendingLaunch): void {
+function writePendingLaunch(hostKey: string, launch: PendingLaunch): boolean {
 	try {
 		window.localStorage.setItem(PENDING_LAUNCH_KEY, JSON.stringify({ ...readPendingLaunches(), [hostKey]: launch }));
+		return true;
 	} catch {
 		// Without it a retry after a reload rebuilds the request from the current picks.
+		return false;
 	}
+}
+
+/** The bar a send shows once a fallback left out its saved model or effort; the default it gets is not guessed. */
+function withoutDroppedPicks(launch: LaunchSettings, dropped: DroppedPicks, models: ChatModel[]): LaunchSettings {
+	const settings = {
+		...launch.settings,
+		...(dropped.model !== undefined ? { model: undefined } : {}),
+		...(dropped.effort !== undefined ? { reasoningEffort: undefined } : {}),
+	};
+	if (!launch.configOptions) return { ...launch, settings };
+	if (dropped.model !== undefined) return { ...launch, settings, configOptions: undefined, models };
+	if (dropped.effort === undefined) return { ...launch, settings };
+	const effortIds = new Set(partitionConfigOptions(launch.configOptions).effort.map((option) => option.id));
+	return { ...launch, settings, configOptions: launch.configOptions.map((option) => effortIds.has(option.id) ? { ...option, currentValue: "default" } : option) };
 }
 
 /** Drops this host's saved send; with an id, only when it is still that send. */

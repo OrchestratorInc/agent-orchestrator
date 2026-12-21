@@ -1493,6 +1493,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				const fallbackRequestId = `${createRequest.clientRequestId}-agent-default`.slice(-128);
 				if (replay) onFallback?.({ replay: { ...replay, ...drops }, clientRequestId: fallbackRequestId, dropped: { model: droppedModel, effort: droppedEffort } });
 				sessionId = await createChecked({ ...createRequest, ...drops, clientRequestId: fallbackRequestId });
+			}
+			if (droppedModel !== undefined || droppedEffort !== undefined) {
 				const agent = selectedAgentLabel || selectedAgent || "";
 				useUiStore.getState().showGlobalToast(
 					droppedModel !== undefined
