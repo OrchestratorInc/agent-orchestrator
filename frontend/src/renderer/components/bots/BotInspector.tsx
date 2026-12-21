@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { useCloudCp } from "../../hooks/useCloudCp";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
@@ -221,9 +222,12 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const previewUrl = home.previewUrl?.trim() || undefined;
 	const previewUnavailable = sessionPreviewUnavailable(home, hostId);
+	const cloudCp = useCloudCp();
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
+		cloudAgentBrowser: home.cloud && cloudCp.ready ? { baseUrl: cloudCp.baseUrl, orgId: home.cloud.orgId, sessionId: home.id } : undefined,
+		isCloudSession: Boolean(home.cloud),
 		active: panelOpen && isBrowserInspectorView(view),
 		poppedOut: false,
 		previewUnavailable,
