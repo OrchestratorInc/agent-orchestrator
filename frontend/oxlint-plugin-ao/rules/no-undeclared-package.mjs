@@ -14,9 +14,9 @@ export function declares(manifest, name, typeOnly = false) {
 	return name === manifest.name || [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies].some((listed) => listed && (name in listed || (typeOnly && types in listed)));
 }
 
-function isTypeOnly({ type, importKind, exportKind, specifiers = [] }) {
-	if (type === "TSImportType" || importKind === "type" || exportKind === "type") return true;
-	return specifiers.length > 0 && specifiers.every((specifier) => specifier.importKind === "type" || specifier.exportKind === "type");
+/** `import { type T }` does not count: with verbatimModuleSyntax the import itself stays in the output. */
+function isTypeOnly({ type, importKind, exportKind }) {
+	return type === "TSImportType" || importKind === "type" || exportKind === "type";
 }
 
 const manifests = new Map();

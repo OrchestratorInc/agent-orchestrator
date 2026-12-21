@@ -218,6 +218,7 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-undeclared-package)",
 			"ao(no-undeclared-package)",
 			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
 			"ao(require-suppression-reason)",
