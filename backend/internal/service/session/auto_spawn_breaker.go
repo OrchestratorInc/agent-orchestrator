@@ -96,6 +96,9 @@ type autoSpawnStreak struct {
 type autoSpawnBreaker struct {
 	mu      sync.Mutex
 	streaks map[autoSpawnKey]*autoSpawnStreak
+	// fallbacks holds the Chat keys whose last default-mode start fell back
+	// to Terminal, so the next such start is admitted as that Terminal launch.
+	fallbacks map[autoSpawnKey]bool
 }
 
 // current returns key's streak, dropping it when the project's agent settings
@@ -119,6 +122,11 @@ type autoSpawnAttempt struct {
 	// configuration under its admitted settings. Its success ends only those,
 	// and only if they were not replaced since.
 	clears map[autoSpawnKey]*autoSpawnStreak
+	// settings and trace let settlement move the outcome to the mode the
+	// manager actually launched, when a default Chat start fell back.
+	settings string
+	trace    *sessionmanager.SpawnTrace
+	implicit bool // runs in Chat only because Chat is the default
 }
 type autoSpawnAttemptKey struct{}
 
@@ -135,17 +143,8 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
 	}
 	if !automatic {
-		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
-		for other := range b.streaks {
-			// Match first: current drops streaks whose settings differ, which
-			// must never touch another project's or configuration's pause.
-			if !other.sameLaunch(key) {
-				continue
-			}
-			if streak := b.current(other, settings); streak != nil {
-				attempt.clears[other] = streak
-			}
-		}
+		attempt := &autoSpawnAttempt{key: key, settings: settings}
+		b.collectClears(attempt)
 		return attempt, nil
 	}
 	streak := b.current(key, settings)
@@ -160,7 +159,65 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
-	return &autoSpawnAttempt{key: key, state: streak, automatic: true}, nil
+	return &autoSpawnAttempt{key: key, state: streak, automatic: true, settings: settings}, nil
+}
+
+func (b *autoSpawnBreaker) collectClears(attempt *autoSpawnAttempt) {
+	attempt.clears = map[autoSpawnKey]*autoSpawnStreak{}
+	for other := range b.streaks {
+		// Match first: current drops streaks whose settings differ, which
+		// must never touch another project's or configuration's pause.
+		if !other.sameLaunch(attempt.key) {
+			continue
+		}
+		if streak := b.current(other, attempt.settings); streak != nil {
+			attempt.clears[other] = streak
+		}
+	}
+}
+
+// relaunch moves an unsettled attempt to the mode the start actually ran in,
+// so a default Chat start that fell back to Terminal counts as, and recovers,
+// that Terminal launch. It is not refused: the start already ran.
+func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.SessionMode) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if attempt.settled || mode == "" || attempt.key.mode == mode {
+		return
+	}
+	if attempt.state != nil && attempt.state.probing && b.streaks[attempt.key] == attempt.state {
+		// The probe never reached its own mode, so the pause starts a new cooldown.
+		attempt.state.probing = false
+	}
+	if attempt.implicit {
+		chat := attempt.key
+		chat.mode = domain.SessionModeChat
+		if mode == domain.SessionModeTUI {
+			if b.fallbacks == nil {
+				b.fallbacks = map[autoSpawnKey]bool{}
+			}
+			b.fallbacks[chat] = true
+		} else {
+			delete(b.fallbacks, chat)
+		}
+	}
+	attempt.key.mode = mode
+	if !attempt.automatic {
+		b.collectClears(attempt)
+		return
+	}
+	streak := b.current(attempt.key, attempt.settings)
+	if streak == nil {
+		streak = &autoSpawnStreak{settings: attempt.settings}
+		b.streaks[attempt.key] = streak
+	}
+	attempt.state = streak
+}
+
+func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.fallbacks[key]
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -281,9 +338,13 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			byAgent := agentSpawn(cfg)
 			requested := requestedSpawnMode(cfg.RequestedMode, harness)
 			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg.Kind, requested), agent: byAgent}
+			implicit := s.implicitChat(ctx, cfg.Kind, requested, key.mode)
+			if implicit && s.autoSpawns.fallsBack(key) {
+				key.mode = domain.SessionModeTUI
+			}
 			var pause *domain.AutoSpawnPause
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
-			if pause != nil && s.implicitChat(ctx, cfg.Kind, requested, key.mode) && chatFallbackCode(pause.ErrorCode) {
+			if pause != nil && implicit && key.mode == domain.SessionModeChat && chatFallbackCode(pause.ErrorCode) {
 				// The manager falls back to Terminal for this failure, so the start
 				// is admitted and counted as the Terminal launch it becomes.
 				key.mode = domain.SessionModeTUI
@@ -301,6 +362,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, pause.Message),
 					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
+			attempt.implicit = implicit
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
 	}
@@ -317,6 +379,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if attempt == nil {
 		return
 	}
+	s.autoSpawns.relaunch(attempt, attempt.trace.Facts().Mode)
 	if ready {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
