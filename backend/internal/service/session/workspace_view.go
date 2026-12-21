@@ -245,13 +245,19 @@ func isDefaultBranchView(name, ref, defaultName, defaultRef string) bool {
 	if defaultName == "" {
 		return false
 	}
-	if name == defaultName || ref == "refs/remotes/origin/"+defaultName {
+	if name == defaultName {
 		return true
 	}
 	if defaultRef == "" {
 		return false
 	}
-	return ref == defaultRef || ref == "refs/remotes/"+defaultRef
+	if ref == defaultRef || ref == "refs/remotes/"+defaultRef {
+		return true
+	}
+	if defaultRef == defaultName || defaultRef == "refs/heads/"+defaultName {
+		return ref == "refs/remotes/origin/"+defaultName
+	}
+	return false
 }
 
 // viewDefaultBranch names the default branch a branch view measures from,

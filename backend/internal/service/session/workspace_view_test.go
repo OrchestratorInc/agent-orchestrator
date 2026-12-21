@@ -206,6 +206,33 @@ func TestBranchViewOnRemoteDefaultBranchListsRecentCommits(t *testing.T) {
 			t.Fatalf("commits = %+v, want only the fork commit", history.Commits)
 		}
 	})
+
+	t.Run("fork origin default ref keeps since_base when upstream is default remote", func(t *testing.T) {
+		repo := newWorkspaceRepo(t)
+		runGit(t, repo, "branch", "-M", "main")
+		upstreamBase := gitHead(t, repo)
+		runGit(t, repo, "remote", "add", "origin", "https://github.com/fork/repo.git")
+		runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/repo.git")
+		runGit(t, repo, "config", "checkout.defaultRemote", "upstream")
+		runGit(t, repo, "update-ref", "refs/remotes/upstream/main", upstreamBase)
+		runGit(t, repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+		runGit(t, repo, "switch", "-c", "fork-origin-main")
+		originTip := commitWorkspaceFile(t, repo, "fork.txt", "fork\n", "fork commit on origin/main")
+		runGit(t, repo, "update-ref", "refs/remotes/origin/main", originTip)
+		runGit(t, repo, "switch", "-c", "session", "main")
+
+		history, err := workspaceReviewService(t, repo).GetWorkspaceHistory(context.Background(), "ao-1", WorkspaceView{Branch: "refs/remotes/origin/main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "refs/remotes/origin/main", TipSHA: originTip, BaseSHA: upstreamBase, BaseRef: "refs/remotes/upstream/main", RangeMode: WorkspaceRangeSinceBase}
+		if history.View != want {
+			t.Fatalf("view = %+v, want %+v", history.View, want)
+		}
+		if len(history.Commits) != 1 || history.Commits[0].SHA != originTip {
+			t.Fatalf("commits = %+v, want only the fork commit on origin/main", history.Commits)
+		}
+	})
 }
 
 func TestBranchViewWithoutDefaultBranchStartsAtTheRootCommit(t *testing.T) {
