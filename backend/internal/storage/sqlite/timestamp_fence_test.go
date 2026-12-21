@@ -143,9 +143,35 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// rows only ever hold canonical timestamps (the table postdates the legacy
 	// encodings), and repair removes any emitted CDC rows transactionally.
 	// conversation_messages_cdc_* fire only on inserts or revision changes, neither of which repair writes.
-	const reviewed = "537997a73be70273197337090ecd34e905e1c69b481ab8f51b07da55c2f594fe"
+	// report_delivery_events_no_update allows representation-only non-UTC to UTC
+	// occurred_at repair; report_delivery_events_no_delete never fires on updates.
+	const reviewed = "2b5a7f842d791dc456b24f5f964770a9c88cc62ee9773fc4157366dc5580968f"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
+	}
+}
+
+func TestReportDeliveryEventsAppendOnlyAllowsTimestampRepair(t *testing.T) {
+	db := openMigratedTestDB(t)
+	if _, err := db.Exec(`INSERT INTO report_delivery_events(report_id, session_id, project_id, from_state, to_state, cause, reason, occurred_at)
+ VALUES('rpt_1', 's1', 'p1', '', 'pending', 'emitted', '', '2026-10-21 09:00:00 +0530 IST')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE report_delivery_events SET reason = 'tampered' WHERE report_id = 'rpt_1'`); err == nil {
+		t.Fatal("expected semantic UPDATE on report_delivery_events to abort")
+	}
+	if _, err := db.Exec(`DELETE FROM report_delivery_events WHERE report_id = 'rpt_1'`); err == nil {
+		t.Fatal("expected DELETE on report_delivery_events to abort")
+	}
+	if err := repairTimestamps(context.Background(), db); err != nil {
+		t.Fatalf("timestamp repair on report_delivery_events: %v", err)
+	}
+	var raw string
+	if err := db.QueryRow(`SELECT CAST(occurred_at AS TEXT) FROM report_delivery_events WHERE report_id = 'rpt_1'`).Scan(&raw); err != nil || !strings.HasSuffix(raw, "+0000 UTC") {
+		t.Fatalf("repaired occurred_at = %q err=%v", raw, err)
+	}
+	if _, err := db.Exec(`UPDATE report_delivery_events SET occurred_at = '2026-10-22 00:00:00 +0000 UTC' WHERE report_id = 'rpt_1'`); err == nil {
+		t.Fatal("expected UTC occurred_at mutation on report_delivery_events to abort")
 	}
 }
 

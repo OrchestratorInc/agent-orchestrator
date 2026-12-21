@@ -9971,6 +9971,91 @@ paths:
       summary: Persist a worker report for later orchestrator delivery
       tags:
       - reports
+  /api/v1/reports/deliveries/events:
+    get:
+      operationId: listReportDeliveryEvents
+      parameters:
+      - description: Filter delivery events to one report id.
+        in: query
+        name: reportId
+        schema:
+          description: Filter delivery events to one report id.
+          type: string
+      - description: Filter delivery events to one worker session id.
+        in: query
+        name: sessionId
+        schema:
+          description: Filter delivery events to one worker session id.
+          type: string
+      - description: Filter delivery events to one project id.
+        in: query
+        name: projectId
+        schema:
+          description: Filter delivery events to one project id.
+          type: string
+      - description: Maximum number of recent delivery events to return (default 100,
+          max 500).
+        in: query
+        name: limit
+        schema:
+          description: Maximum number of recent delivery events to return (default
+            100, max 500).
+          maximum: 500
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersListReportDeliveryEventsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List append-only report delivery state transition events
+      tags:
+      - reports
+  /api/v1/reports/deliveries/stuck:
+    get:
+      operationId: listStuckReportDeliveries
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersListStuckReportDeliveriesResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Inspect stuck and failed report deliveries with a rolling 7-day summary
+      tags:
+      - reports
   /api/v1/reviews/{reviewId}/conversation:
     get:
       operationId: getReviewerConversation
@@ -28478,6 +28563,27 @@ components:
       required:
       - sets
       type: object
+    ControllersListReportDeliveryEventsResponse:
+      properties:
+        events:
+          items:
+            $ref: '#/components/schemas/ControllersReportDeliveryEventResponse'
+          type: array
+      required:
+      - events
+      type: object
+    ControllersListStuckReportDeliveriesResponse:
+      properties:
+        groups:
+          items:
+            $ref: '#/components/schemas/ControllersStuckReportDeliveryGroupResponse'
+          type: array
+        summary:
+          $ref: '#/components/schemas/ControllersReportDeliverySummaryResponse'
+      required:
+      - groups
+      - summary
+      type: object
     ControllersMoveImportTranscript:
       properties:
         agentSessionId:
@@ -28919,6 +29025,68 @@ components:
           $ref: '#/components/schemas/ReposetupRepoSetupProgress'
         result:
           $ref: '#/components/schemas/ReposetupRepoSetupResult'
+      type: object
+    ControllersReportDeliveryEventResponse:
+      properties:
+        cause:
+          type: string
+        fromState:
+          type: string
+        id:
+          format: int64
+          type: integer
+        occurredAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        reason:
+          type: string
+        reportId:
+          type: string
+        sessionId:
+          type: string
+        toState:
+          type: string
+      required:
+      - id
+      - reportId
+      - sessionId
+      - projectId
+      - toState
+      - cause
+      - occurredAt
+      type: object
+    ControllersReportDeliverySummaryResponse:
+      properties:
+        abandoned:
+          format: int64
+          type: integer
+        acknowledged:
+          format: int64
+          type: integer
+        claimed:
+          format: int64
+          type: integer
+        failed:
+          format: int64
+          type: integer
+        pending:
+          format: int64
+          type: integer
+        total:
+          format: int64
+          type: integer
+        windowDays:
+          type: integer
+      required:
+      - windowDays
+      - total
+      - acknowledged
+      - pending
+      - claimed
+      - failed
+      - abandoned
       type: object
     ControllersRequestRereviewRequest:
       properties:
@@ -29464,6 +29632,48 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersStuckReportDeliveryGroupResponse:
+      properties:
+        ageSeconds:
+          format: double
+          type: number
+        attempts:
+          format: int64
+          type: integer
+        cause:
+          type: string
+        causeClass:
+          type: string
+        deliveries:
+          type: integer
+        oldestReportAt:
+          type: string
+        projectId:
+          type: string
+        recipient:
+          type: string
+        reportId:
+          type: string
+        sessionId:
+          type: string
+        sessionIds:
+          items:
+            type: string
+          type: array
+        terminal:
+          type: boolean
+      required:
+      - projectId
+      - sessionId
+      - reportId
+      - recipient
+      - causeClass
+      - attempts
+      - ageSeconds
+      - oldestReportAt
+      - deliveries
+      - terminal
       type: object
     ControllersUpdateClaudeInChromeRequest:
       properties:

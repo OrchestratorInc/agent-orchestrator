@@ -113,6 +113,59 @@ type ListReportsQuery struct {
 	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
 }
 
+type StuckReportDeliveryGroupResponse struct {
+	ProjectID      string   `json:"projectId"`
+	SessionID      string   `json:"sessionId"`
+	SessionIDs     []string `json:"sessionIds,omitempty"`
+	ReportID       string   `json:"reportId"`
+	Recipient      string   `json:"recipient"`
+	CauseClass     string   `json:"causeClass"`
+	Cause          string   `json:"cause,omitempty"`
+	Attempts       int64    `json:"attempts"`
+	AgeSeconds     float64  `json:"ageSeconds"`
+	OldestReportAt string   `json:"oldestReportAt"`
+	Deliveries     int      `json:"deliveries"`
+	Terminal       bool     `json:"terminal"`
+}
+
+type ReportDeliverySummaryResponse struct {
+	WindowDays   int   `json:"windowDays"`
+	Total        int64 `json:"total"`
+	Acknowledged int64 `json:"acknowledged"`
+	Pending      int64 `json:"pending"`
+	Claimed      int64 `json:"claimed"`
+	Failed       int64 `json:"failed"`
+	Abandoned    int64 `json:"abandoned"`
+}
+
+type ListStuckReportDeliveriesResponse struct {
+	Groups  []StuckReportDeliveryGroupResponse `json:"groups"`
+	Summary ReportDeliverySummaryResponse      `json:"summary"`
+}
+
+type ReportDeliveryEventResponse struct {
+	ID         int64     `json:"id"`
+	ReportID   string    `json:"reportId"`
+	SessionID  string    `json:"sessionId"`
+	ProjectID  string    `json:"projectId"`
+	FromState  string    `json:"fromState,omitempty"`
+	ToState    string    `json:"toState"`
+	Cause      string    `json:"cause"`
+	Reason     string    `json:"reason,omitempty"`
+	OccurredAt time.Time `json:"occurredAt"`
+}
+
+type ListReportDeliveryEventsQuery struct {
+	ReportID  string `query:"reportId,omitempty" description:"Filter delivery events to one report id."`
+	SessionID string `query:"sessionId,omitempty" description:"Filter delivery events to one worker session id."`
+	ProjectID string `query:"projectId,omitempty" description:"Filter delivery events to one project id."`
+	Limit     int    `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum number of recent delivery events to return (default 100, max 500)."`
+}
+
+type ListReportDeliveryEventsResponse struct {
+	Events []ReportDeliveryEventResponse `json:"events"`
+}
+
 // CreateFollowUpRequest sets a timer (delaySeconds) or an event watch (workerId and state).
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`

@@ -130,11 +130,12 @@ SET delivery_state = 'pending', available_at = sqlc.arg(available_at),
 WHERE id = sqlc.arg(id) AND delivery_state = 'claimed' AND claim_token = sqlc.arg(claim_token)
 RETURNING *;
 
--- name: RequeueClaimedReports :execrows
+-- name: RequeueClaimedReports :many
 UPDATE reports
 SET delivery_state = 'pending', claim_token = '', claimed_at = NULL,
     last_error = 'delivery claim recovered after daemon restart'
-WHERE delivery_state = 'claimed';
+WHERE delivery_state = 'claimed'
+RETURNING *;
 
 -- name: IncrementUnacknowledgedReportBatch :many
 UPDATE reports
@@ -143,17 +144,19 @@ WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
 
--- name: AbandonSubagentReports :exec
+-- name: AbandonSubagentReports :many
 -- What subagents had for a session that was stopped or has ended.
 UPDATE reports
 SET delivery_state = 'abandoned'
 WHERE target_session_id = sqlc.arg(target_session_id) AND delivery_state = 'pending'
-  AND session_id IN (SELECT id FROM sessions WHERE kind = 'subagent');
+  AND session_id IN (SELECT id FROM sessions WHERE kind = 'subagent')
+RETURNING *;
 
--- name: AbandonReportsFrom :exec
+-- name: AbandonReportsFrom :many
 UPDATE reports
 SET delivery_state = 'abandoned'
-WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'pending';
+WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery_state = 'pending'
+RETURNING *;
 
 -- name: AwaitsSubagents :one
 -- A subagent owes a result until it has reported on its newest turn, and the
@@ -195,12 +198,13 @@ SET filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter
     available_at = sqlc.arg(available_at)
 WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
 
--- name: RetireFilteredReport :execrows
+-- name: RetireFilteredReport :many
 UPDATE reports
 SET delivery_state = 'acknowledged', claim_token = sqlc.arg(claim_token),
     claimed_at = sqlc.arg(retired_at), acknowledged_at = sqlc.arg(retired_at),
     filter_decision = sqlc.arg(filter_decision), filter_reason = sqlc.arg(filter_reason)
-WHERE id = sqlc.arg(id) AND delivery_state = 'pending';
+WHERE id = sqlc.arg(id) AND delivery_state = 'pending'
+RETURNING *;
 
 -- name: AddReportRepeats :execrows
 UPDATE reports
@@ -258,3 +262,22 @@ LIMIT sqlc.arg(row_limit);
 -- name: DeleteReportsByIDs :execrows
 DELETE FROM reports
 WHERE delivery_state = 'acknowledged' AND id IN (sqlc.slice(ids));
+
+-- name: ListStuckReportCandidates :many
+SELECT * FROM reports
+WHERE delivery_state = 'failed'
+   OR (
+       delivery_state IN ('pending', 'claimed')
+       AND (
+           delivery_attempts >= sqlc.arg(attempt_threshold)
+           OR available_at <= sqlc.arg(overdue_cutoff)
+           OR (delivery_attempts > 0 AND created_at <= sqlc.arg(age_cutoff))
+       )
+   )
+ORDER BY created_at, id;
+
+-- name: ListReportDeliveryStateCountsSince :many
+SELECT delivery_state, COUNT(*) AS report_count
+FROM reports
+WHERE created_at >= sqlc.arg(since)
+GROUP BY delivery_state;

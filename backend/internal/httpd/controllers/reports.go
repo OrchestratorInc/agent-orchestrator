@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -23,6 +24,11 @@ type reportProjectReader interface {
 	ListProject(context.Context, domain.ProjectID, ...domain.SessionID) ([]domain.ReportRecord, error)
 }
 
+type reportDeliveryDiagnosticsReader interface {
+	ListStuckDeliveries(context.Context) ([]domain.StuckReportDeliveryGroup, domain.ReportDeliverySummary, error)
+	ListDeliveryEvents(context.Context, domain.ReportDeliveryEventFilter) ([]domain.ReportDeliveryEvent, error)
+}
+
 // ReportsController owns the /reports routes.
 type ReportsController struct{ Svc ReportService }
 
@@ -30,6 +36,8 @@ type ReportsController struct{ Svc ReportService }
 func (c *ReportsController) Register(r chi.Router) {
 	r.Post("/reports", c.create)
 	r.Get("/reports", c.list)
+	r.Get("/reports/deliveries/stuck", c.listStuckDeliveries)
+	r.Get("/reports/deliveries/events", c.listDeliveryEvents)
 }
 
 func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
@@ -106,4 +114,101 @@ func (c *ReportsController) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, CreateReportResponse{ID: rec.ID})
+}
+
+func (c *ReportsController) listStuckDeliveries(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/reports/deliveries/stuck")
+		return
+	}
+	reader, ok := c.Svc.(reportDeliveryDiagnosticsReader)
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/reports/deliveries/stuck")
+		return
+	}
+	groups, summary, err := reader.ListStuckDeliveries(r.Context())
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "REPORT_STUCK_LIST_FAILED", "Unable to inspect stuck report deliveries")
+		return
+	}
+	resp := ListStuckReportDeliveriesResponse{
+		Groups: make([]StuckReportDeliveryGroupResponse, len(groups)),
+		Summary: ReportDeliverySummaryResponse{
+			WindowDays:   summary.WindowDays,
+			Total:        summary.Total,
+			Acknowledged: summary.Acknowledged,
+			Pending:      summary.Pending,
+			Claimed:      summary.Claimed,
+			Failed:       summary.Failed,
+			Abandoned:    summary.Abandoned,
+		},
+	}
+	for i, group := range groups {
+		sessionIDs := make([]string, len(group.SessionIDs))
+		for j, id := range group.SessionIDs {
+			sessionIDs[j] = string(id)
+		}
+		resp.Groups[i] = StuckReportDeliveryGroupResponse{
+			ProjectID:      string(group.ProjectID),
+			SessionID:      string(group.SessionID),
+			SessionIDs:     sessionIDs,
+			ReportID:       group.ReportID,
+			Recipient:      group.Recipient,
+			CauseClass:     group.CauseClass,
+			Cause:          group.Cause,
+			Attempts:       group.Attempts,
+			AgeSeconds:     group.Age.Seconds(),
+			OldestReportAt: group.OldestReportAt.UTC().Format(time.RFC3339),
+			Deliveries:     group.Deliveries,
+			Terminal:       group.Terminal,
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (c *ReportsController) listDeliveryEvents(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/reports/deliveries/events")
+		return
+	}
+	reader, ok := c.Svc.(reportDeliveryDiagnosticsReader)
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/reports/deliveries/events")
+		return
+	}
+	q := r.URL.Query()
+	limit := 0
+	if rawLimit := q.Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "REPORT_EVENTS_LIMIT_INVALID", "limit must be a positive integer", nil)
+			return
+		}
+		limit = parsed
+	}
+	events, err := reader.ListDeliveryEvents(r.Context(), domain.ReportDeliveryEventFilter{
+		ReportID:  q.Get("reportId"),
+		SessionID: domain.SessionID(q.Get("sessionId")),
+		ProjectID: domain.ProjectID(q.Get("projectId")),
+		Limit:     limit,
+	})
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "REPORT_EVENTS_LIST_FAILED", "Unable to list report delivery events")
+		return
+	}
+	resp := ListReportDeliveryEventsResponse{Events: make([]ReportDeliveryEventResponse, len(events))}
+	for i, event := range events {
+		resp.Events[i] = ReportDeliveryEventResponse{
+			ID:         event.ID,
+			ReportID:   event.ReportID,
+			SessionID:  string(event.SessionID),
+			ProjectID:  string(event.ProjectID),
+			FromState:  string(event.FromState),
+			ToState:    string(event.ToState),
+			Cause:      string(event.Cause),
+			Reason:     event.Reason,
+			OccurredAt: event.OccurredAt.UTC(),
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
 }

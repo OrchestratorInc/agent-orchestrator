@@ -57,9 +57,36 @@ type doctorCheck struct {
 }
 
 type doctorReport struct {
-	OK       bool          `json:"ok"`
-	Failures int           `json:"failures"`
-	Checks   []doctorCheck `json:"checks"`
+	OK              bool                   `json:"ok"`
+	Failures        int                    `json:"failures"`
+	Checks          []doctorCheck          `json:"checks"`
+	StuckDeliveries []doctorStuckDelivery  `json:"stuckDeliveries,omitempty"`
+	DeliverySummary *doctorDeliverySummary `json:"deliverySummary,omitempty"`
+}
+
+type doctorStuckDelivery struct {
+	ProjectID      string   `json:"projectId"`
+	SessionID      string   `json:"sessionId"`
+	SessionIDs     []string `json:"sessionIds,omitempty"`
+	ReportID       string   `json:"reportId"`
+	Recipient      string   `json:"recipient"`
+	CauseClass     string   `json:"causeClass"`
+	Cause          string   `json:"cause,omitempty"`
+	Attempts       int64    `json:"attempts"`
+	AgeSeconds     float64  `json:"ageSeconds"`
+	OldestReportAt string   `json:"oldestReportAt"`
+	Deliveries     int      `json:"deliveries"`
+	Terminal       bool     `json:"terminal"`
+}
+
+type doctorDeliverySummary struct {
+	WindowDays   int   `json:"windowDays"`
+	Total        int64 `json:"total"`
+	Acknowledged int64 `json:"acknowledged"`
+	Pending      int64 `json:"pending"`
+	Claimed      int64 `json:"claimed"`
+	Failed       int64 `json:"failed"`
+	Abandoned    int64 `json:"abandoned"`
 }
 
 const (
@@ -68,6 +95,7 @@ const (
 	doctorSectionAgents         = "Agent harnesses"
 	doctorSectionGitHub         = "GitHub"
 	doctorSectionGitLab         = "GitLab"
+	doctorSectionDeliveries     = "Deliveries"
 	minGitVersion               = "2.25.0"
 	githubDoctorUserAgent       = "ao-agent-orchestrator/doctor"
 	gitlabDoctorUserAgent       = "ao-agent-orchestrator/doctor"
@@ -142,6 +170,8 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			checks := ctx.runDoctor(cmd.Context())
+			deliveryChecks, stuckDeliveries, deliverySummary := ctx.checkReportDeliveries(cmd.Context())
+			checks = append(checks, deliveryChecks...)
 			failures := 0
 			for _, check := range checks {
 				if check.Level == doctorFail {
@@ -151,7 +181,11 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 
 			if asJSON {
 				if err := writeJSON(cmd.OutOrStdout(), doctorReport{
-					OK: failures == 0, Failures: failures, Checks: checks,
+					OK:              failures == 0,
+					Failures:        failures,
+					Checks:          checks,
+					StuckDeliveries: stuckDeliveries,
+					DeliverySummary: deliverySummary,
 				}); err != nil {
 					return err
 				}
@@ -352,6 +386,91 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
 	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks
+}
+
+func (c *commandContext) checkReportDeliveries(ctx context.Context) ([]doctorCheck, []doctorStuckDelivery, *doctorDeliverySummary) {
+	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	var out struct {
+		Groups  []doctorStuckDelivery `json:"groups"`
+		Summary doctorDeliverySummary `json:"summary"`
+	}
+	if err := c.getJSON(probeCtx, "reports/deliveries/stuck", &out); err != nil {
+		if errors.Is(err, errDaemonNotRunning) {
+			return nil, nil, nil
+		}
+		return []doctorCheck{{
+			Level:   doctorWarn,
+			Section: doctorSectionDeliveries,
+			Name:    "report-deliveries",
+			Message: fmt.Sprintf("could not inspect report deliveries from the daemon: %v", err),
+		}}, nil, nil
+	}
+	summary := out.Summary
+	if len(out.Groups) == 0 {
+		msg := "no stuck or failed report deliveries"
+		if summary.Total > 0 {
+			msg = fmt.Sprintf("%s (%dd: %d acknowledged, %d pending, %d failed)", msg, summary.WindowDays, summary.Acknowledged, summary.Pending, summary.Failed)
+		}
+		return []doctorCheck{{
+			Level:   doctorPass,
+			Section: doctorSectionDeliveries,
+			Name:    "report-deliveries",
+			Message: msg,
+		}}, out.Groups, &summary
+	}
+	checks := make([]doctorCheck, 0, len(out.Groups))
+	for _, group := range out.Groups {
+		age := humanDeliveryAge(group.AgeSeconds)
+		workers := group.SessionID
+		if len(group.SessionIDs) > 1 {
+			workers = strings.Join(group.SessionIDs, ", ")
+		}
+		cause := group.CauseClass
+		if group.Cause != "" && group.Cause != group.CauseClass {
+			cause = fmt.Sprintf("%s (%s)", group.CauseClass, group.Cause)
+		}
+		if group.Terminal {
+			checks = append(checks, doctorCheck{
+				Level:   doctorWarn,
+				Section: doctorSectionDeliveries,
+				Name:    "failed-delivery",
+				Message: fmt.Sprintf("%s -> %s: %s; %d delivery(ies) from %s failed after %s (inspect: `ao report log --report %s`)", group.ProjectID, group.Recipient, cause, group.Deliveries, workers, age, group.ReportID),
+			})
+			continue
+		}
+		checks = append(checks, doctorCheck{
+			Level:   doctorWarn,
+			Section: doctorSectionDeliveries,
+			Name:    "stuck-delivery",
+			Message: fmt.Sprintf("%s -> %s: %s; %d attempt(s), waiting %s, %d delivery(ies) from %s (inspect: `ao report log --report %s`)", group.ProjectID, group.Recipient, cause, group.Attempts, age, group.Deliveries, workers, group.ReportID),
+		})
+	}
+	return checks, out.Groups, &summary
+}
+
+func humanDeliveryAge(seconds float64) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", max(int(seconds), 0))
+	}
+	minutes := int(seconds / 60)
+	if minutes < 60 {
+		return fmt.Sprintf("%dm", minutes)
+	}
+	hours := minutes / 60
+	if hours < 24 {
+		remMin := minutes % 60
+		if remMin == 0 {
+			return fmt.Sprintf("%dh", hours)
+		}
+		return fmt.Sprintf("%dh%dm", hours, remMin)
+	}
+	days := hours / 24
+	remHours := hours % 24
+	if remHours == 0 {
+		return fmt.Sprintf("%dd", days)
+	}
+	return fmt.Sprintf("%dd%dh", days, remHours)
 }
 
 // checkStore inspects the SQLite store WITHOUT opening or migrating it. The

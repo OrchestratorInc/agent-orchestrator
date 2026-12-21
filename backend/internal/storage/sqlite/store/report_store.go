@@ -41,7 +41,11 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 				return err
 			}
 		}
-		return nil
+		cause := domain.DeliveryCauseEmitted
+		if rec.DeliveryState == domain.ReportAbandoned {
+			cause = domain.DeliveryCauseAbandoned
+		}
+		return recordReportDeliveryEvents(ctx, q, []gen.Report{row}, "", cause, "", rec.CreatedAt)
 	})
 	if err != nil {
 		return domain.ReportRecord{}, errors.Errorf("create report %s: %w", rec.ID, err)
@@ -150,7 +154,10 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 			ProjectID: string(lane.ProjectID), DeliveryBatchID: batchID,
 			ClaimToken: token, ClaimedAt: nullTime(at),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseClaimed, "", at)
 	})
 	if err != nil {
 		return nil, errors.Errorf("claim project report batch: %w", err)
@@ -165,13 +172,21 @@ func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.Pro
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+	var count int
+	err := s.inTx(ctx, "acknowledge project report batch", func(q *gen.Queries) error {
+		rows, err := q.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+		})
+		if err != nil {
+			return err
+		}
+		count = len(rows)
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseAcknowledged, turnID, at)
 	})
 	if err != nil {
 		return 0, errors.Errorf("acknowledge project report batch: %w", err)
 	}
-	return len(rows), nil
+	return count, nil
 }
 
 // ReleaseReportBatch returns the matching project batch to pending without
@@ -182,13 +197,21 @@ func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.Project
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.ReleaseReportBatch(ctx, gen.ReleaseReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+	var count int
+	err := s.inTx(ctx, "release project report batch", func(q *gen.Queries) error {
+		rows, err := q.ReleaseReportBatch(ctx, gen.ReleaseReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+		})
+		if err != nil {
+			return err
+		}
+		count = len(rows)
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseReleased, lastError, at)
 	})
 	if err != nil {
 		return 0, errors.Errorf("release project report batch: %w", err)
 	}
-	return len(rows), nil
+	return count, nil
 }
 
 // DeferReportBatch coalesces a throttled urgent retry until it may request the
@@ -200,13 +223,21 @@ func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.DeferReportBatch(ctx, gen.DeferReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+	var count int
+	err := s.inTx(ctx, "defer project report batch", func(q *gen.Queries) error {
+		rows, err := q.DeferReportBatch(ctx, gen.DeferReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+		})
+		if err != nil {
+			return err
+		}
+		count = len(rows)
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseDeferred, lastError, time.Now())
 	})
 	if err != nil {
 		return 0, errors.Errorf("defer project report batch: %w", err)
 	}
-	return len(rows), nil
+	return count, nil
 }
 
 // FailReportBatch marks the matching project batch permanently failed after reaching the attempt limit.
@@ -216,13 +247,21 @@ func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID,
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.FailReportBatch(ctx, gen.FailReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
+	var count int
+	err := s.inTx(ctx, "fail project report batch", func(q *gen.Queries) error {
+		rows, err := q.FailReportBatch(ctx, gen.FailReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
+		})
+		if err != nil {
+			return err
+		}
+		count = len(rows)
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseFailed, lastError, at)
 	})
 	if err != nil {
 		return 0, errors.Errorf("fail project report batch: %w", err)
 	}
-	return len(rows), nil
+	return count, nil
 }
 
 // RetryUnacknowledgedReportBatch atomically records a submitted-but-unobserved
@@ -242,19 +281,26 @@ func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID do
 		if err != nil || len(attempts) == 0 {
 			return err
 		}
+		now := time.Now().UTC()
 		for _, count := range attempts {
 			if count >= int64(limit) {
 				rows, err := q.FailReportBatch(ctx, gen.FailReportBatchParams{
 					ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
 				})
+				if err != nil {
+					return err
+				}
 				failed = len(rows)
-				return err
+				return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseFailed, lastError, now)
 			}
 		}
-		_, err = q.DeferReportBatch(ctx, gen.DeferReportBatchParams{
+		rows, err := q.DeferReportBatch(ctx, gen.DeferReportBatchParams{
 			ProjectID: string(projectID), ClaimToken: token, AvailableAt: retryAt, LastError: lastError,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseDeferred, lastError, now)
 	})
 	if err != nil {
 		return 0, errors.Errorf("retry unacknowledged report batch: %w", err)
@@ -305,37 +351,50 @@ func (s *Store) ListPendingReports(ctx context.Context, at time.Time, limit int6
 
 // ClaimReport atomically fences one pending report to a delivery attempt token.
 func (s *Store) ClaimReport(ctx context.Context, id, token string, at time.Time) (domain.ReportRecord, bool, error) {
-	return s.updateReportClaim(ctx, id, token, at, "claim", func() (gen.Report, error) {
-		return s.qw.ClaimReport(ctx, gen.ClaimReportParams{ID: id, ClaimToken: token, ClaimedAt: nullTime(at)})
+	return s.updateReportClaim(ctx, id, token, at, "claim", domain.ReportPending, domain.DeliveryCauseClaimed, "", at, func(q *gen.Queries) (gen.Report, error) {
+		return q.ClaimReport(ctx, gen.ClaimReportParams{ID: id, ClaimToken: token, ClaimedAt: nullTime(at)})
 	})
 }
 
 // AcknowledgeReport completes only the delivery attempt holding the current token.
 func (s *Store) AcknowledgeReport(ctx context.Context, id, token string, at time.Time) (domain.ReportRecord, bool, error) {
-	return s.updateReportClaim(ctx, id, token, at, "acknowledge", func() (gen.Report, error) {
-		return s.qw.AcknowledgeReport(ctx, gen.AcknowledgeReportParams{ID: id, ClaimToken: token, AcknowledgedAt: nullTime(at)})
+	return s.updateReportClaim(ctx, id, token, at, "acknowledge", domain.ReportClaimed, domain.DeliveryCauseAcknowledged, "", at, func(q *gen.Queries) (gen.Report, error) {
+		return q.AcknowledgeReport(ctx, gen.AcknowledgeReportParams{ID: id, ClaimToken: token, AcknowledgedAt: nullTime(at)})
 	})
 }
 
 // ReleaseReport returns the matching token's claim to pending with retry metadata.
 func (s *Store) ReleaseReport(ctx context.Context, id, token string, availableAt time.Time, lastError string) (domain.ReportRecord, bool, error) {
-	return s.updateReportClaim(ctx, id, token, availableAt, "release", func() (gen.Report, error) {
-		return s.qw.ReleaseReport(ctx, gen.ReleaseReportParams{ID: id, ClaimToken: token, AvailableAt: availableAt, LastError: lastError})
+	return s.updateReportClaim(ctx, id, token, availableAt, "release", domain.ReportClaimed, domain.DeliveryCauseReleased, lastError, time.Now(), func(q *gen.Queries) (gen.Report, error) {
+		return q.ReleaseReport(ctx, gen.ReleaseReportParams{ID: id, ClaimToken: token, AvailableAt: availableAt, LastError: lastError})
 	})
 }
 
-func (s *Store) updateReportClaim(ctx context.Context, id, token string, at time.Time, action string, update func() (gen.Report, error)) (domain.ReportRecord, bool, error) {
+func (s *Store) updateReportClaim(ctx context.Context, id, token string, at time.Time, action string, from domain.ReportDeliveryState, cause domain.ReportDeliveryCause, reason string, occurredAt time.Time, update func(*gen.Queries) (gen.Report, error)) (domain.ReportRecord, bool, error) {
 	if id == "" || token == "" || at.IsZero() {
 		return domain.ReportRecord{}, false, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	row, err := update()
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ReportRecord{}, false, nil
-	}
+	var row gen.Report
+	found := false
+	err := s.inTx(ctx, action+" report", func(q *gen.Queries) error {
+		var err error
+		row, err = update(q)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return recordReportDeliveryEvents(ctx, q, []gen.Report{row}, from, cause, reason, occurredAt)
+	})
 	if err != nil {
 		return domain.ReportRecord{}, false, errors.Errorf("%s report %s: %w", action, id, err)
+	}
+	if !found {
+		return domain.ReportRecord{}, false, nil
 	}
 	rec, err := s.reportWithOutputs(ctx, row)
 	return rec, err == nil, err
@@ -345,7 +404,15 @@ func (s *Store) updateReportClaim(ctx context.Context, id, token string, at time
 func (s *Store) RequeueClaimedReports(ctx context.Context) (int64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	count, err := s.qw.RequeueClaimedReports(ctx)
+	var count int64
+	err := s.inTx(ctx, "requeue claimed reports", func(q *gen.Queries) error {
+		rows, err := q.RequeueClaimedReports(ctx)
+		if err != nil {
+			return err
+		}
+		count = int64(len(rows))
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportClaimed, domain.DeliveryCauseRestartRequeue, "delivery claim recovered after daemon restart", time.Now())
+	})
 	if err != nil {
 		return 0, errors.Errorf("requeue claimed reports: %w", err)
 	}
@@ -440,11 +507,19 @@ func (s *Store) SetReportFilterDecision(ctx context.Context, id string, decision
 func (s *Store) RetireFilteredReport(ctx context.Context, id string, decision domain.ReportFilterDecision, reason string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.RetireFilteredReport(ctx, retireParams(id, decision, reason, at))
+	retired := false
+	err := s.inTx(ctx, "retire report", func(q *gen.Queries) error {
+		rows, err := q.RetireFilteredReport(ctx, retireParams(id, decision, reason, at))
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		retired = true
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseRetired, reason, at)
+	})
 	if err != nil {
 		return false, errors.Errorf("retire report %s: %w", id, err)
 	}
-	return n > 0, nil
+	return retired, nil
 }
 
 // AbsorbRepeatReport counts repeat in kept's repeat_count and retires repeat; false when kept is no longer pending.
@@ -457,12 +532,15 @@ func (s *Store) AbsorbRepeatReport(ctx context.Context, kept, repeat domain.Repo
 		if err != nil || n == 0 {
 			return err
 		}
-		n, err = q.RetireFilteredReport(ctx, retireParams(repeat.ID, domain.ReportFilterHold, reason, at))
+		rows, err := q.RetireFilteredReport(ctx, retireParams(repeat.ID, domain.ReportFilterHold, reason, at))
 		if err != nil {
 			return err
 		}
-		if n == 0 {
+		if len(rows) == 0 {
 			return errRepeatNotPending
+		}
+		if err := recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseRetired, reason, at); err != nil {
+			return err
 		}
 		absorbed = true
 		return nil
@@ -510,7 +588,11 @@ func (s *Store) HoldRepeatReport(ctx context.Context, report domain.ReportRecord
 			}
 		}
 		for _, id := range replaced {
-			if _, err := q.RetireFilteredReport(ctx, retireParams(id, domain.ReportFilterHold, "superseded by "+report.ID, at)); err != nil {
+			rows, err := q.RetireFilteredReport(ctx, retireParams(id, domain.ReportFilterHold, "superseded by "+report.ID, at))
+			if err != nil {
+				return err
+			}
+			if err := recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseRetired, "superseded by "+report.ID, at); err != nil {
 				return err
 			}
 		}
@@ -622,7 +704,14 @@ func nullString(v string) sql.NullString {
 func (s *Store) AbandonSubagentReports(ctx context.Context, target domain.SessionID) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.AbandonSubagentReports(ctx, string(target)); err != nil {
+	err := s.inTx(ctx, "abandon subagent reports", func(q *gen.Queries) error {
+		rows, err := q.AbandonSubagentReports(ctx, string(target))
+		if err != nil {
+			return err
+		}
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseAbandoned, "target session ended", time.Now())
+	})
+	if err != nil {
 		return errors.Errorf("abandon subagent reports for %s: %w", target, err)
 	}
 	return nil
@@ -632,8 +721,106 @@ func (s *Store) AbandonSubagentReports(ctx context.Context, target domain.Sessio
 func (s *Store) AbandonReportsFrom(ctx context.Context, id domain.SessionID, state domain.ReportState) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.AbandonReportsFrom(ctx, gen.AbandonReportsFromParams{SessionID: string(id), State: string(state)}); err != nil {
+	err := s.inTx(ctx, "abandon reports from session", func(q *gen.Queries) error {
+		rows, err := q.AbandonReportsFrom(ctx, gen.AbandonReportsFromParams{SessionID: string(id), State: string(state)})
+		if err != nil {
+			return err
+		}
+		return recordReportDeliveryEvents(ctx, q, rows, domain.ReportPending, domain.DeliveryCauseAbandoned, "", time.Now())
+	})
+	if err != nil {
 		return errors.Errorf("abandon reports from %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *Store) ListStuckReportCandidates(ctx context.Context, attemptThreshold int64, overdueCutoff, ageCutoff time.Time) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListStuckReportCandidates(ctx, gen.ListStuckReportCandidatesParams{
+		AttemptThreshold: attemptThreshold,
+		OverdueCutoff:    overdueCutoff.UTC(),
+		AgeCutoff:        ageCutoff.UTC(),
+	})
+	if err != nil {
+		return nil, errors.Errorf("list stuck report candidates: %w", err)
+	}
+	out := make([]domain.ReportRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, reportFromGen(row))
+	}
+	return out, nil
+}
+
+func (s *Store) GetReportDeliverySummary(ctx context.Context, since time.Time, windowDays int) (domain.ReportDeliverySummary, error) {
+	rows, err := s.qr.ListReportDeliveryStateCountsSince(ctx, since.UTC())
+	if err != nil {
+		return domain.ReportDeliverySummary{}, errors.Errorf("report delivery summary: %w", err)
+	}
+	summary := domain.ReportDeliverySummary{WindowDays: windowDays}
+	for _, row := range rows {
+		summary.Total += row.ReportCount
+		switch domain.ReportDeliveryState(row.DeliveryState) {
+		case domain.ReportAcknowledged:
+			summary.Acknowledged += row.ReportCount
+		case domain.ReportPending:
+			summary.Pending += row.ReportCount
+		case domain.ReportClaimed:
+			summary.Claimed += row.ReportCount
+		case domain.ReportFailed:
+			summary.Failed += row.ReportCount
+		case domain.ReportAbandoned:
+			summary.Abandoned += row.ReportCount
+		}
+	}
+	return summary, nil
+}
+
+func (s *Store) ListReportDeliveryEvents(ctx context.Context, filter domain.ReportDeliveryEventFilter) ([]domain.ReportDeliveryEvent, error) {
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.qr.ListReportDeliveryEvents(ctx, gen.ListReportDeliveryEventsParams{
+		ReportID:  filter.ReportID,
+		SessionID: string(filter.SessionID),
+		ProjectID: string(filter.ProjectID),
+		RowLimit:  int64(limit),
+	})
+	if err != nil {
+		return nil, errors.Errorf("list report delivery events: %w", err)
+	}
+	out := make([]domain.ReportDeliveryEvent, len(rows))
+	for i := range rows {
+		row := rows[len(rows)-1-i]
+		out[i] = domain.ReportDeliveryEvent{
+			ID:         row.ID,
+			ReportID:   row.ReportID,
+			SessionID:  domain.SessionID(row.SessionID),
+			ProjectID:  domain.ProjectID(row.ProjectID),
+			FromState:  domain.ReportDeliveryState(row.FromState),
+			ToState:    domain.ReportDeliveryState(row.ToState),
+			Cause:      domain.ReportDeliveryCause(row.Cause),
+			Reason:     row.Reason,
+			OccurredAt: row.OccurredAt,
+		}
+	}
+	return out, nil
+}
+
+func recordReportDeliveryEvents(ctx context.Context, q *gen.Queries, rows []gen.Report, from domain.ReportDeliveryState, cause domain.ReportDeliveryCause, reason string, at time.Time) error {
+	ts := at.UTC()
+	for _, row := range rows {
+		if err := q.InsertReportDeliveryEvent(ctx, gen.InsertReportDeliveryEventParams{
+			ReportID:   row.ID,
+			SessionID:  row.SessionID,
+			ProjectID:  row.ProjectID,
+			FromState:  string(from),
+			ToState:    row.DeliveryState,
+			Cause:      string(cause),
+			Reason:     reason,
+			OccurredAt: ts,
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

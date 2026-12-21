@@ -1397,6 +1397,24 @@ func reportOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}, {
+		method: http.MethodGet, path: "/api/v1/reports/deliveries/stuck", id: "listStuckReportDeliveries", tag: "reports",
+		summary: "Inspect stuck and failed report deliveries with a rolling 7-day summary",
+		resps: []respUnit{
+			{http.StatusOK, controllers.ListStuckReportDeliveriesResponse{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodGet, path: "/api/v1/reports/deliveries/events", id: "listReportDeliveryEvents", tag: "reports",
+		summary:    "List append-only report delivery state transition events",
+		pathParams: []any{controllers.ListReportDeliveryEventsQuery{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.ListReportDeliveryEventsResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
 	}}
 }
 

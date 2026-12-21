@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -63,6 +66,86 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&o.waitingFor, "for", "", "With --waiting (Orchestrator V2): how long the wait should take, such as 30m; you are flagged if still quiet after it")
 	f.StringVar(&o.followUp, "follow-up", "", "Close the follow-up the orchestrator set about you, by its id, or confirm its condition")
 	ctx.bindJSON(cmd, &o.json)
+	cmd.AddCommand(newReportLogCommand(ctx))
+	return cmd
+}
+
+type reportDeliveryEventItem struct {
+	ID         int64     `json:"id"`
+	ReportID   string    `json:"reportId"`
+	SessionID  string    `json:"sessionId"`
+	ProjectID  string    `json:"projectId"`
+	FromState  string    `json:"fromState,omitempty"`
+	ToState    string    `json:"toState"`
+	Cause      string    `json:"cause"`
+	Reason     string    `json:"reason,omitempty"`
+	OccurredAt time.Time `json:"occurredAt"`
+}
+
+func newReportLogCommand(ctx *commandContext) *cobra.Command {
+	var reportID, sessionID, projectID string
+	var limit int
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "log",
+		Short: "Show report delivery log transitions",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 0 || limit > 500 {
+				return usageError{errors.New("usage: --limit must be between 1 and 500")}
+			}
+			q := url.Values{}
+			if strings.TrimSpace(reportID) != "" {
+				q.Set("reportId", strings.TrimSpace(reportID))
+			}
+			if strings.TrimSpace(sessionID) != "" {
+				q.Set("sessionId", strings.TrimSpace(sessionID))
+			}
+			if strings.TrimSpace(projectID) != "" {
+				q.Set("projectId", strings.TrimSpace(projectID))
+			}
+			if limit > 0 {
+				q.Set("limit", strconv.Itoa(limit))
+			}
+			path := "reports/deliveries/events"
+			if encoded := q.Encode(); encoded != "" {
+				path += "?" + encoded
+			}
+			var out struct {
+				Events []reportDeliveryEventItem `json:"events"`
+			}
+			if err := ctx.getJSON(cmd.Context(), path, &out); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), out)
+			}
+			if len(out.Events) == 0 {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No report delivery events found.")
+				return err
+			}
+			for _, ev := range out.Events {
+				transition := ev.ToState
+				if ev.FromState != "" {
+					transition = ev.FromState + " -> " + ev.ToState
+				}
+				line := fmt.Sprintf("%s  %s  %s  %s (%s)", ev.OccurredAt.UTC().Format(time.RFC3339), ev.ReportID, ev.SessionID, transition, ev.Cause)
+				if ev.Reason != "" {
+					line += ": " + ev.Reason
+				}
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&reportID, "report", "", "Filter events to a specific report ID")
+	f.StringVar(&sessionID, "session", "", "Filter events to a worker session ID")
+	f.StringVar(&projectID, "project", "", "Filter events to a project ID")
+	f.IntVar(&limit, "limit", 0, "Maximum number of recent events to show (default 100, max 500)")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 

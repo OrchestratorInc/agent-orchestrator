@@ -496,3 +496,128 @@ func TestReportStoreClaimsEachTargetSessionsReportsSeparately(t *testing.T) {
 		t.Fatalf("orchestrator claim = %+v, err = %v", orchestrator, err)
 	}
 }
+
+func TestReportDeliveryEventsAppendOnlyAndTransitions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	rec := domain.ReportRecord{
+		ID: "rpt_journal", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportDone, Note: "done",
+		CreatedAt: base, DeliveryState: domain.ReportPending, AvailableAt: base, SettlementDeadline: base.Add(5 * time.Minute), RepeatCount: 1,
+	}
+	if _, err := s.CreateReport(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "tok-1", base.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeferReportBatch(ctx, "ao", "tok-1", base.Add(2*time.Minute), "project ao has no active orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "tok-2", base.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequeueClaimedReports(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "tok-3", base.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "tok-3", base.Add(5*time.Minute), "turn-42"); err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := s.ListReportDeliveryEvents(ctx, domain.ReportDeliveryEventFilter{ReportID: "rpt_journal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCauses := []domain.ReportDeliveryCause{
+		domain.DeliveryCauseEmitted,
+		domain.DeliveryCauseClaimed,
+		domain.DeliveryCauseDeferred,
+		domain.DeliveryCauseClaimed,
+		domain.DeliveryCauseRestartRequeue,
+		domain.DeliveryCauseClaimed,
+		domain.DeliveryCauseAcknowledged,
+	}
+	if len(events) != len(wantCauses) {
+		t.Fatalf("events=%+v, want %d events", events, len(wantCauses))
+	}
+	for i, want := range wantCauses {
+		if events[i].Cause != want {
+			t.Fatalf("event[%d].Cause = %q, want %q", i, events[i].Cause, want)
+		}
+	}
+	if events[2].Reason != "project ao has no active orchestrator" || events[6].Reason != "turn-42" {
+		t.Fatalf("unexpected reasons: deferred=%q acked=%q", events[2].Reason, events[6].Reason)
+	}
+
+	if _, err := s.DeleteSession(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := s.ListReportDeliveryEvents(ctx, domain.ReportDeliveryEventFilter{ReportID: "rpt_journal"})
+	if err != nil || len(afterDelete) != len(wantCauses) {
+		t.Fatalf("events after deleting session = %d err=%v, want %d", len(afterDelete), err, len(wantCauses))
+	}
+}
+
+func TestListStuckReportCandidatesAndSummary(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+
+	overdue := domain.ReportRecord{
+		ID: "rpt_overdue", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportDone, Note: "done",
+		CreatedAt: now.Add(-2 * time.Hour), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-90 * time.Minute), SettlementDeadline: now.Add(-90 * time.Minute), RepeatCount: 1,
+	}
+	fresh := domain.ReportRecord{
+		ID: "rpt_fresh", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportDone, Note: "fresh",
+		CreatedAt: now.Add(-5 * time.Minute), DeliveryState: domain.ReportPending, AvailableAt: now, SettlementDeadline: now, RepeatCount: 1,
+	}
+	held := domain.ReportRecord{
+		ID: "rpt_held", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportDone, Note: "paused",
+		CreatedAt: now.Add(-3 * time.Hour), DeliveryState: domain.ReportPending, AvailableAt: domain.ReportHeldUntil, SettlementDeadline: now.Add(-2 * time.Hour), RepeatCount: 1,
+	}
+	failed := domain.ReportRecord{
+		ID: "rpt_failed", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportBlocked, Note: "blocked",
+		CreatedAt: now.Add(-30 * time.Minute), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-30 * time.Minute), RepeatCount: 1,
+	}
+	for _, rec := range []domain.ReportRecord{overdue, fresh, held, failed} {
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := s.ClaimReport(ctx, "rpt_failed", "tok-fail", now.Add(-29*time.Minute)); err != nil || !ok {
+		t.Fatalf("claim failed report: ok=%v err=%v", ok, err)
+	}
+	if _, err := s.FailReportBatch(ctx, "ao", "tok-fail", now.Add(-28*time.Minute), "delivery failed: prompt submission was not observed"); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := now.Add(-time.Hour)
+	got, err := s.ListStuckReportCandidates(ctx, 10, cutoff, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "rpt_overdue" || got[1].ID != "rpt_failed" {
+		t.Fatalf("stuck candidates = %+v, want rpt_overdue and rpt_failed", got)
+	}
+
+	summary, err := s.GetReportDeliverySummary(ctx, now.AddDate(0, 0, -7), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Total != 4 || summary.Pending != 3 || summary.Failed != 1 || summary.Acknowledged != 0 {
+		t.Fatalf("summary = %+v", summary)
+	}
+}

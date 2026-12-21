@@ -1520,3 +1520,39 @@ func TestDoctorCodexLaunchFlagsHandlesWindowsShims(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctorReportDeliveriesSection(t *testing.T) {
+	t.Run("skipped silently without daemon", func(t *testing.T) {
+		setConfigEnv(t)
+		c := doctorContext(t, map[string]string{}, nil)
+		checks, groups, summary := c.checkReportDeliveries(context.Background())
+		if len(checks) != 0 || len(groups) != 0 || summary != nil {
+			t.Fatalf("got checks=%+v groups=%+v summary=%+v, want empty", checks, groups, summary)
+		}
+	})
+
+	t.Run("surfaces stuck and failed groups as WARN without failing doctor", func(t *testing.T) {
+		cfg := setConfigEnv(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/reports/deliveries/stuck" {
+				_, _ = io.WriteString(w, `{"groups":[{"projectId":"ao","sessionId":"ao-5","sessionIds":["ao-5","ao-6"],"reportId":"rpt_1","recipient":"no active orchestrator","causeClass":"no_active_orchestrator","cause":"project ao has no active orchestrator","attempts":14,"ageSeconds":7500,"oldestReportAt":"2026-12-21T08:00:00Z","deliveries":2,"terminal":false},{"projectId":"ao","sessionId":"ao-9","sessionIds":["ao-9"],"reportId":"rpt_2","recipient":"ao-1","causeClass":"unacknowledged_delivery","attempts":3,"ageSeconds":3600,"oldestReportAt":"2026-12-21T09:00:00Z","deliveries":1,"terminal":true}],"summary":{"windowDays":7,"total":10,"acknowledged":7,"pending":2,"claimed":0,"failed":1,"abandoned":0}}`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		writeRunFileFor(t, cfg, srv)
+
+		c := &commandContext{deps: Deps{ProcessAlive: func(int) bool { return true }, HTTPClient: srv.Client()}}
+		checks, groups, summary := c.checkReportDeliveries(context.Background())
+		if len(checks) != 2 || len(groups) != 2 || summary == nil || summary.Acknowledged != 7 {
+			t.Fatalf("checks=%+v groups=%+v summary=%+v", checks, groups, summary)
+		}
+		if checks[0].Level != doctorWarn || checks[0].Name != "stuck-delivery" || !strings.Contains(checks[0].Message, "ao report log --report rpt_1") || !strings.Contains(checks[0].Message, "ao-5, ao-6") {
+			t.Fatalf("stuck check = %+v", checks[0])
+		}
+		if checks[1].Level != doctorWarn || checks[1].Name != "failed-delivery" || !strings.Contains(checks[1].Message, "ao report log --report rpt_2") {
+			t.Fatalf("failed check = %+v", checks[1])
+		}
+	})
+}

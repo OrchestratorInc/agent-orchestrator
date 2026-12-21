@@ -108,3 +108,34 @@ func TestReportPreservesAPIEnvelopeAsRuntimeError(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestReportLogCommand(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/reports/deliveries/events" {
+			gotQuery = r.URL.RawQuery
+			_, _ = io.WriteString(w, `{"events":[{"id":1,"reportId":"rpt_1","sessionId":"ao-5","projectId":"ao","toState":"pending","cause":"emitted","occurredAt":"2026-12-21T08:00:00Z"},{"id":2,"reportId":"rpt_1","sessionId":"ao-5","projectId":"ao","fromState":"claimed","toState":"pending","cause":"deferred","reason":"project ao has no active orchestrator","occurredAt":"2026-12-21T08:05:00Z"}]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "log", "--report", "rpt_1", "--limit", "10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotQuery, "reportId=rpt_1") || !strings.Contains(gotQuery, "limit=10") {
+		t.Fatalf("query = %q", gotQuery)
+	}
+	if !strings.Contains(out, "claimed -> pending (deferred): project ao has no active orchestrator") {
+		t.Fatalf("output = %s", out)
+	}
+
+	jsonOut, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "log", "--report", "rpt_1", "--json")
+	if err != nil || !strings.Contains(jsonOut, `"cause": "deferred"`) {
+		t.Fatalf("json out = %s err = %v", jsonOut, err)
+	}
+}

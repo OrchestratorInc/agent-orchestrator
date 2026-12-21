@@ -777,6 +777,18 @@ type Report struct {
 	WakeKey                sql.NullString
 }
 
+type ReportDeliveryEvent struct {
+	ID         int64
+	ReportID   string
+	SessionID  string
+	ProjectID  string
+	FromState  string
+	ToState    string
+	Cause      string
+	Reason     string
+	OccurredAt time.Time
+}
+
 type ReportOutput struct {
 	ReportID  string
 	Position  int64

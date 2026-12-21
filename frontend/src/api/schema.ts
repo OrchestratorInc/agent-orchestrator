@@ -3560,6 +3560,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/deliveries/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List append-only report delivery state transition events */
+        get: operations["listReportDeliveryEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/deliveries/stuck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect stuck and failed report deliveries with a rolling 7-day summary */
+        get: operations["listStuckReportDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reviews/{reviewId}/conversation": {
         parameters: {
             query?: never;
@@ -9656,6 +9690,13 @@ export interface components {
         ControllersListKeptArtifactsResponse: {
             sets: components["schemas"]["ControllersKeptArtifactsView"][];
         };
+        ControllersListReportDeliveryEventsResponse: {
+            events: components["schemas"]["ControllersReportDeliveryEventResponse"][];
+        };
+        ControllersListStuckReportDeliveriesResponse: {
+            groups: components["schemas"]["ControllersStuckReportDeliveryGroupResponse"][];
+            summary: components["schemas"]["ControllersReportDeliverySummaryResponse"];
+        };
         ControllersMoveImportTranscript: {
             agentSessionId: string;
             /** @description The folder the transcript was in on Orchestrator Cloud. For Claude Code its paths, and the sandbox's working directory, become this machine's. */
@@ -9876,6 +9917,34 @@ export interface components {
             progress?: components["schemas"]["ReposetupRepoSetupProgress"];
             result?: components["schemas"]["ReposetupRepoSetupResult"];
         };
+        ControllersReportDeliveryEventResponse: {
+            cause: string;
+            fromState?: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            occurredAt: string;
+            projectId: string;
+            reason?: string;
+            reportId: string;
+            sessionId: string;
+            toState: string;
+        };
+        ControllersReportDeliverySummaryResponse: {
+            /** Format: int64 */
+            abandoned: number;
+            /** Format: int64 */
+            acknowledged: number;
+            /** Format: int64 */
+            claimed: number;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            total: number;
+            windowDays: number;
+        };
         ControllersRequestRereviewRequest: {
             /** @description Tracked pull request URL. Required when the session has multiple PRs. */
             pullRequestUrl?: string;
@@ -10065,6 +10134,22 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersStuckReportDeliveryGroupResponse: {
+            /** Format: double */
+            ageSeconds: number;
+            /** Format: int64 */
+            attempts: number;
+            cause?: string;
+            causeClass: string;
+            deliveries: number;
+            oldestReportAt: string;
+            projectId: string;
+            recipient: string;
+            reportId: string;
+            sessionId: string;
+            sessionIds?: string[];
+            terminal: boolean;
         };
         ControllersUpdateClaudeInChromeRequest: {
             /** @enum {string} */
@@ -27658,6 +27743,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listReportDeliveryEvents: {
+        parameters: {
+            query?: {
+                /** @description Filter delivery events to one report id. */
+                reportId?: string;
+                /** @description Filter delivery events to one worker session id. */
+                sessionId?: string;
+                /** @description Filter delivery events to one project id. */
+                projectId?: string;
+                /** @description Maximum number of recent delivery events to return (default 100, max 500). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersListReportDeliveryEventsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listStuckReportDeliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersListStuckReportDeliveriesResponse"];
                 };
             };
             /** @description Internal Server Error */
