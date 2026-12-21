@@ -1754,6 +1754,20 @@ type DelegateTaskRequest struct {
 	TaskPreparation string `json:"taskPreparation,omitempty"`
 }
 
+// SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:
+// the new-chat page's current selection, with the same meaning as in
+// DelegateTaskRequest.
+type SetTaskAgentRequest struct {
+	Agent             domain.AgentHarness   `json:"agent,omitempty"`
+	Model             string                `json:"model,omitempty" maxLength:"256"`
+	Effort            *string               `json:"effort,omitempty" maxLength:"64"`
+	ApprovalMode      domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Mode              domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
+	AccountID         string                `json:"accountId,omitempty" maxLength:"128"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+}
+
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
 type PrepareTaskResponse struct {
 	OK              bool   `json:"ok"`
@@ -5122,8 +5136,13 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
-	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
+	// HarnessDefaults are per-harness preferences, keyed by harness id: the
+	// models pickers leave out, and the model and effort a session on that
+	// harness starts with when neither the spawn nor the project role names one.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
+	// StandaloneDefault is the agent, model, and effort a session without a
+	// project starts with when the spawn names none.
+	StandaloneDefault domain.StandaloneDefault `json:"standaloneDefault" description:"The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place."`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
 	// never alters an existing session; only an explicit interface transition can.
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
@@ -5190,6 +5209,20 @@ type UpdateHarnessDefaultRequest struct {
 	// Permissions is the mode new sessions start in when neither the session nor
 	// its project sets one; empty clears it. Claude Code only.
 	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
+	// DefaultModel is the model a session on this harness starts with when the
+	// spawn and the project role name none. Empty clears it.
+	DefaultModel *string `json:"defaultModel,omitempty" maxLength:"256"`
+	// DefaultEffort goes with DefaultModel where the harness takes an effort.
+	// Empty clears it.
+	DefaultEffort *string `json:"defaultEffort,omitempty" maxLength:"64"`
+}
+
+// UpdateStandaloneDefaultRequest replaces the default for sessions without a
+// project. An empty agent clears it; a model or effort needs an agent.
+type UpdateStandaloneDefaultRequest struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty" maxLength:"256"`
+	Effort string `json:"effort,omitempty" maxLength:"64"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
@@ -5710,9 +5743,9 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model or cancels its installation.
+// DictationRequest changes a catalog model, releases it, or cancels its installation.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
 	Model  string `json:"model,omitempty"`
 }
 
@@ -5907,6 +5940,8 @@ type MovePreviewResponse struct {
 	Changes       []MoveChange       `json:"changes"`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
+	// Artifacts are outside the worktree, so a move carries none of them.
+	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5952,6 +5987,7 @@ type MoveExportResponse struct {
 	HandoffNote string                  `json:"handoffNote"`
 	Changes     int                     `json:"changes"`
 	Submodules  []string                `json:"submodules,omitempty"`
+	Artifacts   *domain.ArtifactTotals  `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveImportRequest starts a session AO Cloud pushed in one of this machine's

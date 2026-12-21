@@ -369,15 +369,13 @@ export type UiState = {
 	autoUpdateRemoteHosts: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
-	/** Voice dictation in the chat composer and Settings. Only takes effect in Developer mode. Default off. */
+	/** Voice dictation in the chat composer and Settings; off is the kill switch. Default on. */
 	dictation: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
 	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default on; only an explicit "false" turns it off. */
-	modularSidebar: boolean;
 	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
 	notificationsRevamp: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
@@ -510,7 +508,6 @@ export type UiState = {
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
-	setModularSidebar: (enabled: boolean) => void;
 	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
@@ -657,7 +654,6 @@ const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
-const modularSidebarStorageKey = "ao.modularSidebar";
 export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
@@ -896,11 +892,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
-	dictation: getLocalStorage()?.getItem(dictationStorageKey) === "true",
+	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -1080,10 +1075,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setPRView: (prView) => {
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
 		set({ prView });
-	},
-	setModularSidebar: (modularSidebar) => {
-		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
-		set({ modularSidebar });
 	},
 	setNotificationsRevamp: (notificationsRevamp) => {
 		try {

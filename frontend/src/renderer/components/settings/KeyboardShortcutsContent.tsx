@@ -223,7 +223,7 @@ export function KeyboardShortcutsContent({
 		return () => body.removeEventListener("scroll", toTop);
 	}, [bounded]);
 
-	const dictation = useUiStore((state) => state.developerMode && state.dictation);
+	const dictation = useUiStore((state) => state.dictation);
 	const splitPanes = useSplitPanesEnabled();
 	const filteredShortcuts = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);

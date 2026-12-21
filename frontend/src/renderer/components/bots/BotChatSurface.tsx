@@ -96,8 +96,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	useLayoutEffect(() => {
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
-	// With the modular sidebar on, a session page's right side: the inspector, with
-	// the bot's details on top of its Summary, and the overview card.
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (

@@ -56,7 +56,7 @@ function applySplit(split: HTMLElement, height: number | null) {
  * The Orchestrators section's height now and the most it can take: every row
  * showing, with Sessions keeping its minimum below it.
  */
-function measure(split: HTMLElement | null) {
+function measureOrchestrators(split: HTMLElement | null) {
 	const section = orchestratorsSection(split);
 	if (!section) return null;
 	const rect = section.getBoundingClientRect();
@@ -88,10 +88,39 @@ export function SidebarSectionsSplit({ orchestrators, children }: { orchestrator
 	);
 }
 
-function SidebarSectionDivider({ splitRef }: { splitRef: RefObject<HTMLDivElement | null> }) {
+function applyNotificationsHeight(section: HTMLElement, height: number | null) {
+	section.style.height = height === null ? "" : `${height}px`;
+}
+
+function measureNotifications(section: HTMLElement | null) {
+	if (!section) return null;
+	return { height: section.getBoundingClientRect().height, max: Math.max(SIDEBAR_SECTION_MIN_PX, window.innerHeight / 2) };
+}
+
+export function SidebarNotificationsSection({ children }: { children: ReactNode }) {
 	const { t } = useTranslation();
-	const saved = useSidebarViewStore((state) => state.orchestratorsHeight);
-	const setHeight = useSidebarViewStore((state) => state.setOrchestratorsHeight);
+	const splitRef = useRef<HTMLDivElement>(null);
+	const height = useSidebarViewStore((state) => state.notificationsHeight);
+	useLayoutEffect(() => {
+		if (splitRef.current) applyNotificationsHeight(splitRef.current, height);
+	}, [height]);
+	return (
+		<div ref={splitRef} className="sidebar-notifications-section" role="region" aria-label={t("notify.title")} data-telemetry-surface="notifications_panel">
+			<SidebarSectionDivider splitRef={splitRef} notifications />
+			<div className="board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+				{children}
+			</div>
+		</div>
+	);
+}
+
+function SidebarSectionDivider({ splitRef, notifications = false }: { splitRef: RefObject<HTMLDivElement | null>; notifications?: boolean }) {
+	const { t } = useTranslation();
+	const saved = useSidebarViewStore((state) => notifications ? state.notificationsHeight : state.orchestratorsHeight);
+	const setHeight = useSidebarViewStore((state) => notifications ? state.setNotificationsHeight : state.setOrchestratorsHeight);
+	const measure = notifications ? measureNotifications : measureOrchestrators;
+	const applyHeight = notifications ? applyNotificationsHeight : applySplit;
+	const direction = notifications ? -1 : 1;
 	const [value, setValue] = useState({ now: saved ?? SIDEBAR_SECTION_MIN_PX, max: saved ?? SIDEBAR_SECTION_MIN_PX });
 	const dragRef = useRef<{ startY: number; startHeight: number; max: number; height: number | null; frame: number | null } | null>(null);
 	const syncValue = () => {
@@ -122,12 +151,12 @@ function SidebarSectionDivider({ splitRef }: { splitRef: RefObject<HTMLDivElemen
 	const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
 		const drag = dragRef.current;
 		if (!drag) return;
-		drag.height = clampHeight(drag.startHeight + event.clientY - drag.startY, drag.max);
+		drag.height = clampHeight(drag.startHeight + direction * (event.clientY - drag.startY), drag.max);
 		if (drag.frame !== null) return;
 		drag.frame = requestAnimationFrame(() => {
 			drag.frame = null;
 			const split = splitRef.current;
-			if (split && drag.height !== null) applySplit(split, drag.height);
+			if (split && drag.height !== null) applyHeight(split, drag.height);
 		});
 	};
 	const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -141,7 +170,7 @@ function SidebarSectionDivider({ splitRef }: { splitRef: RefObject<HTMLDivElemen
 		// A click without a move (or the two halves of a double-click) changes nothing.
 		if (drag.height === null) return;
 		const split = splitRef.current;
-		if (split) applySplit(split, drag.height);
+		if (split) applyHeight(split, drag.height);
 		setHeight(drag.height);
 		syncValue();
 	};
@@ -149,8 +178,8 @@ function SidebarSectionDivider({ splitRef }: { splitRef: RefObject<HTMLDivElemen
 		const measured = measure(splitRef.current);
 		if (!measured) return;
 		const targets: Record<string, number> = {
-			ArrowUp: measured.height - KEYBOARD_STEP_PX,
-			ArrowDown: measured.height + KEYBOARD_STEP_PX,
+			ArrowUp: measured.height - direction * KEYBOARD_STEP_PX,
+			ArrowDown: measured.height + direction * KEYBOARD_STEP_PX,
 			Home: SIDEBAR_SECTION_MIN_PX,
 			End: measured.max,
 		};
@@ -163,14 +192,18 @@ function SidebarSectionDivider({ splitRef }: { splitRef: RefObject<HTMLDivElemen
 	};
 	return (
 		<div
-			aria-label={t("shell.resizeSections")}
+			aria-label={notifications ? t("notify.title") : t("shell.resizeSections")}
 			aria-orientation="horizontal"
 			aria-valuemax={value.max}
 			aria-valuemin={SIDEBAR_SECTION_MIN_PX}
 			aria-valuenow={value.now}
 			className="sidebar-section-divider"
-			data-testid="sidebar-section-divider"
-			onDoubleClick={() => setHeight(null)}
+			data-testid={notifications ? "sidebar-notifications-divider" : "sidebar-section-divider"}
+			onDoubleClick={() => {
+				if (splitRef.current) applyHeight(splitRef.current, null);
+				setHeight(null);
+				syncValue();
+			}}
 			onFocus={syncValue}
 			onKeyDown={onKeyDown}
 			onLostPointerCapture={endDrag}

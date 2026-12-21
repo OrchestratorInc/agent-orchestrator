@@ -184,17 +184,12 @@ beforeEach(() => {
 	postMock.mockResolvedValue({ data: { ok: true, prNumber: 42, method: "squash", state: "merged", stateChangedAt: "2026-12-10T10:00:00Z" }, error: undefined });
 	window.localStorage.removeItem("ao.quickDetails.open");
 	resetCloudTried();
-	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false, moveSessionTarget: null });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, moveSessionTarget: null });
 	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
 	describe("where it runs", () => {
-		// The menu lives in Quick Details only while the modular sidebar is on.
-		beforeEach(() => {
-			useUiStore.setState({ developerMode: true, modularSidebar: true });
-		});
-
 		it("says a local session runs on this computer and opens the move from the menu, never a sign-in", () => {
 			moves.toCloud.available = true;
 			const session = makeSession();
@@ -270,19 +265,6 @@ describe("SessionQuickDetailsPanel", () => {
 			orchestrator.unmount();
 
 			renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-		});
-
-		it("shows no move menu while the modular sidebar is off, leaving the move to the top bar", () => {
-			moves.toCloud.available = true;
-			useUiStore.setState({ modularSidebar: false });
-			const local = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-			local.unmount();
-
-			moves.toHere.available = true;
-			useUiStore.setState({ developerMode: false, modularSidebar: true });
-			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 		});
 	});
@@ -722,7 +704,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("lists all PRs with status and opens each in the right sidebar's PR tab", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			prs: [
 				{
@@ -1053,7 +1035,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -1069,7 +1051,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("opens a Cloud session's PR in the sidebar's PR view, as a local one", () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
 			prs: [{
@@ -1099,7 +1081,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true });
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });
 		renderWithProviders(
