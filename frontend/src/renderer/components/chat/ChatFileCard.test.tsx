@@ -664,5 +664,25 @@ describe("file cards in the timeline", () => {
 		fireEvent.click(failed.container.querySelector(".activity-row-toggle")!);
 		expect(failed.container.querySelector("[data-chat-image-read]")).toBeNull();
 		expect(failed.container).toHaveTextContent("ENOENT: missing.png");
+		failed.unmount();
+
+		const nonRead = render(
+			<ChatImageSourceProvider sessionId="shop-2" assetBaseUrl="http://daemon.test">
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						summary: "Capture screenshot",
+						detail: {
+							providerToolName: "mcp__browser__screenshot",
+							input: { path: `${root}/docs/shot.png` },
+							content: imageContent as never,
+						},
+					})}
+				/>
+			</ChatImageSourceProvider>,
+		);
+		fireEvent.click(nonRead.container.querySelector(".activity-row-toggle")!);
+		expect(nonRead.container.querySelector("[data-chat-image-read]")).toBeNull();
+		expect(nonRead.container.querySelector("[data-tool-box]")).not.toBeNull();
 	});
 });
