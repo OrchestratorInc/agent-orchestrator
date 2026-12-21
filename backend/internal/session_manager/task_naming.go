@@ -17,7 +17,11 @@ import (
 )
 
 const taskNamingTimeout = time.Minute
-const defaultTaskNamingDelay = 3 * time.Second
+const defaultTaskNamingDelay = 6 * time.Second
+const defaultTaskNamingQuietWindow = 5 * time.Second
+const defaultTaskNamingMaxQuietWait = 25 * time.Second
+const defaultTaskNamingRenameQuietWindow = 2 * time.Second
+const defaultTaskNamingRenameMaxWait = 8 * time.Second
 const taskSlugMaxWords = 3
 const taskSlugMaxLength = 24
 const maxTaskNamingImageBytes = 10 << 20
@@ -56,7 +60,12 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		return func() generatedTaskName { return fallback }, settled
 	}
 	delay := max(m.taskNamingDelay, 0)
-	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout+delay)
+	quietWindow := min(max(m.taskNamingQuietWindow, 0), delay)
+	maxWait := time.Duration(0)
+	if quietWindow > 0 {
+		maxWait = max(m.taskNamingMaxQuietWait, 0)
+	}
+	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout+delay+maxWait)
 	cancel := func() { cancelNaming(); settled() }
 	done := make(chan generatedTaskName, 1)
 	slots := m.taskNamingSlots
@@ -77,6 +86,10 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 				done <- fallback
 				return
 			}
+		}
+		if !m.waitForSpawnQuiet(namingCtx, quietWindow, maxWait) {
+			done <- fallback
+			return
 		}
 		select {
 		case slots <- struct{}{}:
@@ -259,6 +272,13 @@ func (m *Manager) nameTaskBranchLater(ctx context.Context, rec domain.SessionRec
 		defer cancel()
 		started := time.Now()
 		name := taskName()
+		if delay := max(m.taskNamingDelay, 0); delay > 0 {
+			renameQuiet := min(max(m.taskNamingQuietWindow, 0), min(delay, defaultTaskNamingRenameQuietWindow))
+			renameMax := min(max(m.taskNamingMaxQuietWait, 0), defaultTaskNamingRenameMaxWait)
+			if !m.waitForSpawnQuiet(m.backgroundContext, renameQuiet, renameMax) {
+				return
+			}
+		}
 		if name.Title != "" {
 			// The title needs no gate, so another start's long setup cannot delay it.
 			ctx, done := context.WithTimeout(context.WithoutCancel(m.backgroundContext), taskNamingWriteTimeout)
@@ -361,4 +381,45 @@ func (m *Manager) setBranchNaming(id domain.SessionID, naming bool) bool {
 		return false
 	}
 	return true
+}
+
+func (m *Manager) noteTaskSpawnActivity() {
+	m.lastTaskSpawnAt.Store(time.Now().UnixNano())
+}
+
+func (m *Manager) waitForSpawnQuiet(ctx context.Context, quietWindow, maxWait time.Duration) bool {
+	if quietWindow <= 0 {
+		return ctx.Err() == nil
+	}
+	var deadline time.Time
+	if maxWait > 0 {
+		deadline = time.Now().Add(maxWait)
+	}
+	for {
+		last := m.lastTaskSpawnAt.Load()
+		if last == 0 {
+			return ctx.Err() == nil
+		}
+		now := time.Now()
+		remaining := time.Unix(0, last).Add(quietWindow).Sub(now)
+		if remaining <= 0 {
+			return ctx.Err() == nil
+		}
+		if !deadline.IsZero() {
+			untilDeadline := deadline.Sub(now)
+			if untilDeadline <= 0 {
+				return ctx.Err() == nil
+			}
+			if remaining > untilDeadline {
+				remaining = untilDeadline
+			}
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		}
+	}
 }

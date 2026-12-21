@@ -38,10 +38,12 @@ type taskPreparation struct {
 	agentChoice int
 	// cancelAgentStart interrupts a start in progress. Guarded by
 	// Manager.taskPreparationsMu; nil until the first start.
-	cancelAgentStart context.CancelFunc
-	agentMu          sync.Mutex
-	agent            *earlyAgent // guarded by agentMu
-	systemPromptFile string      // guarded by agentMu
+	cancelAgentStart     context.CancelFunc
+	agentMu              sync.Mutex
+	agent                *earlyAgent // guarded by agentMu
+	agentBoundDefault    bool        // guarded by agentMu
+	agentDefaultRevision uint64      // guarded by agentMu
+	systemPromptFile     string      // guarded by agentMu
 }
 
 // PrepareTaskWorkspace reserves the final session id and starts only the Git
@@ -51,6 +53,7 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 	if project.ID == "" {
 		return "", nil
 	}
+	m.noteTaskSpawnActivity()
 	m.taskPreparationsMu.Lock()
 	active := 0
 	for _, prep := range m.taskPreparations {
