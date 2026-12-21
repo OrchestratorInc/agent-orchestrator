@@ -174,10 +174,10 @@ export const aoBridge: AoBridge =
 		// Publishing reads local files in the main process: desktop only.
 		cloudMove: {
 			uploadArtifacts: async () => {
-				throw new Error("Copying artifact files requires the desktop app.");
+				throw new AoError("ARTIFACT_COPY_DESKTOP_REQUIRED", "Copying artifact files requires the desktop app.");
 			},
 			downloadArtifacts: async () => {
-				throw new Error("Copying artifact files requires the desktop app.");
+				throw new AoError("ARTIFACT_COPY_DESKTOP_REQUIRED", "Copying artifact files requires the desktop app.");
 			},
 			onArtifactsProgress: () => () => undefined,
 		},
@@ -263,10 +263,10 @@ export const aoBridge: AoBridge =
 				throw new Error("Desktop app is required to open a workspace.");
 			},
 			openArtifacts: async () => {
-				throw new Error("Desktop app is required to open artifacts.");
+				throw new AoError("ARTIFACT_OPEN_DESKTOP_REQUIRED", "Desktop app is required to open artifacts.");
 			},
 			openArtifactInBrowser: async () => {
-				throw new Error("Desktop app is required to open artifacts.");
+				throw new AoError("ARTIFACT_OPEN_DESKTOP_REQUIRED", "Desktop app is required to open artifacts.");
 			},
 			copyWorkspacePath: async () => {
 				throw new Error("Desktop app is required to copy a workspace path.");
