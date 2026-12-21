@@ -503,6 +503,21 @@ describe("AgentModelCombobox", () => {
 		expect(onRefresh).toHaveBeenCalledOnce();
 	});
 
+	it("activates refresh with Space while the search is shown", async () => {
+		const onRefresh = vi.fn();
+		renderCombobox(Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` })), {
+			onRefresh,
+			alwaysShowRefresh: true,
+		});
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		const search = screen.getByRole("searchbox", { name: "Search worker model" });
+		screen.getByRole("menuitem", { name: "Refresh models" }).focus();
+		await userEvent.keyboard(" ");
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(search).toHaveValue("");
+	});
+
 	it("shows refresh when the catalog is empty", async () => {
 		const onRefresh = vi.fn();
 		renderCombobox([], { allowCustom: false, onRefresh });

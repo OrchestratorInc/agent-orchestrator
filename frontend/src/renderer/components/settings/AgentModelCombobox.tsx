@@ -361,7 +361,11 @@ export function AgentModelCombobox({
 						event.stopPropagation();
 						searchInputRef.current?.focus();
 						setSearch((current) => Array.from(current).slice(0, -1).join(""));
-					} else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+					} else if (
+						event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey &&
+						// Space activates the refresh button beside the search, so typing skips it.
+						!(event.target instanceof HTMLElement && event.target.closest("[data-model-refresh]"))
+					) {
 						event.preventDefault();
 						event.stopPropagation();
 						searchInputRef.current?.focus();
@@ -410,6 +414,7 @@ export function AgentModelCombobox({
 						)}
 						{showManualRefresh && (
 							<DropdownMenuItem
+								data-model-refresh=""
 								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
