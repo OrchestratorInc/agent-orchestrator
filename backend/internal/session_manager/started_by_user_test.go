@@ -54,6 +54,15 @@ func TestUserStartedV2WorkerAnswersTheUser(t *testing.T) {
 	if strings.Contains(mine, "It wakes the orchestrator") {
 		t.Error("a user-started worker is told its reports wake the orchestrator")
 	}
+	cfg.OrchestratorSessionID = ""
+	if alone := buildSystemPromptText(cfg); !strings.Contains(alone, "ao report --done --note") || !strings.Contains(alone, "give results and questions to them in your reply") {
+		t.Error("a user-started V2 worker without a running orchestrator is not told to save its reports")
+	}
+	cfg.StartedByUser = false
+	if other := buildSystemPromptText(cfg); strings.Contains(other, "ao report --done --note") {
+		t.Error("a V2 worker nobody reports for is told to save reports")
+	}
+	cfg.StartedByUser, cfg.OrchestratorSessionID = true, "ao-1"
 	cfg.V2 = false
 	v1 := buildSystemPromptText(cfg)
 	cfg.StartedByUser = false

@@ -138,8 +138,10 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		parentID := strings.TrimSpace(cfg.ParentSessionID)
 		hasParent := cfg.HasParent || parentID != ""
 		v2Worker := cfg.V2 && orchestratorID != "" && (parentID == "" || parentID == orchestratorID)
-		usersOwn := v2Worker && cfg.StartedByUser
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker, usersOwn))
+		// A task the user started saves its reports even while no orchestrator
+		// runs, so one started later can still look it up.
+		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID, usersOwn))
 		}
@@ -565,7 +567,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 		}
 	}
 	if usersOwn {
-		finalReport = "tell the human the outcome and send your final report (`ao report --done`)"
+		finalReport, stopWhen = "tell the human the outcome and send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 	}
 	reportsTo := "the active project orchestrator"
 	if parentID != "" {
@@ -577,7 +579,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 	}
 	return workerPromptText(workerScope{
 		owner:       "project",
-		reports:     hasOrchestrator || parentID != "" || hasParent || isAutomation,
+		reports:     hasOrchestrator || parentID != "" || hasParent || isAutomation || usersOwn,
 		reportsTo:   reportsTo,
 		v2Reports:   v2Reports,
 		usersOwn:    usersOwn,
