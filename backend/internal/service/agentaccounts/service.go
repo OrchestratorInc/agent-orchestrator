@@ -114,13 +114,13 @@ type Service struct {
 
 	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
-	removing       map[string]bool
-	removed        map[string]bool
-	lastOrg        map[string]seenOrg
-	defaultChanged func(domain.AgentAccountProvider)
-	loginConfirmed func(domain.AgentAccount, time.Time)
-	keyCheck       KeyCheck
-	uiLogin        UILogin
+	removing          map[string]bool
+	removed           map[string]bool
+	lastOrg           map[string]seenOrg
+	defaultChanged    func(domain.AgentAccountProvider)
+	loginConfirmed    func(domain.AgentAccount, time.Time)
+	keyCheck          KeyCheck
+	uiLogin           UILogin
 	customEndpoint    func(domain.AgentAccountProvider) bool
 	endpointPolicy    map[domain.AgentAccountProvider]bool
 	defaultByProvider map[domain.AgentAccountProvider]string
