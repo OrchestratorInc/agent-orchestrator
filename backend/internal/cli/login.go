@@ -28,7 +28,7 @@ import (
 // frontend/scripts/build-daemon.mjs) so the CLI signs in to the same WorkOS
 // environment, and so the same AO account, as the desktop it ships with.
 // AO_WORKOS_CLIENT_ID overrides it at run time.
-var defaultWorkOSClientID = "client_01KZ3VRKC374HS91XGRDPT3671"
+var defaultWorkOSClientID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X"
 
 // workOSAPIBase is a variable so tests can point it at a fake.
 var workOSAPIBase = "https://api.workos.com"
