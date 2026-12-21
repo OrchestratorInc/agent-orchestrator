@@ -18,7 +18,7 @@ import {
 	stepSprings,
 } from "../../lib/bot-figure";
 import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
-import { useMascotPose } from "./useMascotPose";
+import { type MascotAnimation, useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
 export type BotMascotSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -41,7 +41,7 @@ export interface BotMascotProps {
 	size?: BotMascotSize;
 	sidebar?: boolean;
 	working?: boolean;
-	blinking?: boolean;
+	animation?: MascotAnimation;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -257,10 +257,11 @@ function createMotion(figure: Figure, pose: Pose): Motion {
 		fresh: true,
 		nodes: null,
 		step: (seconds) => {
-			if (m.pose.think) aim(m, false);
+			const continuous = m.pose.think || m.pose.previewStart !== undefined;
+			if (continuous) aim(m, false);
 			const still = stepSprings(m.springs, seconds);
 			if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
-			return still && !m.pose.think;
+			return still && !continuous;
 		},
 	};
 	aim(m, true);
@@ -280,7 +281,7 @@ export function BotMascot({
 	baton = true,
 	sidebar = false,
 	working = false,
-	blinking = false,
+	animation,
 	size = "md",
 	className,
 	label,
@@ -294,7 +295,7 @@ export function BotMascot({
 		[base],
 	);
 	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
+	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, animation);
 	const motion = useRef<Motion | null>(null);
 	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose);
 	// Drawn once where the face starts. From then on frames are painted straight
@@ -318,7 +319,7 @@ export function BotMascot({
 		const snap = m.fresh || reducedMotion();
 		aim(m, snap);
 		if (snap && m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
-		if (!snap || (pose.think && !reducedMotion())) wake(m.step);
+		if (!snap || ((pose.think || pose.previewStart !== undefined) && !reducedMotion())) wake(m.step);
 	}, [pose, figure]);
 	const small = size === "xs" || size === "sm";
 	const parts = figureParts(figure);
