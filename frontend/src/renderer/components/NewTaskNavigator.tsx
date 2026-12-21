@@ -23,19 +23,21 @@ export const HOME_HANDOFF_WAIT_MS = 1500;
  * background (it remounts, bumping newChatPageKey), or after
  * HOME_HANDOFF_WAIT_MS: a send that has not begun its launch has nothing to hand off.
  */
-function waitForHomeHandoff(pageKey: number): Promise<void> {
+function waitForHomeHandoff(pageKey: number, onDone: () => void): () => void {
 	// ponytail: fixed wait for a send still loading its agents; an explicit "released" signal if that ever matters.
-	return new Promise((resolve) => {
-		const done = () => {
-			clearTimeout(timer);
-			unsubscribe();
-			resolve();
-		};
-		const timer = setTimeout(done, HOME_HANDOFF_WAIT_MS);
-		const unsubscribe = useUiStore.subscribe((state) => {
-			if (state.newChatPageKey !== pageKey) done();
-		});
+	const cancel = () => {
+		clearTimeout(timer);
+		unsubscribe();
+	};
+	const done = () => {
+		cancel();
+		onDone();
+	};
+	const timer = setTimeout(done, HOME_HANDOFF_WAIT_MS);
+	const unsubscribe = useUiStore.subscribe((state) => {
+		if (state.newChatPageKey !== pageKey) done();
 	});
+	return cancel;
 }
 
 // Every New Task entry point (⌘N / Ctrl+Shift+N, sidebar, topbar, board, home,
@@ -76,6 +78,12 @@ export function NewTaskNavigator() {
 	const [waitExpired, setWaitExpired] = useState(0);
 	useEffect(() => () => clearTimeout(waiting.current?.timer), []);
 	const cloudOffering = useCloudOffering();
+	// A New Task from Home waiting for Home to hand off its send; cancelling it drops that navigation.
+	const handoff = useRef<(() => void) | null>(null);
+	useEffect(() => () => {
+		handoff.current?.();
+		handoff.current = null;
+	}, [entry]);
 
 	useEffect(() => {
 		if (!newTaskRequest) {
@@ -119,6 +127,8 @@ export function NewTaskNavigator() {
 			setDialog((current) => current.open && current.entry === entry ? current : { open: true, projectId, hostId, entry });
 			return;
 		}
+		handoff.current?.();
+		handoff.current = null;
 		const onNewChat = Boolean(router.matchRoute({ to: "/new" }));
 		const onHome = Boolean(router.matchRoute({ to: "/" }));
 		const go = () => void navigate({
@@ -135,7 +145,11 @@ export function NewTaskNavigator() {
 		// Home is a new chat page that this move unmounts: a send it is starting must be
 		// let go (detach) before it goes, or /new would open on its unresolved launch.
 		if (onHome && newChatSending) {
-			waitForHomeHandoff(newChatPageKey).then(go);
+			// A newer request or a move to another page makes this one obsolete (see below).
+			handoff.current = waitForHomeHandoff(newChatPageKey, () => {
+				handoff.current = null;
+				go();
+			});
 			return;
 		}
 		go();

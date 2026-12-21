@@ -906,8 +906,12 @@ describe("Home (the New session page the app opens on)", () => {
 			const { unmount } = renderAt(home);
 			act(() => { void h.workspace?.onSend?.("Fix the build", undefined, `cid-${home}`); });
 			await waitFor(() => expect(h.launch).toHaveBeenCalled());
+			const takeDraft = vi.fn(() => ({ text: "Also add tests", send: true }));
+			h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft };
 			unmount();
 			expect(useUiStore.getState().newChatBackgroundStarts).toEqual(home ? [{ id: "cid-true", hostKey: "local", name: "Fix the build" }] : []);
+			// Home's follow-up goes with the send, to its session.
+			expect(takeDraft).toHaveBeenCalledTimes(home ? 1 : 0);
 		}
 	});
 

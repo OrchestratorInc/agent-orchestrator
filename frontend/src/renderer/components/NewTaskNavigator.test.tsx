@@ -138,6 +138,29 @@ describe("NewTaskNavigator", () => {
 		expect(navigateMock).toHaveBeenCalledOnce();
 	});
 
+	it("drops a Home hand-off overtaken by a newer request or by leaving the page", async () => {
+		vi.useFakeTimers();
+		try {
+			route.onHome = true;
+			useUiStore.setState({ newChatSending: true });
+			const view = renderNavigator();
+			act(() => useUiStore.getState().requestNewTask("proj-1"));
+			// The person moves to another page before Home hands off.
+			route.entry = "entry-2";
+			view.rerender();
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(navigateMock).not.toHaveBeenCalled();
+			// A newer request replaces an older one still waiting: only the newer opens.
+			act(() => useUiStore.getState().requestNewTask("proj-2"));
+			act(() => useUiStore.getState().requestNewTask("proj-3"));
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(navigateMock.mock.calls.map(([target]) => target.search.project)).toEqual(["proj-3"]);
+		} finally {
+			vi.useRealTimers();
+			useUiStore.setState({ newChatSending: false });
+		}
+	});
+
 	it("starts another Cloud standalone agent for a new task beside one, never a second session in it", () => {
 		renderNavigator();
 		act(() => useUiStore.getState().requestNewTask("agent-1"));

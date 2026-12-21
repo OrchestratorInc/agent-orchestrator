@@ -582,11 +582,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		live.resetRequested = true;
 		if (live.inFlight) detach(live);
 	}, [resetNonce]);
-	// Leaving Home mid-send (a New Task, the sidebar) unmounts it before any reset
-	// reaches it, so it lets the send go on in the background here, as a reset does.
+	// Leaving Home mid-send (the sidebar, a link) unmounts it with no reset, so it lets
+	// the send go on in the background here, as a reset does. A layout cleanup runs
+	// before the composer goes, so a follow-up typed meanwhile still reaches the session.
 	const detachRef = useRef(detach);
 	detachRef.current = detach;
-	useEffect(() => () => {
+	useLayoutEffect(() => () => {
 		const live = liveSend.current;
 		if (!home || !live) return;
 		live.resetRequested = true;
