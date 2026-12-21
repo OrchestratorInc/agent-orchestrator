@@ -1405,7 +1405,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				aria-hidden={isCollapsedRail || undefined}
 				inert={isCollapsedRail}
 				data-sidebar-sections=""
-				className="scrollbar-none gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5"
+				className="sidebar-v2-sections scrollbar-none gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5"
 			>
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
@@ -1466,7 +1466,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								/>
 							) : null}
 							{groupBy === "projects" && (projectWorkspaces.length > 0 || remoteHosts.length > 0) ? (
-								<SectionBody open={projectContentOpen} className="min-h-0 flex-initial group-data-[collapsible=icon]:flex-none">
+								<SectionBody open={projectContentOpen} className="sidebar-v2-projects min-h-0 flex-initial group-data-[collapsible=icon]:flex-none">
 									<SidebarSectionScroller
 										className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 										testId="sidebar-projects-scroller"
@@ -2273,6 +2273,7 @@ const ProjectItem = memo(function ProjectItem({
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
+					data-active-project={activeProjectMatches || botViewActive ? "" : undefined}
 					data-project-drop-target=""
 					data-project-id={workspace.id}
 					data-remote-project-row={workspace.hostId ? "" : undefined}
@@ -2286,7 +2287,7 @@ const ProjectItem = memo(function ProjectItem({
 						ref={projectHeaderRef}
 						className={cn(
 							"group/project-row relative",
-							activeProjectMatches && "sticky top-0 z-20 bg-sidebar group-data-[collapsible=icon]:static",
+							activeProjectMatches && "sticky top-0 z-20 group-data-[collapsible=icon]:static",
 						)}
 						data-project-drag-row=""
 						data-project-id={workspace.id}
@@ -3414,6 +3415,7 @@ function ScratchpadSection({
 				// Open, it ends with the same room as an open project group.
 				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-3.5" : "mb-1",
 			)}
+			data-active-project={activeInGroup || startingTitle ? "" : undefined}
 			data-scratchpad-section=""
 		>
 			<SectionBody open={Boolean(startingTitle) || listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">

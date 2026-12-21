@@ -1065,6 +1065,32 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	container-type: size;
 }
 
+.sidebar-v2-sections {
+	--sidebar-edge-left: 1px;
+	--project-inset-left: calc(var(--sidebar-edge-left) + var(--space-2));
+	--project-inset-right: calc(1px + var(--space-2));
+	margin-inline: calc(-1 * var(--sidebar-edge-left)) -1px;
+	padding-inline: var(--project-inset-left) var(--project-inset-right);
+}
+
+html[data-new-desktop-ui][data-ao-platform="darwin"] .sidebar-v2-sections {
+	--sidebar-edge-left: 3px;
+}
+
+.sidebar-v2-projects,
+.sidebar-v2-sections [data-active-project] {
+	margin-inline: calc(-1 * var(--project-inset-left)) calc(-1 * var(--project-inset-right));
+}
+
+.sidebar-v2-projects [data-sidebar-section-scroller],
+.sidebar-v2-sections [data-active-project] {
+	padding-inline: var(--project-inset-left) var(--project-inset-right);
+}
+
+.sidebar-v2-sections [data-active-project] {
+	background-color: color-mix(in oklch, var(--interactive-hover) 55%, transparent);
+}
+
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
  * is dragged both wrappers are display: contents, so the sections stay rows of
  * the grid above and share it as before. Once dragged, Orchestrators takes at
