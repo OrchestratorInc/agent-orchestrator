@@ -35,7 +35,7 @@ import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { Sidebar } from "../components/Sidebar";
 import { PilotWorkspace } from "../components/PilotWorkspace";
-import { PILOT_PROJECT } from "../../shared/pilot-tree";
+import { isSharedProject } from "../../shared/pilot-tree";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { SidebarProvider } from "../components/ui/sidebar";
@@ -616,7 +616,7 @@ function ShellLayout() {
 	// self-framed.
 	const selfFramedCenterPanel = isSettingsRoute;
 	const sharedPilot = pilotHostId && !isSettingsRoute && (isHomeRoute ||
-		(isNewChatRoute ? newChatProject : routeParams.projectId) === PILOT_PROJECT) ? pilotHostId : undefined;
+		isSharedProject(isNewChatRoute ? newChatProject : routeParams.projectId)) ? pilotHostId : undefined;
 	// macOS, home and settings reserve only the traffic-light band above the sidebar;
 	// other routes reserve a full toolbar row.
 	const trafficLightBand = isHomeRoute || selfFramedCenterPanel || macTrafficLightBand;
@@ -1676,7 +1676,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						remoteWorkspaces={remoteWorkspaces}
 						remoteFailedHostIds={remoteFailedHostIds}
 					/>}
-					<PilotWorkspace remoteId={sharedPilot} local={workspaces} remote={remoteWorkspaces}
+					<PilotWorkspace remoteId={sharedPilot} routeProject={isNewChatRoute ? newChatProject : routeParams.projectId} local={workspaces} remote={remoteWorkspaces}
 						connected={remoteHosts.some(h => h.hostId === sharedPilot && h.status === "connected") && !remoteFailedHostIds.includes(sharedPilot ?? "")}
 						activeId={routeParams.sessionId} activeHost={newChatHost ?? routeParams.hostId}
 						composing={isNewChatRoute} sidebarOpen={isSidebarOpen} onRetry={retryRemoteHosts}>

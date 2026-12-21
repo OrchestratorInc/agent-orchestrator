@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { canPlan, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sortedWorkerSessions, type WorkspaceSummary } from "../types/workspace";
@@ -11,7 +11,10 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resiz
 import "./pilot-workspace.css";
 import { SidebarUsageSummary } from "./usage/SidebarUsageSummary";
 
-const Machines = createContext<{ remoteId: string; online: boolean } | null>(null);
+import { ProjectDialog } from "./PilotProjects";
+import { DependencyGraph } from "./PilotDependencies";
+
+const Machines = createContext<{ project: string; pc: boolean; remoteId: string; online: boolean } | null>(null);
 
 export function PilotMachinePicker({ host, disabled, fallback }: { host?: string; disabled: boolean; fallback: ReactNode }) {
 	const machines = useContext(Machines);
@@ -22,8 +25,8 @@ export function PilotMachinePicker({ host, disabled, fallback }: { host?: string
 		{[undefined, machines.remoteId].map(id => {
 			const Icon = id ? Server : Laptop;
 			return <button type="button" key={id ?? "local"} aria-pressed={id === host}
-				disabled={disabled || Boolean(id && !machines.online)}
-				onClick={() => void navigate({ to: "/new", search: { project: PILOT_PROJECT, host: id }, replace: true })}>
+				disabled={disabled || (id ? !machines.online : !machines.pc)}
+				onClick={() => void navigate({ to: "/new", search: { project: machines.project, host: id }, replace: true })}>
 				<Icon width={15} />{id ? "the-closet" : "PC"}
 			</button>;
 		})}
@@ -73,13 +76,16 @@ function TaskRow({ task, actor, plan }: { task: PilotTask; actor: string; plan: 
 }
 
 function TaskLinks({ task }: { task: PilotTask }) {
-	const { data, isError } = useQuery({ queryKey: ["pilot-task", task.id, task.revision], queryFn: () => aoBridge.remotes.taskDetails(task.id), retry: false });
+	const { project } = useContext(Machines)!;
+	const { data, isError } = useQuery({ queryKey: ["pilot-task", project, task.id, task.revision], queryFn: () => aoBridge.remotes.taskDetails(task.id, project), retry: false });
 	return <div><dt>Depends on</dt><dd>{data ? data.dependencies.join(", ") || "None" : isError ? "Unavailable" : "Loading…"}</dd></div>;
 }
 
-function TaskTree({ onNew }: { onNew: () => void }) {
+function TaskTree({ onNew, available }: { onNew: () => void; available: boolean }) {
+	const { project } = useContext(Machines)!;
+	const [graph, setGraph] = useState(false);
 	const { data, isError, isFetching, refetch } = useQuery({
-		queryKey: ["pilot-tree", PILOT_PROJECT], queryFn: () => aoBridge.remotes.taskTree(),
+		queryKey: ["pilot-tree", project], queryFn: () => aoBridge.remotes.taskTree(project),
 		refetchInterval: 10000, retry: false,
 	});
 	const [search, setSearch] = useState("");
@@ -91,10 +97,14 @@ function TaskTree({ onNew }: { onNew: () => void }) {
 		<header><h2>Tasks</h2>
 			<button title="Refresh tasks" aria-label="Refresh tasks" disabled={isFetching} onClick={() => void refetch()}><RefreshCw width={15} /></button>
 			<button disabled={!data || isError} onClick={() => plan({})}><Plus width={15} /> New task</button>
-			<button onClick={onNew}><Plus width={15} /> New agent</button>
+			<button disabled={!available} onClick={onNew}><Plus width={15} /> New agent</button>
 		</header>
 		{data && <div className="pilot-progress"><progress value={data.progress.done} max={data.progress.total || 1} />
 			{data.progress.done} of {data.progress.total} done</div>}
+		<div className="pilot-views">
+			<button aria-pressed={!graph} onClick={() => setGraph(false)}>Task tree</button>
+			<button aria-pressed={graph} onClick={() => setGraph(true)}>Dependencies</button>
+		</div>
 		<div className="pilot-filters">
 			<label><Search width={15} /><input aria-label="Search tasks" placeholder="Search tasks" value={search} onChange={e => setSearch(e.target.value)} /></label>
 			<select aria-label="Filter tasks" value={state} onChange={e => setState(e.target.value)}>
@@ -106,8 +116,8 @@ function TaskTree({ onNew }: { onNew: () => void }) {
 		{!data && !isError && <p>Loading shared tasks…</p>}
 		{data && !tasks.length && <p>{search || state ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		<ul key={state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} />)}</ul>
-		{target && data && <PlanDialog target={target} tree={data} close={() => plan(undefined)} saved={task => {
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} />)}</ul>}
+		{target && data && <PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={task => {
 			setSaved(task.id + " saved");
 			setSearch("");
 			setState("");
@@ -117,6 +127,7 @@ function TaskTree({ onNew }: { onNew: () => void }) {
 }
 
 type Props = {
+	routeProject?: string | null;
 	remoteId?: string;
 	local: readonly WorkspaceSummary[];
 	remote?: readonly WorkspaceSummary[];
@@ -129,42 +140,66 @@ type Props = {
 	children: ReactNode;
 };
 
-export function PilotWorkspace({ remoteId, local, remote, connected, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
+export function PilotWorkspace({ routeProject, remoteId, local, remote, connected, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
 	const navigate = useNavigate();
 	const [expanded, setExpanded] = useState(false);
+	const [selection, setSelection] = useState(() => localStorage.getItem("ao.pilot.project") ?? PILOT_PROJECT);
+	const [dialog, setDialog] = useState<"add" | "link">();
+	const project = isSharedProject(routeProject) ? routeProject : isSharedProject(selection) ? selection : PILOT_PROJECT;
+	useEffect(() => {
+		if (remoteId) {
+			setSelection(project);
+			localStorage.setItem("ao.pilot.project", project);
+		}
+	}, [project, remoteId]);
 	if (!remoteId) return children;
-	const pc = local.find(w => w.id === PILOT_PROJECT && !w.hostId);
-	const closet = remote?.find(w => w.id === PILOT_PROJECT && w.hostId === remoteId);
+	const projects = new Map([[PILOT_PROJECT, "Shared tasks"]]);
+	for (const w of [...local, ...(remote ?? [])]) {
+		if ((!w.hostId || w.hostId === remoteId) && isSharedProject(w.id) && !projects.has(w.id)) projects.set(w.id, w.name);
+	}
+	const pc = local.find(w => w.id === project && !w.hostId);
+	const closet = remote?.find(w => w.id === project && w.hostId === remoteId);
+	const choose = (id: string) => {
+		setSelection(id);
+		setExpanded(false);
+		setDialog(undefined);
+		void navigate({ to: "/" });
+	};
 	const online = Boolean(connected && closet);
 	const sessions = [pc, closet].flatMap(w => w ? sortedWorkerSessions(w.sessions).filter(s => !s.isTerminated)
 		.map(s => ({ session: s, host: w.hostId })) : []);
 	const chat = composing || !!activeId;
 	const newAgent = () => {
 		setExpanded(false);
-		void navigate({ to: "/new", search: { project: PILOT_PROJECT, host: online ? activeHost : undefined } });
+		void navigate({ to: "/new", search: { project, host: online && (!pc || activeHost) ? remoteId : undefined } });
 	};
-	return <Machines.Provider value={{ remoteId, online }}>
+	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}>
 		<ResizablePanelGroup orientation="horizontal" className="pilot-workspace">
 			{sidebarOpen && <ResizablePanel id="agents" minSize="155px" defaultSize="212px" maxSize="330px">
 				<aside className="pilot-rail">
-					<small>Project</small>
-					<button className="pilot-project" onClick={() => void navigate({ to: "/" })}><FolderTree width={17} />Shared tasks</button>
-					<div><small>Agents</small><button onClick={newAgent} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
+					<div><small>Projects</small><button aria-label="Add project" title="Add project" onClick={() => setDialog("add")}><Plus width={16} /></button></div>
+					<section className="pilot-projects">{[...projects].map(([id, name]) =>
+						<button key={id} className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></button>)}</section>
+					{!projects.has(project) && <small>Selected project unavailable</small>}
+					{project !== PILOT_PROJECT && connected && (!!pc !== !!closet) && <button onClick={() => setDialog("link")}>Connect {pc ? "the-closet" : "PC"}</button>}
+					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
+						existing={dialog === "link" ? { id: project, name: projects.get(project)!, pc: !!pc, remote: !!closet } : undefined} />}
+					<div><small>Agents</small><button disabled={!pc && !online} onClick={newAgent} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
 					<nav>{sessions.map(({ session, host }) =>
 						<button key={(host ?? "local") + "/" + session.id} aria-current={session.id === activeId && host === activeHost}
-							onClick={() => void navigate(sessionNavigateTarget(PILOT_PROJECT, session.id, host))}>
+							onClick={() => void navigate(sessionNavigateTarget(project, session.id, host))}>
 							<span>{session.title || session.id}</span>
 							<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}</small>
 						</button>)}</nav>
-					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: online ? "connected" : "offline" }]} />
+					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
-						<span><Server width={15} />the-closet {online ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
+						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
 					</footer>
 				</aside>
 			</ResizablePanel>}
 			{sidebarOpen && <ResizableHandle />}
 			{(!chat || !expanded) && <ResizablePanel id="tasks" minSize="245px" defaultSize="36%">
-				<TaskTree onNew={newAgent} />
+				<TaskTree key={project} available={!!pc || online} onNew={newAgent} />
 			</ResizablePanel>}
 			{chat && !expanded && <ResizableHandle />}
 			{chat && <ResizablePanel id="chat" minSize="350px">

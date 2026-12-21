@@ -87,7 +87,7 @@ import {
 	type UiSettings,
 } from "./main/ui-settings";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type TaskDetails } from "./shared/pilot-tree";
+import { isSharedProject, PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type TaskDetails } from "./shared/pilot-tree";
 import { buildTree, planArgs, taskId } from "./main/pilot-plan";
 import { readLocalUsage } from "./main/subscription-usage";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -3187,12 +3187,13 @@ registerCliShadowIpc({
 	reveal: (filePath) => shell.showItemInFolder(filePath),
 });
 
-let treeRead: Promise<PilotTree> | undefined;
+const treeReads = new Map<string, Promise<PilotTree>>();
 ipcMain.handle("usage:local", event => {
 	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
 	return readLocalUsage();
 });
-async function pilotCommand<T>(args: string[]): Promise<T> {
+async function pilotCommand<T>(args: string[], project: string): Promise<T> {
+	if (!isSharedProject(project)) throw new Error("Invalid shared project");
 	const worker = process.env.AO_QUEUE_WORKER_CONFIG;
 	if (!pilotHostId || !worker || !path.isAbsolute(worker)) throw new Error("Pilot not configured");
 	const cwd = path.dirname(worker);
@@ -3201,21 +3202,25 @@ async function pilotCommand<T>(args: string[]): Promise<T> {
 	const config = existsSync(planner) ? planner : worker;
 	if (JSON.parse(await readFile(config, "utf8")).project !== PILOT_PROJECT) throw new Error("Unexpected pilot project");
 	const { stdout } = await execFileAsync(path.join(cwd, "bin", "ao-pilot.exe"),
-		["run", config, path.join(cwd, "bin", "ao.exe"), "task", "--json", ...args],
+		["run-project", config, project, path.join(cwd, "bin", "ao.exe"), "task", "--json", ...args],
 		{ cwd, windowsHide: true, timeout: 45000, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" });
 	return JSON.parse(stdout);
 }
-ipcMain.handle("pilot:tree", () => {
-	treeRead ??= pilotCommand<Parameters<typeof buildTree>[0]>(["list"]).then(buildTree).finally(() => { treeRead = undefined; });
-	return treeRead;
+ipcMain.handle("pilot:tree", (event, project = PILOT_PROJECT) => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	const pending = treeReads.get(project);
+	if (pending) return pending;
+	const read = pilotCommand<Parameters<typeof buildTree>[0]>(["list"], project).then(buildTree).finally(() => treeReads.delete(project));
+	treeReads.set(project, read);
+	return read;
 });
-ipcMain.handle("pilot:details", (_, id: string) => pilotCommand<TaskDetails>(["show", taskId(id)]));
-ipcMain.handle("pilot:plan", async (event, change: PlanChange): Promise<PlanResult> => {
+ipcMain.handle("pilot:details", (_, id: string, project = PILOT_PROJECT) => pilotCommand<TaskDetails>(["show", taskId(id)], project));
+ipcMain.handle("pilot:plan", async (event, change: PlanChange, project = PILOT_PROJECT): Promise<PlanResult> => {
 	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
 	const args = planArgs(change);
 	try {
-		const result = await pilotCommand<PlanResult>(args);
-		await treeRead?.catch(() => undefined);
+		const result = await pilotCommand<PlanResult>(args, project);
+		await treeReads.get(project)?.catch(() => undefined);
 		return result;
 	} catch (err) {
 		try {

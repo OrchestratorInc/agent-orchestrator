@@ -7,8 +7,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -25,7 +27,48 @@ type PilotWorker struct {
 	PlannerFingerprint string `json:"planner_fingerprint,omitempty"`
 }
 
+// SharedProject reserves a namespace for additional desktop queues.
+var SharedProject = regexp.MustCompile("^aoq-[a-z0-9][a-z0-9_-]{0,58}$")
+
+// Project resolves a queue only after the caller has authenticated. Only a
+// pinned desktop planner may initialize a new database.
+func (h *PilotHome) Project(ctx context.Context, id, peer, fingerprint string) (*PilotHome, error) {
+	if id == h.project {
+		return h, nil
+	}
+	if !SharedProject.MatchString(id) || h.Worker(peer, fingerprint) == nil {
+		return nil, errors.New("unknown project")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if existing := h.projects[id]; existing != nil {
+		return existing, nil
+	}
+	planner := false
+	for _, w := range h.workers {
+		if w.Peer == peer && w.PlannerFingerprint != "" && w.PlannerFingerprint == fingerprint {
+			planner = true
+		}
+	}
+	if !planner {
+		if _, err := os.Stat(filepath.Join(h.dir, "teams", id, "team.sqlite3")); err != nil {
+			return nil, err
+		}
+	}
+	next, err := OpenPilot(ctx, h.dir, id, h.workers)
+	if err != nil {
+		return nil, err
+	}
+	if h.projects == nil {
+		h.projects = make(map[string]*PilotHome)
+	}
+	h.projects[id] = next
+	return next, nil
+}
+
 type PilotHome struct {
+	mu           sync.Mutex
+	projects     map[string]*PilotHome
 	service      *Service
 	project, dir string
 	workers      []PilotWorker

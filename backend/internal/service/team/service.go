@@ -235,8 +235,8 @@ var publicOperations = map[string]bool{
 }
 
 func (s *Service) Execute(ctx context.Context, project domain.ProjectID, request Request) (json.RawMessage, error) {
-	if request.Operation == "queue" && s.linked != nil && project == s.linked.project {
-		return s.forwardQueue(ctx, request)
+	if request.Operation == "queue" && s.linked != nil && s.linked.matches(project) {
+		return s.forwardQueue(ctx, project, request)
 	}
 	if specOperations[request.Operation] {
 		return s.specOperation(ctx, project, request.Operation, request.Arguments)
@@ -312,7 +312,7 @@ func (s *Service) resolve(ctx context.Context, project domain.ProjectID, session
 
 // Instructions is invoked by AO's normal system-prompt builder, including restore.
 func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, session domain.SessionID) (string, error) {
-	if s.linked != nil && project == s.linked.project && session != "" {
+	if s.linked != nil && s.linked.matches(project) && session != "" {
 		return linkedInstructions, nil
 	}
 	if !s.enabled(project) {

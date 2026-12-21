@@ -431,7 +431,10 @@ class TaskQueue:
         rows = db.execute("SELECT * FROM queue_tasks ORDER BY priority,seq")
         who = self.actor if owner == "me" else None if owner == "unassigned" else owner
         reviewer = self.actor if reviewer == "me" else reviewer
-        return {"tasks": [decode(r) for r in rows if (state is None or r["state"] == state)
+        prerequisites = {}
+        for task, prerequisite in db.execute("SELECT task, prerequisite FROM queue_deps ORDER BY task, prerequisite"):
+            prerequisites.setdefault(task, []).append(prerequisite)
+        return {"tasks": [dict(decode(r), dependencies=prerequisites.get(r["id"], [])) for r in rows if (state is None or r["state"] == state)
                           and (owner == "any" or r["owner"] == who)
                           and (reviewer is None or r["reviewer"] == reviewer)]}
 

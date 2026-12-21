@@ -1,4 +1,4 @@
-// ao-pilot runs a single project's isolated queue home or supervises one
+// ao-pilot runs an enrolled multi-project queue home or supervises one
 // native worker with a private loopback adapter for the existing ao task CLI.
 package main
 
@@ -81,6 +81,12 @@ func start(mode, path string, args []string) error {
 			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}}
 		return server.ListenAndServeTLS(filepath.Join(dir, "home.pem"), filepath.Join(dir, "home.key"))
 	}
+	if mode == "run-project" {
+		if len(args) < 2 || (args[0] != cfg.Project && !team.SharedProject.MatchString(args[0])) {
+			return errors.New("invalid shared project")
+		}
+		cfg.Project, args, mode = args[0], args[1:], "run"
+	}
 	if mode != "run" || len(args) == 0 || cfg.Session == "" {
 		return errors.New("expected run CONFIG PROGRAM [args]")
 	}
@@ -112,6 +118,17 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 			envelope.WriteAPIError(w, r, 403, "forbidden", "TASK_FORBIDDEN", "Worker enrollment denied", nil)
 			return
 		}
+		if id := r.PathValue("project"); id != project {
+			current, err := home.Project(r.Context(), id, peer, hex.EncodeToString(digest[:]))
+			if err != nil {
+				envelope.WriteAPIError(w, r, 404, "not_found", "PROJECT_UNKNOWN", "Shared project unavailable", nil)
+				return
+			}
+			execute = current.Worker(peer, hex.EncodeToString(digest[:]))
+			if provider := r.PathValue("provider"); provider != "" {
+				execute = current.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"))
+			}
+		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -133,8 +150,8 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 		}
 		envelope.WriteJSON(w, 200, map[string]json.RawMessage{"result": result})
 	}
-	mux.HandleFunc("POST /worker/v1/"+project+"/queue", handler)
-	mux.HandleFunc("POST /worker/v1/"+project+"/sessions/{provider}/{session}/queue", handler)
+	mux.HandleFunc("POST /worker/v1/{project}/queue", handler)
+	mux.HandleFunc("POST /worker/v1/{project}/sessions/{provider}/{session}/queue", handler)
 	return mux
 }
 
