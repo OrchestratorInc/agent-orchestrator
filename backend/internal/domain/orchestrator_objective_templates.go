@@ -12,12 +12,28 @@ import (
 // are the ones in frontend projectbots/orchestrator-objectives.ts. Only PR Reviewer comes set up so far; the other
 // ready objectives start like one the user wrote.
 var orchestratorObjectiveTemplateRules = map[string]string{
-	"pr-reviewer": `- Look for open PRs that ask for the user's review in your repos each morning, and whenever the user asks. Skip drafts and the user's own PRs.
+	"pr-reviewer": `- Each morning, and whenever the user asks, find every open PR in your repos that asks for the user's review. Skip drafts and the user's own PRs.
+- ` + prReviewerFindAll + `
 - Have a worker review each one: what it changes, real bugs with file and line, and missing tests. The worker reads the code and never edits, pushes or posts.
 - Give the user one short verdict per PR: approve, request changes, or needs their own look, with the reason and a link. Put the PRs only they can judge first.
 - Post a review or comment on GitHub only after the user agrees to it. Never approve, merge or close a PR on your own.
 - Watch only PRs from that queue where you posted a review for the user. Use "addressed" to return when all their threads are answered or their review is requested again. Check only what changed and whether each comment was fixed.
 - Stay quiet about PRs that wait on their author.`,
+}
+
+// prReviewerFindAll is how PR Reviewer gets the whole review queue. A renamed repo's old name finds nothing in GitHub's
+// search, and list commands stop at a page size, so both are spelled out.
+const prReviewerFindAll = "Get the whole queue, never a first page: read each repo's current name with `gh repo view <its remote URL> --json nameWithOwner` (an old name finds nothing), " +
+	"then run `gh search prs --review-requested=@me --state=open --limit 1000 --json repository,number,title,url,author,isDraft,updatedAt` once and keep the PRs in those repos. " +
+	"Do not use `gh pr list` or a lower --limit for this. If the search returns 1000 PRs, say the list may be incomplete."
+
+// orchestratorObjectiveTemplateBriefs is what a ready objective's morning brief does, by template id, in place of the
+// general brief.
+var orchestratorObjectiveTemplateBriefs = map[string]string{
+	"pr-reviewer": "List every open PR in your repos that waits on the user's review, following your rules to get the whole queue. " +
+		"Have workers review the PRs that are new or changed since your last brief. Then give the user one line per PR waiting on them: " +
+		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you follow whose comments were answered. " +
+		"Stay quiet if nothing waits on them and nothing changed.",
 }
 
 // orchestratorTemplatesWithPRWatch are the ready objectives that need to come back to a PR, so they start with PR watch.
@@ -77,9 +93,8 @@ func (cfg *ProjectConfig) SeedObjectiveRoutines(template string, now time.Time) 
 	if len(cfg.Routines) != 0 {
 		return
 	}
-	if template == "pr-reviewer" {
-		brief := true
-		cfg.UpdateObjectiveRoutines(false, &brief, now)
+	if brief, ok := orchestratorObjectiveTemplateBriefs[template]; ok {
+		cfg.Routines = append(cfg.Routines, objectiveRoutine(now, MorningBriefRoutineName, "0 9 * * *", brief, true))
 		return
 	}
 	cfg.Routines = append(cfg.Routines, objectiveRoutine(now, dailyProgressName, "0 9 * * *",

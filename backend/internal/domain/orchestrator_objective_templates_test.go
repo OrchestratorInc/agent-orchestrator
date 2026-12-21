@@ -19,6 +19,15 @@ func TestObjectiveTemplateDefaults(t *testing.T) {
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != MorningBriefRoutineName || cfg.Routines[0].Schedule != "0 9 * * *" || !cfg.Routines[0].DeliversDigest {
 		t.Fatal(cfg.Routines)
 	}
+	// It gets the whole queue, not a first page, and its brief is its own.
+	for _, want := range []string{"gh search prs --review-requested=@me", "--limit 1000", "gh repo view", "never a first page"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("PR Reviewer rules are missing %q", want)
+		}
+	}
+	if brief := cfg.Routines[0].Instruction; !strings.Contains(brief, "every open PR") || !strings.Contains(brief, "total count") {
+		t.Errorf("PR Reviewer brief = %q, want its own", brief)
+	}
 	// The other ready objectives are not set up yet: they start like one the user wrote, with a daily check.
 	for _, template := range []string{"qa-engineer", "security-engineer", "cost-cutter", "ios-engineer", "android-engineer", "latency-optimizer", "metric-optimizer", "migration-engineer"} {
 		if _, ok := OrchestratorObjectiveTemplateRules(template); ok || OrchestratorObjectiveTemplateNeedsPRWatch(template) {
