@@ -4011,6 +4011,27 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.listSubagents).toHaveBeenCalledWith("org-1", session.id);
 	});
 
+	it("keeps the newer subagent list when an older read finishes last", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
+		const list = (state: string) => ({ subagents: [{
+			id: "sub-1", sessionId: session.id, name: "Audit", agent: "codex", state, startedByAgent: true,
+			createdAt: session.updatedAt, updatedAt: session.updatedAt,
+		}] });
+		let finishOlder!: (value: ReturnType<typeof list>) => void;
+		cloudMocks.listSubagents.mockReset().mockResolvedValue(list("needs_input"))
+			.mockImplementationOnce(() => new Promise((resolve) => { finishOlder = resolve; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
+			subagentContainer={document.createElement("div")} onRevealSubagents={vi.fn()} onSubagentsAvailableChange={vi.fn()} /></QueryClientProvider>);
+		const status = () => cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel?.sessions.get("sub-1")?.status;
+		await waitFor(() => expect(cloudMocks.listSubagents).toHaveBeenCalledTimes(1));
+		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		await waitFor(() => expect(status()).toBe("needs_input"));
+		await act(async () => finishOlder(list("working")));
+		expect(status()).toBe("needs_input");
+	});
+
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {
 		const activity = (sequence: number, id: string, status: string, detail: Record<string, unknown>): CloudCpClientEvent => ({
 			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
