@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -803,6 +805,59 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 	}
 	if got := st.sessions["mer-2"].MoveStarted; got != "m-1" {
 		t.Fatalf("MoveStarted = %q, want m-1", got)
+	}
+}
+
+// The preview asks origin whether this machine can push, so a move whose
+// credentials origin refuses is turned down before the agent stops rather
+// than after. The origin is a loopback server that answers 401, as GitHub
+// does for a push without credentials.
+func TestPreviewMoveRefusesCredentialsOriginRejects(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin, seed, wt := root+"/origin.git", root+"/seed", root+"/wt"
+	git(root, "init", "-q", "--bare", "-b", "main", origin)
+	git(root, "init", "-q", "-b", "main", seed)
+	git(seed, "commit", "-q", "--allow-empty", "-m", "seed")
+	git(seed, "push", "-q", origin, "main")
+	git(root, "clone", "-q", origin, wt)
+	git(wt, "switch", "-q", "-c", "feat/move")
+	if err := os.WriteFile(wt+"/new.txt", []byte("uncommitted\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="origin"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	git(wt, "remote", "set-url", "--push", "origin", server.URL+"/acme/app.git")
+
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
+	st.sessions["mer-2"] = domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityActive}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
+	}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	var refusal *apierr.Error
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
+		t.Fatalf("PreviewMove err = %v, want MOVE_ORIGIN_AUTH", err)
+	}
+	if got := st.sessions["mer-2"]; got.MoveStarted != "" || got.Activity.State != domain.ActivityActive {
+		t.Fatalf("preview changed the session: MoveStarted %q, activity %q", got.MoveStarted, got.Activity.State)
+	}
+	if out := git(origin, "branch", "--list", "feat/move"); out != "" {
+		t.Fatalf("preview created origin's branch: %q", out)
 	}
 }
 

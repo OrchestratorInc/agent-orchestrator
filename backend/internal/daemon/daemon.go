@@ -66,6 +66,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
@@ -145,6 +146,7 @@ const workspaceCleanupSweepTick = 10 * time.Minute
 // Arming a turn or turning handoff on wakes the loop at once, so this only
 // backs those up.
 const usageLimitIdleRescan = 30 * time.Second
+const usageLimitIdleStartOffset = 9 * time.Second
 
 // sentryEnvironment maps the daemon's app version to a Sentry environment so a
 // nightly/edge build's issues do not mix with stable release health.
@@ -570,7 +572,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notify:              notificationWriter.Notify,
 		ResolveNotification: notificationWriter.Resolve,
 		RepliesNotify:       settingsSvc.NotificationsRevampEnabled,
-		OrchestratorReply:   orchestratorAlerts.reply,
+		V2Orchestrator:      orchestratorAlerts.v2,
 		TurnsDispatched:     lcStack.LCM.ChatTurnsDispatched,
 		Store:               store,
 		Sessions:            store,
@@ -587,7 +589,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
-		AppRunID: cfg.AppRunID,
+		SideCleanupStartDelay: 22 * time.Second,
+		AppRunID:              cfg.AppRunID,
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
@@ -787,7 +790,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexAccountSwitches:   store,
 		CodexAccounts: codexappserver.NewAccountFactoryWithResolver(func(resolveCtx context.Context) (string, error) {
 			return codexagent.New().ResolveBinary(resolveCtx)
-		}, log),
+		}, agentaccount.CodexSQLiteHome(codexHome), log),
 		CodexOperationGate: codexOperationGate,
 		ModelGate:          claudeModelGate,
 	}
@@ -821,6 +824,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("wire session service: %w", err)
 	}
 	createdPRs.Bind(sessionSvc)
+	// Before anything marks agents exited: a crash writes no quit markers, so
+	// the sessions it cut off mid-turn and the orchestrators it stopped are
+	// read from what the last run recorded.
+	if err := wiredSessMgr.NoteInterruptedWork(ctx); err != nil {
+		log.Warn("recording the work the last run left could not finish", "err", err)
+	}
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
@@ -1218,6 +1227,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
+	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
+		getSession:    store.GetSession,
+		sideByHostID:  chatSvc.SideByHostID,
+		canvasEnabled: settingsSvc.CanvasEnabled,
+	})
+	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
+	})
+	chatSvc.SetAOMCP(func(hostID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSideWithComputerUse(hostID, computerUseTarget))
+	})
 	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
 		var env map[string]string
 		if agentAccountSvc != nil {
@@ -1230,6 +1250,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	chatSvc.SetVersionSwitchObserver(sessMgr.ObserveChatVersionSwitch)
 	systemInstall.SetOnSucceeded(func(target systeminstall.Target) {
+		if target == systeminstall.TargetCuaDriver {
+			computerUse.InvalidateProbeCache()
+			return
+		}
 		harness, ok := installedAgentHarness(target)
 		if !ok {
 			return
@@ -1412,6 +1436,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			wired.SetBackgroundTaskUsage(usageCollector)
 		}
 		if wired, ok := sessMgr.(interface {
+			SetChatUsageRouteRecorder(sessionmanager.ChatUsageRouteRecorder)
+		}); ok {
+			wired.SetChatUsageRouteRecorder(usageCollector)
+		}
+		if wired, ok := sessMgr.(interface {
 			SetUsageFlusher(sessionmanager.UsageFlusher)
 		}); ok {
 			wired.SetUsageFlusher(usagePipeline)
@@ -1488,7 +1517,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
-	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweep(ctx, 0)
+	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweepStaggered(ctx, 0, 19*time.Second)
 	// Push-device registry: persisted phones that receive OS push notifications.
 	// A load failure must not block boot — degrade to no push rather than refusing
 	// to start the daemon. pushRegistry (interface) is assigned only when load
@@ -1596,16 +1625,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		bs.KeepAwake = ka
 	}
 	awakeHost := awakesvc.NewHost(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir)
-	awakeSvc, stopAwake := startAwake(ctx, store, awakeHost, awakesvc.BindingFuncs{
-		Session: func(ctx context.Context, id string) (bool, error) {
-			row, found, err := store.GetSession(ctx, domain.SessionID(id))
-			return found && !row.IsTerminated, err
-		},
-		Agent:       store.HasAwakeAgentActivity,
-		Interrupted: chatSvc.InterruptedAwakeAgents,
-		Reconnect:   sessMgr.ReconnectAwakeAgent,
-		App:         awakeHost.AppAlive,
-	}, log)
+	awakeSvc, stopAwake := startAwake(ctx, store, awakeHost, log)
 	defer stopAwake()
 	var nativeSessions ports.AgentNativeSessionResolver
 	if codewhaleAgent, ok := agents.Agent(domain.HarnessCodewhale); ok {
@@ -1671,6 +1691,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PaneTerminals:      shellTermSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
+		AOMCP:              aoMCP,
 		AgentAuth:          agentAuthSvc,
 		AgentMCP: agentmcp.New(agentmcp.Deps{
 			Binary: func(ctx context.Context, h domain.AgentHarness) (string, error) {
@@ -1760,6 +1781,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
+	aoMCP.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
 		Wake:         cdcPipe.sessionChanges(),
@@ -1919,13 +1941,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			defer sentryobs.RecoverBackground()
 			// The session operation gate skips reconciliation in progress, so
 			// a slow provider reconnect must not stall hibernation of others.
-			ticker := time.NewTicker(chatHibernateSweepTick)
-			defer ticker.Stop()
+			timer := time.NewTimer(chatHibernateSweepTick + 7*time.Second)
+			defer timer.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-timer.C:
+					timer.Reset(chatHibernateSweepTick)
 					sweep := sessMgr.HibernateIdleSubagents
 					if settingsSvc.ChatHibernationEnabled() {
 						sweep = sessMgr.HibernateIdleChats
@@ -1933,6 +1956,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 					if err := sweep(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
 					}
+					chatSvc.RefreshStaleEndpoints(ctx)
 				}
 			}
 		}()
@@ -1946,14 +1970,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return
 			}
 			close(claudeInChromeReady)
-			ticker := time.NewTicker(claudeInChromeCheckTick)
-			defer ticker.Stop()
+			timer := time.NewTimer(claudeInChromeCheckTick + 4*time.Second)
+			defer timer.Stop()
 			for {
 				sessMgr.RefreshClaudeInChrome(ctx)
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-timer.C:
+					timer.Reset(claudeInChromeCheckTick)
 				}
 			}
 		}()
@@ -2006,6 +2031,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			timer := time.NewTimer(time.Second)
 			defer timer.Stop()
 			armed := chatSvc.AutoResumeArmed()
+			firstIdle := true
 			for {
 				if ctx.Err() != nil {
 					return
@@ -2027,6 +2053,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				wait := time.Second
 				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) {
 					wait = usageLimitIdleRescan
+					if firstIdle {
+						wait += usageLimitIdleStartOffset
+						firstIdle = false
+					}
 				}
 				timer.Reset(wait)
 				select {
@@ -2040,7 +2070,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
+			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, startupReconcileDone, log)
 		}()
 	})
 
@@ -2621,6 +2651,65 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+type aoMCPDeps struct {
+	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID  func(hostID string) (domain.SideConversation, bool)
+	canvasEnabled func(ctx context.Context) bool
+}
+
+func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
+	buildConfig := func(lookupCtx context.Context, callerID string, lookupID domain.SessionID, sideConversationID string) (mcpserver.SessionConfig, bool) {
+		if deps.getSession == nil {
+			return mcpserver.SessionConfig{}, false
+		}
+		rec, ok, err := deps.getSession(lookupCtx, lookupID)
+		if err != nil || !ok {
+			return mcpserver.SessionConfig{}, false
+		}
+		return mcpserver.SessionConfig{
+			SessionID:          callerID,
+			SideConversationID: sideConversationID,
+			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
+			DataDir:            cfg.DataDir,
+			RunFile:            cfg.RunFilePath,
+			WorkspacePath:      rec.Metadata.WorkspacePath,
+			AgentBrowserURL:    cfg.AgentBrowserURL,
+		}, true
+	}
+	return mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
+		BaseURL:         fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port),
+		DataDir:         cfg.DataDir,
+		RunFile:         cfg.RunFilePath,
+		AgentBrowserURL: cfg.AgentBrowserURL,
+		Version:         buildVersion,
+		SessionLookup: func(lookupCtx context.Context, sessionID string) (mcpserver.SessionConfig, bool) {
+			return buildConfig(lookupCtx, sessionID, domain.SessionID(sessionID), "")
+		},
+		SideLookup: func(lookupCtx context.Context, hostID string) (mcpserver.SessionConfig, bool) {
+			if deps.sideByHostID == nil {
+				return mcpserver.SessionConfig{}, false
+			}
+			side, ok := deps.sideByHostID(hostID)
+			if !ok {
+				return mcpserver.SessionConfig{}, false
+			}
+			return buildConfig(lookupCtx, hostID, side.SessionID, side.ID)
+		},
+	})
+}
+
+func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (ports.ChatMCPServerConfig, bool) {
+	if !ok {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return ports.ChatMCPServerConfig{
+		Name:    "ao",
+		Type:    "http",
+		URL:     endpoint,
+		Headers: headers,
+	}, true
 }
 
 // The composer draft route reaches the Chat service through this wrapper.

@@ -162,6 +162,8 @@ import {
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 } from "./shared/tray";
 import {
+	CHAT_DRAFT_FLUSH_REQUEST_CHANNEL,
+	CHAT_DRAFT_FLUSH_RESULT_CHANNEL,
 	parseChatDraftBoundaryKinds,
 	parseChatDraftDialogCopy,
 	type ChatDraftDialogCopy,
@@ -170,6 +172,9 @@ import {
 } from "./shared/chat-draft-risk";
 import {
 	confirmUnsafeChatDraftLeave,
+	createChatDraftFlushGate,
+	isChatDraftQuitTeardownActive,
+	shouldBypassChatDraftWindowCloseGate,
 	shouldPreventUnsafeChatDraftClose,
 } from "./main/chat-draft-unload";
 import {
@@ -263,7 +268,6 @@ import { createProjectBrowserTemporaryLookup } from "./main/browser-project-poli
 import { defaultBrowserProfileName } from "./main/browser-default-profile-name";
 import { BrowserHistoryStore } from "./main/browser-history-store";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
-import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
@@ -551,12 +555,6 @@ let daemonStartPromise: Promise<DaemonStatus> | null = null;
 let daemonStartAutoRestartIntent: DaemonAutoRestartIntent | undefined;
 let daemonStartEpoch = 0;
 let daemonStatus: DaemonStatus = { state: "stopped" };
-const awakeDownloads = createAwakeDownloadBridge({
- baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
- // Electron net.fetch adds browser metadata without Origin, which the daemon rejects.
- request: (url, init) => fetch(url, init),
-});
-app.once("will-quit", () => awakeDownloads.dispose());
 
 let daemonAttachmentGeneration = 0;
 let daemonOutput = "";
@@ -725,6 +723,29 @@ let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
 let chatDraftWindowCloseConfirmed = false;
+const chatDraftFlushGate = createChatDraftFlushGate({
+	requestFlush: (requestId) => {
+		const shell = getShellWebContents();
+		if (!shell || shell.isDestroyed()) return false;
+		shell.send(CHAT_DRAFT_FLUSH_REQUEST_CHANNEL, requestId);
+		return true;
+	},
+});
+
+function applyChatDraftRisks(risks: unknown, dialogCopy: unknown): void {
+	const parsed = parseChatDraftBoundaryKinds(risks);
+	const parsedCopy = parseChatDraftDialogCopy(dialogCopy);
+	if (!parsed || (parsed.length > 0 && !parsedCopy)) return;
+	if (
+		chatDraftRisks.length === parsed.length &&
+		chatDraftRisks.every((risk, index) => risk === parsed[index]) &&
+		JSON.stringify(chatDraftDialog) === JSON.stringify(parsedCopy)
+	) return;
+	chatDraftRisks = [...parsed];
+	chatDraftDialog = parsedCopy;
+	chatDraftQuitConfirmed = false;
+	chatDraftWindowCloseConfirmed = false;
+}
 // Held for the app lifetime. Dropping it (on any exit) triggers daemon self-stop.
 let supervisorLink: SupervisorLinkHandle | null = null;
 // Guard: prevents stacking multiple flashFrame(true) calls when notifications arrive rapidly.
@@ -1579,11 +1600,17 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
+		const quitTeardownActive = isChatDraftQuitTeardownActive({
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		});
 		if (
-			chatDraftRisks.length > 0 &&
-			(chatDraftQuitConfirmed ||
-				chatDraftWindowCloseConfirmed ||
-				confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog))
+			quitTeardownActive ||
+			(chatDraftRisks.length > 0 &&
+				(chatDraftQuitConfirmed ||
+					chatDraftWindowCloseConfirmed ||
+					confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog)))
 		) {
 			// Electron uses preventDefault here to ignore beforeunload and continue
 			// leaving.
@@ -1597,12 +1624,32 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	mainWindow.on("close", (event) => {
+		const quitTeardownState = {
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		};
+		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
 		// A close leaves the app on Linux; on macOS and Windows it only hides
 		// to the tray when the tray is up.
-		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
+		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
+		if (
+			!shouldBypassChatDraftWindowCloseGate({
+				...quitTeardownState,
+				systemSessionEnding,
+				chatDraftQuitConfirmed,
+				chatDraftWindowCloseConfirmed,
+			}) &&
+			chatDraftFlushGate.intercept(() => {
+				if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+			})
+		) {
+			event.preventDefault();
+			return;
+		}
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
-			chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
+			quitTeardownActive || chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
 			(options) => dialog.showMessageBoxSync(options),
 			chatDraftDialog,
 		);
@@ -1612,10 +1659,10 @@ async function createWindowInternal(): Promise<void> {
 			event.preventDefault();
 			return;
 		}
-		if (chatDraftRisks.length > 0) chatDraftWindowCloseConfirmed = true;
+		if (chatDraftRisks.length > 0 && !quitTeardownActive) chatDraftWindowCloseConfirmed = true;
 		// Without the tray, closing the last visible window quits, so it can ask
 		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
-		if (process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
+		if (!quitTeardownActive && process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
 			return;
 		}
@@ -1627,6 +1674,7 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("query-session-end", () => {
 		systemSessionEnding = true;
 		quitTelemetry.begin("os_shutdown");
+		chatDraftFlushGate.abort();
 		exitFeedbackGate.bypass();
 	});
 
@@ -1690,7 +1738,7 @@ async function createWindowInternal(): Promise<void> {
 			downloadsDirectory: app.getPath("downloads"),
 			historyPath: path.join(desktopDataDir, "browser-downloads.json"),
 			shell,
-			notify: (state) => { awakeDownloads.update(state); shellWebContents.send("browser:downloadsChanged", state); },
+			notify: (state) => shellWebContents.send("browser:downloadsChanged", state),
 		}),
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		openInUserBrowser: (url) => userBrowser.open(url),
@@ -1845,9 +1893,11 @@ async function createWindowInternal(): Promise<void> {
 	// loads, which would disarm Escape while its viewer or preview is open.
 	shellWebContents.on("did-navigate", () => {
 		artifactEscapeArmed = false;
+		chatDraftFlushGate.abort();
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
+		chatDraftFlushGate.abort();
 		exitFeedbackGate.abort();
 	});
 	// A main-frame reload drops the dialog; did-navigate ignores artifact iframes.
@@ -1863,6 +1913,7 @@ async function createWindowInternal(): Promise<void> {
 		chatDraftDialog = undefined;
 		chatDraftQuitConfirmed = false;
 		chatDraftWindowCloseConfirmed = false;
+		chatDraftFlushGate.reset();
 		keybindingRecordingActive = false;
 		if (windowComposition === composition) windowComposition = null;
 		void disposeBrowserViewHost()
@@ -4093,18 +4144,14 @@ ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
 
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {
 	if (event.sender !== getShellWebContents()) return;
-	const parsed = parseChatDraftBoundaryKinds(risks);
-	const parsedCopy = parseChatDraftDialogCopy(dialogCopy);
-	if (!parsed || (parsed.length > 0 && !parsedCopy)) return;
-	if (
-		chatDraftRisks.length === parsed.length &&
-		chatDraftRisks.every((risk, index) => risk === parsed[index]) &&
-		JSON.stringify(chatDraftDialog) === JSON.stringify(parsedCopy)
-	) return;
-	chatDraftRisks = [...parsed];
-	chatDraftDialog = parsedCopy;
-	chatDraftQuitConfirmed = false;
-	chatDraftWindowCloseConfirmed = false;
+	applyChatDraftRisks(risks, dialogCopy);
+});
+
+ipcMain.on(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, (event, requestId: unknown, risks: unknown, dialogCopy: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof requestId !== "number") return;
+	if (!chatDraftFlushGate.matches(requestId)) return;
+	applyChatDraftRisks(risks, dialogCopy);
+	chatDraftFlushGate.resolve(requestId);
 });
 
 // Backs the custom title-bar menu (WindowTitlebar). Each item maps to the same
@@ -6058,11 +6105,21 @@ setUpdateRestartFailureHandler(() => {
 let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
+	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
+	if (
+		!systemSessionEnding &&
+		!chatDraftQuitConfirmed &&
+		!quitTeardownActive &&
+		chatDraftFlushGate.intercept(() => app.quit())
+	) {
+		event.preventDefault();
+		return;
+	}
 	// First-day exit feedback holds a user quit until the dialog is done; an
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
-	const chatDraftConfirmPending = chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
+	const chatDraftConfirmPending = !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
 	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
 		event.preventDefault();
 		return;
@@ -6072,7 +6129,7 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
+	if (!quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
 			chatDraftRisks,

@@ -1639,6 +1639,21 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROVIDER_REFUSED", err.Error(), nil)
 
+	case errors.Is(err, ports.ErrChatReplyUndelivered):
+		// The answer was committed locally; only its delivery to the agent's
+		// process failed, so a retry is not possible. Do not claim it was saved:
+		// the row may already have been failed by a stopped-controller cleanup.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNDELIVERED",
+			"the agent's process did not receive the answer", nil)
+
+	case errors.Is(err, ports.ErrChatReplyUnconfirmed):
+		// The caller stopped waiting before the write outcome was known; the
+		// answer may still arrive, so say only that delivery is unconfirmed.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNCONFIRMED",
+			"the answer was submitted, but its delivery could not be confirmed", nil)
+
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.
 		// The card is stale; the client should refresh rather than retry.
@@ -1656,6 +1671,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatPermissionModeUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_PERMISSION_MODE_UNSUPPORTED", err.Error(), nil)
+
+	case errors.Is(err, ports.ErrChatRuntimeSettingUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
 
 	case errors.Is(err, ports.ErrChatConfigOptionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",

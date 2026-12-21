@@ -253,7 +253,8 @@ type cloudTranscripts interface {
 
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
-// and any refusal, before the agent stops.
+// and any refusal, before the agent stops. It contacts origin once, with a
+// dry-run push, to check that this machine may push the branch.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
@@ -269,6 +270,9 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
+		return MovePreview{}, s.moveAPIError(ctx, err)
+	}
+	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
 	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}, nil
@@ -396,7 +400,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	}
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
-		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt,
+		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true,
 		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
 		EffortOverride:  m.Effort != "",
 		RequestedMode:   m.Mode,

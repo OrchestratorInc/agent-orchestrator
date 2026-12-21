@@ -48,8 +48,8 @@ ao orchestrator get <id> [--json]
 Update an orchestrator's config. Same flags as `ao project set-config`,
 including `--orchestrator-rules`, `--agent-rules`, `--done-reports`,
 `--silent-workers`, `--paused` and `--digest on|off` (off by default: on
-shows the user a "While you were away" summary in the chat; off keeps
-nothing for it).
+shows the user your background updates as chat messages; off keeps nothing
+for them).
 
 ```
 ao orchestrator set-config <id> [flags]
@@ -60,8 +60,20 @@ ao orchestrator set-config <id> [flags]
 ### ao orchestrator pause / unpause
 
 Shorthand for `ao orchestrator set-config <id> --paused true|false`. While
-paused, nothing wakes the orchestrator except the user's messages; held
-reports, follow-ups and routines come in one message on unpause.
+paused, nothing wakes the orchestrator except the user's messages, which still
+bring waiting reports along. Pausing takes effect at once, without a restart, so
+the `orchestrator.yaml` in the orchestrator's prompt can be older.
+
+Nothing held is lost:
+
+- Blocked and done reports, routine results, due follow-ups and due routines wait for the
+  unpause. They come in one message that starts `While paused:` with a summary
+  of each, followed by the details.
+- What you write on a background wake becomes a line in the user's digest when the
+  digest is on. When it is off, it waits and is sent after the unpause, unless it
+  starts with `[digest]` and has no question mark: that is dropped, as usual with
+  the digest off. Answers to the user's own messages are never held: give them
+  right away.
 
 ```
 ao orchestrator pause <id> [--json]
@@ -80,6 +92,39 @@ ao orchestrator routine list [id]
 ao orchestrator routine remove <routine-id> [--orchestrator <id>]
 ao orchestrator routine pause|resume <routine-id> [--orchestrator <id>]
 ```
+
+## When reports reach you
+
+These `set-config` settings decide which worker reports wake an Orchestrator V2
+orchestrator. The others come with its next wake or the user's next message.
+
+| Setting | Value | What happens |
+|---|---|---|
+| `--done-reports` | `wake` (default) | A done report wakes you |
+| | `log` | It waits for your next wake, unless a follow-up is waiting for it or no other worker is still running |
+| `--silent-workers` | `log` (default) | A worker that stopped mid-task without reporting adds one note to your next wake |
+| | `wake` | That note wakes you |
+| | `off` | No note is written |
+
+A routine worker's result wakes you whatever these are set to, unless you are
+paused. The finer timing:
+
+- **Gathering:** while you are idle, a report that wakes you waits up to 20
+  seconds, so reports arriving together come in one wake.
+- **Repeats:** when a worker sends the same blocked report again within 15
+  minutes of one you received, the repeat does not wake you at once. It comes
+  with your next wake, or wakes you when the 15 minutes are over. A blocked
+  report with different text wakes you as usual.
+- **Overdue waits:** when a waiting report named how long (`--for`) and the
+  worker is still quiet after that, you get one note. It follows
+  `--silent-workers`: it wakes you on `wake` and is not written on `off`.
+- **Old done reports:** a done report that has waited 60 minutes for a wake also goes to
+  the user's digest when the digest is on. You still get it with your next wake.
+
+The digest is off by default and the user turns it on in the orchestrator's
+settings. While it is off, a reply that starts with `[digest]` is dropped,
+unless it asks the user a question with a question mark: that goes to the chat
+like any other reply, so it waits while the user is writing and follows the pause rules above.
 
 ## Examples
 
