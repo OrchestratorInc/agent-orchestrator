@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
+import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
@@ -81,7 +82,8 @@ export function CloudAgentSetupStep({
 	const { t } = useTranslation();
 	const connections = useProviderConnections();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data), [connections.data]);
+	const { chatHarnesses } = useCloudOffering();
+	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, chatHarnesses), [connections.data, chatHarnesses]);
 	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
 	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
 	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);
