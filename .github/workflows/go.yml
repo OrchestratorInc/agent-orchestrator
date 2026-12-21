@@ -325,6 +325,10 @@ jobs:
             exit 1
           fi
 
+      - name: Check go.mod and go.sum are tidy
+        working-directory: backend
+        run: go mod tidy -diff
+
       - name: Build
         working-directory: backend
         run: go build ./...
