@@ -340,6 +340,7 @@ export function BotMascot({
 	// A new colour or size repaints where the face is now: React's attributes are its first frame's.
 	useLayoutEffect(() => {
 		const m = motion.current!;
+		if (m.base === base && m.fine === !small) return;
 		m.base = base;
 		m.fine = !small;
 		if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now(), m.fine), m.base);
