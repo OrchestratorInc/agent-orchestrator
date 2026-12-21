@@ -163,8 +163,8 @@ func (m *Manager) recoverStoppingTerminal(ctx context.Context, original domain.S
 	return true, false, nil
 }
 
-func (m *Manager) attemptVersionMove(ctx context.Context, id domain.SessionID, moves map[domain.SessionID]domain.SessionVersionMove) (bool, error) {
-	if _, ok := moves[id]; ok {
+func (m *Manager) attemptVersionMove(ctx context.Context, id domain.SessionID, journaled bool) (bool, error) {
+	if journaled {
 		store, ok := m.store.(ports.SessionVersionMoveStore)
 		if !ok {
 			return false, errors.New("version move store unavailable")

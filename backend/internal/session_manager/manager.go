@@ -4479,10 +4479,7 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
 	mover, ok := m.chat.(ChatUsageLimitMover)
 	open := ok && mover.HasChatView(id)
-	if err := m.admitAgentRelaunch(ctx, id); err != nil {
-		return RestoreResult{}, err
-	}
-	result, err := m.resumeAdmittedAgent(ctx, id, false, nil)
+	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
 		return result, err
 	}
@@ -4505,35 +4502,29 @@ type ChatUsageLimitMover interface {
 	MoveUsageLimitedSession(ctx context.Context, id domain.SessionID) bool
 }
 
-func (m *Manager) admitAgentRelaunch(ctx context.Context, id domain.SessionID) error {
-	if err := m.beginAgentResume(ctx, id); err != nil {
-		return errors.Errorf("resume agent %s: %w", id, err)
-	}
-	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil || active {
-		m.endAgentResume(id)
-		if err != nil {
-			return errors.Errorf("resume agent %s: interface transition: %w", id, err)
-		}
-		return errors.Errorf("resume agent %s: %w", id, ErrInterfaceTransitionInProgress)
-	}
-	return nil
-}
-
-// resumeAdmittedAgent preserves strict native-history intent for automatic
+// resumeAgentWithMode preserves strict native-history intent for automatic
 // retries, including update stops that have no stale-binary failure marker.
-func (m *Manager) resumeAdmittedAgent(ctx context.Context, id domain.SessionID, requireNativeHistory bool, releaseHarness func(), expectedMoves ...domain.SessionVersionMove) (result RestoreResult, err error) {
+func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, automaticRetry bool, releaseHarness func(), expectedMoves ...domain.SessionVersionMove) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("resume agent", id, err) }()
 	defer func() {
 		if releaseHarness != nil {
 			releaseHarness()
 		}
 	}()
+	if err := m.beginAgentResume(ctx, id); err != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
+	}
 	resumeHandedOff := false
 	defer func() {
 		if !resumeHandedOff {
 			m.endAgentResume(id)
 		}
 	}()
+	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: interface transition: %w", id, err)
+	} else if active {
+		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrInterfaceTransitionInProgress)
+	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
@@ -4546,6 +4537,15 @@ func (m *Manager) resumeAdmittedAgent(ctx context.Context, id domain.SessionID, 
 		if current.Mode != expected.Mode || current.Harness != expected.Harness ||
 			current.NativeID != expected.NativeID || current.SourceLaunch != expected.SourceLaunch {
 			return RestoreResult{}, errors.Errorf("resume agent %s: version move owner changed: %w", id, ErrResumeInProgress)
+		}
+	}
+	if automaticRetry {
+		allowed, err := m.attemptVersionMove(ctx, id, len(expectedMoves) > 0)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		if !allowed {
+			return RestoreResult{}, ErrResumeInProgress
 		}
 	}
 	if rec.MovedTo != nil {
@@ -4674,7 +4674,7 @@ func (m *Manager) resumeAdmittedAgent(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec,
-		requireNativeHistory || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
+		automaticRetry || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
 	if err == nil && m.chat != nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 		rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil {
 		// A failed move to a new release kept the user's queued messages for
