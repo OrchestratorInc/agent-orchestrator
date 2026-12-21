@@ -5,7 +5,9 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -475,6 +478,9 @@ type Manager struct {
 	// agentReadiness is late-bound by SetAgentReadiness.
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
+	chatUsageRoute      ChatUsageRouteRecorder
+	chatRouteMu         sync.Mutex
+	chatRouteSeq        map[domain.SessionID]uint64
 	usageFlusher        UsageFlusher
 	importArchive       ImportArchiveRefresher
 	branchStates        BranchStateRecorder
@@ -775,6 +781,269 @@ type BackgroundTaskUsage interface {
 // SetBackgroundTaskUsage completes daemon wiring before request handling begins.
 func (m *Manager) SetBackgroundTaskUsage(usage BackgroundTaskUsage) {
 	m.backgroundTaskUsage = usage
+}
+
+// ChatUsageRouteRecorder records the resolved billing route for a chat session.
+type ChatUsageRouteRecorder interface {
+	RecordChatRoute(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, controllerGeneration, providerHint string) error
+}
+
+// SetChatUsageRouteRecorder completes daemon wiring before request handling begins.
+func (m *Manager) SetChatUsageRouteRecorder(recorder ChatUsageRouteRecorder) {
+	m.chatUsageRoute = recorder
+}
+
+type chatRouteEnvTracker struct {
+	mu        sync.Mutex
+	workspace string
+	route     string
+}
+
+func newChatRouteEnvTracker(ctx context.Context, harness domain.AgentHarness, workspace string, env map[string]string) *chatRouteEnvTracker {
+	t := &chatRouteEnvTracker{workspace: workspace}
+	t.update(ctx, harness, env)
+	return t
+}
+
+func (t *chatRouteEnvTracker) update(ctx context.Context, harness domain.AgentHarness, env map[string]string) {
+	if harness != domain.HarnessClaudeCode || ctx.Err() != nil {
+		return
+	}
+	route := resolveClaudeChatBillingRoute(ctx, env, t.workspace)
+	if ctx.Err() != nil {
+		return
+	}
+	t.mu.Lock()
+	t.route = route
+	t.mu.Unlock()
+}
+
+func (t *chatRouteEnvTracker) current() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.route
+}
+
+func effectiveClaudeLaunchEnv(ctx context.Context, launchEnv map[string]string, workspace string) (func(string) string, bool) {
+	managed := resolveClaudeManagedPolicy(ctx, launchEnv)
+	if managed.indeterminate {
+		return nil, false
+	}
+	settingsEnv := readClaudeSettingsEnv(ctx, claudeConfigDirForLaunch(managed.env, launchEnv, workspace), workspace)
+	return func(key string) string {
+		if v, ok := lookupEnvValue(managed.env, key); ok {
+			return v
+		}
+		if v, ok := lookupEnvValue(settingsEnv, key); ok {
+			return v
+		}
+		if v, ok := lookupEnvValue(launchEnv, key); ok {
+			return v
+		}
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		return ""
+	}, true
+}
+
+func lookupEnvValue(env map[string]string, key string) (string, bool) {
+	if len(env) == 0 {
+		return "", false
+	}
+	if v, ok := env[key]; ok {
+		return v, true
+	}
+	if envKeysCaseInsensitive {
+		for k, v := range env {
+			if strings.EqualFold(k, key) {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
+
+func claudeConfigDirForLaunch(managedEnv, launchEnv map[string]string, workspace string) string {
+	lookup := func(key string) (string, bool) {
+		if v, ok := lookupEnvValue(managedEnv, key); ok {
+			return v, true
+		}
+		return lookupEnvValue(launchEnv, key)
+	}
+	var dir string
+	if v, ok := lookup("CLAUDE_CONFIG_DIR"); ok {
+		dir = strings.TrimSpace(v)
+	} else {
+		dir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
+	if dir == "" {
+		homeKey := "HOME"
+		if runtime.GOOS == "windows" {
+			homeKey = "USERPROFILE"
+		}
+		var home string
+		if v, ok := lookup(homeKey); ok {
+			home = strings.TrimSpace(v)
+		} else {
+			home = strings.TrimSpace(os.Getenv(homeKey))
+		}
+		if home == "" {
+			var err error
+			home, err = os.UserHomeDir()
+			if err != nil {
+				return ""
+			}
+			home = strings.TrimSpace(home)
+		}
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	if !filepath.IsAbs(dir) {
+		if ws := strings.TrimSpace(workspace); ws != "" {
+			dir = filepath.Join(ws, dir)
+		}
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return filepath.Clean(dir)
+}
+
+func readClaudeSettingsEnv(ctx context.Context, configDir, workspace string) map[string]string {
+	if ctx.Err() != nil {
+		return nil
+	}
+	var wsClaudeDir string
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		wsClaudeDir = filepath.Join(ws, ".claude")
+		if abs, err := filepath.Abs(wsClaudeDir); err == nil {
+			wsClaudeDir = abs
+		} else {
+			wsClaudeDir = filepath.Clean(wsClaudeDir)
+		}
+	}
+	sameAsWorkspace := configDir != "" && wsClaudeDir != "" && filepath.Clean(configDir) == wsClaudeDir
+	var paths []string
+	if configDir != "" {
+		paths = append(paths, filepath.Join(configDir, "settings.json"))
+	}
+	if wsClaudeDir != "" {
+		if !sameAsWorkspace {
+			paths = append(paths, filepath.Join(wsClaudeDir, "settings.json"))
+		}
+		paths = append(paths, filepath.Join(wsClaudeDir, "settings.local.json"))
+	}
+	return mergeClaudeSettingsEnvFiles(ctx, paths)
+}
+
+func mergeClaudeSettingsEnvFiles(ctx context.Context, paths []string) map[string]string {
+	var merged map[string]string
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return nil
+		}
+		entries := readClaudeSettingsEnvFile(ctx, path)
+		if len(entries) == 0 {
+			continue
+		}
+		if merged == nil {
+			merged = make(map[string]string, len(entries))
+		}
+		for k, v := range entries {
+			if envKeysCaseInsensitive {
+				for existing := range merged {
+					if strings.EqualFold(existing, k) {
+						delete(merged, existing)
+					}
+				}
+			}
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+func readClaudeSettingsEnvFile(ctx context.Context, path string) map[string]string {
+	if ctx.Err() != nil {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, claudeManagedPolicyMaxBytes+1))
+	if err != nil || len(raw) > claudeManagedPolicyMaxBytes || ctx.Err() != nil {
+		return nil
+	}
+	var payload struct {
+		Env json.RawMessage `json:"env"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || len(payload.Env) == 0 {
+		return nil
+	}
+	out, ok := parseClaudeEnvMap(payload.Env, false)
+	if !ok {
+		return nil
+	}
+	return out
+}
+
+func (m *Manager) nextChatRouteSeq(id domain.SessionID) uint64 {
+	m.chatRouteMu.Lock()
+	defer m.chatRouteMu.Unlock()
+	if m.chatRouteSeq == nil {
+		m.chatRouteSeq = make(map[domain.SessionID]uint64)
+	}
+	seq := m.chatRouteSeq[id] + 1
+	m.chatRouteSeq[id] = seq
+	return seq
+}
+
+func (m *Manager) isLatestChatRouteSeq(id domain.SessionID, seq uint64) bool {
+	m.chatRouteMu.Lock()
+	defer m.chatRouteMu.Unlock()
+	return m.chatRouteSeq[id] == seq
+}
+
+func (m *Manager) recordChatUsageRoute(
+	id domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	controllerGeneration string,
+	providerHint string,
+) {
+	if harness != domain.HarnessClaudeCode || strings.TrimSpace(nativeSessionID) == "" || providerHint == "" {
+		return
+	}
+	recorder := m.chatUsageRoute
+	if recorder == nil {
+		recorder, _ = m.backgroundTaskUsage.(ChatUsageRouteRecorder)
+	}
+	if recorder == nil {
+		return
+	}
+	seq := m.nextChatRouteSeq(id)
+	base := m.backgroundContext
+	if base == nil {
+		base = context.Background()
+	}
+	m.runInBackground(func() {
+		if !m.isLatestChatRouteSeq(id, seq) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(base, 15*time.Second)
+		defer cancel()
+		if err := recorder.RecordChatRoute(ctx, id, harness, nativeSessionID, controllerGeneration, providerHint); err != nil {
+			m.logger.Debug("usage: record chat route failed", "sessionID", id, "error", err)
+		}
+	})
 }
 
 // UsageFlusher stores the usage AO has not read yet.
@@ -1503,6 +1772,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec = prep.record
 	} else {
 		seed := m.seedRecord(cfg, project.Config, m.clock())
+		seed.StartedByUser = startedByUser(ctx, cfg)
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
@@ -1642,6 +1912,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.ID = id
+		seed.StartedByUser = startedByUser(ctx, cfg)
 		seed.Metadata.ArtifactDir = artifactDir
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
@@ -1911,7 +2182,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w", id, ports.ErrAgentAuthRequired)
 		}
 	}
-	if err := m.prepareWorkspace(ctx, agent, id, ws.Path, systemPrompt, systemPromptFile, adapterConfig, env, workspaceRestoreContext{}); err != nil {
+	if err := m.prepareWorkspace(ctx, agent, id, ws.Path, systemPrompt, systemPromptFile, adapterConfig, env, workspaceRestoreContext{}, false); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
 	}
@@ -2213,6 +2484,17 @@ func unattendedSpawn(cfg ports.SpawnConfig) bool {
 		cfg.CreatedBy == domain.SessionCreatedByAutomation ||
 		cfg.CreatedBy == domain.SessionCreatedByScheduled ||
 		cfg.CreatedBy == domain.SessionCreatedByOrchestrator
+}
+
+// startedByUserKey carries startedByUser from a spawn to its first system prompt.
+type startedByUserKey struct{}
+
+// startedByUser reports a worker the user started themselves, with New task or the CLI outside any session.
+// Anything uncertain is not, so its reports still reach the orchestrator.
+func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
+	return cfg.Kind == domain.KindWorker && cfg.CreatedBy == domain.SessionCreatedByUser &&
+		cfg.ParentSessionID == "" && caller.From(ctx) == "" && cfg.AutomationRunID == nil &&
+		cfg.Transfer == nil && !cfg.MovedHere
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
@@ -4939,8 +5221,14 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 		}
-		return m.resumeChatController(
-			ctx, operation, rec, project, ws, requireNativeHistory, false, reservedGeneration, historyPolicy,
+		prepareOnSwitch := false
+		if operation == "switch interface" && ws.Path != "" {
+			if info, statErr := os.Stat(ws.Path); statErr == nil && info.IsDir() {
+				prepareOnSwitch = true
+			}
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
 	launch := launchSource{env: project.Config.Env}
@@ -5028,7 +5316,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
 	}
-	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh)); err != nil {
+	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if requireNativeHistory && !forceFresh {
@@ -7980,6 +8268,8 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 		// original here; restores read it from the lineage.
 		ctx = withForkOrigin(ctx, cfg.Fork.SourceSessionID, cfg.Fork.SourceTitle, cfg.Fork.SourceWorkspace, cfg.Fork.SeedDir != "")
 	}
+	// A prepared task's row gets this only when it is promoted, after the prompt.
+	ctx = context.WithValue(ctx, startedByUserKey{}, startedByUser(ctx, cfg))
 	// Decide attribution once, before the first prompt asks for the footer.
 	attr = m.recordSpawnAttribution(ctx, cfg.ProjectID, sessionID)
 	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
@@ -8048,6 +8338,12 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		cfg.ParentSessionID = string(parentID)
 		cfg.HasParent = hasParent
 		cfg.Automation = isAutomation
+		rec, _, err := m.store.GetSession(ctx, sessionID)
+		if err != nil {
+			return "", errors.Errorf("read session %s: %w", sessionID, err)
+		}
+		starting, _ := ctx.Value(startedByUserKey{}).(bool)
+		cfg.StartedByUser = rec.StartedByUser || starting
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -9139,7 +9435,7 @@ func (m *Manager) augmentAgentRuntimeEnv(agent ports.Agent, env map[string]strin
 // startup hooks can update the already-created session row), then any optional
 // PreLaunch step. Shared by Spawn and Restore. A restore passes the native
 // identity it continues, so hooks can apply an import's workspace rules.
-func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, env map[string]string, restore workspaceRestoreContext) error {
+func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, env map[string]string, restore workspaceRestoreContext, chatMode bool) error {
 	hookCfg := ports.WorkspaceHookConfig{
 		SessionID:        string(id),
 		WorkspacePath:    workspacePath,
@@ -9148,6 +9444,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id do
 		SystemPrompt:     systemPrompt,
 		SystemPromptFile: systemPromptFile,
 		Config:           agentConfig,
+		ChatMode:         chatMode,
 	}
 	restore.apply(&hookCfg)
 	if err := agent.GetAgentHooks(ctx, hookCfg); err != nil {

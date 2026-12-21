@@ -473,8 +473,11 @@ type SessionRecord struct {
 	AutomationLaunchCompleted bool `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool   `json:"-"`
+	OwnerID       string `json:"-"`
+	OwnerName     string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
