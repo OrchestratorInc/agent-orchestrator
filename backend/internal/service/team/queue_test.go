@@ -79,6 +79,38 @@ func TestTeamLinkedQueueSessionScope(t *testing.T) {
 	call("session-one", false)
 }
 
+func TestTeamLinkedQueueHarnessAllowList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"result":{"actor":"test"}}`))
+	}))
+	defer server.Close()
+	f := &linkedSessionFixture{}
+	f.record.ProjectID = "demo"
+	s := Service{sessions: f, linked: &linkedQueue{project: "demo", base: server.URL + "/", client: server.Client()}}
+	tests := []struct {
+		harness domain.AgentHarness
+		mode    domain.SessionMode
+		allowed bool
+	}{
+		{domain.HarnessClaudeCode, domain.SessionModeChat, true},
+		{domain.HarnessCodex, domain.SessionModeChat, true},
+		{domain.HarnessMuse, domain.SessionModeChat, true},
+		{domain.HarnessAgy, domain.SessionModeChat, true},
+		{domain.HarnessGemini, domain.SessionModeChat, false},
+		{domain.HarnessKimi, domain.SessionModeChat, false},
+		{domain.HarnessCursor, domain.SessionModeChat, false},
+		{domain.HarnessMuse, domain.SessionModeTUI, false},
+		{domain.HarnessAgy, domain.SessionModeTUI, false},
+	}
+	for _, tt := range tests {
+		f.record.Harness, f.record.Mode = tt.harness, tt.mode
+		_, err := s.forwardQueue(t.Context(), "demo", Request{SessionID: "s", Arguments: json.RawMessage(`{}`)})
+		if (err == nil) != tt.allowed {
+			t.Errorf("%s %s: allowed=%v, err=%v", tt.harness, tt.mode, tt.allowed, err)
+		}
+	}
+}
+
 // Use real embedded Python and a temporary project. No live agents, accounts or daemon state.
 func TestTeamTaskQueueEmbedded(t *testing.T) {
 	python, err := pythonCommand()

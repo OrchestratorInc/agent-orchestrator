@@ -113,6 +113,8 @@ Only completed prerequisites unlock dependents. Cancelled prerequisites stay blo
 
 Select **New agent** in the task pane or beside the agent list. Choose PC or the-closet under the composer and pick Codex or Claude Code. Send a message to launch the session.
 
+Muse and Agy chat sessions can also use the queue. Open the session as a chat, not as a terminal. A terminal session has no queue identity. The queue accepts a session only if its project, its session record and its harness (Claude Code, Codex, Muse or Agy) match. Any other harness gets a `TASK_FORBIDDEN` error. A Muse chat starts `muse acp` (Agent Client Protocol) and receives the queue instructions and the `task_cli` tool at start. To run Muse at a given effort, set the effort to `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. If you set no effort, Muse uses `high`. The model list includes `muse-spark-1.3` and `muse-ember-1.1`.
+
 You can brainstorm before assigning any work. When ready, ask the agent to create tasks or find ready work in the shared queue. For example:
 
 > Check the tasks you're eligible to claim. Take the highest-priority ready task, run the requested checks, then submit your result with evidence.

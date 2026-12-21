@@ -180,6 +180,8 @@ func Base(agentID string) ports.AgentModelCatalog {
 			model("muse-spark", "Muse Spark", true),
 			model("muse-spark-1.1", "Muse Spark 1.1", false),
 			model("muse-spark-1.2", "Muse Spark 1.2", false),
+			model("muse-spark-1.3", "Muse Spark 1.3", false),
+			model("muse-ember-1.1", "Muse Ember 1.1", false),
 		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The

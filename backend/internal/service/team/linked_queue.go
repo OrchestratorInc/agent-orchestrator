@@ -51,6 +51,17 @@ Use ao task inbox --unread --json for messages and ao task post TASK --to AGENT 
 The JSON actor is your queue ID. Never expose credentials. The queue is shared across hosts,
 but files live in your own worktree. Ask before sharing changes externally.`
 
+// queueHarness reports whether a native chat of this harness may use the shared
+// queue. Add a harness here only when it has a chat driver and receives the
+// queue instructions and the ao task_cli tool at start.
+func queueHarness(harness domain.AgentHarness) bool {
+	switch harness {
+	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessMuse, domain.HarnessAgy:
+		return true
+	}
+	return false
+}
+
 type linkedQueue struct {
 	project domain.ProjectID
 	base    string
@@ -103,8 +114,8 @@ func (s *Service) forwardQueue(ctx context.Context, project domain.ProjectID, r 
 	if err != nil {
 		return nil, err
 	}
-	if record.ProjectID != project || !s.linked.matches(project) || record.IsTaskPreparation || record.Mode != domain.SessionModeChat || (record.Harness != domain.HarnessClaudeCode && record.Harness != domain.HarnessCodex) {
-		return nil, apierr.Forbidden("TASK_FORBIDDEN", "Only Codex and Claude chats in the linked project can use this queue")
+	if record.ProjectID != project || !s.linked.matches(project) || record.IsTaskPreparation || record.Mode != domain.SessionModeChat || !queueHarness(record.Harness) {
+		return nil, apierr.Forbidden("TASK_FORBIDDEN", "Only Claude Code, Codex, Muse and Agy chats in the linked project can use this queue")
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", record.ProjectID, record.ID, record.CreatedAt.UnixNano())))
 	url := fmt.Sprintf("%s%s/sessions/%s/%x/queue", s.linked.base, project, record.Harness, sum[:16])

@@ -66,12 +66,14 @@ func (p *Plugin) Manifest() adapters.Manifest {
 
 // GetConfigSpec reports Muse's optional model override.
 func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
-	return agentbase.ModelConfigSpec(ctx, "Model override passed to `muse --model`.")
+	return agentbase.ModelEffortConfigSpec(ctx,
+		"Model override passed to `muse --model`.",
+		"Reasoning effort passed to `muse --reasoning-effort`: none, minimal, low, medium, high, xhigh, max or ultra. Empty keeps the model default.")
 }
 
 // GetLaunchCommand builds the argv for a persistent interactive Muse session:
 //
-//	[env TBH_EVAL_APPEND_DEVELOPER_PROMPT=<instructions> TBH_MANAGED_HOOKS_PATH=<path>] muse --trust-workspace [--approval-mode never|--yolo] [--model <model>] [prompt]
+//	[env TBH_EVAL_APPEND_DEVELOPER_PROMPT=<instructions> TBH_MANAGED_HOOKS_PATH=<path>] muse --trust-workspace [--approval-mode never|--yolo] [--model <model>] [--reasoning-effort <effort>] [prompt]
 //
 // The prompt is the CLI's documented optional positional argument. `muse exec`
 // is deliberately not used because it is headless and exits after one turn.
@@ -104,6 +106,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	cmd = append(cmd, binary, "--trust-workspace")
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
+	agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning-effort")
 	if cfg.Prompt != "" {
 		cmd = append(cmd, cfg.Prompt)
 	}
@@ -112,7 +115,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand builds the argv to resume an existing Muse session:
 //
-//	[env TBH_EVAL_APPEND_DEVELOPER_PROMPT=<instructions> TBH_MANAGED_HOOKS_PATH=<path>] muse --trust-workspace [--approval-mode never|--yolo] [--model <model>] resume <agentSessionId> [<prompt>]
+//	[env TBH_EVAL_APPEND_DEVELOPER_PROMPT=<instructions> TBH_MANAGED_HOOKS_PATH=<path>] muse --trust-workspace [--approval-mode never|--yolo] [--model <model>] [--reasoning-effort <effort>] resume <agentSessionId> [<prompt>]
 //
 // ok is false when Muse has not emitted its native session id through AO hooks.
 // The optional resume-time prompt is appended last, matching GetLaunchCommand,
@@ -158,6 +161,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	cmd = append(cmd, binary, "--trust-workspace")
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
+	agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning-effort")
 	cmd = append(cmd, "resume", agentSessionID)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, cfg.Prompt)
@@ -275,6 +279,17 @@ func (p *Plugin) museBinary(ctx context.Context) (string, error) {
 	}
 	p.resolvedBinary = binary
 	return binary, nil
+}
+
+// DeveloperPromptEnv returns the process-local environment that delivers AO's
+// standing instructions to a Muse process, terminal or ACP. It returns nil for
+// an empty prompt.
+func DeveloperPromptEnv(prompt string) map[string]string {
+	prompt = strings.TrimRight(prompt, "\n")
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	return map[string]string{museDeveloperPromptEnvVar: prompt}
 }
 
 // InvalidateBinaryResolution forgets the cached executable path, so the next

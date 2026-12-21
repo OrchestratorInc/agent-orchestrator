@@ -637,6 +637,19 @@ func TestResolveGrokEffortIsAvailableOnlyInChat(t *testing.T) {
 	}
 }
 
+func TestResolveAgentConfigForwardsMuseEffort(t *testing.T) {
+	m := &Manager{}
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindOrchestrator, Harness: domain.HarnessMuse, RequestedMode: mode,
+			AgentConfig: ports.AgentConfig{Model: "muse-spark-1.3", Effort: "high"}, EffortOverride: true,
+		}, domain.ProjectConfig{})
+		if err != nil || resolved.Model != "muse-spark-1.3" || resolved.Effort != "high" {
+			t.Fatalf("%s config = %#v, %v; want high effort forwarded", mode, resolved, err)
+		}
+	}
+}
+
 func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing.T) {
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "gemini-2.5-pro", IsDefault: true, Efforts: []string{"low", "high"}},
@@ -652,7 +665,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, and hermes") {
+		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, and muse") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the

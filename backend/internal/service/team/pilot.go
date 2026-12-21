@@ -119,7 +119,7 @@ func (h *PilotHome) Worker(peer, fingerprint string) func(context.Context, json.
 var nativeSession = regexp.MustCompile("^[a-f0-9]{32}$")
 
 func (h *PilotHome) NativeWorker(peer, fingerprint, provider, id string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
-	if (provider != "codex" && provider != "claude-code") || !nativeSession.MatchString(id) {
+	if !queueHarness(domain.AgentHarness(provider)) || !nativeSession.MatchString(id) {
 		return nil
 	}
 	return h.worker(peer, fingerprint, provider, id)

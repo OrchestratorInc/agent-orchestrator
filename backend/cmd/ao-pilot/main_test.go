@@ -110,6 +110,13 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	if first == second || !strings.Contains(first, "codex-") || !strings.Contains(second, "claude-code-") || first != request(w.Peer, native, ready, cert, 200) {
 		t.Fatal("desktop queue identity not stable and isolated")
 	}
+	for _, provider := range []string{"muse", "agy"} {
+		got := request(w.Peer, strings.Replace(native, "codex", provider, 1), ready, cert, 200)
+		if !strings.Contains(got, provider+"-") {
+			t.Fatalf("%s queue identity missing: %s", provider, got)
+		}
+	}
+	request(w.Peer, strings.Replace(native, "codex", "gemini", 1), ready, cert, 403)
 	request(w.Peer, native, `{"action":"create","title":"Agent task","review":"principal"`+definition, cert, 200)
 	const edit = `{"action":"edit","task":"T-2","revision":1,"priority":"P0","hosts":["pc"]}`
 	request(w.Peer, native, edit, planner, 403)
