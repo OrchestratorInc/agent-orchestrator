@@ -1004,8 +1004,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 	if shift > 6 {
 		shift = 6
 	}
-	factor := time.Duration(1 << shift)
-	return c.retryDelay * factor
+	return c.retryDelay * time.Duration(1<<shift)
 }
 
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
