@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveSessionDialog } from "./MoveSessionDialog";
@@ -15,7 +15,7 @@ type PostReply = Reply | (() => Reply);
 
 const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	daemon: {
-		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, artifacts: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
+		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, artifacts: {} as Reply, localFiles: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
 		localProjects: [] as { id: string }[], postCalls: [] as { path: string; body: unknown }[], defaultBranch: "main",
 		// The host each daemon client was asked for: undefined or "local" for this computer.
 		hosts: [] as (string | undefined)[],
@@ -47,6 +47,8 @@ vi.mock("../lib/host-clients", () => ({
 				? daemon.preview
 				: path === "/api/v1/sessions/{sessionId}/move/artifacts"
 				? daemon.artifacts
+				: path === "/api/v1/sessions/{sessionId}/move/local-files"
+				? daemon.localFiles
 				: path === "/api/v1/sessions/{sessionId}/move/transcript"
 					? daemon.transcript
 					: path === "/api/v1/sessions/move/targets"
@@ -123,6 +125,7 @@ beforeEach(() => {
 	daemon.localProjects = [];
 	daemon.postCalls = [];
 	daemon.hosts = [];
+	daemon.localFiles = { data: { files: [], omitted: 0, limits: { fileBytes: 10 << 20, totalBytes: 50 << 20, files: 100 } } };
 	uploadCloudTranscript.mockReset();
 	daemon.transcript = { data: { agentSessionId: "aid-1", transcriptGzip: btoa("gz") } };
 	cloud.signedIn = true;
@@ -690,6 +693,34 @@ it("copies the artifact files to a Cloud that takes them, and names the ones tha
 	expect(screen.getByText("clip.mp4")).toBeTruthy();
 	expect(upload).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "app-1", orgId: "org-1", account: "user-1", baseUrl: "http://cp.test", files: (daemon.artifacts.data as { files: unknown }).files }));
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ artifactImportId: upload.mock.calls[0]![0].importId });
+});
+
+it("lists the files from outside the repository, copies only the ticked ones, and tells the agent where they are", async () => {
+	cloud.features = ["session.branch", "session.artifactImport"];
+	daemon.artifacts = { data: { files: [] } };
+	daemon.posts = moveReplies;
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 0, bytes: 0 } } };
+	daemon.localFiles = { data: { omitted: 0, limits: { fileBytes: 10 << 20, totalBytes: 50 << 20, files: 100 }, files: [
+		{ path: "/home/u/notes/spec.md", displayPath: "~/notes/spec.md", artifactPath: "local-files/home/notes/spec.md", size: 6, use: "edited" },
+		{ path: "/tmp/out.json", displayPath: "/tmp/out.json", artifactPath: "local-files/root/tmp/out.json", size: 2, use: "read" },
+		{ path: "/home/u/.aws/credentials", displayPath: "~/.aws/credentials", artifactPath: "local-files/home/.aws/credentials", size: 9, use: "read", excluded: "secret" },
+	] } };
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	const upload = vi.spyOn(aoBridge.cloudMove, "uploadArtifacts").mockImplementation(async ({ importId }) => ({ importId, left: [] }));
+	renderDialog();
+	const user = userEvent.setup();
+	const list = await screen.findByTestId("move-local-files");
+	expect(within(list).getByText("Edited by the agent · 6 B")).toBeTruthy();
+	const secret = within(list).getByRole("checkbox", { name: "~/.aws/credentials" });
+	expect(secret.getAttribute("aria-checked")).toBe("false");
+	expect(secret.hasAttribute("disabled")).toBe(true);
+	expect(within(list).getByText(/Stays here: may hold credentials/)).toBeTruthy();
+	await user.click(within(list).getByRole("checkbox", { name: "/tmp/out.json" }));
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	await waitFor(() => expect(cloud.createSession).toHaveBeenCalled());
+	const files = upload.mock.calls[0]![0].files as { path: string; localPath?: string }[];
+	expect(files).toEqual([{ path: "local-files/home/notes/spec.md", size: 6, registered: true, localPath: "/home/u/notes/spec.md" }]);
+	expect(cloud.createSession.mock.calls[0][1].prompt).toContain("- ~/notes/spec.md -> $AO_SESSION_ARTIFACTS_DIR/local-files/home/notes/spec.md");
 });
 
 it("shows the copy of a file made after the preview, and uploads it under the recorded move's id", async () => {

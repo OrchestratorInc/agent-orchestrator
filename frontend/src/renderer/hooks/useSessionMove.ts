@@ -167,7 +167,8 @@ export function useSessionMove(session: WorkspaceSession) {
 				params: { path: { sessionId: session.id } },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not list the files outside the worktree");
-			return data;
+			// An answer without a list (an older daemon) offers nothing to copy.
+			return Array.isArray(data.files) && data.limits ? data : { files: [], omitted: 0, limits: { fileBytes: 0, totalBytes: 0, files: 0 } };
 		},
 		enabled: localFilesEnabled,
 		retry: false,

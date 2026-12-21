@@ -165,6 +165,31 @@ describe("upload", () => {
 		expect(cloud.stored.get("a.txt")?.toString()).toBe("newer text");
 	});
 
+	it("copies a chosen file from outside the worktree, and never a secret or a path it was not given", async () => {
+		const outside = await fs.mkdtemp(path.join(os.tmpdir(), "move-local-"));
+		try {
+			const write = async (name: string, data: string) => {
+				const full = path.join(outside, name);
+				await fs.mkdir(path.dirname(full), { recursive: true });
+				await fs.writeFile(full, data);
+				return { path: `local-files/root${full}`, size: Buffer.byteLength(data), registered: true, localPath: full };
+			};
+			const spec = await write("notes/spec.md", "# spec");
+			const key = await write(".ssh/id_ed25519", "key");
+			const pem = await write("cert.pem", "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n");
+			const relative = { ...spec, path: "local-files/root/relative.md", localPath: "notes/spec.md" };
+			const elsewhere = { ...spec, path: "notes/spec.md" };
+			const result = await upload([spec, key, pem, relative, elsewhere]);
+			expect([...cloud.stored.keys()]).toEqual([spec.path]);
+			expect(cloud.stored.get(spec.path)?.toString()).toBe("# spec");
+			expect(Object.fromEntries(result.left.map((file) => [file.path, file.reason]))).toEqual({
+				[key.path]: "secret", [pem.path]: "secret", "local-files/root/relative.md": "invalid_file", "notes/spec.md": "invalid_file",
+			});
+		} finally {
+			await fs.rm(outside, { recursive: true, force: true });
+		}
+	});
+
 	it("moves nothing under another account", async () => {
 		const files = await artifacts({ "a.txt": "a" });
 		account = "user-2";
