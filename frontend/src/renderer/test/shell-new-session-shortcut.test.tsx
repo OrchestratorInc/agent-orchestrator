@@ -242,6 +242,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		return { isLoading: shellMocks.state.sharedCloudLoading };
 	},
 	workspaceQueryKey: ["workspaces"],
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
 	remoteSessionsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "sessions"],
@@ -624,6 +625,8 @@ beforeEach(() => {
 	shellMocks.queryClient.fetchQuery.mockReset().mockResolvedValue(workspaces);
 	shellMocks.queryClient.getQueryData.mockReset().mockReturnValue(workspaces);
 	shellMocks.queryClient.getQueryState.mockReset().mockReturnValue({ dataUpdatedAt: 0 });
+	shellMocks.queryClient.refetchQueries.mockReset().mockResolvedValue(undefined);
+	shellMocks.queryClient.getQueriesData.mockReset().mockReturnValue([]);
 	useUiStore.setState({
 		projectCreationPending: false,
 		provisioningProjectIds: new Set(),
@@ -2066,6 +2069,31 @@ describe("shell session deep links", () => {
 		const dialog = await screen.findByRole("dialog", { name: "You don't have access to this session" });
 		expect(dialog).toHaveTextContent("Ask the person who sent the link to add you");
 		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
+	it("reads the shared list again before telling someone just added that they lack access", async () => {
+		const getProject = vi.fn(async () => { throw new CloudCpError("not found", { status: 404 }); });
+		const getSession = vi.fn(async () => { throw new CloudCpError("not found", { status: 404 }); });
+		shellMocks.state.cloudClient = { getProject, getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		const shared = [{ id: "proj-other-org", kind: "cloud", sessions: [{ id: "sess-other-org" }] }];
+		let refetched = false;
+		shellMocks.queryClient.refetchQueries.mockImplementation(async () => { refetched = true; });
+		shellMocks.queryClient.getQueriesData.mockImplementation((filters?: { queryKey?: readonly unknown[] }) =>
+			refetched && filters?.queryKey?.[0] === "cloud-shared-workspaces" ? [[["cloud-shared-workspaces", ""], shared]] : []);
+		await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://projects/proj-other-org");
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-other-org" } }));
+		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces"] });
+		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenLastCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-other-org", sessionId: "sess-other-org" },
+		}));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		emitSessionDeepLink("ao-app://projects/proj-private");
+		await screen.findByRole("dialog", { name: "You don't have access to this project" });
 	});
 
 	it("opens a project named by a plain project link, own or shared", async () => {

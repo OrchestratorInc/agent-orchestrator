@@ -70,7 +70,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { retainLinkedCloudProject, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
@@ -1622,6 +1622,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		sessionDeepLinkRequestRef.current += 1;
 		setLinkNoAccess(null);
 	}, [cloudScopeKey]);
+	// Someone just added by the sender is told no until the shared list's next read, so read it now.
+	const sharedListHas = useCallback(async (found: (entry: WorkspaceSummary) => boolean) => {
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).catch(() => undefined);
+		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }).some(([, data]) => data?.some(found) === true);
+	}, [queryClient]);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
 	const handleProjectDeepLink = useCallback(
 		(rawUrl: string, projectId: string, request: number) => {
@@ -1646,11 +1651,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				open();
 			}, (error: unknown) => {
 				if (request !== sessionDeepLinkRequestRef.current) return;
-				if (isNoAccess(error)) setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email });
-				else showMiss();
+				if (!isNoAccess(error)) return showMiss();
+				void sharedListHas((entry) => entry.id === projectId).then((shared) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					if (shared) open();
+					else setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email });
+				});
 			});
 		},
-		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, t],
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, sharedListHas, t],
 	);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
@@ -1710,14 +1719,18 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					if (!missOnFailedHost && isNoAccess(error)) setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email });
-					else showMiss(true);
+					if (missOnFailedHost || !isNoAccess(error)) return showMiss(true);
+					void sharedListHas((entry) => entry.id === target.projectId && entry.sessions.some((session) => session.id === target.sessionId)).then((shared) => {
+						if (request !== sessionDeepLinkRequestRef.current) return;
+						if (shared) open(target.projectId, target.sessionId);
+						else setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email });
+					});
 				});
 				return;
 			}
 			open(resolved.projectId, resolved.sessionId, workspace.hostId);
 		},
-		[cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, t],
+		[cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, sharedListHas, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
