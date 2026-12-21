@@ -185,7 +185,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
-import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { orchestratorActivityTime, recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
@@ -3248,14 +3248,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const open = () => v2Bot ? openBotView() : action.openOrchestrator();
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
-	const markRead = useSessionReadStore((state) => state.markRead);
+	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
 	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
 	const readUntil = useSessionReadStore((state) => (orchestrator ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
-	useEffect(() => {
-		if (!sessionOpen || !orchestrator) return;
-		const updated = Date.parse(orchestrator.updatedAt);
-		if (Number.isFinite(updated)) markRead(sessionReadKey(orchestrator), updated);
-	}, [markRead, orchestrator, sessionOpen]);
 	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
 	const { count: unreadCount, capped: unreadCapped } = orchestrator
 		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)

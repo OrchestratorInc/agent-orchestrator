@@ -960,6 +960,13 @@ describe("Sessions view menu (group by, density)", () => {
 		const listed = { workspaces: [{ ...workspace, sessions: [orchestrator] }, adhoc] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		const replyAt = Date.parse(orchestrator.updatedAt) + 1000;
+		botLastMessages[orchestrator.id] = {
+			text: "Recovered reply",
+			at: new Date(replyAt).toISOString(),
+			fromUser: false,
+			assistantMessageTimes: [replyAt],
+		};
 		renderSidebar(listed);
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("1");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveClass("text-foreground");
@@ -969,7 +976,7 @@ describe("Sessions view menu (group by, density)", () => {
 		mockParams.sessionId = orchestrator.id;
 		renderSidebar(listed);
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toBeNull();
-		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(Date.parse(orchestrator.updatedAt));
+		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(replyAt);
 	});
 
 	it("keeps an orchestrator row's unread count on its Orchestrator V2 page until the chat itself shows", () => {
