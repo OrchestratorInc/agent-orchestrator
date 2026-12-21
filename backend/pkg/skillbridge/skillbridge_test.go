@@ -459,6 +459,27 @@ func TestMissingListsWhatTheSessionLacksWithoutCopying(t *testing.T) {
 	}
 }
 
+func TestSyncKeepsARootSkillWhoseFolderCannotBeListed(t *testing.T) {
+	root := writeSkill(t, t.TempDir(), "solo", "solo", "")
+	data := t.TempDir()
+	ctx := context.Background()
+	cfg := Config{Dir: SessionDir(data, "codex", "s"), Layout: AgentsLayout, Sources: []string{root}, Native: []string{t.TempDir()}}
+	cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
+	sync(t, cfg)
+	if err := os.Chmod(root, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("directory permissions do not deny reads: %v", err)
+	}
+	cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
+	_, err := Sync(ctx, cfg)
+	if got := bridged(t, cfg.Dir); !reflect.DeepEqual(got, []string{"solo"}) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Sync left %v with error %v, want [solo] with a permission error", got, err)
+	}
+}
+
 func TestRefreshIndexRetainsSkillsWithoutKnownConflicts(t *testing.T) {
 	root, data := t.TempDir(), t.TempDir()
 	target := writeSkill(t, t.TempDir(), "actual", "shared", "")

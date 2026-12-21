@@ -462,16 +462,16 @@ func listSkills(ctx context.Context, roots []string, unreadable map[string]error
 		if err := ctx.Err(); err != nil {
 			return skills, err
 		}
+		entries, err := os.ReadDir(root)
+		if err != nil && unreadable != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			unreadable[root] = err
+		}
 		if found, ok := readSkill(root); ok {
 			found.sourceRoot = root
 			skills = append(skills, found)
 			continue
 		}
-		entries, err := os.ReadDir(root)
 		if err != nil {
-			if unreadable != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				unreadable[root] = err
-			}
 			continue
 		}
 		for _, entry := range entries {
