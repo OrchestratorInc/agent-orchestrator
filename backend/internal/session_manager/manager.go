@@ -1888,23 +1888,24 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
-	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes {
+	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessMuse {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, and hermes agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, and muse agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
 	}
-	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes {
+	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes || cfg.Harness == domain.HarnessMuse {
 		// Command Code's `cmd --list-models` catalog advertises no per-model
 		// effort levels, and Hermes accepts --reasoning for typed model IDs its
 		// configuration catalog never lists, so there is nothing to validate
 		// against: forward the raw level (empty keeps the adapter default) and
-		// let the CLI reject unknown values at launch.
+		// let the CLI reject unknown values at launch. Muse takes none through ultra
+		// and its catalog lists no per-model levels.
 		return resolved, nil
 	}
 	modelID := strings.TrimSpace(resolved.Model)

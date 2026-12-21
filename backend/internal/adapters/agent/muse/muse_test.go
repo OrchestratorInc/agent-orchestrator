@@ -48,8 +48,23 @@ func TestGetConfigSpecAdvertisesModelField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(spec.Fields) != 1 || spec.Fields[0].Key != "model" || spec.Fields[0].Type != ports.ConfigFieldString {
-		t.Fatalf("fields = %#v, want model/string", spec.Fields)
+	if len(spec.Fields) != 2 || spec.Fields[0].Key != "model" || spec.Fields[1].Key != "effort" ||
+		spec.Fields[0].Type != ports.ConfigFieldString || spec.Fields[1].Type != ports.ConfigFieldString {
+		t.Fatalf("fields = %#v, want model and effort strings", spec.Fields)
+	}
+}
+
+func TestGetLaunchCommandPassesReasoningEffort(t *testing.T) {
+	p := &Plugin{resolvedBinary: "muse"}
+	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+		Config: ports.AgentConfig{Model: "muse-spark-1.3", Effort: "high"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"muse", "--trust-workspace", "--model", "muse-spark-1.3", "--reasoning-effort", "high"}
+	if !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}
 }
 
