@@ -8,6 +8,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ProgressRing } from "../ui/progress-ring";
 import { refreshDictationStatus, useDictationInstall } from "../../lib/dictation-install";
+import { useDictationHold } from "./useDictationHold";
 import { clipCodeUnits } from "../../lib/clip-code-units";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
@@ -920,6 +921,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const readSavedMentions = useCallback(() => (draftScopeKey ? readDraftMentions(draftScopeKey) : draftSeed?.mentions ?? []), [draftScopeKey, draftSeed?.mentions]);
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
+	// A run that ended with its words kept can be taken back as one step; the count
+	// restarts the window on every run. The words tell whether there is anything to undo.
+	const [dictationUndo, setDictationUndo] = useState(0);
+	const dictationWords = useRef("");
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
 		onSubmit: (event) => {
@@ -933,18 +938,34 @@ export const ChatComposer = memo(function ChatComposer({
 			void submit(undefined, enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft);
 			return true;
 		},
-		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep) => editor.current?.endDictation(keep),
+		onText: (text) => {
+			dictationWords.current = text;
+			editor.current?.dictate(text);
+		},
+		onEnd: (keep) => {
+			editor.current?.endDictation(keep);
+			// A kept run, finished or cut short, inserted its words: one step takes them back.
+			if (keep && dictationWords.current.trim()) setDictationUndo((value) => value + 1);
+			dictationWords.current = "";
+		},
 	});
+	useEffect(() => {
+		if (!dictationUndo) return;
+		const timer = window.setTimeout(() => setDictationUndo(0), 6000);
+		return () => window.clearTimeout(timer);
+	}, [dictationUndo]);
 	const dictating = dictation.phase !== "idle";
+	// Hold mode records only while the mic button is pressed.
+	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	// A locked box takes no dictating either: a lock that comes while the user
 	// speaks stops listening, keeping the words so far.
 	const detachDictation = dictation.detach;
 	useEffect(() => {
 		if (typingLocked) detachDictation();
 	}, [detachDictation, typingLocked]);
-	// Dictation remains in preview while native platform coverage expands.
-	const canDictate = useUiStore((state) => state.developerMode && state.dictation);
+	// Dictation records on this machine, so a session on another host never offers it.
+	const canDictate = useUiStore((state) => state.dictation) && !remoteHost;
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
 	useEffect(() => {
@@ -2548,6 +2569,8 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		// Changing Lexical's editability can publish the optimistic visual clear.
 		if (optimisticSend && !snapshot.text && !textRef.current) return;
+		// The undo notice belongs to the completed run only while it is the latest change.
+		setDictationUndo(0);
 		// Editing a recalled message makes it the draft; until then the saved draft stands.
 		if (historyBrowse.current && snapshot.text !== historyBrowse.current.shown) historyBrowse.current = null;
 		const previousText = textRef.current;
@@ -4260,6 +4283,22 @@ export const ChatComposer = memo(function ChatComposer({
 						{dictation.error}
 					</p>
 				) : null}
+				{dictationUndo ? (
+					<div role="status" className="flex items-center gap-2 px-1.5 text-xs leading-snug text-muted-foreground">
+						<span>{t("chat.dictation.added")}</span>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							onClick={() => {
+								setDictationUndo(0);
+								editor.current?.undo();
+							}}
+						>
+							{t("chat.dictation.undo")}
+						</Button>
+					</div>
+				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{translateDraft(steerRefusal ?? steerOutcomeNotice)}
@@ -4433,9 +4472,34 @@ export const ChatComposer = memo(function ChatComposer({
 											disabled={!dictating && (controlsDisabled || typingLocked)}
 											// Keep focus in the editor, where the words appear.
 											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
+											onPointerDown={
+												hold.enabled && !dictating && !downloadingModel
+													? (event) => {
+															event.preventDefault();
+															// The release may come outside the button; the capture keeps it here.
+															event.currentTarget.setPointerCapture(event.pointerId);
+															holdStartedHere.current = hold.press();
+															if (!holdStartedHere.current) return;
+															setDictationUndo(0);
+															editor.current?.focus();
+															void dictationUpgrade.requestStart(dictation.toggle);
+														}
+													: undefined
+											}
+											onPointerUp={hold.enabled ? () => hold.release() : undefined}
+											onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+											onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
+											onClick={(event) => {
 												// A download blocks dictation; Settings has its percentage and Cancel.
 												if (downloadingModel) return useUiStore.getState().openGlobalSettings("dictation");
+												// In hold mode a pointer press is handled above, but only when it started the run:
+												// a click that stops a keyboard-started recording still falls through.
+												if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+													holdStartedHere.current = false;
+													return;
+												}
+												hold.reset();
+												setDictationUndo(0);
 												editor.current?.focus();
 												if (dictating) dictation.toggle();
 												else void dictationUpgrade.requestStart(dictation.toggle);

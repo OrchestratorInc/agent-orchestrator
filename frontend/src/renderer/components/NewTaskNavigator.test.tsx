@@ -9,7 +9,7 @@ import { CLOUD_CLASSIFY_WAIT_MS, NewTaskNavigator } from "./NewTaskNavigator";
 
 const { navigateMock, route, dialog, cloudLists } = vi.hoisted(() => ({
 	navigateMock: vi.fn(),
-	route: { onNewChat: false, entry: "entry-1" },
+	route: { onNewChat: false, onHome: false, entry: "entry-1" },
 	dialog: { props: undefined as { open: boolean; projectId?: string } | undefined },
 	// The Cloud lists: answered, on their first read, or not started yet (as
 	// right after start-up); and whether the person is signed in to Cloud.
@@ -23,7 +23,7 @@ function cloudList<T>(data: T) {
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
-	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => to === "/new" && route.onNewChat }),
+	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => (to === "/new" && route.onNewChat) || (to === "/" && route.onHome) }),
 	useRouterState: ({ select }: { select: (state: { location: { state: { __TSR_key?: string } } }) => unknown }) =>
 		select({ location: { state: { __TSR_key: route.entry } } }),
 }));
@@ -69,6 +69,7 @@ function renderNavigator(client = new QueryClient()) {
 beforeEach(() => {
 	navigateMock.mockReset();
 	route.onNewChat = false;
+	route.onHome = false;
 	route.entry = "entry-1";
 	dialog.props = undefined;
 	cloudLists.state = "answered";
@@ -117,6 +118,47 @@ describe("NewTaskNavigator", () => {
 		// A Coder project keeps its dialog and leaves the page as it is.
 		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(useUiStore.getState().newChatResetNonce).toBe(before + 1);
+	});
+
+	it("from Home, lets a starting send go before leaving: resets Home, then opens /new once Home has handed it off", async () => {
+		route.onHome = true;
+		useUiStore.setState({ newChatSending: true });
+		renderNavigator();
+		const before = useUiStore.getState().newChatResetNonce;
+		act(() => useUiStore.getState().requestNewTask("proj-1"));
+		expect(useUiStore.getState().newChatResetNonce).toBe(before + 1);
+		expect(navigateMock).not.toHaveBeenCalled();
+		// Home detaches the send and remounts (newChatPageKey); only then is it left.
+		await act(async () => { useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 })); });
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/new", search: { project: "proj-1", host: undefined }, replace: false });
+		// With nothing in flight, Home is left at once.
+		navigateMock.mockReset();
+		useUiStore.setState({ newChatSending: false });
+		act(() => useUiStore.getState().requestNewTask("proj-2"));
+		expect(navigateMock).toHaveBeenCalledOnce();
+	});
+
+	it("drops a Home hand-off overtaken by a newer request or by leaving the page", async () => {
+		vi.useFakeTimers();
+		try {
+			route.onHome = true;
+			useUiStore.setState({ newChatSending: true });
+			const view = renderNavigator();
+			act(() => useUiStore.getState().requestNewTask("proj-1"));
+			// The person moves to another page before Home hands off.
+			route.entry = "entry-2";
+			view.rerender();
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(navigateMock).not.toHaveBeenCalled();
+			// A newer request replaces an older one still waiting: only the newer opens.
+			act(() => useUiStore.getState().requestNewTask("proj-2"));
+			act(() => useUiStore.getState().requestNewTask("proj-3"));
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(navigateMock.mock.calls.map(([target]) => target.search.project)).toEqual(["proj-3"]);
+		} finally {
+			vi.useRealTimers();
+			useUiStore.setState({ newChatSending: false });
+		}
 	});
 
 	it("starts another Cloud standalone agent for a new task beside one, never a second session in it", () => {
