@@ -130,7 +130,6 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	}, [enabled, jobs.data, queryClient]);
 
 	/** Resolves to the sessions that kept the update from starting, if any. */
-	/** reservation: an automatic attempt's release key, released again if no request goes out. */
 	const startUpdate = async (agentId: AgentId, advisory: AgentUpdateAdvisory, methodId: string, canStart?: () => boolean, reservation?: string): Promise<HarnessInUse | undefined> => {
 		if (startingRef.current.has(agentId) || isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.find((job) => job.target === agentId))) {
 			if (reservation) autoAttemptedReleases.delete(reservation);
@@ -142,6 +141,11 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		setErrors((current) => ({ ...current, [agentId]: undefined }));
 		try {
 			const result = await startHarnessUpdate({ agentId, methodId, canStart });
+			if (reservation && result.inUse) {
+				autoAttemptedReleases.delete(reservation);
+				void queryClient.invalidateQueries({ queryKey: updateAdvisoryQueryKey(agentId), refetchType: "none" });
+				return result.inUse;
+			}
 			if (!result.sent && reservation) autoAttemptedReleases.delete(reservation);
 			if (result.sent && result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
 			if (result.inUse) {
@@ -206,7 +210,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const target = AGENT_OPTIONS.flatMap((agentId) => {
 			const query = advisories.get(agentId);
 			const advisory = query?.data;
-			if (!installed.has(agentId) || query?.isError || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
+			if (!installed.has(agentId) || query?.isError || query?.isStale || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
 			const key = harnessUpdateNoticeKey(agentId, advisory!.latestVersion!);
 			if (autoAttemptedReleases.has(key)) return [];
 			const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));

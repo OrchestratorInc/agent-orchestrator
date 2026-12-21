@@ -866,13 +866,23 @@ describe("harness updates while sessions run", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("The npm prefix that owns Claude Code is not writable.");
 	});
 
-	it("shows no card for an automatic update the daemon refused", async () => {
+	it("defers an automatic update without a card until a fresh advisory clears the blocking session", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: false } } });
-		mountNotice();
+		const { client } = mountNotice();
 		await waitFor(() => expect(installs).toHaveLength(1));
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 		expect(screen.queryByRole("region")).toBeNull();
+
+		const queryKey = updateAdvisoryQueryKey("claude-code");
+		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(installs).toHaveLength(1);
+
+		advisories["claude-code"] = claudeAdvisory;
+		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		await waitFor(() => expect(installs).toHaveLength(2));
+		expect(installs[1]).toEqual(installs[0]);
 	});
 
 	it("starts an update that waits for idle sessions without asking", async () => {
