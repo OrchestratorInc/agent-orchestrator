@@ -2887,12 +2887,14 @@ function SidebarGroupHeader({
 				{icon}
 				<span className="min-w-0 truncate" data-group-label="">{label}</span>
 				{marks}
-				<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-passive", !expanded && "-rotate-90")} />
-				{count > 0 ? (
-					<span className="invisible shrink-0 text-passive tabular-nums group-hover/group-header:visible group-focus-within/group-header:visible" data-group-count="">
-						{count}
-					</span>
-				) : null}
+				<span className="flex shrink-0 items-center gap-0.5 text-passive">
+					{count > 0 ? (
+						<span className="invisible tabular-nums group-hover/group-header:visible" data-group-count="">
+							{count}
+						</span>
+					) : null}
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm", !expanded && "-rotate-90")} />
+				</span>
 			</Pressable>
 			{children ? (
 				<div
