@@ -6,11 +6,11 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { fetchWorkspaceFilePaths, seedDelegatedConversation, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
+import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
@@ -360,23 +360,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
-		const createdMode = target.hostId
-			? queryClient.getQueryData<Array<{ id: string; mode?: "chat" | "tui" }>>([...workspaceQueryKeyForHost(target.hostId), "sessions"])?.find((session) => session.id === sessionId)?.mode
-			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost())?.flatMap((workspace) => workspace.sessions).find((session) => session.id === sessionId)?.mode;
-		const sessionChat = !taskRef.current.isCloudProject && (createdMode ?? interfaceMode) === "chat";
+		const sessionChat = !taskRef.current.isCloudProject && interfaceMode === "chat";
 		if (sessionChat) {
 			markQuickDetailsEntry(sessionUiKey(sessionId, target.hostId));
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
-			seedDelegatedConversation(queryClient, sessionId, {
-				hostId: target.hostId,
-				harness: settings.harness,
-				text: brief.text,
-				clientMessageId: brief.clientMessageId,
-				createdAt: brief.createdAt,
-				settings: settings.settings,
-			});
 		}
 		// A Cloud task is already on the board (the launch refreshed the Cloud list).
 		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);

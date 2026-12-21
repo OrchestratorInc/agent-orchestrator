@@ -120,7 +120,6 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
-	seedChat?: boolean;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -541,6 +540,30 @@ export function useTaskLaunch({ projectId, hostId }: {
 		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
 	);
 
+	const seedCreatedChatConversation = useCallback(
+		(sessionId: string, session: components["schemas"]["ControllersSessionView"] | undefined, input: CreateTaskInput) => {
+			if (session?.mode !== "chat") return;
+			const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+			const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+			seedDelegatedConversation(queryClient, sessionId, {
+				hostId,
+				harness: session.harness || input.agent || "",
+				text: seededText,
+				clientMessageId: input.clientRequestId,
+				createdAt: new Date().toISOString(),
+				settings: {
+					model: input.model || undefined,
+					reasoningEffort: input.effort || undefined,
+					approvalMode: input.approvalMode || undefined,
+					fastMode: input.fastMode || undefined,
+					autoCompactWindow: input.autoCompactWindow || undefined,
+				},
+			});
+			if (!hostId) refreshLocalConversationOnce(queryClient, sessionId);
+		},
+		[hostId, queryClient],
+	);
+
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -567,25 +590,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
-				const startedInChat = data.session?.mode ? data.session.mode === "chat" : Boolean(input.seedChat);
-				if (!hostId && startedInChat) {
-					const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
-					const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
-					seedDelegatedConversation(queryClient, data.workerId, {
-						harness: input.agent ?? "",
-						text: seededText,
-						clientMessageId: input.clientRequestId,
-						createdAt: new Date().toISOString(),
-						settings: {
-							model: input.model || undefined,
-							reasoningEffort: input.effort || undefined,
-							approvalMode: input.approvalMode || undefined,
-							fastMode: input.fastMode || undefined,
-							autoCompactWindow: input.autoCompactWindow || undefined,
-						},
-					});
-					refreshLocalConversationOnce(queryClient, data.workerId);
-				}
+				seedCreatedChatConversation(data.workerId, data.session, input);
 				await publishCreatedSession(queryClient, data.workerId, hostId, data.session);
 				return data.workerId;
 			} catch (err) {
@@ -605,7 +610,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createStandaloneTask = useCallback(
@@ -637,25 +642,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
-			const startedInChat = data.session.mode ? data.session.mode === "chat" : Boolean(input.seedChat);
-			if (!hostId && startedInChat) {
-				const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
-				const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
-				seedDelegatedConversation(queryClient, data.session.id, {
-					harness: input.agent ?? "",
-					text: seededText,
-					clientMessageId: input.clientRequestId,
-					createdAt: new Date().toISOString(),
-					settings: {
-						model: input.model || undefined,
-						reasoningEffort: input.effort || undefined,
-						approvalMode: input.approvalMode || undefined,
-						fastMode: input.fastMode || undefined,
-						autoCompactWindow: input.autoCompactWindow || undefined,
-					},
-				});
-				refreshLocalConversationOnce(queryClient, data.session.id);
-			}
+			seedCreatedChatConversation(data.session.id, data.session, input);
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
@@ -663,7 +650,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createTask = useCallback(
@@ -1580,16 +1567,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const taskEndpointId = replay ? replay.modelConnectionId
 				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
 			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
-			const { taskPreparation: _, attachments: _attachments, seedChat: _seedChat, ...requestPayload } = request;
+			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
-			const createRequest = {
-				...request,
-				seedChat: (request.mode ?? effectiveInterface) === "chat",
-				clientRequestId: clientRequestId ?? requestRef.current.id,
-			};
+			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
 			let sessionId: string;
 			try {
 				sessionId = await createTask(createRequest);
@@ -1703,8 +1686,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setIsSubmitting(false);
 		}
 	};
+	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
 	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
-	const effectiveInterface = (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui";
 	// A branch of the user's own does not use the prepared worktree.
 	const earlyAgentSelection = preparedSessionId && canSubmit && !isSubmitting && !branchOverride
 		? JSON.stringify(agentSelectionBody({
@@ -1897,7 +1880,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			value: accountId,
 			choose: (id: string | undefined) => setAccountPicks((picks) => ({ ...picks, [accountProvider]: id })),
 		} : undefined,
-		effectiveInterface,
+		// The interface a plain send starts in, including the Settings default.
+		effectiveInterface: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		notePreparationUsed,

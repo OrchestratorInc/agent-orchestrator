@@ -244,17 +244,6 @@ describe("NewChatPage", () => {
 		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
 			"sess-1": [expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build", opening: true })],
 		});
-		expect(queryClient.getQueryState(["conversation", "sess-1"])).toMatchObject({
-			dataUpdatedAt: 0,
-			isInvalidated: true,
-			data: {
-				pages: [expect.objectContaining({
-					sessionId: "sess-1",
-					harness: "codex",
-					items: [expect.objectContaining({ kind: "message", role: "user", text: "Fix the build" })],
-				})],
-			},
-		});
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },

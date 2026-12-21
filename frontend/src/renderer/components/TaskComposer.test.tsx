@@ -5940,11 +5940,13 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 		expect(delegated()[0]).toMatchObject({ projectId: "proj-b", effort: "low" });
 	});
 
-	it("seeds the local conversation cache only when the created session commits in Chat mode", async () => {
+	it("seeds the conversation cache only when the created session commits in Chat mode", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		let nextMode: "tui" | "chat" = "tui";
+		let nextReply: { workerId: string; session?: { id: string; projectId: string; mode: "tui" | "chat"; harness?: string } } = {
+			workerId: "worker-missing",
+		};
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
-			? { data: { workerId: `worker-${nextMode}`, session: { id: `worker-${nextMode}`, projectId: "proj-1", mode: nextMode } } }
+			? { data: nextReply }
 			: { data: { taskPreparation: "" } });
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
@@ -5960,13 +5962,26 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await waitFor(() => expect(launched.effectiveInterface).toBe("chat"));
 
+		await act(async () => { await launched.launch("No session returned"); });
+		expect(queryClient.getQueryData(["conversation", "worker-missing"])).toBeUndefined();
+
+		nextReply = { workerId: "worker-tui", session: { id: "worker-tui", projectId: "proj-1", mode: "tui" } };
 		await act(async () => { await launched.launch("Fell back to TUI"); });
 		expect(queryClient.getQueryData(["conversation", "worker-tui"])).toBeUndefined();
 
-		nextMode = "chat";
+		nextReply = { workerId: "worker-chat", session: { id: "worker-chat", projectId: "proj-1", mode: "chat", harness: "codex" } };
 		await act(async () => { await launched.launch("Started in Chat"); });
-		expect(queryClient.getQueryData(["conversation", "worker-chat"])).toMatchObject({
-			pages: [expect.objectContaining({ sessionId: "worker-chat", mode: "chat" })],
+		expect(queryClient.getQueryState(["conversation", "worker-chat"])).toMatchObject({
+			dataUpdatedAt: 0,
+			isInvalidated: true,
+			data: {
+				pages: [expect.objectContaining({
+					sessionId: "worker-chat",
+					harness: "codex",
+					mode: "chat",
+					items: [expect.objectContaining({ kind: "message", role: "user", text: "Started in Chat" })],
+				})],
+			},
 		});
 	});
 });
