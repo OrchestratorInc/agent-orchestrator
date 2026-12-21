@@ -3672,11 +3672,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		--nav-row-reach: 2px;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):first-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:first-child [data-orchestrator-open]::after {
 		top: 0;
 	}
 
-	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):last-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+	[data-slot="sidebar"] [data-orchestrators-section] [data-orchestrator-row]:last-child [data-orchestrator-open]::after {
 		bottom: 0;
 	}
 

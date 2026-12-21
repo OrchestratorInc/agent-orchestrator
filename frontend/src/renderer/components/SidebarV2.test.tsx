@@ -218,12 +218,11 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
-const { settingsState, botLastMessages } = vi.hoisted(() => ({
-	settingsState: { orchestratorMode: "v1" as "v1" | "v2" },
+const { botLastMessages } = vi.hoisted(() => ({
 	botLastMessages: {} as Record<string, BotMessagePreview | null | undefined>,
 }));
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: settingsState.orchestratorMode }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: true, orchestratorMode: "v2" }, isLoading: false, error: undefined }),
 }));
 vi.mock("../hooks/useBotLastMessage", () => ({
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? botLastMessages[homeSessionId] : undefined }),
@@ -430,6 +429,7 @@ beforeEach(() => {
 		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
+		newOrchestratorOpen: false,
 		settingsModal: null,
 		provisioningProjectIds: new Set(),
 		restartingProjectIds: new Set(),
@@ -545,7 +545,7 @@ describe("Sessions view menu (group by, density)", () => {
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
 
-		await user.click(screen.getByRole("button", { name: "Projects" }));
+		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
 		// The project's icon is part of the row, so match the name by its text.
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
@@ -558,7 +558,7 @@ describe("Sessions view menu (group by, density)", () => {
 		spawnMock.mockResolvedValue("orch-1");
 		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
 
-		await user.click(screen.getByRole("button", { name: "Projects" }));
+		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
 
 		// No orchestrator yet, so choosing the project starts one instead of opening the board.
@@ -568,28 +568,13 @@ describe("Sessions view menu (group by, density)", () => {
 
 	it("names the collapsed rail's create controls New orchestrator in Orchestrator V2", async () => {
 		const user = userEvent.setup();
-		settingsState.orchestratorMode = "v2";
-		try {
-			renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
-			// The rail's + opens New orchestrator too, so it must not offer a project.
-			expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+		// The rail's + opens New orchestrator too, so it must not offer a project.
+		expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
 
-			await user.click(screen.getByRole("button", { name: "Orchestrators" }));
-			expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
-			expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
-		} finally {
-			settingsState.orchestratorMode = "v1";
-		}
-	});
-
-	it("opens Add Project from the Orchestrators ⋯ menu", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-		const before = useUiStore.getState().createProjectNonce;
-
-		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
-		await user.click(await screen.findByRole("menuitem", { name: "New project" }));
-		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
+		expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
 	});
 
 	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
@@ -779,95 +764,71 @@ describe("Sessions view menu (group by, density)", () => {
 		});
 	});
 
-	it("leads the Orchestrators + menu with New project", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-		const before = useUiStore.getState().createProjectNonce;
-
-		await user.click(screen.getByRole("button", { name: "Add orchestrator" }));
-		const menu = document.querySelector<HTMLElement>("[data-add-orchestrator-menu]")!;
-		const items = within(menu).getAllByRole("menuitem");
-		expect(items[0]).toHaveTextContent("New project");
-		expect(items[1]).toHaveTextContent("Project One");
-		await user.click(screen.getByTestId("add-orchestrator-new-project"));
-		expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
-	});
-
-	it("respects the orchestrator list in Orchestrator V2, lets + create or add one, and removes rows via context menu", async () => {
+	it("respects the orchestrator list in Orchestrator V2, opens the new bot dialog directly, and removes rows via context menu", async () => {
 		const user = userEvent.setup();
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
 		const nova: WorkspaceSummary = { ...workspace, identity };
 		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [], identity: { ...identity, name: "Alpha" } };
-		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
-		settingsState.orchestratorMode = "v2";
-		try {
-			renderSidebar({ workspaces: [nova, other, adhoc] });
-			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
-			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
-			expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
-			expect(section.querySelector("[data-orchestrator-starter]")).toBeNull();
-			expect(section.querySelector("[data-orchestrator-menu]")).toBeInTheDocument();
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "plain"] });
+		renderSidebar({ workspaces: [nova, other, { ...project, id: "plain" }, adhoc] });
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
+		expect(section.querySelector('[data-orchestrator-row="proj-0"]')).toBeNull();
+		expect(section.querySelector('[data-orchestrator-row="plain"]')).toBeNull();
+		expect(section.querySelector("[data-orchestrator-menu]")).toBeInTheDocument();
 
-			await user.click(within(section).getByRole("button", { name: "Orchestrator options" }));
-			expect(await screen.findByRole("menuitemradio", { name: "Name" })).toBeInTheDocument();
-			expect(screen.queryByRole("menuitem")).toBeNull();
-			await user.keyboard("{Escape}");
+		await user.click(within(section).getByRole("button", { name: "Orchestrator options" }));
+		expect(await screen.findByRole("menuitemradio", { name: "Name" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem")).toBeNull();
+		await user.keyboard("{Escape}");
 
-			const before = useUiStore.getState().createProjectNonce;
-			await user.click(within(section).getByRole("button", { name: "Add orchestrator" }));
-			const menu = document.querySelector<HTMLElement>("[data-add-orchestrator-menu]")!;
-			const items = within(menu).getAllByRole("menuitem");
-			expect(items[0]).toHaveTextContent("New orchestrator");
-			expect(items[1]).toHaveTextContent("Alpha");
-			await user.click(screen.getByTestId("add-orchestrator-new-orchestrator"));
-			expect(screen.queryByTestId("add-orchestrator-new-project")).toBeNull();
-			expect(useUiStore.getState().createProjectNonce).toBe(before + 1);
+		await user.click(within(section).getByRole("button", { name: "Add orchestrator" }));
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(useUiStore.getState().newOrchestratorOpen).toBe(true);
 
-			await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
-			expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
-			await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
-			expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual([]);
-			expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();
-		} finally {
-			settingsState.orchestratorMode = "v1";
-		}
+		await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
+		expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
+		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["plain"]);
+		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeNull();
 	});
 
 	it("lists self-hosted machines' orchestrators beside this computer's in Orchestrator V2, even with the same id", async () => {
 		const identity = { name: "Nova", color: "blue", setUp: true, nameSet: true };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", sessionUiKey("proj-1", "box-b")] });
-		settingsState.orchestratorMode = "v2";
-		try {
-			renderSidebar({
-				workspaces: [{ ...workspace, identity }, adhoc],
-				remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
-				remoteWorkspaces: [{ ...workspace, name: "Aardvark", hostId: "box-b", sessions: [], identity: { ...identity, name: "Release" } }],
-			});
-			const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
-			expect(section.querySelectorAll('[data-orchestrator-row="proj-1"]')).toHaveLength(2);
-			const release = within(section).getByRole("button", { name: /Release · Box B$/ });
-			// Its hover card names the machine it runs on.
-			await userEvent.hover(release);
-			await waitFor(() => expect(document.querySelector('[data-orchestrator-preview-where="host"]')).toHaveTextContent("Box B"));
-			// By name, rows go by the orchestrator's name they show, not the project's.
-			act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
-			const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
-			expect(names()[0]).toContain("Nova");
-			expect(names()[1]).toContain("Release");
-			// Dragging tells the two apart too: the remote row moves above this computer's.
-			act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
-			expect(names()[0]).toContain("Release");
-			expect(names()[1]).toContain("Nova");
-		} finally {
-			settingsState.orchestratorMode = "v1";
-		}
+		renderSidebar({
+			workspaces: [{ ...workspace, identity }, adhoc],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected" }],
+			remoteWorkspaces: [{ ...workspace, name: "Aardvark", hostId: "box-b", sessions: [], identity: { ...identity, name: "Release" } }],
+		});
+		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		expect(section.querySelectorAll('[data-orchestrator-row="proj-1"]')).toHaveLength(2);
+		const release = within(section).getByRole("button", { name: /Release · Box B$/ });
+		// Its hover card names the machine it runs on.
+		await userEvent.hover(release);
+		await waitFor(() => expect(document.querySelector('[data-orchestrator-preview-where="host"]')).toHaveTextContent("Box B"));
+		// By name, rows go by the orchestrator's name they show, not the project's.
+		act(() => useSidebarViewStore.setState({ orchestratorSort: "name" }));
+		const names = () => Array.from(section.querySelectorAll("[data-orchestrator-open]"), (row) => row.textContent);
+		expect(names()[0]).toContain("Nova");
+		expect(names()[1]).toContain("Release");
+		// Dragging tells the two apart too: the remote row moves above this computer's.
+		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
+		expect(names()[0]).toContain("Release");
+		expect(names()[1]).toContain("Nova");
+	});
+
+	const botProject = (name: string): WorkspaceSummary => ({
+		...workspace,
+		name,
+		identity: { name, color: "blue", setUp: true, nameSet: true },
 	});
 
 	it("keeps orchestrator rows detailed and saves the order chosen from the Orchestrators ⋯ menu", async () => {
 		const user = userEvent.setup();
-		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
+		const other: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0"] });
-		renderSidebar({ workspaces: [project, other, adhoc] });
+		renderSidebar({ workspaces: [botProject("Project One"), other, adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		// Neither has an orchestrator yet, so Recent keeps the order they were added in.
 		expect(rows()).toEqual(["proj-1", "proj-0"]);
@@ -890,10 +851,10 @@ describe("Sessions view menu (group by, density)", () => {
 
 	it("reorders orchestrator rows by dragging and switches sort to manual", async () => {
 		const user = userEvent.setup();
-		const alpha: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
-		const charlie: WorkspaceSummary = { ...workspace, id: "proj-2", name: "Charlie", path: "/tmp/charlie", sessions: [] };
+		const alpha: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [] };
+		const charlie: WorkspaceSummary = { ...botProject("Charlie"), id: "proj-2", path: "/tmp/charlie", sessions: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0", "proj-2"] });
-		renderSidebar({ workspaces: [project, alpha, charlie, adhoc] });
+		renderSidebar({ workspaces: [botProject("Project One"), alpha, charlie, adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		expect(rows()).toEqual(["proj-1", "proj-0", "proj-2"]);
 
@@ -926,11 +887,11 @@ describe("Sessions view menu (group by, density)", () => {
 		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		resetSessionPreviewWarmth();
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, ...workers, gone] }, adhoc] });
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator, ...workers, gone] }, adhoc] });
 		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
 
 		// The menu button shares the row's highlight host and sits on the name's line.
-		const menuButton = within(row).getByRole("button", { name: "Project actions for Project One" });
+		const menuButton = within(row).getByRole("button", { name: "Orchestrator actions for Project One" });
 		expect(menuButton.closest(".group\\/nav-row")).toBe(row);
 		expect(menuButton).toHaveClass("top-1");
 		expect(row.querySelector("[data-orchestrator-meta]")).toHaveClass("flex-col");
@@ -957,7 +918,7 @@ describe("Sessions view menu (group by, density)", () => {
 
 	it("drops an orchestrator row's unread count once its orchestrator is open", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
-		const listed = { workspaces: [{ ...workspace, sessions: [orchestrator] }, adhoc] };
+		const listed = { workspaces: [{ ...botProject("Project One"), sessions: [orchestrator] }, adhoc] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		useSessionReadStore.setState({ baseline: 0, readAt: {} });
 		const replyAt = Date.parse(orchestrator.updatedAt) + 1000;
@@ -983,14 +944,12 @@ describe("Sessions view menu (group by, density)", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		useSessionReadStore.setState({ baseline: 0, readAt: {} });
-		settingsState.orchestratorMode = "v2";
 		mockLocation.pathname = "/orchestrators/proj-1";
 		try {
 			renderSidebar({ workspaces: [{ ...workspace, identity: { name: "Nova", color: "blue", setUp: true, nameSet: true }, sessions: [orchestrator] }, adhoc] });
 			expect(document.querySelector('[data-orchestrator-row="proj-1"] [aria-current="page"]')).not.toBeNull();
 			expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')).toHaveTextContent("1");
 		} finally {
-			settingsState.orchestratorMode = "v1";
 			mockLocation.pathname = "/";
 		}
 	});
@@ -998,8 +957,8 @@ describe("Sessions view menu (group by, density)", () => {
 	it("renders latest message preview without static Idle, shows missed assistant count, and moves active orchestrators to the top immediately", () => {
 		const olderOrch: WorkspaceSession = { ...session, id: "proj-0-orchestrator", workspaceId: "proj-0", kind: "orchestrator", status: "idle", updatedAt: "2026-06-01T10:00:00Z", lastInteractionAt: "2026-06-01T10:00:00Z" };
 		const newerOrch: WorkspaceSession = { ...session, id: "proj-1-orchestrator", workspaceId: "proj-1", kind: "orchestrator", status: "idle", updatedAt: "2026-06-02T12:00:00Z", lastInteractionAt: "2026-06-02T12:00:00Z" };
-		const proj0: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [olderOrch] };
-		const proj1: WorkspaceSummary = { ...workspace, id: "proj-1", name: "Project One", sessions: [newerOrch] };
+		const proj0: WorkspaceSummary = { ...botProject("Alpha"), id: "proj-0", path: "/tmp/alpha", sessions: [olderOrch] };
+		const proj1: WorkspaceSummary = { ...botProject("Project One"), sessions: [newerOrch] };
 		botLastMessages["proj-1-orchestrator"] = {
 			text: "PR #42 is ready for review",
 			at: "2026-06-02T12:00:00Z",
@@ -1025,21 +984,11 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(rows()).toEqual(["proj-0", "proj-1"]);
 	});
 
-	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {
-		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
-		// The shell records the open project only after the sidebar renders, so storage can still hold the previous one.
-		localStorage.setItem("ao.newTask.lastProject", "proj-1");
-		mockParams.projectId = "proj-0";
-		renderSidebar({ workspaces: [project, other, adhoc] });
-		expect(document.querySelector("[data-orchestrator-starter]")).toHaveAttribute("data-orchestrator-starter", "proj-0");
-	});
-
 	it("preloads the recently used orchestrators until the list is edited", async () => {
 		const user = userEvent.setup();
 		const messaged = (id: string, at: string): WorkspaceSummary => ({
-			...workspace,
+			...botProject(id),
 			id,
-			name: id,
 			path: `/tmp/${id}`,
 			sessions: [{ ...session, id: `${id}-orchestrator`, workspaceId: id, kind: "orchestrator", lastUserMessageAt: at }],
 		});
@@ -1047,31 +996,12 @@ describe("Sessions view menu (group by, density)", () => {
 		renderSidebar({ workspaces: [messaged("proj-a", "2026-03-20T00:00:00Z"), messaged("proj-b", "2026-03-10T00:00:00Z"), messaged("proj-old", "2026-01-01T00:00:00Z"), adhoc] });
 		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 		expect(rows()).toEqual(["proj-a", "proj-b"]);
-		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
 
-		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Project actions for proj-a" }));
+		await user.click(within(document.querySelector<HTMLElement>('[data-orchestrator-row="proj-a"]')!).getByRole("button", { name: "Orchestrator actions for proj-a" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
 
 		expect(rows()).toEqual(["proj-b"]);
 		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
-	});
-
-	it("offers a New orchestrator row for the last project while none are listed", async () => {
-		const user = userEvent.setup();
-		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
-		localStorage.setItem("ao.newTask.lastProject", "proj-1");
-		renderSidebar({ workspaces: [other, project, adhoc] });
-		const starter = document.querySelector("[data-orchestrator-starter]");
-		// The last project wins over the first one in the list.
-		expect(starter).toHaveAttribute("data-orchestrator-starter", "proj-1");
-		expect(starter).toHaveTextContent("New orchestrator");
-		expect(starter).toHaveTextContent("Project One");
-
-		await user.click(screen.getByRole("button", { name: "New orchestrator · Project One" }));
-
-		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-1"]);
-		expect(document.querySelector("[data-orchestrator-starter]")).toBeNull();
-		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();
 	});
 
 	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {

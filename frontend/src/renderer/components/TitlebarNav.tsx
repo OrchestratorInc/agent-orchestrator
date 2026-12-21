@@ -2,7 +2,6 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
@@ -48,11 +47,13 @@ export function useCanGoForward(): boolean {
 const V2_TOGGLE_FALLBACK_STYLE = { left: "calc(var(--sidebar-width) - 40px)" } as const;
 
 export function TitlebarNav({
+  brandInSidebar = false,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
+  brandInSidebar?: boolean;
   onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
@@ -60,8 +61,6 @@ export function TitlebarNav({
 }) {
   const { t } = useTranslation();
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
-  // Left sidebar v2 draws the brand in its own top row.
-  const leftSidebarV2 = useLeftSidebarV2Enabled();
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
@@ -116,7 +115,7 @@ export function TitlebarNav({
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!showBrand || leftSidebarV2) return;
+    if (!showBrand || brandInSidebar) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
     if (!sidebar || !brand) return;
@@ -138,7 +137,7 @@ export function TitlebarNav({
     return () => {
       observer.disconnect();
     };
-  }, [isFullScreen, showBrand, zoomFactor, leftSidebarV2]);
+  }, [isFullScreen, showBrand, zoomFactor, brandInSidebar]);
 
   // The sidebar's width variable is written to the sidebar's own elements, not
   // to this row, so v2's toggle reads the sidebar's width from the element. It
@@ -147,7 +146,7 @@ export function TitlebarNav({
   // moves in that frame instead of a render behind the drag.
   const v2NavRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (!leftSidebarV2 || !showBrand) return;
+    if (!brandInSidebar || !showBrand) return;
     const nav = v2NavRef.current;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     if (!nav || !sidebar) return;
@@ -161,13 +160,13 @@ export function TitlebarNav({
     });
     observer.observe(sidebar);
     return () => observer.disconnect();
-  }, [leftSidebarV2, showBrand]);
+  }, [brandInSidebar, showBrand]);
 
   // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
   // button (the sidebar header's 12px inset, then the 28px button). The brand
   // is the sidebar's own top row, and the arrows wait for the sidebar to shut.
   // Until the sidebar is measured it sits at the default width.
-  if (leftSidebarV2 && showBrand) {
+  if (brandInSidebar && showBrand) {
     return (
       <nav
         aria-label={t("shell.titlebarNavLabel")}

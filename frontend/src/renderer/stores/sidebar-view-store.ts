@@ -114,8 +114,6 @@ type SidebarViewState = {
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setGroupBy: (groupBy: SidebarGroupBy) => void;
 	setDensity: (density: SidebarDensity) => void;
-	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
-	addOrchestrator: (projectId: string, shown: readonly string[]) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
@@ -163,13 +161,6 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setDensity: (density) => {
 		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
 		set({ density });
-	},
-	addOrchestrator: (projectId, shown) => {
-		const current = get().orchestratorProjectIds ?? shown;
-		if (current.includes(projectId)) return;
-		const next = [...current, projectId];
-		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
-		set({ orchestratorProjectIds: next });
 	},
 	touchOrchestrator: (projectId, at = Date.now(), options) => {
 		const state = get();

@@ -3875,7 +3875,7 @@ export function CloudSessionChatSurface({
 				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
 				const sendMessage = (afterSwitch?: boolean) => {
 					if (isOrchestratorSession(session)) {
-						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId));
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId), Date.now(), { ensureListed: cloud?.orchestratorV2 === true });
 					}
 					return send.mutateAsync({
 						sessionId: session.id,
