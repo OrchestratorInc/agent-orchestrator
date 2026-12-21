@@ -837,11 +837,12 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		}
 		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
-		harness := trace.Facts().Harness
-		if harness == "" {
+		harness, facts := cfg.Harness, s.spawnFactsFromRequest(ctx, createdBy, false)
+		if harness == "" && !trace.Facts().HarnessResolved {
 			harness = autoSpawnHarness(cfg, project)
+			facts.harnessDefaulted = facts.harnessDefaulted || harness != ""
 		}
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
+		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: facts}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	s.recordCreatedBy(ctx, rec.ID, createdBy)
