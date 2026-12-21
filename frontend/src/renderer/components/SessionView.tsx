@@ -756,8 +756,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && (
-		!cloudOrgId || !projectId || Boolean(listedSession && !listedSession.cloud) ||
+	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
+		!cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
 	);

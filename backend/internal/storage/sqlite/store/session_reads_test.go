@@ -204,3 +204,39 @@ func TestReadStateStoresCanonicalUTC(t *testing.T) {
 		t.Fatalf("stored reply_at %q, read_at %q; want canonical UTC %q", replyAt, readAt, want)
 	}
 }
+
+func TestHasClaimingSession(t *testing.T) {
+	ctx := context.Background()
+	s := sqlitetest.MustOpen(t)
+	seedProject(t, s, "claim")
+
+	has, err := s.HasClaimingSession(ctx)
+	if err != nil || has {
+		t.Fatalf("empty = %v, %v; want false", has, err)
+	}
+
+	prep := sampleRecord("claim")
+	prep.IsTaskPreparation = true
+	if _, err := s.CreateSession(ctx, prep); err != nil {
+		t.Fatal(err)
+	}
+	for _, exempt := range []domain.RequestedOutput{domain.RequestedOutputLegacyOnboarding, domain.RequestedOutputRoutine} {
+		rec := sampleRecord("claim")
+		rec.RequestedOutput = exempt
+		if _, err := s.CreateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has, err = s.HasClaimingSession(ctx)
+	if err != nil || has {
+		t.Fatalf("with only prep/exempt = %v, %v; want false", has, err)
+	}
+
+	if _, err := s.CreateSession(ctx, sampleRecord("claim")); err != nil {
+		t.Fatal(err)
+	}
+	has, err = s.HasClaimingSession(ctx)
+	if err != nil || !has {
+		t.Fatalf("with real session = %v, %v; want true", has, err)
+	}
+}
