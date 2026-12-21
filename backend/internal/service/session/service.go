@@ -706,7 +706,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
-		apiErr := markTypedModelRefusal(ctx, withSpawnClassification(toSpawnAPIError(err), err))
+		apiErr := markTypedModelRefusal(ctx, cfg, withSpawnClassification(toSpawnAPIError(err), err))
 		s.recordSpawnOutcome(ctx, cfg, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return domain.Session{}, 0, 0, apiErr
 	}

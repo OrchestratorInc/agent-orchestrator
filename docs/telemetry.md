@@ -2734,7 +2734,8 @@ model or effort the agent refused (`UNSUPPORTED_MODEL`, `UNSUPPORTED_EFFORT`,
 `MODEL_CAPABILITIES_UNAVAILABLE`): the app offered it, so the refusal is AO's
 fault, not bad input. A refusal of a value the caller typed is bad input and
 stays out: an automation create or update, or a start from the CLI surface (the
-`ao` CLI or a script calling the API). Registered route templates remain
+`ao` CLI or a script calling the API) whose request supplied the refused model
+or effort. A value a CLI start inherited from the project is still reported. Registered route templates remain
 available for diagnosis. Unmatched URLs are reported as `unmatched` instead of
 their raw path. Every daemon Sentry event has release and environment values.
 Typed daemon 503 envelopes remain breadcrumbs in the renderer, matching daemon

@@ -150,18 +150,25 @@ func TestLaunchPropsOmitModeBeforeSelection(t *testing.T) {
 	}
 }
 
-func TestTypedModelRefusalFromTheCLIIsNotADaemonFault(t *testing.T) {
+func TestModelRefusalTheCLICallerTypedIsNotADaemonFault(t *testing.T) {
 	for _, tc := range []struct {
+		name    string
 		surface domain.RequestSurface
+		effort  string
 		fault   bool
-	}{{domain.RequestSurfaceCLI, false}, {domain.RequestSurfaceDesktop, true}} {
-		t.Run(string(tc.surface), func(t *testing.T) {
+	}{
+		{"cli typed", domain.RequestSurfaceCLI, "turbo", false},
+		{"cli inherited", domain.RequestSurfaceCLI, "", true},
+		{"app picker", domain.RequestSurfaceDesktop, "high", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnErr: fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort)}, Store: st})
 			ctx := telemetrymeta.WithSurface(context.Background(), tc.surface)
 
-			_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex})
+			_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex,
+				AgentConfig: ports.AgentConfig{Effort: tc.effort}, EffortOverride: tc.effort != ""})
 			var apiErr *apierr.Error
 			if !errors.As(err, &apiErr) || apiErr.Code != "UNSUPPORTED_EFFORT" {
 				t.Fatalf("err = %v, want UNSUPPORTED_EFFORT", err)
