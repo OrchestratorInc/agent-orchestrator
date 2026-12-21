@@ -14,13 +14,13 @@ vi.mock("../../../hooks/useCloudModelCatalog", async (importOriginal) => ({
 	useCloudModelCatalog: () => state.current,
 }));
 
-function catalogState(dataUpdatedAt: number, isFetching = false): CloudModelCatalogState {
+function catalogState(dataUpdatedAt: number, isFetching = false, isRefetchError = false): CloudModelCatalogState {
 	return {
 		catalog: { source: "worker", models: [{ id: "opus", displayName: "Opus", default: true }] },
 		gap: undefined,
 		loading: false,
 		isFetching,
-		query: { refetch: state.refetch, dataUpdatedAt } as unknown as CloudModelCatalogState["query"],
+		query: { refetch: state.refetch, dataUpdatedAt, isRefetchError } as unknown as CloudModelCatalogState["query"],
 	} as CloudModelCatalogState;
 }
 
@@ -56,5 +56,18 @@ describe("CloudHarnessModelsPanel", () => {
 		state.current = catalogState(Date.now(), true);
 		renderPanel();
 		expect(screen.getByRole("button", { name: /Refreshing/ })).toBeDisabled();
+	});
+
+	it("says a refresh failed while keeping the list it had", () => {
+		state.current = catalogState(Date.now(), false, true);
+		renderPanel();
+		expect(screen.getByRole("alert")).toBeInTheDocument();
+		expect(screen.getByText("Opus")).toBeInTheDocument();
+	});
+
+	it("shows no failure after a refresh that worked", () => {
+		state.current = catalogState(Date.now());
+		renderPanel();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 });

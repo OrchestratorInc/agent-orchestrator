@@ -87,7 +87,8 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 		</label> : null}
 		{/* A 404/501 with no error envelope ("legacy") may not be an older control
 		    plane at all, so it reads as a failure here. */}
-		{gap ? <p role="alert" className="text-xs text-error">{t("settings.harness.models.loadFailed")}</p> : null}
+		{/* A failed refresh keeps the list it had, so say the list was not read again. */}
+		{gap || (catalog && query.isRefetchError) ? <p role="alert" className="text-xs text-error">{t("settings.harness.models.loadFailed")}</p> : null}
 		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-settings-muted"><LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
 			: gap ? null
 			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : "settings.harness.models.empty", { agent })}</p>
