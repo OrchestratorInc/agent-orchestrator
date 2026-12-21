@@ -49,22 +49,24 @@ export function frostStops(barHeight: number, tail = FROST_TAIL): FrostStop[] {
 	];
 }
 
+/** How far a bar's blur, and the frost over it, run past the bar into the page. */
+export const BLUR_TAIL = 32;
+
 /**
- * The frost for a bar whose controls all float on pills of their own (see
- * `headerPill`): nothing in the bar sits on the frost bare, so it only has to
- * keep the status bar legible. Dense at the screen edge, then thinning steadily
- * through the bar and out over the tail, so the page shows around the pills.
+ * The frost over a bar that also blurs what passes under it (see `HeaderEdge`).
+ * The blur takes the shapes out of the text behind the title, so the wash only
+ * has to lower its contrast, and stays light enough to show that the page goes
+ * on underneath.
  */
-export function pillFrostStops(barHeight: number, tail = FROST_TAIL): FrostStop[] {
+export function blurFrostStops(barHeight: number, tail = BLUR_TAIL): FrostStop[] {
 	const bar = barHeight / (barHeight + tail);
 	const fade = (at: number) => bar + (1 - bar) * at;
 	return [
-		[0, FROST_EDGE],
-		[bar * 0.4, 0.84],
-		[bar * 0.7, 0.66],
-		[bar, 0.46],
-		[fade(0.35), 0.22],
-		[fade(0.7), 0.06],
+		[0, 0.86],
+		[bar * 0.7, 0.74],
+		[bar, 0.56],
+		[fade(0.35), 0.3],
+		[fade(0.7), 0.08],
 		[1, 0],
 	];
 }

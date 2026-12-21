@@ -40,6 +40,7 @@ const fixtures = vi.hoisted(() => {
 	};
 });
 
+vi.mock("./headerEdge", () => ({ HeaderEdge: "HeaderEdge" }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
