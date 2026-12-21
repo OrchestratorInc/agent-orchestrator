@@ -518,6 +518,22 @@ describe("AgentModelCombobox", () => {
 		expect(search).toHaveValue("");
 	});
 
+	it("clears a failed refresh once the list is read again, even unchanged", async () => {
+		const onRefresh = vi.fn(() => Promise.reject(new Error("unavailable")));
+		const models = [{ id: "listed", label: "Listed model" }];
+		const { rerender } = renderCombobox(models, { allowCustom: false, onRefresh, alwaysShowRefresh: true, refreshedAt: 1 });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
+		rerender(
+			<AgentModelCombobox aria-label="Worker model" value="" models={models} allowCustom={false} onChange={vi.fn()}
+				onRefresh={onRefresh} alwaysShowRefresh refreshedAt={2} />,
+		);
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
+		expect(screen.getByRole("menuitem", { name: "Listed model" })).toBeInTheDocument();
+	});
+
 	it("shows refresh when the catalog is empty", async () => {
 		const onRefresh = vi.fn();
 		renderCombobox([], { allowCustom: false, onRefresh });

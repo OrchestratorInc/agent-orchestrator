@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Loader2, RefreshCw, Search } from "@/components/app-icons";
-import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useUiStore } from "../../stores/ui-store";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useTranslation } from "react-i18next";
@@ -69,6 +69,7 @@ export function AgentModelCombobox({
 	agentLabel,
 	onRefresh,
 	alwaysShowRefresh = false,
+	refreshedAt,
 	refreshing = false,
 	refreshError,
 	retryAt,
@@ -104,6 +105,8 @@ export function AgentModelCombobox({
 	onRefresh?: () => void | Promise<void>;
 	/** Keeps the refresh button beside the search, not only when no model matches. */
 	alwaysShowRefresh?: boolean;
+	/** When the list was last read successfully: a later read, even an unchanged one, clears a failed refresh. */
+	refreshedAt?: number;
 	refreshing?: boolean;
 	refreshError?: string;
 	retryAt?: string | null;
@@ -202,6 +205,8 @@ export function AgentModelCombobox({
 	const [awaitingEffort, setAwaitingEffort] = useState(false);
 	const [refreshFailed, setRefreshFailed] = useState(false);
 	const [refreshingLocal, setRefreshingLocal] = useState(false);
+	// A read that worked after a failed refresh (a background one, say) leaves nothing to retry.
+	useEffect(() => setRefreshFailed(false), [refreshedAt]);
 	const [sessionRecentModels, setSessionRecentModels] = useState<Record<string, string[]>>({});
 	const recentKey = recentScope ?? "";
 	const storedRecentModels = useMemo(() => readRecentModels(recentScope), [recentScope]);
