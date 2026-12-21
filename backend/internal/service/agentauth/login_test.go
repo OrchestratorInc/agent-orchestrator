@@ -554,7 +554,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
 		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
@@ -585,13 +584,20 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
+		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "browser", ""}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
 		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},

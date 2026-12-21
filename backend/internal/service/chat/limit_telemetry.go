@@ -8,6 +8,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/usagelimit"
 )
 
@@ -222,13 +223,25 @@ func (r *agentSwitchReport) emit(step, code string) {
 
 func agentSwitchErrorCode(err error) string {
 	var refusal *domain.ProviderSwitchError
-	switch {
-	case errors.As(err, &refusal) && refusal.Kind != "":
+	refused := errors.As(err, &refusal) && refusal.Kind != ""
+	if refused && refusal.Kind != domain.ProviderSwitchRefusalUnavailable {
 		return string(refusal.Kind)
+	}
+	switch {
+	case targetFailureIs(err, ports.ErrAgentBinaryNotFound):
+		return "not_installed"
+	case targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
+		return "auth_required"
+	case targetFailureIs(err, ports.ErrChatDriverUnavailable):
+		return "driver_unavailable"
+	case targetFailureIs(err, ports.ErrChatDriverIncompatible):
+		return "driver_incompatible"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case refused:
+		return string(refusal.Kind)
 	}
 	return "error"
 }

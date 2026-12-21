@@ -157,7 +157,7 @@ func (s *Service) coldSwitchProvider(
 		return &domain.ProviderSwitchError{
 			Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
 			Detail: fmt.Sprintf("the chat's agent has exited and could not be started (%v), and the switch could not start the new agent: %v", resumeErr, err),
-			Cause:  errors.Join(resumeErr, err),
+			Cause:  errors.Join(sourceRestoreError{resumeErr}, err),
 		}
 	}
 	err := s.coldSwitchLaunch(ctx, id, request.TargetHarness, func(ctx context.Context, base StartConfig) error {
