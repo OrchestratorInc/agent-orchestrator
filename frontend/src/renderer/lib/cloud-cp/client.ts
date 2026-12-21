@@ -1174,6 +1174,20 @@ function withoutProjectLayout(body: CloudCpProjectSettingsRequest): CloudCpProje
 	return { ...body, config: config as CloudCpProjectSettingsRequest["config"] };
 }
 
+/**
+ * This computer's time zone, such as Asia/Kolkata, sent with a message so a
+ * routine an orchestrator adds for the sender runs in it without asking. None
+ * when the zone can't be read.
+ */
+export function userTimezoneHeaders(): Record<string, string> | undefined {
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return zone ? { "X-AO-Timezone": zone } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClient {
 	const { baseUrl, getToken, onForbidden, onPlanRefused } = options;
 	// Wrap the default so the global fetch is never invoked detached from its
@@ -1726,6 +1740,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		sendSessionMessage: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
 				body,
+				headers: userTimezoneHeaders(),
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),

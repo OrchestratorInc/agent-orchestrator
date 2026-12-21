@@ -5309,6 +5309,7 @@ paths:
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UserTimezone"
       requestBody:
         required: true
         content:
@@ -10396,6 +10397,19 @@ components:
         items:
           type: string
           maxLength: 64
+    UserTimezone:
+      name: X-AO-Timezone
+      in: header
+      required: false
+      description: >-
+        The sender's time zone, such as Asia/Kolkata, from their computer. On a
+        message to an orchestrator the control plane keeps it for the person,
+        and a routine the orchestrator adds for them runs in it unless it names
+        another zone. A missing or unknown zone is ignored; a control plane that
+        predates it ignores the header.
+      schema:
+        type: string
+        maxLength: 64
     IdempotencyKey:
       name: Idempotency-Key
       in: header
