@@ -1732,6 +1732,7 @@ describe("steering refusals", () => {
 		expect(outcome).toEqual({
 			status: "not-accepted",
 			reason: "The turn finished before this landed. Send it as a message instead.",
+			code: "CHAT_NO_ACTIVE_TURN",
 		});
 	});
 
@@ -1745,6 +1746,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("wait for the switch", undefined, "transition-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "The session is switching interfaces. This guidance was not delivered; send it after the switch finishes.",
+			code: "CHAT_INTERFACE_TRANSITION",
 		});
 	});
 
@@ -1756,6 +1758,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("narrow the search", undefined, "elsewhere-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "chat.draft.openElsewhere",
+			code: "CHAT_OPEN_ELSEWHERE",
 		});
 	});
 
@@ -3215,5 +3218,29 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 			expect(latest.commands?.sendPending).toBe(false);
 			expect(latest.commands?.busy).toBe(false);
 		});
+	});
+
+	it("preserves command callback and retryControl identities across streaming rerenders", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ activeTurnId }) => useConversationCommands("ao-stable", undefined, false, true, activeTurnId),
+			{ initialProps: { activeTurnId: "turn-1" }, wrapper },
+		);
+		const first = result.current;
+		rerender({ activeTurnId: "turn-1" });
+		const second = result.current;
+
+		expect(second.compact).toBe(first.compact);
+		expect(second.chooseSettings).toBe(first.chooseSettings);
+		expect(second.interrupt).toBe(first.interrupt);
+		expect(second.resumeAgent).toBe(first.resumeAgent);
+		expect(second.rollback).toBe(first.rollback);
+		expect(second.retryControl).toBe(first.retryControl);
+		expect(second.localEchos).toBe(first.localEchos);
 	});
 });

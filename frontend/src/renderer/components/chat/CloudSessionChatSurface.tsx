@@ -19,6 +19,7 @@ import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWo
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
@@ -49,9 +50,10 @@ import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOl
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
-import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
+import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
-import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
+import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
+import { daemonTurnIds } from "./background-turns";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -727,6 +729,15 @@ function cloudPlan(detail: Record<string, unknown>): ConversationPlan | undefine
 	};
 }
 
+/** What a V2 orchestrator told the user, or their "While you were away" summary, as the control plane recorded it. */
+function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const { kind, text, detail, items } = raw as Record<string, unknown>;
+	if ((kind !== "tell" && kind !== "digest") || typeof text !== "string" || !text) return undefined;
+	const lines = kind === "digest" && Array.isArray(items) ? items.filter((item): item is string => typeof item === "string" && item !== "") : [];
+	return { kind, text, ...(typeof detail === "string" && detail ? { detail } : {}), ...(lines.length > 0 ? { items: lines } : {}) };
+}
+
 /** A worker's usage activity as the conversation's context use, or undefined when it is malformed. */
 function cloudUsage(detail: Record<string, unknown>): ConversationUsage | undefined {
 	const raw = detail.usage;
@@ -764,7 +775,7 @@ function cloudTurnDiff(patch: string): (DiffFile & { patch: string })[] {
 			else if (line.startsWith("deleted file mode")) current.status = "deleted";
 			else if (line.startsWith("rename from ")) { current.status = "renamed"; current.oldPath = line.slice(12); }
 			else if (line.startsWith("rename to ")) { current.status = "renamed"; current.path = line.slice(10); }
-			else if (line.startsWith("+++ b/")) current.path = line.slice(6);
+			else if (!inHunk && line.startsWith("+++ b/")) current.path = line.slice(6);
 			else if (line.startsWith("@@")) inHunk = true;
 			else if (inHunk && line.startsWith("+")) current.additions++;
 			else if (inHunk && line.startsWith("-")) current.deletions++;
@@ -1596,6 +1607,24 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			}
 			continue;
 		}
+		if (event.type === "chat.activity") {
+			// What a V2 orchestrator told the user, and where the chat changed between V1 and V2: neither needs a turn.
+			const value = (eventPayload(event).activity ?? {}) as { id?: unknown; kind?: unknown; detail?: { event?: unknown; orchestratorMessage?: unknown } };
+			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
+			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
+			if ((told || switched) && typeof value.id === "string") {
+				const key = `${turnID ?? "session"}:${value.id}`;
+				if (activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, ...(turnID ? { turnId: turnID } : {}), sequence: event.sequence, revision: 1,
+					activityKind: "system", status: "completed", summary: told?.text ?? "",
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : { event: switched }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
+		}
 		if (turnID && event.type === "chat.activity") {
 			const raw = eventPayload(event).activity;
 			if (!raw || typeof raw !== "object") continue;
@@ -1778,6 +1807,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				...(content ? { content } : {}),
 				senderLabel: automation && typeof payload.senderLabel === "string" ? payload.senderLabel : undefined,
 				senderSessionId, senderProjectId, senderDisplayName,
+				// The note that asks a new orchestrator to open its chat is known by this.
+				...(automation && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
@@ -2850,6 +2881,8 @@ export function CloudSessionChatSurface({
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
 		[itemFilter, snapshot],
 	);
+	// Read before the filter drops the prompts that mark them.
+	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot.items) : undefined), [itemFilter, snapshot]);
 	// A turn that just failed may be the control plane refusing the agent's login,
 	// which it records on the connection: read the connections again to know.
 	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
@@ -3264,8 +3297,9 @@ export function CloudSessionChatSurface({
 		// Switching is refused while the agent is working or a switch runs.
 		disabled: !agentSwitchAllowed || Boolean(activeTurn) || cloudSwitch.switching,
 		harnessView: "cloud",
+		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
@@ -3497,7 +3531,7 @@ export function CloudSessionChatSurface({
 	}, [asides.data?.items, asides.isSuccess, asidesOn, session.id, session.isTerminated, shownAside?.asideId, shownAside?.messageSequence]);
 	const attentive = useWindowAttention();
 	// Opened from a notification with nothing cached: what it said shows until the thread loads.
-	const asideFallback = useMemo<AsideFallback | undefined>(() => mentionFocus && shownAside?.asideId && mentionFocus.asideId === shownAside.asideId && mentionFocus.body.trim() !== ""
+	const asideFallback = useMemo<AsideFallback | undefined>(() => mentionFocus && mentionFocus.kind !== "orchestrator_message" && shownAside?.asideId && mentionFocus.asideId === shownAside.asideId && mentionFocus.body.trim() !== ""
 		? { kind: mentionFocus.kind, body: mentionFocus.body, authorName: mentionFocus.authorName, createdAt: mentionFocus.createdAt }
 		: undefined, [mentionFocus, shownAside?.asideId]);
 	const paneWorkspace = cloud && activeOrg?.id === cloud.orgId ? mentionWorkspaceName(activeOrg?.displayName) : undefined;
@@ -3839,17 +3873,22 @@ export function CloudSessionChatSurface({
 				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
 				// The session this send targets: a retry after it must not follow a later switch.
 				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
-				const sendMessage = (afterSwitch?: boolean) => send.mutateAsync({
-					sessionId: session.id,
-					orgId: cloud?.orgId,
-					// A message of only files and captures or quotes starts with them.
-					text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
-					attachmentIds: message.attachmentIds,
-					clientMessageId,
-					...(content.length ? { display: { text: message.displayText, content } } : {}),
-					...(mentions?.length ? { mentions } : {}),
-					...(afterSwitch ? { afterSwitch } : {}),
-				});
+				const sendMessage = (afterSwitch?: boolean) => {
+					if (isOrchestratorSession(session)) {
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId));
+					}
+					return send.mutateAsync({
+						sessionId: session.id,
+						orgId: cloud?.orgId,
+						// A message of only files and captures or quotes starts with them.
+						text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
+						attachmentIds: message.attachmentIds,
+						clientMessageId,
+						...(content.length ? { display: { text: message.displayText, content } } : {}),
+						...(mentions?.length ? { mentions } : {}),
+						...(afterSwitch ? { afterSwitch } : {}),
+					});
+				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
 				const deliver = () => {
@@ -3905,6 +3944,10 @@ export function CloudSessionChatSurface({
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
 			resumeError={retryError}
 			sessionRole={session.kind}
+			orchestratorV2={cloud?.orchestratorV2 === true}
+			// As on this computer: a V2 orchestrator always runs with permissions bypassed, when its agent can run so.
+			permissionsFixed={cloud?.orchestratorV2 === true && sessionApprovalModes.includes("bypass-permissions")}
+			wakeTurnIds={wakeTurnIds}
 			{...(welcomeHeading !== undefined ? { welcomeHeading } : {})}
 			welcomeLead={welcomeLead}
 			welcomePrompts={welcomePrompts}

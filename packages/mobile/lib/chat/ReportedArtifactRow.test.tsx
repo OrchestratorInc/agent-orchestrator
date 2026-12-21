@@ -14,7 +14,13 @@ vi.mock("../haptics", () => ({ haptics: { tap: () => {} } }));
 vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: {} }) }));
 // The sessions the store holds, set per test.
 const app = vi.hoisted(() => ({ sessions: undefined as undefined | Array<{ id: string; artifacts?: Array<{ path: string; previousPaths?: string[] }> }>, lastSyncAt: 0 }));
-vi.mock("../store", () => ({ useApp: () => ({ currentHostId: "lab-host", sessions: app.sessions, getLastSyncAt: () => app.lastSyncAt }) }));
+vi.mock("../store", () => {
+	const snapshot = () => ({ currentHostId: "lab-host", sessions: app.sessions, getLastSyncAt: () => app.lastSyncAt });
+	return {
+		useApp: snapshot,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof snapshot>) => T) => selector(snapshot()),
+	};
+});
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#000" });
 	return { useTheme: () => theme, useThemedStyles: (factory: (t: unknown) => unknown) => factory(theme) };

@@ -18,9 +18,13 @@ const turnFinishedReplyRunes = 160
 // (PR, CI and review feedback), another session's messages (the orchestrator's
 // `ao send`, a parent's brief) and automations do not notify, nor does a
 // spawned session's opening task. It is part of the Notifications revamp
-// preview, so nothing is recorded while that is off.
+// preview, so nothing is recorded while that is off. A V2 orchestrator's reply
+// never notifies: it uses a question card, which raises needs input.
 func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.SessionID, conversationID, providerTurnID string, at time.Time) {
-	if s.notify == nil || s.sessions == nil || s.repliesNotify == nil || !s.repliesNotify(ctx) {
+	if s.notify == nil || s.sessions == nil {
+		return
+	}
+	if s.repliesNotify == nil || !s.repliesNotify(ctx) {
 		return
 	}
 	start, ok, err := s.store.TurnStart(ctx, conversationID, providerTurnID)
@@ -37,6 +41,9 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 		return
 	}
 	if !found || !turnFinishedNotifies(rec, start) {
+		return
+	}
+	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
 		return
 	}
 	intent := ports.NotificationIntent{
@@ -66,9 +73,8 @@ func turnFinishedNotifies(rec domain.SessionRecord, start domain.TurnStart) bool
 	if !start.UserSent() || rec.IsTerminated {
 		return false
 	}
-	// A subagent answers the session that started it, and a bot answers where
-	// it was asked.
-	if rec.Kind == domain.KindSubagent || rec.BotID != "" {
+	// A subagent answers the session that started it.
+	if rec.Kind == domain.KindSubagent {
 		return false
 	}
 	// A spawned or automated session's first message is the task it was given.

@@ -97,6 +97,9 @@ type conn struct {
 	// correlation or silently drop a lifecycle frame.
 	notificationInput chan notification
 	notifications     chan notification
+	stopRelay         chan struct{}
+	stopRelayOnce     sync.Once
+	relayDone         chan struct{}
 
 	onServerRequest serverRequestHandler
 
@@ -125,6 +128,8 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 		fileChanges:       map[string][]string{},
 		notificationInput: make(chan notification),
 		notifications:     make(chan notification),
+		stopRelay:         make(chan struct{}),
+		relayDone:         make(chan struct{}),
 		onServerRequest:   onReq,
 		done:              make(chan struct{}),
 	}
@@ -139,11 +144,17 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 // bytes; this queue preserves that replay's order while the conversation pump
 // catches up.
 func (c *conn) relayNotifications() {
+	defer close(c.relayDone)
 	defer close(c.notifications)
 	var queued []notification
 	queuedBytes := 0
 	input := c.notificationInput
 	for input != nil || len(queued) > 0 {
+		select {
+		case <-c.stopRelay:
+			return
+		default:
+		}
 		receive := input
 		if queuedBytes >= maxNotificationQueuedBytes {
 			receive = nil
@@ -155,6 +166,8 @@ func (c *conn) relayNotifications() {
 			next = queued[0]
 		}
 		select {
+		case <-c.stopRelay:
+			return
 		case n, ok := <-receive:
 			if !ok {
 				input = nil
@@ -171,6 +184,13 @@ func (c *conn) relayNotifications() {
 			}
 		}
 	}
+}
+
+func (c *conn) discardNotifications() {
+	c.stopRelayOnce.Do(func() {
+		close(c.stopRelay)
+	})
+	<-c.relayDone
 }
 
 func notificationBytes(n notification) int {
@@ -237,7 +257,14 @@ func (c *conn) readLoop(r io.Reader) {
 			c.deliver(f)
 		case f.Method != "":
 			c.recordFileChange(f.Method, f.Params)
-			c.notificationInput <- notification{Method: f.Method, Params: f.Params}
+			select {
+			case <-c.stopRelay:
+			default:
+				select {
+				case c.notificationInput <- notification{Method: f.Method, Params: f.Params}:
+				case <-c.stopRelay:
+				}
+			}
 		}
 	}
 }
@@ -348,6 +375,13 @@ func (c *conn) deliver(f frame) {
 	ch <- f
 }
 
+// replyAck is a handler result that needs the outcome of writing its reply.
+// answer unwraps payload for the JSON reply and reports the write result.
+type replyAck interface {
+	payload() any
+	replyWritten(error)
+}
+
 // answer runs the server-request handler and writes the reply. It runs on its
 // own goroutine so a slow decision (a user staring at an approval card) does not
 // stall the read loop and starve streaming deltas.
@@ -365,13 +399,21 @@ func (c *conn) answer(req serverRequest) {
 	close(finished)
 	cancel()
 
+	ack, _ := result.(replyAck)
+	if ack != nil {
+		result = ack.payload()
+	}
 	reply := map[string]any{"id": req.ID}
 	if err != nil {
 		reply["error"] = rpcError{Code: -32000, Message: err.Error()}
 	} else {
 		reply["result"] = result
 	}
-	if werr := c.write(reply); werr != nil {
+	werr := c.write(reply)
+	if ack != nil {
+		ack.replyWritten(werr)
+	}
+	if werr != nil {
 		c.log.Error("failed to answer app-server request", "method", req.Method, "error", werr)
 	}
 }

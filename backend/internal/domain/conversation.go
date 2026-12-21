@@ -204,6 +204,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.
@@ -887,6 +890,30 @@ type ConversationMessage struct {
 	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+// AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
+type AssistantDeltaResult struct {
+	MessageID string
+	TurnID    string
+	Sequence  int64
+	Revision  int64
+	Streaming bool
+	CreatedAt time.Time
+}
+
+// ChatDeltaEvent is a committed assistant text delta pushed to opt-in live subscribers.
+type ChatDeltaEvent struct {
+	SessionID      SessionID `json:"sessionId"`
+	ConversationID string    `json:"conversationId"`
+	BranchID       string    `json:"branchId,omitempty"`
+	TurnID         string    `json:"turnId,omitempty"`
+	MessageID      string    `json:"messageId"`
+	Sequence       int64     `json:"sequence"`
+	Revision       int64     `json:"revision"`
+	Delta          string    `json:"delta"`
+	Streaming      bool      `json:"streaming"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // ConversationActivity is one non-message timeline entry: a command, a diff, a

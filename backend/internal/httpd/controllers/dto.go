@@ -117,13 +117,14 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 	User           bool   `json:"user,omitempty" description:"A follow-up with the user rather than a worker."`
 	Unless         string `json:"unless,omitempty" enum:"user_replied,question_answered,user_returned" description:"With user and a delay: fire only if this user event has not happened by then (a nudge)."`
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
+	PR             string `json:"pr,omitempty" maxLength:"300" description:"Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -131,11 +132,12 @@ type FollowUpResponse struct {
 	ID              string     `json:"id"`
 	Kind            string     `json:"kind" enum:"timer,event_watch,worker_reminder"`
 	Status          string     `json:"status" enum:"open,fired,canceled,timed_out,satisfied"`
-	TargetKind      string     `json:"targetKind" enum:"worker,user"`
+	TargetKind      string     `json:"targetKind" enum:"worker,user,pr"`
 	TargetSessionID string     `json:"targetSessionId,omitempty"`
-	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned"`
+	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed"`
 	FireMode        string     `json:"fireMode" enum:"on_event,at_time,unless_event_by"`
-	RelatedRef      string     `json:"relatedRef,omitempty"`
+	RelatedRef      string     `json:"relatedRef,omitempty" description:"What a user follow-up is about, or the watched PR as owner/repo#12."`
+	Outcome         string     `json:"outcome,omitempty" description:"What happened on the PR when its watch fired."`
 	Attempts        int        `json:"attempts"`
 	MaxAttempts     int        `json:"maxAttempts"`
 	DueAt           *time.Time `json:"dueAt,omitempty"`
@@ -144,25 +146,6 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
-}
-
-// WakeDoneRequest ends the orchestrator's current V2 wake with one outcome.
-type WakeDoneRequest struct {
-	Outcome string `json:"outcome" enum:"silent,digest,tell,act" description:"silent: nothing for the user; digest: a line for the next While you were away message; tell: message the user now; act: you already did the work."`
-	Reason  string `json:"reason" maxLength:"1000" description:"A few words on why this outcome."`
-	Message string `json:"message,omitempty" maxLength:"4000" description:"Required for digest and tell; for act, one line saying what you did."`
-	WakeKey string `json:"wakeKey,omitempty" description:"The wake to end; defaults to the oldest wake without an outcome."`
-}
-
-// WakeDoneResponse is what Orchestrator did with a wake's outcome.
-type WakeDoneResponse struct {
-	WakeKey        string `json:"wakeKey"`
-	Outcome        string `json:"outcome" enum:"silent,digest,tell,act"`
-	DowngradedBy   string `json:"downgradedBy,omitempty" enum:"none,quiet_window,paused"`
-	NotificationID string `json:"notificationId,omitempty"`
-	DigestItemID   string `json:"digestItemId,omitempty"`
-	Held           bool   `json:"held,omitempty" description:"The tell waits until the user stops writing."`
-	Undelivered    bool   `json:"undelivered,omitempty" description:"The message reaches no one: it went to the user's digest, which is off."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -478,7 +461,6 @@ type ListSessionsQuery struct {
 	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 	PRState          string `query:"prState,omitempty" enum:"open,draft,merged,closed" description:"Keep sessions owning a pull request in this state. The list is then ordered by when each session's newest such PR reached the state, and the response echoes prState and carries total."`
-	BotID            string `query:"botId,omitempty" description:"Keep the sessions of this bot, its home session included."`
 	ParentSessionID  string `query:"parentSessionId,omitempty" description:"Keep the sessions this session started."`
 }
 
@@ -875,10 +857,9 @@ type SpawnSessionRequest struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 
 	// RequestedOutput asks for a specific deliverable. artifact tells the worker to
-	// write a file in its artifact directory instead of opening a PR. onboarding
-	// starts the first-run chat's agent (standalone only). Omitted is the
-	// ordinary task flow.
-	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
+	// write a file in its artifact directory instead of opening a PR. Omitted is
+	// the ordinary task flow.
+	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -1771,6 +1752,20 @@ type DelegateTaskRequest struct {
 	// TaskPreparation is the opaque worktree token returned while the New Task
 	// dialog is open. Missing or expired tokens fall back to normal creation.
 	TaskPreparation string `json:"taskPreparation,omitempty"`
+}
+
+// SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:
+// the new-chat page's current selection, with the same meaning as in
+// DelegateTaskRequest.
+type SetTaskAgentRequest struct {
+	Agent             domain.AgentHarness   `json:"agent,omitempty"`
+	Model             string                `json:"model,omitempty" maxLength:"256"`
+	Effort            *string               `json:"effort,omitempty" maxLength:"64"`
+	ApprovalMode      domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Mode              domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
+	AccountID         string                `json:"accountId,omitempty" maxLength:"128"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 }
 
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
@@ -2912,6 +2907,12 @@ type GitHubAuthRequirementResponse = systemcheck.Requirement
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
 	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
+}
+
+// ComputerUseStatusQuery narrows GET /api/v1/computer-use/status to in-memory
+// fields when a caller only needs remote routing state.
+type ComputerUseStatusQuery struct {
+	Summary bool `query:"summary,omitempty" description:"When true, skip cua-driver CLI probes and return in-memory platform and remote routing status only."`
 }
 
 // ComputerUseStatusResponse is the body of GET /api/v1/computer-use/status and
@@ -5135,8 +5136,13 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
-	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
+	// HarnessDefaults are per-harness preferences, keyed by harness id: the
+	// models pickers leave out, and the model and effort a session on that
+	// harness starts with when neither the spawn nor the project role names one.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
+	// StandaloneDefault is the agent, model, and effort a session without a
+	// project starts with when the spawn names none.
+	StandaloneDefault domain.StandaloneDefault `json:"standaloneDefault" description:"The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place."`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
 	// never alters an existing session; only an explicit interface transition can.
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
@@ -5162,12 +5168,12 @@ type SettingsResponse struct {
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
 	// Canvas is the design canvas (Developer mode).
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
-	// BotsExperience shows the bot UI in the app.
-	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
 	// NotificationsRevamp mirrors the app's Notifications revamp preview.
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
+	// OrchestratorNotifications is which V2 orchestrator messages notify the user.
+	OrchestratorNotifications OrchestratorNotificationSettings `json:"orchestratorNotifications" description:"Which of a V2 orchestrator's messages notify the user. Every message reaches the chat either way."`
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
@@ -5203,6 +5209,20 @@ type UpdateHarnessDefaultRequest struct {
 	// Permissions is the mode new sessions start in when neither the session nor
 	// its project sets one; empty clears it. Claude Code only.
 	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
+	// DefaultModel is the model a session on this harness starts with when the
+	// spawn and the project role name none. Empty clears it.
+	DefaultModel *string `json:"defaultModel,omitempty" maxLength:"256"`
+	// DefaultEffort goes with DefaultModel where the harness takes an effort.
+	// Empty clears it.
+	DefaultEffort *string `json:"defaultEffort,omitempty" maxLength:"64"`
+}
+
+// UpdateStandaloneDefaultRequest replaces the default for sessions without a
+// project. An empty agent clears it; a model or effort needs an agent.
+type UpdateStandaloneDefaultRequest struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty" maxLength:"256"`
+	Effort string `json:"effort,omitempty" maxLength:"64"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
@@ -5245,13 +5265,20 @@ type UpdateOrchestratorModeRequest struct {
 	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
 }
 
-// UpdateNotificationsRevampRequest switches the Notifications revamp setting.
-type UpdateNotificationsRevampRequest struct {
-	Enabled *bool `json:"enabled"`
+// OrchestratorNotificationSettings is which V2 orchestrator messages notify the user.
+type OrchestratorNotificationSettings struct {
+	NeedsYou bool `json:"needsYou" description:"Notify when an orchestrator asks something or waits for the user. On by default."`
+	Routines bool `json:"routines" description:"Notify when an orchestrator passes on a routine's result. Off by default."`
 }
 
-// UpdateBotsExperienceRequest switches the Bots Experience setting.
-type UpdateBotsExperienceRequest struct {
+// UpdateOrchestratorNotificationsRequest switches the orchestrator notifications it names.
+type UpdateOrchestratorNotificationsRequest struct {
+	NeedsYou *bool `json:"needsYou,omitempty"`
+	Routines *bool `json:"routines,omitempty"`
+}
+
+// UpdateNotificationsRevampRequest switches the Notifications revamp setting.
+type UpdateNotificationsRevampRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5716,9 +5743,9 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model or cancels its installation.
+// DictationRequest changes a catalog model, releases it, or cancels its installation.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
 	Model  string `json:"model,omitempty"`
 }
 
@@ -6302,85 +6329,6 @@ type ExportedCanvasFrame struct {
 // ExportCanvasFramesResponse lists the artifact files the frames were kept as.
 type ExportCanvasFramesResponse struct {
 	Files []ExportedCanvasFrame `json:"files"`
-}
-
-// BotIDParam is the {botId} path parameter of the /bots/{botId} routes.
-type BotIDParam struct {
-	BotID string `path:"botId" description:"Bot identifier."`
-}
-
-// BotRepoRequest adds one existing local repo to a bot.
-type BotRepoRequest struct {
-	// Name is the repo's folder in each bot session. Empty derives it from the
-	// folder name.
-	Name  string              `json:"name,omitempty" maxLength:"64" description:"The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name."`
-	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
-	Setup domain.BotRepoSetup `json:"setup,omitempty"`
-}
-
-// CreateBotRequest is the body of POST /api/v1/bots.
-type CreateBotRequest struct {
-	Name     string              `json:"name" maxLength:"64"`
-	Color    string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
-	Settings *domain.BotSettings `json:"settings,omitempty"`
-	Repos    []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
-}
-
-// UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
-// are left as they are; settings replace the bot's settings as a whole.
-type UpdateBotRequest struct {
-	Name     *string             `json:"name,omitempty" maxLength:"64"`
-	Color    *string             `json:"color,omitempty" maxLength:"32"`
-	Settings *domain.BotSettings `json:"settings,omitempty"`
-}
-
-// SetBotObjectiveRequest is the body of PUT /api/v1/bots/{botId}/objective.
-type SetBotObjectiveRequest struct {
-	// Objective is a pointer so an omitted or null objective is refused
-	// rather than read as a reset; "" resets on purpose.
-	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
-}
-
-// ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
-type ReplaceBotReposRequest struct {
-	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
-}
-
-// BotRepoResponse is one repo of a bot.
-type BotRepoResponse struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Path          string              `json:"path"`
-	OriginURL     string              `json:"originUrl,omitempty"`
-	DefaultBranch string              `json:"defaultBranch,omitempty"`
-	Setup         domain.BotRepoSetup `json:"setup"`
-	AddedAt       time.Time           `json:"addedAt"`
-}
-
-// BotResponse is a bot with its repos.
-type BotResponse struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Color    string             `json:"color"`
-	Settings domain.BotSettings `json:"settings"`
-	// Objective is the objective the bot works toward: settings.objective,
-	// or the default objective when that is empty.
-	Objective     string            `json:"objective" description:"The objective the bot works toward: settings.objective, or the default objective when that is empty."`
-	Runtime       string            `json:"runtime"`
-	HomeSessionID string            `json:"homeSessionId,omitempty"`
-	Repos         []BotRepoResponse `json:"repos"`
-	CreatedAt     time.Time         `json:"createdAt"`
-	UpdatedAt     time.Time         `json:"updatedAt"`
-}
-
-// BotEnvelope wraps one bot.
-type BotEnvelope struct {
-	Bot BotResponse `json:"bot"`
-}
-
-// ListBotsResponse is the body of GET /api/v1/bots.
-type ListBotsResponse struct {
-	Bots []BotResponse `json:"bots"`
 }
 
 // PutWebhookRequest saves the webhook that receives every new notification.

@@ -352,8 +352,9 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 // User-owned providers, top-level permission rules, and unrelated agents remain
 // untouched.
 //
-// noFileEdits (a V2 orchestrator) writes one edit ask rule on the build agent, so
-// every edit reaches AO, which allows only the session's artifacts folder. That
+// noFileEdits (a V2 orchestrator) writes edit and bash ask rules on the build
+// agent, so every edit and command reaches AO, which allows only edits of the
+// session's artifacts folder and commands an orchestrator may run. That
 // replaces any file-defined build-agent rules for this session, the price of
 // a provider-enforced ask; AO still answers every other request.
 func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMode, noFileEdits bool) (string, error) {
@@ -383,8 +384,8 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 		agent["system"] = systemPrompt
 	}
 	if noFileEdits {
-		// Keep the inline build-agent rules and add the edit ask last, so it
-		// wins. File-defined build-agent rules cannot be read here and are
+		// Keep the inline build-agent rules and add the asks last, so they
+		// win. File-defined build-agent rules cannot be read here and are
 		// replaced for this session only.
 		var rules []any
 		if existing, ok := agent["permissions"]; ok {
@@ -394,7 +395,9 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 			}
 			rules = list
 		}
-		agent["permissions"] = append(rules, permissionRule{Action: "edit", Resource: "*", Effect: "ask"})
+		agent["permissions"] = append(rules,
+			permissionRule{Action: "edit", Resource: "*", Effect: "ask"},
+			permissionRule{Action: "bash", Resource: "*", Effect: "ask"})
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {

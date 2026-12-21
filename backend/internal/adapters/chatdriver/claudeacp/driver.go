@@ -39,9 +39,10 @@ const minimumNodeMajor = 22
 const claudeTodoToolsEnv = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
 const (
-	claudeEntrypointEnv = "CLAUDE_CODE_ENTRYPOINT"
-	claudeEntrypoint    = "agent-orchestrator"
-	claudeArtifactEnv   = "CLAUDE_CODE_ARTIFACT"
+	claudeEntrypointEnv  = "CLAUDE_CODE_ENTRYPOINT"
+	claudeEntrypoint     = "agent-orchestrator"
+	claudeArtifactEnv    = "CLAUDE_CODE_ARTIFACT"
+	claudeAutoUpdaterEnv = "DISABLE_AUTOUPDATER"
 )
 
 // claudePlanGuidance asks Claude to plan multi-step work with its to-do tools.
@@ -457,6 +458,13 @@ func claudeACPLaunchEnv(
 			env[claudeArtifactEnv] = "0"
 		} else {
 			delete(env, claudeArtifactEnv)
+		}
+	}
+	if strings.TrimSpace(input[claudeAutoUpdaterEnv]) == "" {
+		if strings.TrimSpace(os.Getenv(claudeAutoUpdaterEnv)) == "" {
+			env[claudeAutoUpdaterEnv] = "1"
+		} else {
+			delete(env, claudeAutoUpdaterEnv)
 		}
 	}
 	selected := strings.TrimSpace(selectedModel)
