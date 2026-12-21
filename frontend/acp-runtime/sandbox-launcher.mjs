@@ -144,6 +144,7 @@ sandboxed = sandboxed.replace(LOCALHOST_RULE, [LOCALHOST_RULE, "(deny process-in
 const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT_ENV.test(name)));
 Object.assign(childEnv, {
 	HOME: inner,
+	AO_WORKTREE_PATH: box.worktree,
 	CLAUDE_CODE_TMPDIR: join(inner, "tmp"),
 	PATH: env.PATH.split(":").flatMap((dir) => (dir === "/usr/bin" ? [...developerDirs, dir] : [dir])).join(":"),
 	SDKROOT: xcrun("--show-sdk-path"),

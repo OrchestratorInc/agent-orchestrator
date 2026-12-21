@@ -619,6 +619,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
 		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
+		Walled: rec.CloudOrigin != nil && rec.CloudOrigin.Walled,
 	}
 	if m.forkRetry != nil && m.isSessionFork(ctx, rec.ID) {
 		// A fork that failed to start is copied again from its original;

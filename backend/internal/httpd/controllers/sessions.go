@@ -466,6 +466,14 @@ func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and the Cloud session that asked for it", nil)
 		return
 	}
+	if utf8.RuneCountInString(origin.SessionID) > 128 || utf8.RuneCountInString(origin.Name) > 200 || utf8.RuneCountInString(origin.ProjectName) > 200 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "origin.sessionId must be 128 characters or fewer, and origin.name and origin.projectName 200 or fewer", nil)
+		return
+	}
+	if in.Walled && in.Kind != "" && in.Kind != domain.KindWorker {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
+		return
+	}
 	c.startSession(w, r, SpawnSessionRequest{ProjectID: in.ProjectID, Kind: in.Kind, Harness: in.Harness, Prompt: in.Prompt, Mode: in.Mode,
 		DisplayName: in.DisplayName, DisplayNameExplicit: strings.TrimSpace(in.DisplayName) != "", Model: in.Model, Effort: in.Effort,
 		Branch: in.Branch, ClientRequestID: in.ClientRequestID}, &origin)
@@ -527,7 +535,11 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		keyless := in
 		keyless.ClientRequestID = ""
 		keyless.Attachments = nil
-		requestHash = clientRequestFingerprint("session", keyless, attachments)
+		route := "session"
+		if origin != nil {
+			route = fmt.Sprintf("cloud-session:%t:%s", origin.Walled, origin.SessionID)
+		}
+		requestHash = clientRequestFingerprint(route, keyless, attachments)
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
@@ -544,7 +556,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	if origin != nil && c.Notify != nil {
+	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
 		name := cmp.Or(sess.DisplayName, string(sess.ID))
 		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
 			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("A Cloud agent started %s in %s", name, cmp.Or(origin.ProjectName, "Cloud"))})

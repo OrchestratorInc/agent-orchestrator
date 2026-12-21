@@ -4776,7 +4776,7 @@ const SessionRow = memo(function SessionRow({
 							aria-keyshortcuts="F2"
 							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
-							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+							aria-label={t("shell.openSession", { title: [session.title, hostLabel, session.cloudOrigin ? t("session.cloudOrigin.badge") : undefined, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
 								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// Detailed rows stack the title over a second line, centred: the
