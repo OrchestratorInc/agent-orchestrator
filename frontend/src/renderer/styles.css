@@ -1057,6 +1057,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 
 .sidebar-v2-sections {
 	--sidebar-edge-left: 1px;
+	--project-surface: color-mix(in srgb, var(--foreground) 2.8%, var(--sidebar));
 	--project-inset-left: calc(var(--sidebar-edge-left) + var(--space-2));
 	--project-inset-right: calc(1px + var(--space-2));
 	margin-inline: calc(-1 * var(--sidebar-edge-left)) -1px;
@@ -1077,18 +1078,20 @@ html[data-new-desktop-ui][data-ao-platform="darwin"] .sidebar-v2-sections {
 	padding-inline: var(--project-inset-left) var(--project-inset-right);
 }
 
+html[data-theme="light"] .sidebar-v2-sections {
+	--project-surface: color-mix(in srgb, var(--foreground) 1.6%, var(--sidebar));
+}
+
+html[data-window-translucent="true"] .sidebar-v2-sections {
+	--project-surface: color-mix(in oklch, var(--interactive-hover) 40%, transparent);
+}
+
 .sidebar-v2-sections [data-active-project] {
-	background-color: color-mix(in oklch, var(--interactive-hover) 40%, transparent);
+	background-color: var(--project-surface);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-	.sidebar-v2-sections [data-active-project] {
-		animation: sidebar-project-in var(--duration-normal) var(--ease-out);
-	}
-}
-
-@keyframes sidebar-project-in {
-	from { background-color: transparent; }
+.sidebar-v2-projects [data-fade-start-offset]:has([data-active-project] > [data-project-drag-row].sticky) ~ .edge-fade-cap--start {
+	--edge-fade-surface: var(--project-surface);
 }
 
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
