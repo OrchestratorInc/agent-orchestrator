@@ -6084,6 +6084,7 @@
 	"newTask.updateAgent": "Aktualisieren",
 	"newTask.updatingAgent": "Wird aktualisiert…",
 	"newTask.agentUpdateStarted": "{{agent}} wird aktualisiert. Starte die Aufgabe erneut, sobald das abgeschlossen ist.",
+	"newTask.agentUpdateInterrupted": "Die Aktualisierung von {{agent}} wurde vor dem Abschluss unterbrochen. Aktualisiere erneut, um es noch einmal zu versuchen.",
 	"newTask.agentUpdated": "{{agent}} ist aktualisiert. Starte die Aufgabe erneut.",
 	"newTask.branchUnresolved": "Wähle in den Projekteinstellungen einen Basisbranch und starte erneut.",
 	"newTask.branchInUse": "Dieser Branch ist in einem anderen Arbeitsverzeichnis geöffnet. Wähle für diese Aufgabe einen neuen Branch.",

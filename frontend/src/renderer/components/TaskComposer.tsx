@@ -118,6 +118,9 @@ type CreateTaskInput = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 };
 
+/** How long a started agent update may go unseen before it reads as interrupted. */
+const UPDATE_JOB_LOST_MS = 30_000;
+
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
 	"CHAT_DRIVER_UNAVAILABLE",
@@ -295,6 +298,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A late update result must not overwrite a newer launch, agent or project.
 	const composerGeneration = useRef(0);
 	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
+	const watchedUpdateSeenAt = useRef(0);
 	const takeOverComposer = () => {
 		composerGeneration.current += 1;
 		setWatchedUpdate(undefined);
@@ -1714,17 +1718,27 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
 	useEffect(() => {
 		if (!watchedUpdate) return;
-		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
+		const { agent } = watchedUpdate;
+		const job = watchedJobs.data?.find((candidate) => candidate.target === agent);
 		// An earlier run of the same target is not this update's outcome.
-		if (!job || isActiveInstallJob(job) || (Date.parse(job.startedAt ?? "") || 0) < watchedUpdate.startedAt) return;
+		const current = job && (Date.parse(job.startedAt ?? "") || 0) >= watchedUpdate.startedAt ? job : undefined;
+		if (current && isActiveInstallJob(current)) {
+			watchedUpdateSeenAt.current = Date.now();
+			return;
+		}
+		// A run the daemon lost (a restart) never ends; one missing poll is not that.
+		if (!current && Date.now() - watchedUpdateSeenAt.current < UPDATE_JOB_LOST_MS) return;
 		setWatchedUpdate(undefined);
 		if (composerGeneration.current !== watchedUpdate.generation) return;
-		if (job.status === "succeeded") setStatus(t("newTask.agentUpdated", { agent: agentLabel(watchedUpdate.agent) }));
-		else if (isFailedInstallJob(job)) {
-			setStatus(undefined);
-			setError(job.error || t("settings.harness.updateFailed"));
+		setStatus(undefined);
+		if (current?.status === "succeeded") {
+			setStatus(t("newTask.agentUpdated", { agent: agentLabel(agent) }));
+			return;
 		}
-	}, [t, watchedJobs.data, watchedUpdate]);
+		setError(current?.error || (current ? t("settings.harness.updateFailed") : t("newTask.agentUpdateInterrupted", { agent: agentLabel(agent) })));
+		setErrorAction("update-agent");
+		setAgentUpdate({ agent, starting: false });
+	}, [t, watchedJobs.dataUpdatedAt, watchedJobs.data, watchedUpdate]);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
 		const generation = composerGeneration.current;
@@ -1736,7 +1750,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setError(undefined);
 			setErrorAction(undefined);
 			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
-			if (isActiveInstallJob(result.job)) setWatchedUpdate({ agent, generation, startedAt: Date.parse(result.job.startedAt ?? "") || 0 });
+			if (isActiveInstallJob(result.job)) {
+				watchedUpdateSeenAt.current = Date.now();
+				setWatchedUpdate({ agent, generation, startedAt: Date.parse(result.job.startedAt ?? "") || 0 });
+			}
 			return;
 		}
 		if (result.noUpdate || result.inUse) {

@@ -6105,6 +6105,7 @@
 	"newTask.updateAgent": "Güncelle",
 	"newTask.updatingAgent": "Güncelleniyor…",
 	"newTask.agentUpdateStarted": "{{agent}} güncelleniyor. Bittiğinde görevi yeniden başlatın.",
+	"newTask.agentUpdateInterrupted": "{{agent}} güncellemesi bitmeden durdu. Yeniden denemek için tekrar güncelleyin.",
 	"newTask.agentUpdated": "{{agent}} güncellendi. Görevi yeniden başlatın.",
 	"newTask.branchUnresolved": "Proje ayarlarında bir temel dal seçip yeniden başlatın.",
 	"newTask.branchInUse": "Bu dal başka bir worktree'de açık. Bu görevi başlatmak için yeni bir dal seçin.",

@@ -6084,6 +6084,7 @@
 	"newTask.updateAgent": "업데이트",
 	"newTask.updatingAgent": "업데이트 중…",
 	"newTask.agentUpdateStarted": "{{agent}} 업데이트 중입니다. 완료되면 작업을 다시 시작하세요.",
+	"newTask.agentUpdateInterrupted": "{{agent}} 업데이트가 완료되기 전에 중단되었습니다. 다시 업데이트하세요.",
 	"newTask.agentUpdated": "{{agent}} 업데이트가 완료되었습니다. 작업을 다시 시작하세요.",
 	"newTask.branchUnresolved": "프로젝트 설정에서 기준 브랜치를 선택한 뒤 다시 시작하세요.",
 	"newTask.branchInUse": "이 브랜치는 다른 작업 트리에서 열려 있습니다. 이 작업에 사용할 새 브랜치를 선택하세요.",
