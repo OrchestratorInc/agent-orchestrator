@@ -66,3 +66,21 @@ export function startingIdentity(objective: OrchestratorObjective | undefined, t
 	if (objective) return { name: uniqueOrchestratorName(objective.title, taken), color: objective.color, character: objective.character };
 	return { name: nextOrchestratorName(taken), color: nextOrchestratorColor(usedLooks), character: DEFAULT_BOT_CHARACTER };
 }
+
+/**
+ * Folders a new orchestrator's agents can work in: the machine's own projects'
+ * folders first, then the git folders in its home folder, each once.
+ */
+export function repoCandidates(projects: readonly { name: string; path?: string }[], homeFolders: readonly { name: string; path: string; gitRepo: boolean }[]): { name: string; path: string }[] {
+	const seen = new Set<string>();
+	const out: { name: string; path: string }[] = [];
+	const add = (name: string, path: string) => {
+		const key = path.replace(/\/+$/, "");
+		if (seen.has(key)) return;
+		seen.add(key);
+		out.push({ name: name || key.split("/").pop() || key, path });
+	};
+	for (const project of projects) if (project.path) add(project.name, project.path);
+	for (const folder of homeFolders) if (folder.gitRepo) add(folder.name, folder.path);
+	return out;
+}

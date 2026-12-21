@@ -85,9 +85,13 @@ export default function ProjectsScreen() {
 	// A project goes on a connected machine, from one of its folders or a
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
-	const newProject = useCallback(() => router.push("/cloud/new-project"), [router]);
+	// On an Orchestrator V2 machine a new project is a new orchestrator.
+	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const modeOf = useOrchestratorModes();
+	const newOrchestrator = orchestratorsOn && hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2");
+	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
 	// With no machine connected the sheet can only make a cloud project, so it says so.
-	const newProjectLabel = canCreateLocalProject ? "New project" : "New cloud project";
+	const newProjectLabel = newOrchestrator ? "New orchestrator" : canCreateLocalProject ? "New project" : "New cloud project";
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
@@ -124,8 +128,6 @@ export default function ProjectsScreen() {
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
 	);
-	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
-	const modeOf = useOrchestratorModes();
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);

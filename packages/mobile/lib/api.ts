@@ -208,6 +208,8 @@ export type ProjectInfo = {
 	identity?: OrchestratorIdentity;
 	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
 	rootManaged?: boolean;
+	/** The project's folder on its machine; absent for one Orchestrator owns. */
+	path?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
@@ -358,6 +360,7 @@ type WireProject = {
 	sessionPrefix?: string;
 	identity?: unknown;
 	rootManaged?: boolean;
+	path?: string;
 };
 
 function mapProjectKind(kind?: string): ProjectInfo["kind"] {
@@ -741,6 +744,7 @@ export async function getProjects(cfg: ServerConfig, init?: Pick<RequestInit, "s
 			sessionPrefix: p.sessionPrefix,
 			...(identity ? { identity } : {}),
 			...(p.rootManaged ? { rootManaged: true } : {}),
+			...(typeof p.path === "string" && p.path && !p.rootManaged ? { path: p.path } : {}),
 		};
 	});
 }

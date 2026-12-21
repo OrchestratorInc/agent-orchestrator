@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BOT_CHARACTERS, BOT_COLORS } from "../../../shared/orchestrator/bot-look";
-import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, nextOrchestratorColor, nextOrchestratorName, objectiveTooLong, startingIdentity, uniqueOrchestratorName } from "./objectives";
+import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, nextOrchestratorColor, nextOrchestratorName, objectiveTooLong, repoCandidates, startingIdentity, uniqueOrchestratorName } from "./objectives";
 
 describe("new orchestrator defaults", () => {
 	it("names every character and colour, and gives each template a real look", () => {
@@ -24,5 +24,14 @@ describe("new orchestrator defaults", () => {
 	it("measures the objective cap in bytes", () => {
 		expect(objectiveTooLong("x".repeat(16 * 1024))).toBe(false);
 		expect(objectiveTooLong("é".repeat(9000))).toBe(true);
+	});
+});
+
+describe("repoCandidates", () => {
+	it("offers project folders first, then home git folders, each once", () => {
+		expect(repoCandidates(
+			[{ name: "app", path: "/u/dev/app" }, { name: "bot" }],
+			[{ name: "app", path: "/u/dev/app/", gitRepo: true }, { name: "notes", path: "/u/notes", gitRepo: false }, { name: "site", path: "/u/site", gitRepo: true }],
+		)).toEqual([{ name: "app", path: "/u/dev/app" }, { name: "site", path: "/u/site" }]);
 	});
 });

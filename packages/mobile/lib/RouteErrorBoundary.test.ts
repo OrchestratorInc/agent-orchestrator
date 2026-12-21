@@ -48,6 +48,7 @@ const screenRoutes = [
 	"spawn.tsx",
 	"preview/[id].tsx",
 	"project/[id].tsx",
+	"orchestrator/new.tsx",
 	"render.tsx",
 	"media.tsx",
 	"shared-artifact.tsx",
