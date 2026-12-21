@@ -19,7 +19,7 @@ export async function applyOrchestratorSelection(session: WorkspaceSession, sele
 	const client = clientForSessionHost(hostId);
 	const params = { path: { sessionId: session.id } };
 	if (selection.agent !== session.provider) {
-		const { error } = await client.POST("/api/v1/sessions/{sessionId}/provider-switch", {
+		const { data: switched, error } = await client.POST("/api/v1/sessions/{sessionId}/provider-switch", {
 			params,
 			body: { targetHarness: selection.agent, model: selection.model.trim() || undefined, idempotencyKey: crypto.randomUUID(), ...(force ? { force: true } : {}) },
 		});
@@ -27,6 +27,11 @@ export async function applyOrchestratorSelection(session: WorkspaceSession, sele
 			const exception = apiErrorException(error);
 			throw BUSY_CODES.has(String((error as { code?: unknown }).code ?? "")) ? new OrchestratorBusyError(exception) : exception;
 		}
+		// A confirmed stop that did not stop the turn comes back as a 200 warning;
+		// the user asked for the turn to stop, so the save must not report success.
+		// ponytail: matches the daemon's wording (provider_switch.go); a warning code would be sturdier.
+		const notStopped = force ? switched?.warnings?.find((warning) => warning.startsWith("the running turn did not stop")) : undefined;
+		if (notStopped) throw new Error(notStopped);
 	}
 	const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/conversation/models", { params });
 	if (error || !data) throw apiErrorException(error, appI18n.t("settings.project.orchestratorSettingsUnavailable"));

@@ -38,6 +38,11 @@ describe("applyOrchestratorSelection", () => {
 		await expect(applyOrchestratorSelection(session, { agent: "claude-code", model: "" }, undefined, true)).resolves.toBe("old-model");
 		expect(post).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/provider-switch", { params: { path: { sessionId: session.id } }, body: { targetHarness: "claude-code", model: undefined, idempotencyKey: expect.any(String), force: true } });
 	});
+	it("fails a forced switch whose running turn did not stop", async () => {
+		post.mockResolvedValueOnce({ data: { status: "ok", warnings: ["the running turn did not stop: interrupt refused"] } });
+		await expect(applyOrchestratorSelection(session, { agent: "claude-code", model: "" }, undefined, true)).rejects.toThrow("the running turn did not stop: interrupt refused");
+		expect(get).not.toHaveBeenCalled();
+	});
 	it("surfaces model failures", async () => {
 		patch.mockResolvedValue({ error: { message: "model refused" } });
 		await expect(applyOrchestratorSelection(session, { agent: "codex", model: "invalid" })).rejects.toThrow("model refused");
