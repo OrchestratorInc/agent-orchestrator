@@ -916,6 +916,7 @@ WHERE status = 'running'
       turn_id IN (
           SELECT id FROM conversation_turns
           WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+            AND handled_by_review_id IS NULL
             AND state IN ('queued', 'running')
       )
       -- A compaction the agent ran between prompts has no turn; only the dead
@@ -939,6 +940,7 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND handled_by_review_id IS NULL
   AND state IN ('queued', 'running')
   AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
            AND conversation_id = sqlc.arg(held_conversation_id)

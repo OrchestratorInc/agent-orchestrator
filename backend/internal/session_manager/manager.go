@@ -4317,10 +4317,10 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // terminal identity, and provider-native conversation remain available for an
 // exact ResumeAgentWithMode call.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true)
+	return m.exitAgent(ctx, id, true, nil)
 }
 
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool, then func(domain.SessionRecord) error) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4377,6 +4377,9 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 	}
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
+	}
+	if then != nil {
+		return exited, then(exited)
 	}
 	return exited, nil
 }

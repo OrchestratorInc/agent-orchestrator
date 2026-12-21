@@ -176,9 +176,11 @@ type Service struct {
 	// sessionless are tools the driver refused a `session` argument for.
 	sessionless map[string]bool
 	snapshots   snapshotWindows
+	frames      map[string]frame
 	agentTools  agentToolCache
 	// agentToolScans are the tool reads running now, by driver key.
 	agentToolScans map[string]*agentToolScan
+	ownApp         OwnApp
 	// enabled reports "Let agents use this computer"; nil is off.
 	enabled func(context.Context) bool
 	// remote holds the remote computer-use settings (remote.go), guarded by mu.
@@ -230,6 +232,7 @@ func New(driver Driver, dataDir string) *Service {
 		sessionless: map[string]bool{},
 		snapshots:   snapshotWindows{windows: map[string]window{}},
 		remote:      newRemoteStore(dataDir),
+		frames:      map[string]frame{},
 	}
 }
 
@@ -498,6 +501,26 @@ func (s *Service) run(ctx context.Context, binary, scope, tool, sessionID string
 		arguments["session"] = driverSession(sessionID)
 	}
 	if tool == "run_steps" {
+		drags, app, err := s.ownWindowDrags(arguments)
+		if err != nil {
+			return CallResult{}, nil, err
+		}
+		if drags != nil {
+			batchCtx, cancel := context.WithTimeout(ctx, batchTimeout)
+			result, err := s.runOwnWindowDrags(batchCtx, sessionID, arguments["session"], drags, app)
+			cancel()
+			if err != nil {
+				return CallResult{}, nil, err
+			}
+			last := drags[len(drags)-1]
+			read := map[string]any{"pid": last.pid, "window_id": last.windowID, "session": arguments["session"]}
+			if observe, _ := arguments["observe"].(map[string]any); observe["include_screenshot"] == false {
+				read["include_screenshot"] = false
+			}
+			observed := s.observeAfter(ctx, binary, saved, read, result)
+			s.images.prune(scope)
+			return CallResult{Tool: tool, Result: observed, Images: saved.images}, nil, nil
+		}
 		if observed := s.prepareObserve(saved, arguments); observed != "" {
 			screenshot = observed
 		}

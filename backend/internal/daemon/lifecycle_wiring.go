@@ -1059,6 +1059,10 @@ func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
 }
 
+func (c chatLauncher) SettleAbandonedWork(ctx context.Context, id domain.SessionID) error {
+	return c.svc.SettleAbandonedWork(ctx, id)
+}
+
 // createdPRClaimer hands the pull requests an agent just opened to the session
 // service, which claims them in the background. The chat service starts before
 // the session service exists, so it holds this late-bound handle; a report that

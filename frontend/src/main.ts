@@ -300,6 +300,7 @@ import {
 } from "./main/browser-runtime-link";
 import { resolveBrowserRuntimeToken } from "./main/browser-runtime-token";
 import { checkRender, measureRender } from "./main/render-check";
+import { dragInAppWindow } from "./main/app-window-drag";
 import {
 	connectBrowserStream,
 	type BrowserStreamControl,
@@ -881,6 +882,8 @@ protocol.registerSchemesAsPrivileged([
 	// Token-gated per open; corsEnabled + supportFetchAPI + stream enable PDF.js fetches and <video>/<audio> Range seeks.
 	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } },
 ]);
+
+if (process.platform !== "win32") process.on("SIGUSR1", () => {});
 
 // Only the app's single instance claims (or, for a loopback dev build,
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
@@ -2451,6 +2454,9 @@ function establishBrowserRuntimeLink(): void {
 					status: getUpdateStatus,
 					install: quitAndInstallUpdate,
 				}, command.args ?? {});
+			}
+			if (command.action === "__app-drag") {
+				return dragInAppWindow(BaseWindow.getAllWindows(), command.args ?? {}, signal);
 			}
 			const host = browserViewHost;
 			if (!host) {

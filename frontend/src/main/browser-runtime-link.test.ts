@@ -77,7 +77,7 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime({ host: address.address, port: address.port }, { execute });
 		handles.push(handle);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3 }));
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3, pid: process.pid }));
 
 		serverSocket!.write(
 			`${JSON.stringify({ type: "command", requestId: "r1", sessionId: "s1", action: "snapshot", args: {} })}\n`,
@@ -669,7 +669,7 @@ describe("browser runtime link", () => {
 		const dial = vi.fn(() => stream);
 		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
 		handles.push(handle);
-		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 3, rows: ["browser"] }));
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 3, rows: ["browser"], pid: process.pid }));
 		expect(dial).toHaveBeenCalledOnce();
 		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));

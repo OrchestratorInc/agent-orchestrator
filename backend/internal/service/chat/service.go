@@ -702,6 +702,29 @@ func (s *Service) failOrphanedRequests(ctx context.Context, session domain.Sessi
 	}
 }
 
+// SettleAbandonedWork fails the work a controller that died without stopping
+// left open, so a chat can sleep without its next wake failing new messages.
+func (s *Service) SettleAbandonedWork(ctx context.Context, id domain.SessionID) error {
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if err := gate.lock(ctx); err != nil {
+		return err
+	}
+	defer gate.unlock()
+	if s.HasLiveChatController(id) {
+		return errors.Errorf("settle abandoned work for %s: a controller is running", id)
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return errors.Errorf("settle abandoned work for %s: %w", id, err)
+	}
+	now := s.now()
+	return errors.Join(
+		s.store.SettleOrphanedTurns(ctx, id, "", now),
+		s.store.FailPendingApprovals(ctx, conversation.ID, now),
+		s.store.FailPendingInputs(ctx, conversation.ID, now),
+	)
+}
+
 // applyConversationSettings overlays a conversation's durable choices onto the
 // launch config of a provider that continues it. A chosen model and approval
 // mode win over what the session was spawned with; effort follows the
