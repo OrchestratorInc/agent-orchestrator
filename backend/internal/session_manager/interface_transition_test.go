@@ -3579,7 +3579,9 @@ func TestTransitionClaimResumeAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			awaitTransition(t, store, tr.ID)
+			if settled := awaitTransition(t, store, tr.ID); settled.Phase != domain.SessionInterfaceTransitionCompleted {
+				t.Fatalf("phase = %s, error = %s %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+			}
 		})
 		t.Run(path+"/blocked write", func(t *testing.T) {
 			m, store, _, _, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)

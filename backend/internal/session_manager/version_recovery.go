@@ -83,7 +83,7 @@ func (m *Manager) recoverVersionMoves(ctx context.Context) (map[domain.SessionID
 		pending[move.SessionID] = move
 		if move.Mode == domain.SessionModeTUI && move.Stage == domain.VersionMoveStopping {
 			stopped, abandoned, err := m.recoverStoppingTerminal(ctx, rec)
-			if errors.Is(err, errAgentOperationInProgress) {
+			if errors.Is(err, errAgentOperationInProgress) || errors.Is(err, ErrInterfaceTransitionInProgress) {
 				continue
 			}
 			if err != nil {

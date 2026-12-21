@@ -1075,6 +1075,12 @@ describe("interface transition poll budget", () => {
 		};
 	}
 
+	it("keeps checking a long setup until the workspace is ready", () => {
+		const poll = fakeQuery({ supported: false, reasonCode: "WORKSPACE_PROVISIONING" });
+		for (let i = 0; i < 15; i++) expect(poll.answer()).toBe(1_000);
+		expect(poll.answer({ supported: true })).toBe(false);
+	});
+
 	it("stops a readiness recheck after ten answers", () => {
 		const poll = fakeQuery(waiting);
 		const delays = [poll.next()];

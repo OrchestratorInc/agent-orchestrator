@@ -192,7 +192,7 @@ function sessionGone(error: unknown): boolean {
  * The status poll cadence, on the schedule mobile uses (see
  * packages/shared/session/interface-transition-poll.ts): a live handoff polls
  * until it settles, failures back off 1/2/4/8s and stop after five when no
- * handoff is live, and a readiness recheck stops after ten answers per state.
+ * handoff is live, and only provisioning keeps polling past ten readiness answers.
  * Any data that lands (a poll, a manual recheck, or an accepted start)
  * clears the failure count, and a new phase or reason opens a fresh readiness
  * window, so a newly started transition never inherits a spent budget.
@@ -222,7 +222,7 @@ export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPol
 		live: interfaceTransitionIsActive(status?.transition),
 		livePollMs: liveTransitionPoll,
 		readinessPending: Boolean(status?.reasonCode && readinessReasonCodes.has(status.reasonCode)),
-		readinessAttempts: state.dataUpdateCount - budget.readinessBase,
+		readinessAttempts: status?.reasonCode === "WORKSPACE_PROVISIONING" ? 0 : state.dataUpdateCount - budget.readinessBase,
 		consecutiveFailures,
 		sessionGone: consecutiveFailures > 0 && sessionGone(state.error),
 	});
