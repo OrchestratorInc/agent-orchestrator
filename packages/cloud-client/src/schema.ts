@@ -2045,6 +2045,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as artifactImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Declares the artifact files of a session moving here from another machine, before createSession starts it, and answers with the ones still to upload (putSessionArtifactImportFile). The list replaces an earlier one under the same id. A file keeps its upload only while its path, size and sha256 stay the same; one declared again with another size or sha256 is missing until those bytes arrive. So repeating the list is how to retry and to check that everything arrived. A file AO Cloud cannot hold is left out and named in skipped; it never fails the others. Another user's id is 409 conflict. An import is one move's: use a new id for each move, and declare, upload and create from the one place, because createSession takes the list as last declared under the id. A person keeps 5 unused imports at once (429 artifact_import_limit), and an import no create uses is dropped after a day. Available when /me offering.features lists session.artifactImport. */
+        put: operations["putSessionArtifactImport"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}/files": {
+        parameters: {
+            query: {
+                /** @description A path the import declares. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Uploads one declared file, streamed, with its Content-Length. It must have the declared size (400 artifact_import_size_mismatch) and SHA-256 (422 checksum_mismatch). Uploading it again is safe. An upload may take as long as its bytes keep arriving. 404 artifact_import_file_not_found means that the import does not declare the path, expired, or was used; declare the files again. */
+        put: operations["putSessionArtifactImportFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/children": {
         parameters: {
             query?: never;
@@ -5250,6 +5294,20 @@ export interface components {
                 pullRequests?: string[];
             };
             handoffNote: string;
+            /** @description The session's artifact files, which are not on the branch, when the request asked with copyArtifacts=true. The caller downloads them (createSessionArtifactAccess) before it deletes the session, and checks each against its size and sha256 (a file's ETag is its SHA-256). One that differs changed after the export, for example by an edit saved in the app: it did not arrive, and the caller keeps the session. Absent without copyArtifacts, from an older control plane, or from one that keeps no artifacts. */
+            artifacts?: {
+                /** @description The files are the ones the session had on disk. False when the last changes could not be confirmed as synced, or the worker is too old to say: some may be missing or out of date. */
+                complete: boolean;
+                files: {
+                    path: string;
+                    /** Format: int64 */
+                    size: number;
+                    sha256: string;
+                    /** Format: date-time */
+                    modifiedAt: string;
+                    registered: boolean;
+                }[];
+            };
             /** @description The agent's conversation, checkpointed after the push, for the daemon to resume: a Claude Code, Codex, OpenCode or Cursor conversation, as that agent stores it (for OpenCode, its session export document). Absent for another agent or when none was captured. */
             transcript?: {
                 agentSessionId: string;
@@ -9564,6 +9622,11 @@ export interface components {
              * @description A conversation uploaded to transcript-imports/{importId}. The session resumes it instead of starting from prompt, which it uses only if the conversation cannot be placed. The upload must be the caller's and for this harness, else 422 transcript_import_not_found; a create uses it up. Send it only when /me offering.features lists session.transcriptImport.
              */
             transcriptImportId?: string;
+            /**
+             * Format: uuid
+             * @description Files uploaded to artifact-imports/{importId}. They are the session's artifacts from its creation, and its worker puts them in its artifact folder. Every declared file must have arrived, else 409 artifact_import_incomplete; one that is not the caller's, or that expired or was used, is 422 artifact_import_not_found. A create uses it up; one that fails leaves it for another try. Send it only when /me offering.features lists session.artifactImport.
+             */
+            artifactImportId?: string;
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
         CreateStandaloneAgentInput: {
@@ -15617,6 +15680,12 @@ export interface operations {
                             bytes: number;
                             subagents?: number;
                         };
+                        /** @description The session's artifact files as AO Cloud last synced them, which move/export lists. Absent from an older control plane or one that keeps no artifacts. */
+                        artifacts?: {
+                            files: number;
+                            /** Format: int64 */
+                            bytes: number;
+                        };
                     };
                 };
             };
@@ -15637,6 +15706,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
             };
             header?: never;
             path: {
@@ -15701,7 +15772,10 @@ export interface operations {
     };
     getSessionMoveExport: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -15808,6 +15882,89 @@ export interface operations {
         requestBody: {
             content: {
                 "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionArtifactImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as artifactImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description More than 10000 is 413 artifact_import_too_many_files. */
+                    files: {
+                        /** @description Relative to the session's artifact folder, with / between folders. */
+                        path: string;
+                        /** Format: int64 */
+                        size: number;
+                        sha256: string;
+                        /** Format: date-time */
+                        modifiedAt?: string;
+                        /** @description The agent registered the file as a deliverable. */
+                        registered?: boolean;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description The import as it stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The declared paths still to upload, in NFC (a path sent decomposed, as macOS stores it, is answered composed; either form uploads). */
+                        missing: string[];
+                        /** @description Files the session will not have. */
+                        skipped: {
+                            /** @description As it was sent. */
+                            path: string;
+                            /** @description invalid_path (a name AO Cloud cannot store), path_too_long, excluded_folder (inside .git, node_modules or a nested .versions, which are not artifacts), duplicate_path, or too_large (over 5 GiB). New reasons may be added. */
+                            reason: string;
+                        }[];
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionArtifactImportFile: {
+        parameters: {
+            query: {
+                /** @description A path the import declares. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
             };
         };
         responses: {

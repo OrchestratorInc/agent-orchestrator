@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -54,6 +55,12 @@ const agyLink = "https://accounts.google.com/o/oauth2/auth?access_type=offline&c
 
 // agyShortLink is a complete sign-in link that fits on one line.
 const agyShortLink = "https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=y&response_type=code&state=z"
+
+func withVirtualTime(test func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, test)
+	}
+}
 
 func waitFor(t *testing.T, what string, timeout time.Duration, done func() bool) {
 	t.Helper()
@@ -141,18 +148,18 @@ func TestGuidedLoginDarwin(t *testing.T) {
 	}{
 		{"AgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst", testAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst},
 		{"AgyGoogleLoginChoosesContinueWithGoogleOnTheSSOMenu", testAgyGoogleLoginChoosesContinueWithGoogleOnTheSSOMenu},
-		{"AgyCloudProjectLoginFailsOnTheSSOMenu", testAgyCloudProjectLoginFailsOnTheSSOMenu},
+		{"AgyCloudProjectLoginFailsOnTheSSOMenu", withVirtualTime(testAgyCloudProjectLoginFailsOnTheSSOMenu)},
 		{"AgyLoginCommandSignsInWithoutTheMenu", testAgyLoginCommandSignsInWithoutTheMenu},
 		{"AgyLoginCommandFailsWhenItRejectsTheCode", testAgyLoginCommandFailsWhenItRejectsTheCode},
 		{"AgyLoginCommandRunsInTheAccountFolder", testAgyLoginCommandRunsInTheAccountFolder},
 		{"AgyWithoutLoginCommandKeepsTheMenu", testAgyWithoutLoginCommandKeepsTheMenu},
 		{"AgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns", testAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns},
-		{"AgyCloudProjectLoginWalksBothMenus", testAgyCloudProjectLoginWalksBothMenus},
-		{"GuidedLoginFinishesOnlyAfterItsStepsAreSent", testGuidedLoginFinishesOnlyAfterItsStepsAreSent},
-		{"GuidedLoginThatExitsWithStepsUnsentFails", testGuidedLoginThatExitsWithStepsUnsentFails},
+		{"AgyCloudProjectLoginWalksBothMenus", withVirtualTime(testAgyCloudProjectLoginWalksBothMenus)},
+		{"GuidedLoginFinishesOnlyAfterItsStepsAreSent", withVirtualTime(testGuidedLoginFinishesOnlyAfterItsStepsAreSent)},
+		{"GuidedLoginThatExitsWithStepsUnsentFails", withVirtualTime(testGuidedLoginThatExitsWithStepsUnsentFails)},
 		{"GuidedLoginReplacesAnExistingSignIn", testGuidedLoginReplacesAnExistingSignIn},
 		{"GuidedLoginFailsWhenAgyRestartsStillSignedIn", testGuidedLoginFailsWhenAgyRestartsStillSignedIn},
-		{"GuidedLoginSkipsTrustWhenAgyOpensItsChat", testGuidedLoginSkipsTrustWhenAgyOpensItsChat},
+		{"GuidedLoginSkipsTrustWhenAgyOpensItsChat", withVirtualTime(testGuidedLoginSkipsTrustWhenAgyOpensItsChat)},
 		{"GuidedLoginDoesNotSignOutAfterAFreshSignIn", testGuidedLoginDoesNotSignOutAfterAFreshSignIn},
 		{"AgyLoginTakesTheAuthorizationCodeFromThePanel", testAgyLoginTakesTheAuthorizationCodeFromThePanel},
 		{"AgyLoginFailsWhenAgyRejectsTheCode", testAgyLoginFailsWhenAgyRejectsTheCode},
@@ -161,7 +168,7 @@ func TestGuidedLoginDarwin(t *testing.T) {
 		{"GuidedLoginIgnoresAStaleSignIn", testGuidedLoginIgnoresAStaleSignIn},
 		{"GuidedLoginWaitsForItsMenu", testGuidedLoginWaitsForItsMenu},
 		{"GuidedLoginRefusesCredentials", testGuidedLoginRefusesCredentials},
-		{"AgyNativeSignInIsNotEndedByAnExistingSignIn", testAgyNativeSignInIsNotEndedByAnExistingSignIn},
+		{"AgyNativeSignInIsNotEndedByAnExistingSignIn", withVirtualTime(testAgyNativeSignInIsNotEndedByAnExistingSignIn)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -915,6 +922,10 @@ func testGuidedLoginRefusesCredentials(t *testing.T) {
 }
 
 func TestAgyWithoutSignInProbeKeepsPlainNativeSignIn(t *testing.T) {
+	synctest.Test(t, testAgyWithoutSignInProbeKeepsPlainNativeSignIn)
+}
+
+func testAgyWithoutSignInProbeKeepsPlainNativeSignIn(t *testing.T) {
 	onPlatform(t, "linux")
 
 	methods := loginMethods("agy")

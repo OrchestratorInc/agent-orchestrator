@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
-import { AccessibilityInfo, ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -19,6 +19,7 @@ import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
+import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import type { ComposerMachineState } from "../machineFreshness";
@@ -42,13 +43,12 @@ import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
-import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, stopDiscFill, useComposerFieldSize } from "./composerStyles";
 import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./useComposerEditor";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
-import { useExperiment } from "../experiments/store";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
@@ -943,7 +943,6 @@ function Composer({
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
-	const modelPickerOn = useExperiment("model-picker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
 	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
@@ -1400,7 +1399,7 @@ function Composer({
 					<View style={styles.settingsSlot}>
 						{/* With no agent or model to roll, the wheels have nothing to show:
 						    the capsule keeps its menu, so the provider's settings stay reachable. */}
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelPickerOn && modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1422,9 +1421,10 @@ function Composer({
 			{requestCard ? null : <>
 				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} fast={effortFast} ultracode={effortUltracode} overKeyboard />
 				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} note={permissions.note} />
-				{modelPickerOn ? <ModelWheelHost
+				<ModelWheelHost
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
+					active={chatFocused}
 					settingsLocked={settingsLocked}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}
@@ -1435,7 +1435,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
-				/> : null}
+				/>
 			</>}
 		</Animated.View>
 	);
@@ -1482,7 +1482,7 @@ const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, rig
 function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; compact?: boolean; children: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
-	return <Pressable
+	const chip = <Pressable
 		accessibilityRole="button"
 		accessibilityLabel={accessibilityLabel}
 		accessibilityHint={accessibilityHint}
@@ -1497,6 +1497,12 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact,
 		<ComposerGlass radius={CHIP_HEIGHT / 2} />
 		{children}
 	</Pressable>;
+	// Android floats the chip on a shadow. The capsule clips (it rounds the ripple), so
+	// the shadow is drawn behind it, where the clip can't cut it away. Android sends a
+	// touch only inside the parent's bounds, so the wrapper reaches over the row's
+	// padding, a full touch target tall, to keep the slop's taps; the shadow stays
+	// capsule-sized.
+	return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;
 }
 
 const NO_OPTIONS: ChatConfigOption[] = [];
@@ -1526,6 +1532,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// A capsule; the glass fills it on iOS 26, so the fill drops out there.
 	chip: { height: CHIP_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated, borderWidth: composerGlassSupported ? 0 : rowDividerWidth, borderColor: t.borderDefault },
 	compactChip: { paddingHorizontal: CHIP_PEOPLE_INSET },
+	chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },
+	chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT, borderRadius: radius.pill, borderCurve: "continuous", boxShadow: FLOATING_SHADOW_TIGHT },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
@@ -1545,7 +1553,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// left the dictate glyph blank after the stop glyph when a turn ended.
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
-	roundStop: { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
+	roundStop: Platform.OS === "android" ? { backgroundColor: stopDiscFill(t) } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
 	// Retry while the machine can't be reached: the danger tint, so the one
 	// thing that can be done reads at once.
 	roundRetry: { backgroundColor: t.tintRed },
