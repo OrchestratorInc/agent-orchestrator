@@ -1,4 +1,4 @@
-import { autoUpdater as stockAutoUpdater } from "electron-updater";
+import { autoUpdater as stockAutoUpdater, NsisUpdater } from "electron-updater";
 import { StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
@@ -870,6 +870,9 @@ function broadcastCompletedCheck(
 /** Owner/repo from the bundled app-update.yml; undefined in dev or on any failure. */
 function readAppUpdateYml(): { owner: string; repo: string } | undefined {
   if (!app.isPackaged) return undefined;
+  if (process.env.AO_QUEUE_WORKER_CONFIG && process.env.AO_PILOT_HOST_ID) {
+    return { owner: "georgeyhere", repo: "agent-orchestrator" };
+  }
   try {
     const yml = readFileSync(
       path.join(process.resourcesPath, "app-update.yml"),
@@ -2651,6 +2654,9 @@ async function requestAutomaticUpdateCheck(
 // downloaded automatically. Both preferences come from update-settings.
 // Caller guards on app.isPackaged.
 export async function startAutoUpdates(stateDir: string): Promise<void> {
+  if (process.env.AO_QUEUE_WORKER_CONFIG && process.env.AO_PILOT_HOST_ID && autoUpdater instanceof NsisUpdater) {
+    autoUpdater.installDirectory = path.dirname(process.execPath);
+  }
   escalationStateDir = stateDir;
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });

@@ -16,6 +16,39 @@ import type { ThemePreference } from "../lib/theme";
 
 import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
+import { useUpdateStatus } from "../hooks/useUpdateStatus";
+import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
+import { SidebarUpdateRow } from "./SidebarUpdate";
+
+function PilotUpdate() {
+	const status = useUpdateStatus();
+	const install = useRequestUpdateInstall();
+	const [checking, setChecking] = useState(false);
+	const [failed, setFailed] = useState(false);
+	const busy = checking || status.state === "checking" || status.state === "preparing" || status.state === "downloading";
+
+	async function check() {
+		setChecking(true);
+		setFailed(false);
+		try {
+			await aoBridge.updates.check();
+		} catch {
+			setFailed(true);
+		} finally {
+			setChecking(false);
+		}
+	}
+
+	return <div className="pilot-update">
+		<SidebarUpdateRow status={status} onRequestInstall={install} tabIndex={0} />
+		<button type="button" disabled={busy} onClick={() => void check()}>
+			<RefreshCw width={14} /> {checking || status.state === "checking" ? "Checking for updates…" : "Check for updates"}
+		</button>
+		{(failed || status.state === "error" || status.state === "unsupported") &&
+			<small role="status"> {status.message || "Cannot check for updates. Try again."}</small>}
+		{status.state === "not-available" && !status.staged && <small role="status">No update available</small>}
+	</div>;
+}
 
 const Machines = createContext<{ project: string; pc: boolean; remoteId: string; online: boolean } | null>(null);
 
@@ -239,6 +272,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
 						<PilotAppearance />
+						<PilotUpdate />
 					</footer>
 				</aside>
 			</ResizablePanel>}

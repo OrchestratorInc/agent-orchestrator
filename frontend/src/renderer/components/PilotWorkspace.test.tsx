@@ -9,6 +9,13 @@ import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspac
 import { dependencyLayout } from "./PilotDependencies";
 import { useUiStore } from "../stores/ui-store";
 
+it("checks for desktop updates from the task workspace", async () => {
+	const check = vi.spyOn(aoBridge.updates, "check").mockResolvedValue(undefined);
+	mount(true);
+	fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
+	expect(check).toHaveBeenCalledOnce();
+});
+
 it("lays out prerequisites left to right without duplicating a shared node", () => {
 	const root = { ...leaf, id: "T-1" };
 	const first = { ...leaf, dependencies: [root.id] };

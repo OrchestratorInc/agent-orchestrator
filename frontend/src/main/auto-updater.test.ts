@@ -715,6 +715,21 @@ describe("startAutoUpdates", () => {
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
+  it("uses the fork feed for a native pilot", async () => {
+    const { module, autoUpdater } = await importAutoUpdater();
+    vi.stubEnv("AO_QUEUE_WORKER_CONFIG", "worker.json");
+    vi.stubEnv("AO_PILOT_HOST_ID", "pc");
+    try {
+      module.configureFeed({ channel: "latest", feature: null });
+      expect(autoUpdater.setFeedURL).toHaveBeenLastCalledWith({
+        provider: "custom", updateProvider: expect.any(Function),
+        owner: "georgeyhere", repo: "agent-orchestrator",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each(["manual", "automatic"])("uses exact-tag stable notes for %s checks", async (trigger) => {
     const original = Object.getOwnPropertyDescriptor(process, "resourcesPath");
     const resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-stable-feed-"));
