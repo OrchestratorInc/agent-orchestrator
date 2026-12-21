@@ -699,7 +699,10 @@ function NotificationsContent() {
 	);
 }
 
-const notificationKeyExtractor = (item: FeedItem) => notificationIdentity(item.hostId, item.id);
+/** An orchestrator notification's face, the size the Projects list draws it. */
+const NOTIFICATION_FACE = 40;
+
+const notificationKeyExtractor =(item: FeedItem) => notificationIdentity(item.hostId, item.id);
 
 const renderNotificationSectionHeader = ({ section }: { section: { title?: string; data: readonly FeedItem[] } }) => (
 	section.title
@@ -709,7 +712,7 @@ const renderNotificationSectionHeader = ({ section }: { section: { title?: strin
 
 const NotificationRow = memo(function NotificationRow({ item, orchestrator, highlighted, now, action, restoring, onPress, onRestore, onClear }: {
 	item: FeedItem;
-	/** The V2 orchestrator it is from: its face and name take the type's icon and label. */
+	/** The V2 orchestrator it is from: its face is the row's avatar, and its name takes the type's label. */
 	orchestrator?: WorkerOwner;
 	highlighted: boolean;
 	now: number;
@@ -746,11 +749,13 @@ const NotificationRow = memo(function NotificationRow({ item, orchestrator, high
 						if (event.nativeEvent.actionName === "delete") handleClear();
 					}}
 					android_ripple={inert ? undefined : rowFeedback.android_ripple}
-					style={({ pressed }) => [styles.rowTap, pressed && !inert && rowFeedback.pressed]}
+					style={({ pressed }) => [styles.rowTap, orchestrator && styles.rowTapWithFace, pressed && !inert && rowFeedback.pressed]}
 				>
+					{/* A V2 orchestrator's face is the row's avatar, as on the Projects list. */}
+					{orchestrator ? <OrchestratorFace look={orchestrator.look} size={NOTIFICATION_FACE} /> : null}
 					<View style={styles.rowCopy}>
 						<View style={styles.metaRow}>
-							{orchestrator ? <OrchestratorFace look={orchestrator.look} size={16} /> : <NotificationTypeIcon icon={visual.icon} color={unread ? visual.color : t.textFaint} />}
+							{orchestrator ? null : <NotificationTypeIcon icon={visual.icon} color={unread ? visual.color : t.textFaint} />}
 							<Text style={[styles.kind, unread && { color: visual.color }]} numberOfLines={1}>{visual.label}</Text>
 							{unread ? <Dot color={t.accent} size={7} /> : null}
 							<MachineIdentity
@@ -809,6 +814,7 @@ const makeStyles = (t: Theme) =>
 			borderBottomColor: t.borderSubtle,
 		},
 		rowTap: { flex: 1, minWidth: 0, paddingLeft: space.lg, paddingRight: space.sm, paddingVertical: space.sm },
+		rowTapWithFace: { flexDirection: "row", alignItems: "center", gap: space.md },
 		// Its own column, wide enough to hit without aiming: restoring is the only
 		// thing a terminated row can do, and it should not share the row's tap.
 		restoreButton: { width: 56, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },

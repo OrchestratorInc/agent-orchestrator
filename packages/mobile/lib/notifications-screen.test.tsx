@@ -8,6 +8,7 @@ const fixtures = vi.hoisted(() => {
 	};
 	return {
 		os: "ios" as "ios" | "android",
+		orchestratorOf: (() => undefined) as (hostId: string, sessionId?: string) => { name: string; look: string } | undefined,
 		navigation: { setOptions: vi.fn() },
 		configs,
 		offline: new Set<string>(),
@@ -133,7 +134,7 @@ vi.mock("./AgentLogo", async () => {
 	const React = await import("react");
 	return { AgentLogo: (props: object) => React.createElement("AgentLogo", props) };
 });
-vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useOrchestratorSessions: () => none }; });
+vi.mock("./orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => fixtures.orchestratorOf }));
 vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("./notification-type-icon", async () => {
 	const React = await import("react");
@@ -185,6 +186,7 @@ beforeEach(() => {
 	fixtures.alert.mockClear();
 	fixtures.offline.clear();
 	fixtures.focus.value = true;
+	fixtures.orchestratorOf = () => undefined;
 });
 
 afterEach(async () => {
@@ -347,6 +349,16 @@ describe("NotificationsScreen", () => {
 		expect(fixtures.clearNotification).toHaveBeenCalledWith(fixtures.configs.dev, "dev-1");
 		expect(renderer!.root.findAllByType("NotificationSwipeRow" as never)).toHaveLength(2);
 	});
+	it("leads an orchestrator's notification with its face, in place of the type's icon", async () => {
+		fixtures.orchestratorOf = () => ({ name: "Release Captain", look: "teal.trumpeter" });
+		await act(async () => { renderer = create(<NotificationsScreen />); });
+		const rows = renderer!.root.findAllByType("NotificationSwipeRow" as never);
+		const faces = renderer!.root.findAllByType("OrchestratorFace" as never);
+		expect(faces).toHaveLength(rows.length);
+		expect(faces.every((face) => face.props.size === 40 && face.props.look === "teal.trumpeter")).toBe(true);
+		expect(renderer!.root.findAllByType("NotificationTypeIcon" as never)).toHaveLength(0);
+	});
+
 	it("renders a flat cross-machine timeline with the owning machine identity on every row", async () => {
 		await act(async () => { renderer = create(<NotificationsScreen />); });
 
