@@ -9,6 +9,17 @@ it("sends a single create with the title as data and includes the claim restrict
 	expect(planArgs(create)).toEqual(["create", "--request-id=" + requestId, "--priority=P1", "--brief=line 1\nline 2", "--hosts=pc", "--parent=T-1", "--after=T-2,T-3", "--", "--help"]);
 	expect(planArgs({ ...create, hosts: [], after: [] })).toContain("--summary");
 });
+it("passes the definition and the decision as data", () => {
+	const definition = { type: "discovery" as const, question: "Which test failed?", background: "See log 1.",
+		method: "Run each test.", expected_output: "Give the test name." };
+	const args = planArgs({ ...create, brief: "", definition, review: true });
+	expect(args).toContain("--definition=" + JSON.stringify(definition));
+	expect(args).toContain("--review=principal");
+	const review = { kind: "review" as const, id: "T-2", requestId, revision: 4, approve: false, body: "--approve" };
+	expect(planArgs(review)).toEqual(["review", "T-2", "--request-id=" + requestId, "--rev=4", "--return", "--body=--approve"]);
+	expect(() => planArgs({ ...review, body: " " })).toThrow();
+});
+
 it("binds all mutations to a revision and refuses other commands and malformed values", () => {
 	const target = { id: "T-7", requestId, revision: 8 };
 	expect(planArgs({ ...target, kind: "remove", prerequisite: "T-2" })).toEqual(["deps", "remove", "T-7", "T-2", "--request-id=" + requestId, "--rev=8"]);

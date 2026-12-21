@@ -11,6 +11,13 @@ from aoteam.queue import QueueError
 from aoteam.runtime import Team
 
 
+EXECUTION = dict(type="execution", objective="Check the result.", inputs="See T-1.",
+                 implementation="Run the test.", deliverables="Save the test log.",
+                 verification="Check the test count and the result.")
+DISCOVERY = dict(type="discovery", question="Which input fails?", background="See log 14.",
+                 method="Change only the input.", expected_output="Record the input and the error.")
+
+
 class QueueTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -32,6 +39,8 @@ class QueueTests(unittest.TestCase):
         return Team(req).execute()
 
     def create(self, title="Check result", **kw):
+        if not kw.get("summary"):
+            kw.update(definition=EXECUTION, ste_reviewed=True)
         return self.run_action("create", title=title, **kw)["task"]["id"]
 
     def ready(self, **filters):
@@ -43,7 +52,7 @@ class QueueTests(unittest.TestCase):
                                result="ok", evidence="test-123")["task"]
 
     def test_principal_can_review_and_edit_own_task_without_sending_self_mail(self):
-        item = self.run_action("create", None, title="Review this", review="principal")["task"]
+        item = self.run_action("create", None, title="Review this", definition=DISCOVERY, review="principal")["task"]
         task = item["id"]
         self.run_action("edit", None, task=task, revision=1, priority="P0")
         submitted = self.finish(task)
@@ -52,11 +61,59 @@ class QueueTests(unittest.TestCase):
                                    approve=True, body="Verified")
         self.assertEqual(reviewed["task"]["state"], "done")
 
+    def test_review_history_and_return(self):
+        task = self.create()
+        self.run_action("edit", None, task=task, revision=1, review="principal")
+        first = self.finish(task)
+        request = dict(task=task, revision=first["revision"], approve=False,
+                       body="Add the test count.", request_id="return1")
+        self.run_action("review", None, **request)
+        self.assertTrue(self.run_action("review", None, **request)["replayed"])
+        self.assertEqual(self.run_action("ready", "bob")["tasks"], [])
+        claim = self.run_action("claim", task=task)["task"]
+        self.assertEqual(claim["feedback"], request["body"])
+        second = self.run_action("submit", task=task, revision=claim["revision"],
+                                 result="All 3 tests passed.", evidence="log2")["task"]
+        self.assertIsNone(second["feedback"])
+        self.run_action("review", None, task=task, revision=second["revision"], approve=True, body="OK")
+        events = self.run_action("show", task=task)["history"]
+        self.assertEqual([e["action"] for e in events], ["created", "edited", "submitted",
+                                                         "reviewed", "submitted", "reviewed"])
+        self.assertEqual(events[2]["result"], first["result"])
+        self.assertEqual(events[3]["feedback"], request["body"])
+        self.assertEqual(events[4]["evidence"], "log2")
+        self.assertEqual(events[5]["state"], "done")
+
+    def test_definition_contract(self):
+        for invalid in (None, {}, EXECUTION | {"inputs": " "}, DISCOVERY | {"method": "TBD"},
+                        DISCOVERY | {"objective": "Extra"}, DISCOVERY | {"question": 5},
+                        DISCOVERY | {"method": "test " * 26}):
+            with self.assertRaises(ContractError):
+                self.run_action("create", title="Test", definition=invalid, ste_reviewed=True)
+        with self.assertRaisesRegex(ContractError, "ste-reviewed"):
+            self.run_action("create", title="Test", definition=EXECUTION)
+        task = self.create()
+        with self.assertRaises(ContractError):
+            self.run_action("edit", task=task, revision=1, brief="Other instructions")
+        update = DISCOVERY | {"hypothesis": "The file is empty."}
+        self.run_action("edit", None, task=task, revision=1, definition=update)
+        self.assertEqual(self.run_action("claim", task=task)["task"]["definition"], update)
+
+    def test_upgrade_v2(self):
+        task = self.create()
+        with self.store.connect(True) as db:
+            db.execute("ALTER TABLE queue_tasks DROP COLUMN definition")
+            db.execute("UPDATE settings SET value='2' WHERE key='queue_schema'")
+            db.execute("UPDATE queue_tasks SET brief='Original'")
+        self.assertIsNone(self.run_action("show", task=task)["task"]["definition"])
+        row = self.run_action("edit", None, task=task, revision=1, definition=EXECUTION)["task"]
+        self.assertEqual(row["brief"], "Original")
+        self.assertEqual(row["definition"], EXECUTION)
+
     def test_batch_forward_refs_cycle_path_paging_and_progress(self):
         rows = [dict(key="group", title="Group", summary=True),
-                dict(key="end", title="Publish", parent="@group", after=["@start"]),
-                dict(key="start", title="Verify", parent="@group", brief="Run tests",
-                     source="chat/41", acceptance="CI green")]
+                dict(key="end", title="Publish", definition=EXECUTION, ste_reviewed=True, parent="@group", after=["@start"]),
+                dict(key="start", title="Verify", parent="@group", definition=DISCOVERY, ste_reviewed=True, source="chat/41")]
         with self.assertRaises(QueueError) as error:
             self.run_action("batch", tasks=rows[:-1]+[rows[-1] | dict(after=["@end"])])
         self.assertEqual(error.exception.details["path"], ["T-3", "T-2", "T-3"])
@@ -68,7 +125,8 @@ class QueueTests(unittest.TestCase):
         page = self.run_action("tree", task=ids["group"], limit=1)["tasks"][0]
         self.assertEqual(page["progress"], {"done": 1, "total": 2})
         second = self.run_action("tree", task=ids["group"], limit=1, offset=page["next_offset"])
-        self.assertEqual(second["tasks"][0]["children"][0]["acceptance"], "CI green")
+        self.assertEqual(second["tasks"][0]["children"][0]["definition"], DISCOVERY)
+        self.assertEqual(second["tasks"][0]["children"][0]["source"], "chat/41")
         self.assertEqual(self.ready(), [ids["end"]])
         with self.assertRaises(ContractError):
             self.run_action("tree", depth=99)

@@ -15,6 +15,10 @@ export function planArgs(change: PlanChange): string[] {
 		flags.push("--rev=" + change.revision);
 	}
 	switch (change.kind) {
+		case "review":
+			if (typeof change.approve !== "boolean" || typeof change.body !== "string" || !change.body.trim() ||
+				change.body.length > 12000 || change.body.includes("\0")) throw new Error("Invalid review");
+			return ["review", change.id, ...flags, change.approve ? "--approve" : "--return", "--body=" + change.body.trim()];
 		case "move":
 			return ["move", change.id, ...flags, "--parent=" + (change.parent === null ? "root" : taskId(change.parent))];
 		case "add":
@@ -30,6 +34,8 @@ export function planArgs(change: PlanChange): string[] {
 		brief.length > 12000 || (title + brief).includes("\0")) throw new Error("Invalid task text");
 	if (!["P0", "P1", "P2", "P3"].includes(priority)) throw new Error("Invalid priority");
 	flags.push("--priority=" + priority);
+	if (change.definition) flags.push("--definition=" + JSON.stringify(change.definition));
+	if (change.review === true) flags.push("--review=principal");
 	if (brief.trim()) flags.push("--brief=" + brief.trim());
 	if (!Array.isArray(hosts) || hosts.length > 2 || hosts.some(h => !["any", "pc", "the-closet"].includes(h)) ||
 		new Set(hosts).size !== hosts.length || (hosts.includes("any") && hosts.length > 1)) throw new Error("Invalid machines");

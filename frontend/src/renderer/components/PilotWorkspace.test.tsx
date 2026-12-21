@@ -58,8 +58,8 @@ it("keeps the path to a matching task without altering the source tree", () => {
 	expect(filterTasks([group], "", "review")).toEqual([]);
 });
 
-function mount(connected: boolean, host?: string, actor = "pc-worker") {
-	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor, progress: group.progress, tasks: [group] });
+function mount(connected: boolean, host?: string, actor = "pc-worker", tasks: PilotTask[] = [group]) {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor, progress: group.progress, tasks });
 	const project = (hostId?: string) => ({ id: PILOT_PROJECT, hostId,
 		sessions: [{ id: "same", title: hostId ? "Remote chat" : "Local chat", kind: "worker", provider: "codex" }],
 	}) as WorkspaceSummary;
@@ -123,6 +123,37 @@ it("disables disconnected remote launches and permits an explicit switch back to
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: undefined }, replace: true });
 });
 
+it("creates a discovery task without a hypothesis and asks for review", async () => {
+	mount(true, undefined, "principal");
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: leaf });
+	await screen.findByText("Parent");
+	fireEvent.click(screen.getByText("New task"));
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Check the cause" } });
+	fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "discovery" } });
+	for (const label of ["Question", "Background", "Method", "Expected output"]) {
+		fireEvent.change(screen.getByLabelText(label), { target: { value: label } });
+	}
+	fireEvent.click(screen.getByLabelText("Require my review"));
+	fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ review: true, definition: {
+		type: "discovery", question: "Question", background: "Background", method: "Method", expected_output: "Expected output",
+	} }), PILOT_PROJECT);
+});
+
+it("returns the exact submission that the principal inspected", async () => {
+	const task = { ...leaf, state: "review", reviewer: "principal", revision: 5, result: "Three tests passed.", evidence: "log3" };
+	mount(true, undefined, "principal", [task]);
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task, dependencies: [], dependents: [] });
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task });
+	fireEvent.click(await screen.findByRole("button", { name: "Review T-2" }));
+	expect(await screen.findByText("log3")).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Review notes"), { target: { value: "Add the input." } });
+	fireEvent.click(screen.getByText("Request changes"));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({
+		kind: "review", approve: false, id: task.id, revision: 5, body: "Add the input.",
+	}), PILOT_PROJECT);
+});
+
 it("creates a restricted subtask with a prerequisite from the group row", async () => {
 	mount(true);
 	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...leaf, id: "T-4" } });
@@ -131,9 +162,13 @@ it("creates a restricted subtask with a prerequisite from the group row", async 
 	fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "P1" } });
 	fireEvent.change(screen.getByRole("combobox", { name: "Allowed machines" }), { target: { value: "the-closet" } });
 	fireEvent.click(screen.getByRole("checkbox", { name: /T-2/ }));
+	expect((screen.getByRole("button", { name: "Create subtask" }) as HTMLButtonElement).disabled).toBe(true);
+	for (const label of ["Objective", "Inputs", "Implementation", "Deliverables", "Verification"]) {
+		fireEvent.change(screen.getByLabelText(label), { target: { value: label + " text" } });
+	}
 	fireEvent.click(screen.getByRole("button", { name: "Create subtask" }));
 	expect(await screen.findByText("T-4 saved")).toBeTruthy();
-	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", title: "Verify result", parent: "T-1", hosts: ["the-closet"], after: ["T-2"], priority: "P1" }), PILOT_PROJECT);
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "create", definition: expect.objectContaining({ type: "execution", objective: "Objective text" }), title: "Verify result", parent: "T-1", hosts: ["the-closet"], after: ["T-2"], priority: "P1" }), PILOT_PROJECT);
 });
 
 it("reuses the request ID on an uncertain save and guards group edits by revision", async () => {

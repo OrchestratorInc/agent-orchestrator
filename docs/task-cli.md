@@ -61,8 +61,10 @@ a change is still appropriate. Usage errors are reported locally on stderr.
 
 ```sh
 ao task create "Check the build" --summary --json
-ao task create "Run Linux tests" --parent T-1 --priority P1 --hosts the-closet --json
-ao task create "Publish results" --parent T-1 --after T-2 --review bob --json
+tests='{"type":"execution","objective":"Give the release team a Linux test report. The Windows report cannot show Linux failures.","inputs":"See build 812 and test list 4.","implementation":"Run the tests on Linux. Use build 812 for comparison with Windows.","deliverables":"Save the log with build 812.","verification":"Check each test name against list 4. An empty log can give a false pass. Release tests are separate."}'
+ao task create "Run Linux tests" --definition "$tests" --ste-reviewed --parent T-1 --priority P1 --hosts the-closet --json
+compare='{"type":"discovery","question":"Which failures affect only Linux? The release team needs this answer.","background":"See T-2 and the Windows report for build 812. The cause is unknown.","method":"Compare results by test name. Keep the build and test list constant. Change only the system.","expected_output":"List differences and link both logs. Give the limits of the comparison. Stop before a release decision."}'
+ao task create "Compare results" --definition "$compare" --ste-reviewed --parent T-1 --after T-2 --review principal --json
 ao task tree T-1 --json
 ao task show T-3 --json
 ao task edit T-2 --rev 1 --hosts any --priority P0 --json
@@ -81,13 +83,27 @@ closed. In the pilot the home accepts only enrolled placement IDs such as
 
 ### Task detail and batch planning
 
-`create` and `edit` support `--brief`, `--acceptance` and `--source`. For a plan
+Supply the complete [task definition](task-workspace.md#write-the-task-definition) in one JSON object.
+Omit `hypothesis` if you have none. Use `--source` for a reference to the original request.
+Do not add a separate brief or acceptance criteria to a task with a definition.
+Use `edit TASK --rev N --definition JSON --ste-reviewed` to replace the definition.
+A change to priority alone keeps the current definition.
+
+Use clear English without jargon. Check the title and all fields against the
+[ASD-STE100 writing rules and dictionary](https://www.asd-ste100.org/).
+Use the same technical term for the same item. Give one instruction per sentence.
+Set `--ste-reviewed` only after this check. AO requires this confirmation for agent changes to the title or definition.
+AO checks field names, content length and some common placeholders.
+It also rejects agent sentences with more than 25 words by a simple count.
+These checks cannot verify word meanings, grammar or full compliance.
+
+For a plan
 of up to 100 tasks, pass a JSON array as one argument. Use a distinct key
 per task. Define parents first. Dependencies can refer to a later key or an
 existing task ID. A cycle returns the path and rolls back the whole plan.
 
 ```sh
-ao task batch '[{"key":"group","title":"Release","summary":true},{"key":"publish","parent":"@group","title":"Publish","after":["@test"]},{"key":"test","parent":"@group","title":"Verify","acceptance":"All checks pass"}]' --request-id release-6 --json
+ao task batch '[{"key":"group","title":"Release","summary":true},{"key":"test","parent":"@group","title":"Run Linux tests","ste_reviewed":true,"definition":'"$tests"'}]' --request-id release-6 --json
 ao task tree --depth 2 --limit 20 --offset 0 --json
 ```
 
@@ -109,8 +125,13 @@ ao task review T-3 --rev 6 --return --body "Include the Windows log" --json
 Submit evidence or release owned work. Submission completes work immediately
 unless the creator specified a reviewer. Only the reviewer or Principal can
 approve or return a submission. Return reopens the task for its original owner
-and records feedback. Only completion unlocks dependents. Principal review and
-cancellation are service operations pending desktop controls.
+and records feedback. Only completion unlocks dependents.
+
+On a return, read `task.feedback` and the `history` array from `ao task show TASK`.
+Claim the same task again. Check the current definition and address each request.
+In the next submission, identify the new artifact revision and give evidence for each correction.
+Submission clears the active request. The previous result and decision stay in history.
+See [Review a result](task-workspace.md#review-a-result-and-request-changes) for desktop controls.
 
 ## Discuss a task
 

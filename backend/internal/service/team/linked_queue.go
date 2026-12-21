@@ -26,8 +26,26 @@ the same CLI with a list of arguments following "ao task", for example {"args":[
 The tool supplies --json. Prefer it over a sandboxed shell that cannot reach the daemon.
 Run ao task list --owner me --json
 to resume, ao task ready --json to inspect work and ao task why TASK --json to check blockers.
-Use ao task create TITLE or ao task batch JSON to plan requested work. Claim with
+For groups use ao task create TITLE --summary. For tasks use ao task create TITLE
+--definition JSON --ste-reviewed. For edits include --rev N and replace the whole definition.
+In ao task batch JSON give each leaf a definition object and ste_reviewed: true.
+Use type "execution" to deliver a result. Include objective (what changes, for whom, why,
+and what evidence is missing), inputs (link revisions, specs or predecessors), implementation
+(agreed behavior, constraints, order and reasons, leaving routine choices to the owner),
+deliverables (what and where), verification (expected observation, false pass to rule out,
+and which later checks are separate).
+Use type "discovery" to answer a question. Include question (and decision affected),
+background (input, observation, evidence links and uncertainty), hypothesis only if known,
+method (what to vary, hold fixed and compare), expected_output (answer, evidence, limits,
+decision implications and when to stop).
+Use ASD-STE100 Simplified Technical English for all messages, definitions and work products.
+Use clear words without jargon. Check the approved dictionary and grammar before delivery.
+Use short active sentences. Give one instruction per sentence. Check the title too.
+Confirm review only after these checks. If information is missing, ask the principal.
+Claim with
 ao task claim TASK --request-id KEY --json before working. Reuse keys only for identical retries.
+Read feedback on each claim. Use ao task show TASK to see earlier submissions and decisions.
+Apply all requested changes. Give new evidence for each change. Identify the exact artifact revision.
 Use ao task submit TASK --rev N --result RESULT --evidence REF when verified.
 Use ao task inbox --unread --json for messages and ao task post TASK --to AGENT --body BODY.
 The JSON actor is your queue ID. Never expose credentials. The queue is shared across hosts,

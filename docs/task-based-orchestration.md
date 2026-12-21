@@ -375,12 +375,14 @@ ao task release T-42 --rev 5 --reason "Needs a GPU"
 
 ### Planning and review
 
+Supply each complete JSON definition as shown in the [agent CLI examples](task-cli.md#plan-work).
+
 ```sh
 ao task create "Continue work across devices" --summary
 ao task create "Test reconnects" --summary --parent T-39
-ao task create "Reproduce on Linux" --parent T-40 --priority P0 --hosts the-closet
-ao task create "Check Windows" --parent T-40 --priority P1 --hosts windows-pc
-ao task create "Compare results" --parent T-39 --after T-41,T-42 --hosts any --review principal
+ao task create "Reproduce on Linux" --definition "$linux" --ste-reviewed --parent T-40 --priority P0 --hosts the-closet
+ao task create "Check Windows" --definition "$windows" --ste-reviewed --parent T-40 --priority P1 --hosts windows-pc
+ao task create "Compare results" --definition "$compare" --ste-reviewed --parent T-39 --after T-41,T-42 --hosts any --review principal
 ao task move T-43 --parent T-40 --rev 1
 ao task edit T-43 --hosts the-closet,windows-pc --priority P0 --rev 2
 ao task deps add T-43 T-44 --rev 3

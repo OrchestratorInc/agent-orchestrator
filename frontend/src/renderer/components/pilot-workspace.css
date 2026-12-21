@@ -140,6 +140,9 @@
 	width: 100%; min-width: 0; border: 1px solid var(--border); padding: 7px 9px;
 	background: var(--background); font-weight: 400; border-radius: 7px;
 }
+.pilot-plan label.plan-review { flex-direction: row; align-items: center; }
+.pilot-plan fieldset > div:not([class]), .pilot-tree dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pilot-tree details > summary { cursor: pointer; padding: 6px 0; }
 .pilot-plan textarea { resize: vertical; }
 .plan-grid, .plan-parent, .plan-kind, .pilot-plan footer, .plan-deps > div { display: flex; gap: 9px; align-items: end; }
 .pilot-plan form button { padding: 7px 12px; background: var(--muted); border-radius: 7px; cursor: pointer; font-weight: 500; }

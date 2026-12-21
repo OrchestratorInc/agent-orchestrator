@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sortedWorkerSessions, type WorkspaceSummary } from "../types/workspace";
@@ -78,24 +78,51 @@ function TaskRow({ task, actor, plan }: { task: PilotTask; actor: string; plan: 
 				<small>{task.id} · {task.priority}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
 			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}</span> :
-				<small className={done ? "pilot-green" : ""}>{task.state}</small>}
+				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
 		</button>
 		{task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
+		{task.state === "review" && task.reviewer === "principal" && actor === "principal" &&
+			<button aria-label={"Review " + task.id} onClick={() => plan({ edit: task })}>Review</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
 		</div>
 		{open && (task.progress ? <ul>{task.children?.map(child =>
 			<TaskRow key={child.id} task={child} actor={actor} plan={plan} />)}</ul> :
-			<dl>{Object.entries({ Owner: task.owner ?? "Unassigned", Brief: task.brief, Result: task.result, Evidence: task.evidence })
+			<dl><Definition definition={task.definition} />
+			{Object.entries({ Owner: task.owner ?? "Unassigned", Reviewer: task.reviewer,
+				[task.state === "done" ? "Review notes" : "Requested changes"]: task.feedback,
+				"Original brief": task.brief, Source: task.source, "Original criteria": task.acceptance,
+				[task.feedback && task.state !== "done" ? "Previous result" : "Result"]: task.result, Evidence: task.evidence })
 				.map(([key, value]) => value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
 				<TaskLinks task={task} />
 			</dl>)}
 	</li>;
 }
 
+function Definition({ definition }: { definition?: TaskDefinition | null }) {
+	if (!definition) return null;
+	return <>
+		<dt>Task type</dt><dd>{definition.type === "execution" ? "Execution" : "Discovery"}</dd>
+		{taskSections[definition.type].map(([key, label]) => definition[key] &&
+			<div key={key}><dt>{label}</dt><dd>{definition[key]}</dd></div>)}
+	</>;
+}
+
 function TaskLinks({ task }: { task: PilotTask }) {
 	const { project } = useContext(Machines)!;
 	const { data, isError } = useQuery({ queryKey: ["pilot-task", project, task.id, task.revision], queryFn: () => aoBridge.remotes.taskDetails(task.id, project), retry: false });
-	return <div><dt>Depends on</dt><dd>{data ? data.dependencies.join(", ") || "None" : isError ? "Unavailable" : "Loading…"}</dd></div>;
+	return <><div><dt>Depends on</dt><dd>{data ? data.dependencies.join(", ") || "None" : isError ? "Unavailable" : "Loading…"}</dd></div>
+		{!!data?.history?.length && <div><dt>Task history</dt><dd>{data.history.map(event =>
+			<details key={event.revision}>
+				<summary>R{event.revision} · {event.actor} · {event.action === "reviewed" ?
+					event.state === "done" ? "approved" : "requested changes" : event.action}</summary>
+				<time>{event.created_at}</time>
+				<strong>{event.title}</strong>
+				<dl><Definition definition={event.definition} />
+					{event.result && <><dt>Result</dt><dd>{event.result}</dd><dt>Evidence</dt><dd>{event.evidence}</dd></>}
+					{event.feedback && <><dt>Review notes</dt><dd>{event.feedback}</dd></>}
+				</dl>
+			</details>)}</dd></div>}
+	</>;
 }
 
 function TaskTree({ onNew, available }: { onNew: () => void; available: boolean }) {

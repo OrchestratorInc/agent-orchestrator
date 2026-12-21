@@ -118,13 +118,12 @@ hide nonmatching cards and their arrows. Use **Task tree** to see groups.
   placement, priority, parent and prerequisites together. Agents can claim
   it only when all prerequisites are done and their machine is eligible.
 - Use the pencil on an open desktop-created task or group. **Save changes**
-  updates the title, description, priority and placement. Existing descriptions
-  require nonempty replacement text. **Move now**, **Add** and **Remove** each
+  updates the title, [definition](task-workspace.md#write-the-task-definition), priority and placement. **Move now**, **Add** and **Remove** each
   save immediately, even if you subsequently close the form. A change to
   eligibility may allow an agent to claim the task immediately.
 - With desktop planning enrolled, the pencil appears on every open task
   and group, including agent-created work. Edits preserve the original
-  creator. Work already running, in review or closed stays read-only.
+  creator. You can change the definition only while the task is open.
   Without enrollment, the PC worker can edit only its own open plans.
 - If another writer changed an item, reopen it before editing. If the
   result of a save is uncertain, use **Retry save** to reuse its request ID.
@@ -149,8 +148,8 @@ credential, remove its pin at the home and restart the service.
 
 The home checks the peer and certificate before granting the Principal
 access to list, show, tree, deps, create, edit, move and dependency changes.
-It refuses provider sessions, claims, cancellations and review decisions
-with this credential. The pilot trusts the OS account on each host. Use
+The principal can review a submission only if the task names the principal as reviewer.
+The service refuses provider sessions, claims and cancellations with this credential. The pilot trusts the OS account on each host. Use
 separate OS accounts for workloads that must not read the desktop's files.
 
 ## Run a scripted check on Windows
