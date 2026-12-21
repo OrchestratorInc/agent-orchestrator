@@ -384,12 +384,6 @@ SELECT id, project_id, num, issue_id, kind, harness,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
     parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
 FROM sessions ORDER BY project_id, num;
--- name: ListPreviewSessions :many
--- Live workers with only the columns the preview poller reads.
-SELECT id, workspace_path, preview_url, preview_revision
-FROM sessions
-WHERE is_terminated = 0 AND kind = 'worker'
-ORDER BY id;
 
 -- name: ListLiveSubagents :many
 SELECT id, parent_session_id, activity_state, provision_state FROM sessions

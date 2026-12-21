@@ -47,7 +47,7 @@ var previewableExts = map[string]struct{}{
 }
 
 // maxPreviewWalkFiles bounds the most-recent fallback scan so a pathological
-// workspace cannot stall the preview poller.
+// workspace cannot stall a preview request.
 const maxPreviewWalkFiles = 5000
 
 // Entry is a workspace-local static frontend entrypoint.

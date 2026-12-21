@@ -2727,10 +2727,15 @@ export function createBrowserViewHost(
         return pushNavState(options, entry);
       }
       const entry = activeEntry(session);
-      checkedBrowserURL(url);
+      const href = checkedBrowserURL(url);
       if (preview) {
         session.previewTabId = entry.tabId;
         session.agentTargetTabId = entry.tabId;
+        // A refresh keeps the scroll position.
+        if (entry.driver().page().url === href && !entry.state.error) {
+          entry.driver().nav("reload");
+          return pushNavState(options, entry);
+        }
       } else if (session.previewTabId === entry.tabId) session.previewTabId = undefined;
       return navigateEntry(entry, url);
     });
