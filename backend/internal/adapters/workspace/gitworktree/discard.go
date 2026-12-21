@@ -1,12 +1,14 @@
 package gitworktree
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -134,6 +136,15 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 	dirty, err := w.isDirty(ctx, path)
 	if err != nil {
 		return false, false
+	}
+	if dirty && hookutil.HasUnchangedCursorStandingRule(ctx, w.binary, path) {
+		// Only the exact untracked entry can be disposable. Include every
+		// untracked file and use NUL framing so staged, renamed, or unrelated
+		// work cannot be hidden by shell quoting or directory aggregation.
+		out, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
+		if err == nil && bytes.Equal(out, []byte("?? "+hookutil.CursorStandingRulePath+"\x00")) {
+			return false, true
+		}
 	}
 	return dirty, true
 }
