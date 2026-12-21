@@ -2548,8 +2548,6 @@
 	"settings.pointerCursorHint": "Düğmelerin, sekmelerin ve satırların üzerinde masaüstü oku yerine el imleci göster.",
 	"settings.prView": "PR görünümü",
 	"settings.prViewHint": "Bir çekme isteğini açıklaması, yorumları, denetimleri ve PR zinciriyle kendi sekmesinde açar.",
-	"settings.modularSidebar": "Modüler kenar çubuğu",
-	"settings.modularSidebarHint": "Sağ kenar çubuğunda kompakt Hızlı ayrıntılar panelini, sol kenar sohbet kaydırıcısını ve kapatılabilir modüler sekmeleri kullanır.",
 	"settings.leftSidebarV2": "Sol kenar çubuğu v2",
 	"settings.leftSidebarV2Hint": "Yeniden tasarlanan sol kenar çubuğunu deneyin: bir Orkestratörler bölümü, projeye veya klasöre göre gruplanabilen tek bir oturum listesi ve iki satırlı oturum satırları.",
 	"settings.notificationsRevamp": "Yenilenen bildirimler",

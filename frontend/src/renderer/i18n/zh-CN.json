@@ -3910,8 +3910,6 @@
 	"settings.pointerCursorHint": "悬停在按钮、标签页和列表行上时显示手型光标，而非桌面默认箭头。",
 	"settings.prView": "PR 视图",
 	"settings.prViewHint": "在单独的标签页中打开拉取请求，查看其描述、评论、检查和堆栈。",
-	"settings.modularSidebar": "模块化侧边栏",
-	"settings.modularSidebarHint": "在右侧边栏中使用紧凑的快速详情面板、左侧聊天滚动条和可关闭的模块化标签页。",
 	"settings.leftSidebarV2": "左侧边栏 v2",
 	"settings.leftSidebarV2Hint": "试用重新设计的左侧边栏：编排器分区、可按项目或文件夹分组的会话列表，以及两行的会话行。",
 	"settings.notificationsRevamp": "通知改版",

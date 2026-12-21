@@ -3850,8 +3850,6 @@
 	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.prView": "PR 보기",
 	"settings.prViewHint": "풀 리퀘스트를 전용 탭에서 열어 설명, 댓글, 검사, 스택을 확인합니다.",
-	"settings.modularSidebar": "모듈형 사이드바",
-	"settings.modularSidebarHint": "오른쪽 사이드바에서 컴팩트한 빠른 세부 정보 패널, 왼쪽 채팅 스크러버, 닫을 수 있는 모듈형 탭을 사용합니다.",
 	"settings.leftSidebarV2": "왼쪽 사이드바 v2",
 	"settings.leftSidebarV2Hint": "새로 디자인한 왼쪽 사이드바를 사용해 보세요. 오케스트레이터 섹션, 프로젝트나 폴더로 묶을 수 있는 세션 목록, 두 줄 세션 행이 있습니다.",
 	"settings.notificationsRevamp": "알림 개편",
