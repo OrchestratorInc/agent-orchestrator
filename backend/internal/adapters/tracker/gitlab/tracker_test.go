@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -979,5 +980,76 @@ func TestErrorOriginStack(t *testing.T) {
 	}
 	for _, sentinel := range []error{ErrNotFound, ErrRateLimited, ErrAuthFailed, ErrWrongProvider, ErrBadID, ErrHostNotAllowed} {
 		errorstest.RequireStackless(t, sentinel)
+	}
+}
+
+func TestSharedCooldownBetweenSCMAndTracker(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	gate := httpkit.NewHostCooldownGateWithClock(func() time.Time { return now })
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message":"too many requests"}`))
+	}))
+	defer srv.Close()
+
+	base := srv.URL + "/api/v4"
+	scmClient := scmgitlab.NewClient(scmgitlab.ClientOptions{
+		HTTPClient: srv.Client(),
+		RESTBase:   base,
+		Token:      scmgitlab.StaticTokenSource("tok"),
+		Cooldown:   gate,
+	})
+	tr, err := New(Options{
+		HTTPClient: srv.Client(),
+		BaseURL:    base,
+		Token:      scmgitlab.StaticTokenSource("tok"),
+		Cooldown:   gate,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	scmProv, err := scmgitlab.NewProvider(scmgitlab.ProviderOptions{Client: scmClient, Cooldown: gate})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	if _, err := scmProv.AuthenticatedIdentity(ctx()); !errors.Is(err, scmgitlab.ErrRateLimited) {
+		t.Fatalf("expected scm rate limit error, got %v", err)
+	}
+	if _, err := scmProv.AuthenticatedIdentity(ctx()); !errors.Is(err, scmgitlab.ErrRateLimited) {
+		t.Fatalf("scmProv.AuthenticatedIdentity err = %v, want ErrRateLimited", err)
+	}
+	if hits != 1 {
+		t.Fatalf("hits after scm 429 + local retry = %d, want 1", hits)
+	}
+
+	_, err = tr.List(ctx(), domain.TrackerRepo{Provider: domain.TrackerProviderGitLab, Native: "group/repo"}, domain.ListFilter{State: domain.ListOpen})
+	var trRL *RateLimitError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &trRL) || !trRL.IsLocalCooldown() {
+		t.Fatalf("tracker List err = %v, want local cooldown *RateLimitError", err)
+	}
+	if hits != 1 {
+		t.Fatalf("tracker List sent outbound HTTP during scm cooldown: hits=%d, want 1", hits)
+	}
+
+	now = now.Add(90 * time.Second)
+	_, err = tr.List(ctx(), domain.TrackerRepo{Provider: domain.TrackerProviderGitLab, Native: "group/repo"}, domain.ListFilter{State: domain.ListOpen})
+	if !errors.Is(err, ErrRateLimited) || errors.As(err, &trRL) && trRL.IsLocalCooldown() {
+		t.Fatalf("tracker List after expiry err = %v, want real 429", err)
+	}
+	if hits != 2 {
+		t.Fatalf("hits after cooldown expiry = %d, want 2", hits)
+	}
+
+	_, err = scmProv.AuthenticatedIdentity(ctx())
+	var scmRL *scmgitlab.RateLimitError
+	if !errors.Is(err, scmgitlab.ErrRateLimited) || !errors.As(err, &scmRL) || !scmRL.IsLocalCooldown() {
+		t.Fatalf("scmProv after tracker 429 err = %v, want local cooldown *scmgitlab.RateLimitError", err)
+	}
+	if hits != 2 {
+		t.Fatalf("scmProv sent outbound HTTP during tracker cooldown: hits=%d, want 2", hits)
 	}
 }

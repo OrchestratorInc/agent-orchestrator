@@ -292,3 +292,47 @@ func TestPreflightCache_RealHTTPProbe(t *testing.T) {
 		t.Fatalf("server hits = %d, want 1", hits)
 	}
 }
+
+func TestHostCooldownGate(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	gate := NewHostCooldownGateWithClock(func() time.Time { return now })
+
+	if until := gate.Record(" GitLab.Internal:8443 ", 0, time.Time{}); !until.Equal(now.Add(DefaultRateLimitCooldown)) {
+		t.Fatalf("default cooldown until = %v, want %v", until, now.Add(DefaultRateLimitCooldown))
+	}
+	if _, rem, cooling := gate.Check("gitlab.internal:8443"); !cooling || rem != DefaultRateLimitCooldown {
+		t.Fatalf("Check normalized host = cooling=%v rem=%v, want true/%v", cooling, rem, DefaultRateLimitCooldown)
+	}
+	if _, _, cooling := gate.Check("gitlab.internal"); cooling {
+		t.Fatal("different port must not share cooldown")
+	}
+
+	longer := gate.Record("GITLAB.INTERNAL:8443", 5*time.Minute, time.Time{})
+	if !longer.Equal(now.Add(5 * time.Minute)) {
+		t.Fatalf("longer cooldown until = %v, want %v", longer, now.Add(5*time.Minute))
+	}
+	if got := gate.Record("gitlab.internal:8443", time.Minute, time.Time{}); !got.Equal(longer) {
+		t.Fatalf("shorter hint shortened active cooldown: got %v, want %v", got, longer)
+	}
+
+	capped := gate.Record("www.gitlab.com", 2*time.Hour, time.Time{})
+	if !capped.Equal(now.Add(MaxRateLimitCooldown)) {
+		t.Fatalf("capped cooldown until = %v, want %v", capped, now.Add(MaxRateLimitCooldown))
+	}
+	if _, _, cooling := gate.Check("gitlab.com"); !cooling {
+		t.Fatal("www.gitlab.com and gitlab.com must share cooldown")
+	}
+
+	resetAt := now.Add(3 * time.Minute)
+	if got := gate.Record("reset.example", 0, resetAt); !got.Equal(resetAt) {
+		t.Fatalf("resetAt cooldown until = %v, want %v", got, resetAt)
+	}
+	if got := CooldownHostFromURL("https://GitLab.Internal:8443/api/v4/projects"); got != "gitlab.internal:8443" {
+		t.Fatalf("CooldownHostFromURL = %q, want gitlab.internal:8443", got)
+	}
+
+	now = now.Add(5 * time.Minute)
+	if _, _, cooling := gate.Check("gitlab.internal:8443"); cooling {
+		t.Fatal("cooldown should expire at deadline")
+	}
+}

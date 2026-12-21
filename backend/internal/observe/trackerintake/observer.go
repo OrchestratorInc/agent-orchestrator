@@ -82,19 +82,79 @@ type Config struct {
 
 // Observer polls configured projects and starts sessions for eligible issues.
 type Observer struct {
-	resolver       TrackerResolver
-	store          Store
-	spawner        Spawner
-	tick           time.Duration
-	failureBackoff time.Duration
-	clock          func() time.Time
-	logger         *slog.Logger
-	backoffUntil   map[string]time.Time
+	resolver             TrackerResolver
+	store                Store
+	spawner              Spawner
+	tick                 time.Duration
+	failureBackoff       time.Duration
+	clock                func() time.Time
+	logger               *slog.Logger
+	backoffUntil         map[string]time.Time
+	providerBackoffUntil map[providerHostKey]time.Time
+	warnedNoScope        map[string]bool
+}
+
+type providerHostKey struct {
+	provider domain.TrackerProvider
+	host     string
+}
+
+type rateLimitHinter interface {
+	GetRetryAfter() time.Duration
+	GetResetAt() time.Time
+}
+
+type localCooldownError interface {
+	IsLocalCooldown() bool
+}
+
+const maxRateLimitBackoff = time.Hour
+
+func rateLimitBackoff(now time.Time, err error, minBackoff time.Duration) (time.Duration, bool) {
+	var rl rateLimitHinter
+	if !errors.As(err, &rl) {
+		return 0, false
+	}
+	d := minBackoff
+	switch {
+	case rl.GetRetryAfter() > 0:
+		if ra := rl.GetRetryAfter(); ra > d {
+			d = ra
+		}
+	case !rl.GetResetAt().IsZero() && rl.GetResetAt().After(now):
+		if resetWait := rl.GetResetAt().Sub(now); resetWait > d {
+			d = resetWait
+		}
+	}
+	maxBackoff := maxRateLimitBackoff
+	if maxBackoff < minBackoff {
+		maxBackoff = minBackoff
+	}
+	if d > maxBackoff {
+		d = maxBackoff
+	}
+	return d, true
+}
+
+func isLocalCooldown(err error) bool {
+	var lc localCooldownError
+	return errors.As(err, &lc) && lc.IsLocalCooldown()
 }
 
 // New constructs an Observer with safe defaults.
 func New(resolver TrackerResolver, store Store, spawner Spawner, cfg Config) *Observer {
-	o := &Observer{resolver: resolver, store: store, spawner: spawner, tick: cfg.Tick, failureBackoff: cfg.FailureBackoff, clock: cfg.Clock, logger: cfg.Logger, backoffUntil: map[string]time.Time{}}
+	o := &Observer{
+		resolver:             resolver,
+		store:                store,
+		spawner:              spawner,
+		tick:                 cfg.Tick,
+		failureBackoff:       cfg.FailureBackoff,
+		clock:                cfg.Clock,
+		logger:               cfg.Logger,
+		backoffUntil:         map[string]time.Time{},
+		providerBackoffUntil: map[providerHostKey]time.Time{},
+		warnedNoScope:        map[string]bool{},
+	}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
 	}
@@ -166,7 +226,9 @@ func (o *Observer) Poll(ctx context.Context) error {
 			o.logger.Debug("tracker intake: project in failure backoff", "project", project.ID, "until", until)
 			continue
 		}
-		if failed := o.pollProject(ctx, project, seen); failed {
+		if res := o.pollProject(ctx, now, project, seen); res.skipProjectBackoff {
+			continue
+		} else if res.failed {
 			o.backoffUntil[project.ID] = now.Add(o.failureBackoff)
 		} else {
 			delete(o.backoffUntil, project.ID)
@@ -175,26 +237,42 @@ func (o *Observer) Poll(ctx context.Context) error {
 	return nil
 }
 
+type pollResult struct {
+	failed             bool
+	skipProjectBackoff bool
+}
+
 // pollProject returns failed=true for conditions that should be retried after a
 // backoff window rather than logged on every poll.
-func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord, seen map[domain.IssueID]bool) (failed bool) {
+func (o *Observer) pollProject(ctx context.Context, now time.Time, project domain.ProjectRecord, seen map[domain.IssueID]bool) pollResult {
 	cfg := project.Config.TrackerIntake.WithDefaults()
 	if !cfg.Enabled {
-		return false
+		return pollResult{}
 	}
 	if err := cfg.Validate(); err != nil {
 		o.logger.Warn("tracker intake: skipping project with invalid config", "project", project.ID, "err", err)
-		return true
+		return pollResult{failed: true}
 	}
 	repo, ok := trackerRepo(project, cfg)
 	if !ok {
-		o.logger.Warn("tracker intake: skipping project without tracker scope", "project", project.ID, "provider", cfg.Provider, "origin", project.RepoOriginURL)
-		return true
+		if !o.warnedNoScope[project.ID] {
+			o.warnedNoScope[project.ID] = true
+			o.logger.Warn("tracker intake: skipping project without tracker scope", "project", project.ID, "provider", cfg.Provider, "origin", project.RepoOriginURL)
+		} else {
+			o.logger.Debug("tracker intake: skipping project without tracker scope", "project", project.ID, "provider", cfg.Provider, "origin", project.RepoOriginURL)
+		}
+		return pollResult{failed: true}
+	}
+	delete(o.warnedNoScope, project.ID)
+	phKey := providerHostKey{provider: repo.Provider, host: strings.ToLower(strings.TrimSpace(repo.Host))}
+	if until, cooling := o.providerBackoffUntil[phKey]; cooling && now.Before(until) {
+		o.logger.Debug("tracker intake: provider host in rate-limit cooldown", "project", project.ID, "provider", repo.Provider, "host", repo.Host, "until", until)
+		return pollResult{skipProjectBackoff: true}
 	}
 	tracker, err := o.resolver.Resolve(cfg.Provider)
 	if err != nil {
 		o.logger.Warn("tracker intake: no adapter for provider", "project", project.ID, "provider", cfg.Provider, "err", err)
-		return true
+		return pollResult{failed: true}
 	}
 	filter := domain.ListFilter{State: domain.ListOpen, Assignee: cfg.Assignee}
 	if cfg.Label != "" {
@@ -202,13 +280,26 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 	}
 	issues, err := tracker.List(ctx, repo, filter)
 	if err != nil {
+		if backoff, rl := rateLimitBackoff(now, err, o.failureBackoff); rl {
+			until := now.Add(backoff)
+			if prev, exists := o.providerBackoffUntil[phKey]; !exists || until.After(prev) {
+				o.providerBackoffUntil[phKey] = until
+			}
+			if isLocalCooldown(err) {
+				o.logger.Debug("tracker intake: list issues skipped during cooldown", "project", project.ID, "repo", repo.Native, "host", repo.Host, "until", o.providerBackoffUntil[phKey], "err", err)
+			} else {
+				o.logger.Warn("tracker intake: rate limited while listing issues", "project", project.ID, "repo", repo.Native, "host", repo.Host, "until", o.providerBackoffUntil[phKey], "err", err)
+			}
+			return pollResult{skipProjectBackoff: true}
+		}
 		o.logger.Error("tracker intake: list issues failed", "project", project.ID, "repo", repo.Native, "err", err)
-		return true
+		return pollResult{failed: true}
 	}
+	delete(o.providerBackoffUntil, phKey)
 	var spawnFailed bool
 	for _, issue := range issues {
 		if ctx.Err() != nil {
-			return true
+			return pollResult{failed: true}
 		}
 		if issue.State != domain.IssueOpen {
 			continue
@@ -238,7 +329,7 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 		}
 		seen[issueID] = true
 	}
-	return spawnFailed
+	return pollResult{failed: spawnFailed}
 }
 
 func issueMatchesConfig(issue domain.Issue, cfg domain.TrackerIntakeConfig) bool {

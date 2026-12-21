@@ -23,12 +23,139 @@ import (
 // response. Each adapter constructs it with its own sentinel error so
 // errors.Is(err, <adapter>.ErrRateLimited) continues to work.
 type RateLimitError struct {
-	ResetAt    time.Time
-	RetryAfter time.Duration
-	Message    string
+	ResetAt       time.Time
+	RetryAfter    time.Duration
+	Message       string
+	LocalCooldown bool
 	// Sentinel is the adapter-specific error that errors.Is matches
 	// against (e.g. github.ErrRateLimited or gitlab.ErrRateLimited).
 	Sentinel error
+}
+
+// GetRetryAfter exposes the Retry-After hint for observers.
+func (e *RateLimitError) GetRetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.RetryAfter
+}
+
+// GetResetAt exposes the RateLimit-Reset hint for observers.
+func (e *RateLimitError) GetResetAt() time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	return e.ResetAt
+}
+
+// IsLocalCooldown reports whether this error was short-circuited locally by a
+// shared host cooldown gate without sending an outbound HTTP request.
+func (e *RateLimitError) IsLocalCooldown() bool {
+	return e != nil && e.LocalCooldown
+}
+
+const (
+	// DefaultRateLimitCooldown is used when a 429 response lacks both
+	// Retry-After and a future reset header.
+	DefaultRateLimitCooldown = 60 * time.Second
+	// MaxRateLimitCooldown caps a single cooldown window so a bogus or far-future
+	// header cannot stall a host indefinitely.
+	MaxRateLimitCooldown = 15 * time.Minute
+)
+
+// HostCooldownGate tracks per-host HTTP 429 cooldown deadlines shared across
+// clients talking to the same provider instance.
+type HostCooldownGate struct {
+	mu    sync.Mutex
+	now   func() time.Time
+	until map[string]time.Time
+}
+
+// NewHostCooldownGate returns a cooldown gate backed by time.Now.
+func NewHostCooldownGate() *HostCooldownGate {
+	return NewHostCooldownGateWithClock(nil)
+}
+
+// NewHostCooldownGateWithClock returns a cooldown gate using the provided clock.
+func NewHostCooldownGateWithClock(now func() time.Time) *HostCooldownGate {
+	if now == nil {
+		now = time.Now
+	}
+	return &HostCooldownGate{
+		now:   now,
+		until: make(map[string]time.Time),
+	}
+}
+
+// CooldownHostFromURL extracts the normalized host (preserving port) from rawURL.
+func CooldownHostFromURL(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	return normalizeCooldownHost(u.Host)
+}
+
+func normalizeCooldownHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "www.gitlab.com" {
+		return "gitlab.com"
+	}
+	return h
+}
+
+// Check returns the remaining cooldown deadline and duration if host is cooling down.
+func (g *HostCooldownGate) Check(host string) (resetAt time.Time, retryAfter time.Duration, cooling bool) {
+	if g == nil {
+		return time.Time{}, 0, false
+	}
+	key := normalizeCooldownHost(host)
+	if key == "" {
+		return time.Time{}, 0, false
+	}
+	now := g.now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	until, ok := g.until[key]
+	if !ok {
+		return time.Time{}, 0, false
+	}
+	if !now.Before(until) {
+		delete(g.until, key)
+		return time.Time{}, 0, false
+	}
+	return until, until.Sub(now), true
+}
+
+// Record stores a cooldown deadline for host using retryAfter or resetAt hints,
+// never shortening an already-longer active cooldown.
+func (g *HostCooldownGate) Record(host string, retryAfter time.Duration, resetAt time.Time) time.Time {
+	if g == nil {
+		return time.Time{}
+	}
+	key := normalizeCooldownHost(host)
+	if key == "" {
+		return time.Time{}
+	}
+	now := g.now()
+	d := DefaultRateLimitCooldown
+	switch {
+	case retryAfter > 0:
+		d = retryAfter
+	case !resetAt.IsZero() && resetAt.After(now):
+		d = resetAt.Sub(now)
+	}
+	if d > MaxRateLimitCooldown {
+		d = MaxRateLimitCooldown
+	}
+	until := now.Add(d)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if prev, ok := g.until[key]; ok && !until.After(prev) {
+		return prev
+	}
+	g.until[key] = until
+	return until
 }
 
 // Error formats the rate-limit error for logs.

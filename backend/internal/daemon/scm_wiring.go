@@ -9,6 +9,7 @@ import (
 	scmgithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	scmmulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -24,7 +25,7 @@ import (
 // and GitLab providers via a multi Provider dispatcher. Missing credentials
 // for one provider do not prevent the other from starting; the observer is
 // disabled only when no provider has usable credentials.
-func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.Manager, branchStates scmobserve.BranchStateReconciler, gitlabCfg config.GitLabConfig, reviewRefresher *scmReviewRefresher, telemetry ports.EventSink, prWatch prWatchWiring, logger *slog.Logger) <-chan struct{} {
+func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.Manager, branchStates scmobserve.BranchStateReconciler, gitlabCfg config.GitLabConfig, gitlabCooldown *httpkit.HostCooldownGate, reviewRefresher *scmReviewRefresher, telemetry ports.EventSink, prWatch prWatchWiring, logger *slog.Logger) <-chan struct{} {
 	var named []scmmulti.NamedProvider
 
 	ghProvider, ghErr := newGitHubSCMProvider(logger)
@@ -34,7 +35,7 @@ func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.M
 		named = append(named, scmmulti.NamedProvider{Key: "github", Provider: ghProvider})
 	}
 
-	glProvider, glErr := newGitLabSCMProvider(gitlabCfg, logger)
+	glProvider, glErr := newGitLabSCMProviderWithCooldown(gitlabCfg, gitlabCooldown, logger)
 	if glErr != nil {
 		logSCMProviderDisabled(logger, "gitlab", glErr)
 	} else {
@@ -105,6 +106,10 @@ func newGitHubRepoResolver(logger *slog.Logger) ports.GitHubRepositoryResolver {
 }
 
 func newGitLabSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) (*scmgitlab.Provider, error) {
+	return newGitLabSCMProviderWithCooldown(gitlabCfg, nil, logger)
+}
+
+func newGitLabSCMProviderWithCooldown(gitlabCfg config.GitLabConfig, cooldown *httpkit.HostCooldownGate, logger *slog.Logger) (*scmgitlab.Provider, error) {
 	tokens := scmgitlab.FallbackTokenSource{
 		scmgitlab.EnvTokenSource{EnvVars: []string{"AO_GITLAB_TOKEN"}},
 		&scmgitlab.GLabTokenSource{},
@@ -119,6 +124,7 @@ func newGitLabSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) (*
 		Logger:             logger,
 		AllowedHosts:       gitlabCfg.AllowedHosts,
 		HostTokens:         hostTokens,
+		Cooldown:           cooldown,
 	})
 }
 
@@ -135,11 +141,15 @@ func logSCMProviderDisabled(logger *slog.Logger, provider string, err error) {
 // observer (e.g. session service PR claiming). Returns nil when no provider
 // has usable credentials — callers must tolerate a nil SCM.
 func newMultiSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) *scmmulti.Provider {
+	return newMultiSCMProviderWithCooldown(gitlabCfg, nil, logger)
+}
+
+func newMultiSCMProviderWithCooldown(gitlabCfg config.GitLabConfig, cooldown *httpkit.HostCooldownGate, logger *slog.Logger) *scmmulti.Provider {
 	var named []scmmulti.NamedProvider
 	if gh, err := newGitHubSCMProvider(logger); err == nil {
 		named = append(named, scmmulti.NamedProvider{Key: "github", Provider: gh})
 	}
-	if gl, err := newGitLabSCMProvider(gitlabCfg, logger); err == nil {
+	if gl, err := newGitLabSCMProviderWithCooldown(gitlabCfg, cooldown, logger); err == nil {
 		named = append(named, scmmulti.NamedProvider{Key: "gitlab", Provider: gl})
 	}
 	if len(named) == 0 {
@@ -153,12 +163,12 @@ func newMultiSCMProvider(gitlabCfg config.GitLabConfig, logger *slog.Logger) *sc
 // token), the multi-merger still routes to the healthy one — same
 // degrade-gracefully pattern as newMultiSCMProvider. Returns nil when no
 // provider has usable credentials.
-func newMultiSCMMerger(gitlabCfg config.GitLabConfig, logger *slog.Logger) *scmmulti.Merger {
+func newMultiSCMMergerWithCooldown(gitlabCfg config.GitLabConfig, cooldown *httpkit.HostCooldownGate, logger *slog.Logger) *scmmulti.Merger {
 	var named []scmmulti.NamedMerger
 	if gh, err := newGitHubSCMProvider(logger); err == nil {
 		named = append(named, scmmulti.NamedMerger{Key: "github", Merger: gh})
 	}
-	if gl, err := newGitLabSCMProvider(gitlabCfg, logger); err == nil {
+	if gl, err := newGitLabSCMProviderWithCooldown(gitlabCfg, cooldown, logger); err == nil {
 		named = append(named, scmmulti.NamedMerger{Key: "gitlab", Merger: gl})
 	}
 	if len(named) == 0 {

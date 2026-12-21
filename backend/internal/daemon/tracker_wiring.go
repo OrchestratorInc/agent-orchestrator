@@ -10,6 +10,7 @@ import (
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	trackergithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/github"
 	trackergitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/gitlab"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	trackermulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -71,6 +72,10 @@ func (s *ghTokenSource) Token(ctx context.Context) (string, error) {
 // self-managed GitLab issue lookups to the correct host with the correct
 // token. This mirrors the SCM provider's wiring in newGitLabSCMProvider.
 func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
+	return newGitLabTrackerWithCooldown(gitlabCfg, nil)
+}
+
+func newGitLabTrackerWithCooldown(gitlabCfg config.GitLabConfig, cooldown *httpkit.HostCooldownGate) (ports.Tracker, error) {
 	hostTokens := make(map[string]scmgitlab.TokenSource, len(gitlabCfg.HostTokens))
 	for host, token := range gitlabCfg.HostTokens {
 		host = strings.ToLower(strings.TrimSpace(host))
@@ -82,6 +87,7 @@ func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
 		Token:        trackergitlab.DefaultTokenSource(),
 		AllowedHosts: gitlabCfg.AllowedHosts,
 		HostTokens:   hostTokens,
+		Cooldown:     cooldown,
 	})
 }
 
@@ -97,6 +103,10 @@ func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
 // tolerate a nil ports.Tracker (the session service's nil-guard handles
 // this).
 func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.Tracker {
+	return newMultiTrackerWithCooldown(gitlabCfg, nil, logger)
+}
+
+func newMultiTrackerWithCooldown(gitlabCfg config.GitLabConfig, cooldown *httpkit.HostCooldownGate, logger *slog.Logger) ports.Tracker {
 	var named []trackermulti.NamedTracker
 
 	// Probing the environment is a cheap read — no subprocess. Only when no
@@ -112,7 +122,7 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 		named = append(named, trackermulti.NamedTracker{Key: "github", Tracker: &lazyTracker{name: "github", logger: logger, build: newGitHubTracker}})
 	}
 
-	if t, err := newGitLabTracker(gitlabCfg); err != nil {
+	if t, err := newGitLabTrackerWithCooldown(gitlabCfg, cooldown); err != nil {
 		logTrackerDisabled(logger, "gitlab", err)
 	} else {
 		named = append(named, trackermulti.NamedTracker{Key: "gitlab", Tracker: t})

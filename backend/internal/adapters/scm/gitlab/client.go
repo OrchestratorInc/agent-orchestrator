@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -35,9 +36,10 @@ var (
 // finding #4). Callers that only need the category use errors.Is(err,
 // ErrRateLimited); callers needing the exact backoff use errors.As.
 type RateLimitError struct {
-	ResetAt    time.Time
-	RetryAfter time.Duration
-	Message    string
+	ResetAt       time.Time
+	RetryAfter    time.Duration
+	Message       string
+	LocalCooldown bool
 }
 
 // Error formats the rate-limit error for logs.
@@ -70,6 +72,12 @@ func (e *RateLimitError) GetResetAt() time.Time {
 		return time.Time{}
 	}
 	return e.ResetAt
+}
+
+// IsLocalCooldown reports whether this error was short-circuited locally by a
+// shared host cooldown gate without sending an outbound HTTP request.
+func (e *RateLimitError) IsLocalCooldown() bool {
+	return e != nil && e.LocalCooldown
 }
 
 const (
@@ -108,6 +116,7 @@ type ClientOptions struct {
 	Token      TokenSource
 	RESTBase   string
 	UserAgent  string
+	Cooldown   *httpkit.HostCooldownGate
 }
 
 // Client wraps the GitLab REST API v4. It handles auth, ETag caching, and
@@ -117,6 +126,7 @@ type Client struct {
 	tokens    TokenSource
 	restBase  string
 	userAgent string
+	cooldown  *httpkit.HostCooldownGate
 
 	mu       sync.Mutex
 	etagOut  map[string]string
@@ -139,14 +149,40 @@ func NewClient(opts ClientOptions) *Client {
 	if ua == "" {
 		ua = defaultUserAgent
 	}
+	cooldown := opts.Cooldown
+	if cooldown == nil {
+		cooldown = httpkit.NewHostCooldownGate()
+	}
 	return &Client{
 		http:      hc,
 		tokens:    opts.Token,
 		restBase:  base,
 		userAgent: ua,
+		cooldown:  cooldown,
 		etagOut:   make(map[string]string, cacheMaxEntries),
 		bodyOut:   make(map[string][]byte, cacheMaxEntries),
 	}
+}
+
+func (c *Client) doHTTP(req *http.Request) (*http.Response, error) {
+	host := httpkit.CooldownHostFromURL(req.URL.String())
+	if resetAt, retryAfter, cooling := c.cooldown.Check(host); cooling {
+		return nil, &RateLimitError{
+			ResetAt:       resetAt,
+			RetryAfter:    retryAfter,
+			Message:       "host cooldown active",
+			LocalCooldown: true,
+		}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		rle := httpkit.BuildRateLimitError(resp, "", ErrRateLimited)
+		c.cooldown.Record(host, rle.RetryAfter, rle.ResetAt)
+	}
+	return resp, nil
 }
 
 // doRESTWithETag performs a GET with an externally-managed ETag. It does NOT
@@ -164,7 +200,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -223,7 +259,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 		return RESTResponse{}, err
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: %s %s: %w", method, path, err)
 	}
@@ -270,7 +306,7 @@ func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType str
 	if err := c.authorize(ctx, req); err != nil {
 		return RESTResponse{}, err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: POST %s: %w", path, err)
 	}
@@ -306,7 +342,7 @@ func (c *Client) doGET(ctx context.Context, path string, q url.Values) (RESTResp
 		req.Header.Set("If-None-Match", prevETag)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -361,7 +397,7 @@ func (c *Client) doGETRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(req)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +466,7 @@ func (c *Client) doGETPaginated(ctx context.Context, path string, q url.Values, 
 			return false, err
 		}
 		req.Header.Set("User-Agent", c.userAgent)
-		resp, err := c.http.Do(req)
+		resp, err := c.doHTTP(req)
 		if err != nil {
 			return false, err
 		}

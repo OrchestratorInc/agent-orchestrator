@@ -1,6 +1,7 @@
 package trackerintake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -762,5 +763,100 @@ func TestSeenIssueIDsKeepsAMovedSessionsIssue(t *testing.T) {
 	}}
 	if !seenIssueIDs(sessions)["github:acme/demo#12"] {
 		t.Fatal("a moved session still works on its issue elsewhere; intake must not respawn it")
+	}
+}
+
+type hintedRateLimitError struct {
+	retryAfter time.Duration
+	resetAt    time.Time
+	local      bool
+}
+
+func (e hintedRateLimitError) Error() string                { return "rate limited" }
+func (e hintedRateLimitError) GetRetryAfter() time.Duration { return e.retryAfter }
+func (e hintedRateLimitError) GetResetAt() time.Time        { return e.resetAt }
+func (e hintedRateLimitError) IsLocalCooldown() bool        { return e.local }
+
+func TestPollRateLimitCooldownSkipsSameProviderHostAndUsesHint(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		{ID: "gl-1", RepoOriginURL: "https://gitlab.com/acme/one.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gl-2", RepoOriginURL: "https://gitlab.com/acme/two.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gl-self", RepoOriginURL: "https://gitlab.internal:8443/acme/self.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gh-1", RepoOriginURL: "https://github.com/acme/gh.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+	}}
+	tracker := &fakeTracker{
+		failRepos: map[string]error{
+			"acme/one": hintedRateLimitError{retryAfter: 10 * time.Minute},
+		},
+	}
+	var logBuf bytes.Buffer
+	observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{
+		Clock:          func() time.Time { return now },
+		FailureBackoff: time.Minute,
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("first Poll: %v", err)
+	}
+	repoNatives := func(repos []domain.TrackerRepo) string {
+		names := make([]string, len(repos))
+		for i, r := range repos {
+			names[i] = r.Native
+		}
+		return strings.Join(names, ",")
+	}
+	wantFirst := "acme/one,acme/self,acme/gh"
+	if got := repoNatives(tracker.repos); got != wantFirst {
+		t.Fatalf("first poll repos = %v, want %v", got, wantFirst)
+	}
+	if strings.Contains(logBuf.String(), "level=ERROR") {
+		t.Fatalf("unexpected ERROR log on rate-limit cooldown: %s", logBuf.String())
+	}
+
+	now = now.Add(2 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("second Poll: %v", err)
+	}
+	wantSecond := "acme/one,acme/self,acme/gh,acme/self,acme/gh"
+	if got := repoNatives(tracker.repos); got != wantSecond {
+		t.Fatalf("second poll repos during 10m hint = %v, want %v", got, wantSecond)
+	}
+
+	now = now.Add(8 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("third Poll: %v", err)
+	}
+	if len(tracker.repos) != 8 {
+		t.Fatalf("third poll total calls = %d, want 8 (gitlab.com resumed after 10m)", len(tracker.repos))
+	}
+}
+
+func TestPollWarnsOnceForMissingTrackerScope(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		{ID: "no-scope", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+	}}
+	var logBuf bytes.Buffer
+	observer := New(singleResolver(&fakeTracker{}), store, &fakeSpawner{}, Config{
+		Clock:          func() time.Time { return now },
+		FailureBackoff: time.Minute,
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("first Poll: %v", err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("second Poll: %v", err)
+	}
+	logs := logBuf.String()
+	if got := strings.Count(logs, `level=WARN msg="tracker intake: skipping project without tracker scope"`); got != 1 {
+		t.Fatalf("WARN count = %d, want 1; logs:\n%s", got, logs)
+	}
+	if got := strings.Count(logs, `level=DEBUG msg="tracker intake: skipping project without tracker scope"`); got != 1 {
+		t.Fatalf("DEBUG count = %d, want 1; logs:\n%s", got, logs)
 	}
 }
