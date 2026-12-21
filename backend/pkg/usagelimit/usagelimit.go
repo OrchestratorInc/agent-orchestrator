@@ -211,7 +211,7 @@ func Kind(message string) string {
 var (
 	status429Pattern    = regexp.MustCompile(`(?i)(?:\(\s*429\s*\)|\b(?:http|status(?:[_\s-]?code)?|code|error)\s*[:=]?\s*429\b|\b429\b\s*(?:too many requests|rate[_\s-]?limit|usage[_\s-]?limit))`)
 	apiError429Pattern  = regexp.MustCompile(`(?i)\bapi\s+error\b[^\n]*\b429\b`)
-	rateLimitPattern    = regexp.MustCompile(`(?i)\b(?:rate[_\s-]?limit(?:_error|\s+(?:reached|exceeded|hit|error))|too many requests|request(?:s)?\s+throttl(?:ed|ing)|api\s+throttl(?:ed|ing))\b`)
+	rateLimitPattern    = regexp.MustCompile(`(?i)\b(?:rate_limit_error|rate[_\s-]?limit\s+(?:reached|exceeded|hit)|too many requests|request(?:s)?\s+throttl(?:ed|ing)|api\s+throttl(?:ed|ing))\b`)
 	usageLimitInMessage = regexp.MustCompile(`(?i)\b(?:usage\s+limit|quota\s+(?:exceeded|exhausted|limit)|out of usage|usage credits|available quota)\b`)
 	resetWallClock      = regexp.MustCompile(`(?i)\b(?:will\s+)?resets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)`)
 	resetBareClock      = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+((?:tomorrow\s+)?(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*\([^)]+\))?)`)

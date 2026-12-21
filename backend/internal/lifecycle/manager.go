@@ -832,6 +832,12 @@ retryProjection:
 			m.closeFailedTerminalTurn(ctx, rec, s, now)
 		}
 	}
+	staleBeforeIdle := !s.Timestamp.IsZero() &&
+		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
+		s.Timestamp.Before(rec.Activity.LastActivityAt)
+	parentAt := parentActivityTimestamp(rec)
+	staleBeforeParent := s.SubagentID == "" && !s.Timestamp.IsZero() &&
+		!parentAt.IsZero() && s.Timestamp.Before(parentAt)
 	resetConversationCheckpoint :=
 		nativeIdentityChanged ||
 			(s.AgentSessionID != "" && s.LaunchID != "" &&
@@ -846,7 +852,9 @@ retryProjection:
 		checkpoint.ConversationCheckpointGeneration = ""
 		checkpoint.ConversationCheckpointNativeID = ""
 		checkpoint.ConversationCheckpointTurnID = ""
-		checkpoint.UsageLimit = nil
+		if !staleBeforeIdle && !staleBeforeParent {
+			checkpoint.UsageLimit = nil
+		}
 		if nativeIdentityChanged {
 			checkpoint.NativeTranscriptPath = ""
 			checkpoint.ConversationCheckpointUnsettled = false
@@ -1044,13 +1052,10 @@ retryProjection:
 	// spawn's seeded idle is not a signal, so an early first hook still lands,
 	// and an exited session stays resumable.
 	lateSignal := false
-	staleBeforeIdle := !s.Timestamp.IsZero() &&
-		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
-		s.Timestamp.Before(rec.Activity.LastActivityAt)
 	if s.Valid && s.State != domain.ActivityExited && staleBeforeIdle {
 		s.Valid, lateSignal = false, true
 	}
-	if s.SubagentID == "" && !lateSignal && !staleBeforeIdle {
+	if s.SubagentID == "" && !lateSignal && !staleBeforeIdle && !staleBeforeParent {
 		if s.UsageLimit != nil {
 			checkpoint.UsageLimit = s.UsageLimit
 		} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||
