@@ -843,6 +843,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// pass (ReconcileRuntime, after Chat reviewer recovery) settles runs a
 	// previous daemon left in progress.
 	lcStack.runtimeReaper.BindReviewers(reviewSvc.ReviewerObserver())
+	sessionSvc.SetOrchestratorMode(settingsSvc.OrchestratorMode)
 	sessionSvc.SetMoveNoter(chatSvc)
 	if usage != nil {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
@@ -1456,7 +1457,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			wired.SetUsageFlusher(usagePipeline)
 		}
 	}
-	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, log)
+	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, prWatchWiring{
+		allowed: cfg.PRWatch,
+		enabled: func(ctx context.Context) bool {
+			return settingsSvc.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
+		},
+		matched:  healthLoop.Poke,
+		watching: followUpSvc.SetPRWatching,
+	}, log)
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	// A nil service leaves the route answering 501, so chat PR links fall
