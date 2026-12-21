@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming, type SharedValue } from "react-native-reanimated";
+import { useScreenActive } from "../screenActivity";
+import { useForeground } from "../useForeground";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** One sweep across the label, as the desktop's `.chat-working-shimmer`. */
@@ -46,8 +48,8 @@ function hex(color: string): number[] | undefined {
  *
  * Each slice is a clipping window moved with a transform while the copy inside
  * it is moved back by the same amount, so the words hold still and only the
- * light travels, on the UI thread. Under Reduce Motion, or when `active` is off,
- * the label is plain text.
+ * light travels, on the UI thread. Under Reduce Motion, when `active` is off, or
+ * while the chat can't be seen, the label is plain text.
  */
 export function ShimmerText({ text, style, color, highlight, active }: {
 	text: string;
@@ -57,9 +59,12 @@ export function ShimmerText({ text, style, color, highlight, active }: {
 	active: boolean;
 }) {
 	const reduceMotion = useReducedMotion();
+	// Under another screen, or with the app in the background, the sweep stops, as the lattice does.
+	const seen = useScreenActive();
+	const foreground = useForeground();
 	const [width, setWidth] = useState(0);
 	const progress = useSharedValue(0);
-	const sweeping = active && !reduceMotion && width > 0;
+	const sweeping = active && seen && foreground && !reduceMotion && width > 0;
 	useEffect(() => {
 		if (!sweeping) return;
 		progress.value = 0;

@@ -165,6 +165,8 @@ import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
+import { useScreenActive } from "../screenActivity";
+import { useForeground } from "../useForeground";
 
 /** A starting session's checklist and where it sits; see ChatSessionScreen. */
 export type TimelineStartup = { view: SessionStartupView; visible: boolean; onRetry?(): void; retrying?: boolean };
@@ -1894,7 +1896,8 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	const failed = isFailedCall(activity);
 	const single = files.length === 1 ? files[0] : undefined;
 	const fallbackPatch = activity.detail?.patchOutput;
-	const expandable = single ? Boolean(single.patch || fallbackPatch) : files.length > 0 || Boolean(fallbackPatch);
+	// A single file without a patch still opens, onto its row: the full path, and a rename's old one.
+	const expandable = files.length > 0 || Boolean(fallbackPatch);
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
@@ -1906,6 +1909,7 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 			{single?.patch ? <PatchBlock patch={single.patch} truncated={single.patchTruncated} label={single.path} /> : null}
 			{files.length > 1 ? files.map((file) => <FileChangeRow key={`${file.oldPath ?? ""}:${file.path}`} file={file} />) : null}
 			{fallbackPatch && !single?.patch ? <PatchBlock patch={fallbackPatch} truncated={activity.detail?.patchOutputTruncated} /> : null}
+			{single && !single.patch && !fallbackPatch ? <FileChangeRow file={single} /> : null}
 		</StepBodyLine> : null}
 	</View>;
 }
@@ -2231,11 +2235,17 @@ function LiveStatusRow({ turn, step, stepStartedAt, blocked, writing }: {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	const [nowMs, setNowMs] = useState(() => Date.now());
+	// The clock ticks only while the chat can be seen and the app is in front; coming
+	// back, it reads the time at once, so the label is right before the next tick.
+	const seen = useScreenActive();
+	const foreground = useForeground();
+	const ticking = seen && foreground;
 	useEffect(() => {
+		if (!ticking) return;
 		setNowMs(Date.now());
 		const timer = setInterval(() => setNowMs(Date.now()), 1_000);
 		return () => clearInterval(timer);
-	}, []);
+	}, [ticking]);
 	// Per step: the row stays one line until the reader opens it, and the next step starts closed.
 	const [openStep, setOpenStep] = useState<string | undefined>(undefined);
 	// A finished step stays a moment before it moves up. It says what it did ("Read

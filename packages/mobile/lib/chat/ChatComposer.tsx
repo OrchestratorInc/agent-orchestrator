@@ -19,6 +19,7 @@ import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
+import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import type { ComposerMachineState } from "../machineFreshness";
@@ -42,7 +43,7 @@ import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
-import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, stopDiscFill, useComposerFieldSize } from "./composerStyles";
 import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./useComposerEditor";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
@@ -1482,7 +1483,7 @@ const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, rig
 function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; compact?: boolean; children: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
-	return <Pressable
+	const chip = <Pressable
 		accessibilityRole="button"
 		accessibilityLabel={accessibilityLabel}
 		accessibilityHint={accessibilityHint}
@@ -1497,6 +1498,9 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact,
 		<ComposerGlass radius={CHIP_HEIGHT / 2} />
 		{children}
 	</Pressable>;
+	// Android floats the chip on a shadow. The capsule clips (it rounds the ripple), so
+	// the shadow sits on a wrapper outside it, where the clip can't cut it away.
+	return Platform.OS === "android" ? <View style={styles.chipShadow}>{chip}</View> : chip;
 }
 
 const NO_OPTIONS: ChatConfigOption[] = [];
@@ -1526,6 +1530,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// A capsule; the glass fills it on iOS 26, so the fill drops out there.
 	chip: { height: CHIP_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated, borderWidth: composerGlassSupported ? 0 : rowDividerWidth, borderColor: t.borderDefault },
 	compactChip: { paddingHorizontal: CHIP_PEOPLE_INSET },
+	chipShadow: { borderRadius: radius.pill, borderCurve: "continuous", boxShadow: FLOATING_SHADOW_TIGHT },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
@@ -1545,7 +1550,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// left the dictate glyph blank after the stop glyph when a turn ended.
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
-	roundStop: Platform.OS === "android" ? { backgroundColor: t.bgElevated } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
+	roundStop: Platform.OS === "android" ? { backgroundColor: stopDiscFill(t) } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
 	// Retry while the machine can't be reached: the danger tint, so the one
 	// thing that can be done reads at once.
 	roundRetry: { backgroundColor: t.tintRed },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityStepLabel, liveStepText, stepTense } from "../../../shared/chat/activity-summary";
+import { activityStepLabel, fileBasename, liveStepText, stepTense } from "../../../shared/chat/activity-summary";
 import { urlHost } from "../../../shared/chat/url-host";
 import type { ConversationActivity } from "./types";
 
@@ -52,5 +52,20 @@ describe("urlHost", () => {
 		expect(urlHost("https://[::1]:8443/")).toBe("[::1]:8443");
 		expect(urlHost("ftp://example.com")).toBeUndefined();
 		expect(urlHost("not a url")).toBeUndefined();
+	});
+
+	it("ends the host at a backslash and reads ports as numbers, as URL does", () => {
+		expect(urlHost("https://example.com\\docs\\guide")).toBe("example.com");
+		expect(urlHost("https://example.com:00443/a")).toBe("example.com");
+		expect(urlHost("https://example.com:08443/a")).toBe("example.com:8443");
+		expect(urlHost("https://example.com:70000/a")).toBeUndefined();
+	});
+});
+
+describe("fileBasename", () => {
+	it("names the file in a POSIX or a Windows path", () => {
+		expect(fileBasename("/repo/src/main.ts")).toBe("main.ts");
+		expect(fileBasename("C:\\repo\\src\\main.ts")).toBe("main.ts");
+		expect(fileBasename("src/lib/")).toBe("lib");
 	});
 });

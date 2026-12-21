@@ -82,8 +82,9 @@ export function fileChangeIcon(status: string | undefined): StepIcon {
 }
 
 export function fileBasename(path: string): string {
-	const trimmed = path.replace(/\/+$/, "");
-	return trimmed.slice(trimmed.lastIndexOf("/") + 1) || path;
+	// Either separator, so a Windows path ("C:\\repo\\main.ts") names its file too.
+	const trimmed = path.replace(/[\\/]+$/, "");
+	return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1) || path;
 }
 
 /** A step as a row names it: what happened, then what it happened to. */
