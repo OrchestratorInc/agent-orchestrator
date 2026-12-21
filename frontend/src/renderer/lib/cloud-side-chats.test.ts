@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
-import type { CloudCpSideChat, CloudCpSideChatEvent } from "./cloud-cp/types";
-import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
+import type { CloudCpSideChat, CloudCpSideChatEvent, CloudCpSubagent } from "./cloud-cp/types";
+import { CLOUD_SIDE_CHAT_MAX_ATTACHMENTS, cloudAttachmentIdOf, cloudSide, cloudSideChatBackend, cloudSubagentSession, cloudSubagentSide, foldSideChatEvents, type CloudSideChatClient } from "./cloud-side-chats";
+import { unloadedSubagents } from "../components/chat/subagent-team";
 
 const sideChat: CloudCpSideChat = {
 	id: "side-1", sessionId: "session-1", label: "Side chat 1", manualLabel: false, state: "ready", contextMode: "reconstructed",
@@ -94,6 +95,25 @@ describe("cloudSideChatBackend", () => {
 		const result = await backend.send("session-1", "side-1", { text: "hello", clientMessageId: "client-1" });
 		expect(cp.sendSideChatMessage).toHaveBeenCalledWith("org", "session-1", "side-1", { text: "agent: hello" }, { idempotencyKey: "client-1" });
 		expect(result.data?.turn).toMatchObject({ id: "turn-1", clientMessageId: "client-1" });
+	});
+
+	it("lists a session's subagents where a backend is given them, and reads one by its own id", async () => {
+		const subagent: CloudCpSubagent = {
+			id: "sub-1", sessionId: "session-1", name: "Audit", agent: "codex", model: "gpt-5.5", state: "working",
+			startedByAgent: true, createdAt: "2026-12-09T10:00:00Z", updatedAt: "2026-12-09T10:01:00Z",
+		};
+		const cp = client();
+		const backend = cloudSideChatBackend({ client: cp, orgId: "org", toMessage, listSides: async () => [cloudSubagentSide(subagent)] });
+		expect((await backend.list("session-1")).data?.sides).toEqual([expect.objectContaining({ id: "sub-1", label: "Audit", state: "ready", hasWork: true })]);
+		expect(cp.listSideChats).not.toHaveBeenCalled();
+		expect((await backend.snapshot("session-1", "sub-1")).data?.snapshot.side.label).toBe("Audit");
+		expect(cloudSubagentSide({ ...subagent, ended: true }).state).toBe("closed");
+
+		const states = (["working", "needs_input", "done", "stopped", "failed"] as const).map((state) => {
+			const [ref] = unloadedSubagents([], new Map(), new Map([["sub-1", cloudSubagentSession({ ...subagent, state })]]));
+			return ref.launch.status === "cancelled" ? "stopped" : ref.steps.find((step) => step.id.endsWith(":run"))?.status;
+		});
+		expect(states).toEqual(["running", "pending", "completed", "stopped", "stopped"]);
 	});
 
 	it("refuses a message carrying more files than the Cloud contract allows, before calling the control plane", async () => {

@@ -1,7 +1,7 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
@@ -72,7 +72,8 @@ import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
-import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
+import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSubagentSession, cloudSubagentSide } from "../../lib/cloud-side-chats";
+import type { SubagentSession } from "./subagent-team";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
@@ -90,7 +91,7 @@ import { clearMentionFocus, mentionFallbackEvents, mentionMessageId, useMentionF
 import { useCloudInboxSupport } from "../../hooks/useCloudNotifications";
 import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useWindowAttention } from "../../hooks/useWindowAttention";
-import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse } from "../../lib/cloud-cp/types";
+import type { CloudCpAside, CloudCpAsideListResponse, CloudCpMentionCandidates, CloudCpNotificationListResponse, CloudCpSubagent } from "../../lib/cloud-cp/types";
 import {
 	ASIDE_REPLY_EVENT,
 	ASIDE_STATE_EVENTS,
@@ -2031,6 +2032,22 @@ function modelsRetryDelay(failures: number, error: unknown): number {
 
 const COMPOSER_FILES_STALE_MS = 30_000;
 
+const NO_CLOUD_SUBAGENTS: ReadonlyMap<string, SubagentSession> = new Map();
+const CloudSubagentChats = createContext<ReturnType<typeof useIndependentSideChats> | undefined>(undefined);
+
+function CloudSubagentChat({ sessionId }: { sessionId: string }) {
+	const chats = useContext(CloudSubagentChats);
+	const latest = useRef(chats);
+	latest.current = chats;
+	useEffect(() => {
+		latest.current?.show(sessionId);
+		return () => latest.current?.hide();
+	}, [sessionId]);
+	return chats?.visible && chats.activeId === sessionId ? chats.panel : null;
+}
+
+const renderCloudSubagentChat = (sessionId: string) => <CloudSubagentChat sessionId={sessionId} />;
+
 export function CloudSessionChatSurface({
 	session,
 	headerActions,
@@ -3283,21 +3300,13 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
-	const subagentPanel = useMemo(
-		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
-			? undefined
-			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
-		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
-	);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
 	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
 	const sideSnapshotRef = useRef(snapshot);
 	sideSnapshotRef.current = snapshot;
 	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
-	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
-		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage,
-		toMessage: (request: SideChatSendRequest) => {
+	const toSideMessage = useCallback((request: SideChatSendRequest) => {
 			const extra = btwExtras.current.get(request.clientMessageId);
 			const excerpts = (request.references ?? []) as ChatDraftExcerptReference[];
 			const fileReferences = extra?.fileReferences ?? [];
@@ -3313,8 +3322,19 @@ export function CloudSessionChatSurface({
 				...(content.length ? { displayText: body, content } : {}),
 				...(attachmentIds.length ? { attachmentIds } : {}),
 			};
+	}, []);
+	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage, toMessage: toSideMessage,
+	}) : undefined, [client, cloud?.orgId, toSideMessage]);
+	const [cloudSubagents, setCloudSubagents] = useState<CloudCpSubagent[]>();
+	const subagentBackend = useMemo(() => cloud ? cloudSideChatBackend({
+		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage, toMessage: toSideMessage,
+		listSides: async (sessionId) => {
+			const { subagents } = await client.listSubagents(cloud.orgId, sessionId);
+			setCloudSubagents((current) => JSON.stringify(current) === JSON.stringify(subagents) ? current : subagents);
+			return subagents.map(cloudSubagentSide);
 		},
-	}) : undefined, [client, cloud?.orgId]);
+	}) : undefined, [client, cloud?.orgId, toSideMessage]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
@@ -3350,6 +3370,30 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	const subagentsHosted = Boolean(cloud && ready && subagentBackend && subagentContainer !== undefined && onRevealSubagents && onSubagentsAvailableChange);
+	const subagentChats = useIndependentSideChats(
+		session.id, models, [], stageSideAttachments, false, subagentsHosted,
+		(annotation) => {
+			onSelectChat?.();
+			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
+		},
+		undefined,
+		false,
+		undefined,
+		subagentBackend,
+		sideComposerOptions,
+		false,
+	);
+	const subagentSessions = useMemo(
+		() => cloudSubagents?.length ? new Map(cloudSubagents.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NO_CLOUD_SUBAGENTS,
+		[cloudSubagents],
+	);
+	const subagentPanel = useMemo(
+		() => subagentContainer === undefined || !onRevealSubagents || !onSubagentsAvailableChange
+			? undefined
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models, sessions: subagentSessions, chat: renderCloudSubagentChat },
+		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer, subagentSessions],
+	);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
 	// The inspector hides its Side chat tab while this surface will not host side
 	// chats, such as when a shared session's role turns to viewer.
@@ -3602,6 +3646,7 @@ export function CloudSessionChatSurface({
 		{accountSwitch.dialog}
 		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
+		<CloudSubagentChats.Provider value={subagentChats}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -3952,6 +3997,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</CloudSubagentChats.Provider>
 		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>

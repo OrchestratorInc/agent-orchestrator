@@ -5742,9 +5742,11 @@ export function Timeline({
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
+	const hostSubagentSessions = subagentPanel?.sessions;
+	const shownSubagentSessions = hostSubagentSessions ?? subagentSessions;
 	const unloaded = useMemo(
-		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
-		[snapshot.items, subagentSessions, workerUpdateIndex],
+		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, shownSubagentSessions),
+		[snapshot.items, shownSubagentSessions, workerUpdateIndex],
 	);
 	const subagents = useMemo(
 		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
@@ -7352,14 +7354,14 @@ export function Timeline({
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
 		<ChatSubagentLinks open={openSubagentSession}>
-		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
+		{!hostSubagentSessions && (hasSubagentSpawns || (hasOlder && subagentPanelEnabled)) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
 		{subagentPanel?.container ? createPortal(
 			// A search match in a child's step opens the child here, so its folds read the
 			// revealed row the way the timeline's do.
 			<RevealedChatActivity.Provider value={revealedActivity}>
 			<SubagentPanel
 				subagents={subagents}
-				sessions={subagentSessions}
+				sessions={shownSubagentSessions}
 				openId={openSubagentId}
 				onOpen={setOpenSubagentId}
 				onBack={closeSubagent}
@@ -7367,6 +7369,7 @@ export function Timeline({
 				models={subagentPanel.models}
 				disclosureOverrides={activityDisclosureOverrides}
 				onDisclosureChange={onActivityDisclosureChange}
+				chat={subagentPanel.chat}
 			/>
 			</RevealedChatActivity.Provider>,
 			subagentPanel.container,

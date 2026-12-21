@@ -8,7 +8,7 @@
  * instructions from the parent agent.
  */
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Plus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -53,6 +53,8 @@ export type SubagentPanelHost = {
 	onAvailableChange: (available: boolean) => void;
 	/** The chat's model catalog, so the read-only composer draws the side chat's model control. */
 	models?: ChatModel[];
+	sessions?: ReadonlyMap<string, SubagentSession>;
+	chat?: (sessionId: string) => ReactNode;
 };
 
 export function SubagentPanel({
@@ -65,6 +67,7 @@ export function SubagentPanel({
 	models = NO_MODELS,
 	disclosureOverrides,
 	onDisclosureChange,
+	chat,
 }: {
 	subagents: readonly SubagentRef[];
 	/** The sessions of the subagents Orchestrator runs. */
@@ -78,6 +81,7 @@ export function SubagentPanel({
 	models?: ChatModel[];
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
+	chat?: (sessionId: string) => ReactNode;
 }) {
 	const agents = useMemo(
 		() => subagents.map((ref) => readSubagent(ref.launch, ref.steps, ref.live, ref.stopped)),
@@ -117,7 +121,19 @@ export function SubagentPanel({
 			data-testid="subagent-panel"
 			className="cursor-chat-surface flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background [font-size:14px]"
 		>
-			{open ? (
+			{open && chat && launchedSession(open.launch) ? (
+				<>
+					<SubagentHeader
+						agent={open}
+						session={sessions?.get(launchedSession(open.launch)!)}
+						harness={harness}
+						now={now}
+						onBack={back}
+						autoFocusBack={focusBackFor === open.launch.id}
+					/>
+					{chat(launchedSession(open.launch)!)}
+				</>
+			) : open ? (
 				<SubagentConversation
 					key={launchedSession(open.launch) ?? open.launch.id}
 					agent={open}
@@ -254,6 +270,55 @@ function SubagentListRow({
 	);
 }
 
+function SubagentHeader({
+	agent,
+	session,
+	parentTitle,
+	harness,
+	now,
+	onBack,
+	autoFocusBack,
+}: {
+	agent: Subagent;
+	session?: SubagentSession;
+	parentTitle?: string;
+	harness?: string;
+	now: number;
+	onBack: () => void;
+	autoFocusBack: boolean;
+}) {
+	const { t } = useTranslation();
+	const elapsed = elapsedLabel(agent, now);
+	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
+	const backButton = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (autoFocusBack) backButton.current?.focus();
+	}, [autoFocusBack]);
+	return (
+		<div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border py-1.5 pl-1.5 pr-3">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
+						<ArrowLeft aria-hidden="true" className="size-icon-sm" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{backLabel}</TooltipContent>
+			</Tooltip>
+			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
+			<span className="flex min-w-0 flex-1 items-baseline gap-2">
+				{parentTitle ? <span className="min-w-0 shrink truncate text-xs text-muted-foreground">{parentTitle} /</span> : null}
+				<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
+					{agent.title}
+				</h3>
+				<SubagentTypeLabel agent={agent} />
+				{session?.model ? <span className="shrink-0 text-caption text-passive">{session.model}</span> : null}
+			</span>
+			<StateGlyph state={agent.state} />
+			{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
+		</div>
+	);
+}
+
 /** One child's conversation under a header that leads back to the list. */
 function SubagentConversation({
 	agent,
@@ -320,12 +385,6 @@ function SubagentConversation({
 		},
 		[nested],
 	);
-	const elapsed = elapsedLabel(agent, now);
-	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
-	const backButton = useRef<HTMLButtonElement>(null);
-	useEffect(() => {
-		if (autoFocusBack) backButton.current?.focus();
-	}, [autoFocusBack]);
 	const nestedLaunch = nested?.launches.find((entry) => entry.id === openNested);
 	if (nested && nestedLaunch) {
 		return (
@@ -349,27 +408,7 @@ function SubagentConversation({
 
 	return (
 		<>
-			<div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border py-1.5 pl-1.5 pr-3">
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
-							<ArrowLeft aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent>{backLabel}</TooltipContent>
-				</Tooltip>
-				<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
-				<span className="flex min-w-0 flex-1 items-baseline gap-2">
-					{parentTitle ? <span className="min-w-0 shrink truncate text-xs text-muted-foreground">{parentTitle} /</span> : null}
-					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
-						{agent.title}
-					</h3>
-					<SubagentTypeLabel agent={agent} />
-					{session?.model ? <span className="shrink-0 text-caption text-passive">{session.model}</span> : null}
-				</span>
-				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
-			</div>
+			<SubagentHeader agent={agent} session={session} parentTitle={parentTitle} harness={harness} now={now} onBack={onBack} autoFocusBack={autoFocusBack} />
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div
 				ref={transcript}

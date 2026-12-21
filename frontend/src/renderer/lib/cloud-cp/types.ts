@@ -1276,6 +1276,24 @@ export interface CloudCpSideChat {
 	updatedAt: string;
 }
 
+export interface CloudCpSubagent {
+	id: string;
+	sessionId: string;
+	parentId?: string;
+	name: string;
+	agent: string;
+	model?: string;
+	effort?: string;
+	state: "working" | "needs_input" | "done" | "stopped" | "failed";
+	result?: string;
+	startedByAgent: boolean;
+	ended?: boolean;
+	worktreePath?: string;
+	worktreeBranch?: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
 /** POST /orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages. */
 export interface CloudCpSideChatMessageRequest {
 	text: string;

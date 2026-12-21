@@ -50,6 +50,7 @@ const cloudMocks = vi.hoisted(() => ({
 	startInterfaceTransition: vi.fn(),
 	resolveFileReference: vi.fn(),
 	listSideChats: vi.fn(),
+	listSubagents: vi.fn(async () => ({ subagents: [] })),
 	createSideChat: vi.fn(),
 	updateSideChat: vi.fn(),
 	closeSideChat: vi.fn(),
@@ -3952,6 +3953,20 @@ describe("CloudSessionChatSurface", () => {
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
 			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
+	});
+
+	it("lists the session's Cloud subagents in the Subagents tab", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
+		cloudMocks.listSubagents.mockResolvedValue({ subagents: [{
+			id: "sub-1", sessionId: session.id, name: "Audit", agent: "codex", state: "working", startedByAgent: true,
+			createdAt: session.updatedAt, updatedAt: session.updatedAt,
+		}] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
+			subagentContainer={document.createElement("div")} onRevealSubagents={vi.fn()} onSubagentsAvailableChange={vi.fn()} /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel?.sessions.get("sub-1")).toMatchObject({ displayName: "Audit", harness: "codex", status: "working" }));
+		expect(cloudMocks.listSubagents).toHaveBeenCalledWith("org-1", session.id);
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {
