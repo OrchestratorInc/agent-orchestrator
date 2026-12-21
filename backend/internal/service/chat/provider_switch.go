@@ -634,7 +634,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	} else if !found {
 		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
 	} else if request.TargetHarness != domain.HarnessClaudeCode && box.Root(stored.Metadata.WorkspacePath) != "" {
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrWalledHarness.Error()}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrWalledUnsupported.Error()}
 	} else if request.ResetContext && domain.NormalizeSessionMode(stored.Mode) != domain.SessionModeChat {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "fresh sessions require Chat mode"}
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {
