@@ -413,9 +413,10 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 };
 
 /** Each character's body with nothing in its hands, for places that show only who a bot is. */
-export const PLAIN_FIGURES = Object.fromEntries(
-	Object.entries(FIGURES).map(([character, figure]) => [character, { shape: figure.shape, pieces: [], rest: (t: Targets) => hands(t), play: () => {} }]),
-) as Record<BotCharacter, Figure>;
+export const PLAIN_FIGURES = {} as Record<BotCharacter, Figure>;
+for (const character of Object.keys(FIGURES) as BotCharacter[]) {
+	PLAIN_FIGURES[character] = { shape: FIGURES[character].shape, pieces: [], rest: (t) => hands(t), play: () => {} };
+}
 
 /**
  * Thinking, for as long as a turn runs: it sways, breathes, looks about and up,
