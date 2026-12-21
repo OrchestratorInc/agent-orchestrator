@@ -25,7 +25,7 @@ type browserInput struct {
 	Args   []string `json:"args,omitempty" jsonschema:"Arguments and flags as separate strings"`
 }
 
-func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput) (*mcp.CallToolResult, any, error) {
+func (s *server) callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput) (*mcp.CallToolResult, any, error) {
 	action := input.Action
 	if action == "" || strings.HasPrefix(action, "-") || strings.ContainsAny(action, " \t\r\n") || action == "chrome" || action == "target" {
 		return nil, nil, errors.New("expected a browser page action")
@@ -43,9 +43,13 @@ func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput
 	}
 	var screenshot string
 	if action == "screenshot" {
-		_, dir, _, err := config.ResolvePaths()
-		if err != nil {
-			return nil, nil, err
+		dir := s.cfg.DataDir
+		if dir == "" {
+			_, resolved, _, err := config.ResolvePaths()
+			if err != nil {
+				return nil, nil, err
+			}
+			dir = resolved
 		}
 		scratch, err := os.MkdirTemp(dir, "browser-shot-")
 		if err != nil {
@@ -56,6 +60,7 @@ func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput
 		args = append(args, screenshot)
 	}
 	cmd := process.CommandContext(ctx, exe, args...)
+	cmd.Env = s.browserEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -80,4 +85,35 @@ func callBrowser(ctx context.Context, _ *mcp.CallToolRequest, input browserInput
 		content = append(content, mcpText(text))
 	}
 	return &mcp.CallToolResult{Content: content}, nil, nil
+}
+
+func (s *server) browserEnv() []string {
+	entries := []struct{ name, value string }{
+		{"AO_SESSION_ID", s.cfg.sessionID()},
+		{"AO_BROWSER_CAPABILITY", strings.TrimSpace(s.cfg.BrowserCapability)},
+		{"AO_AGENT_BROWSER_URL", strings.TrimSpace(s.cfg.AgentBrowserURL)},
+		{"AO_DATA_DIR", s.cfg.DataDir},
+		{"AO_RUN_FILE", s.cfg.RunFile},
+		{"AO_SIDE_CONVERSATION_ID", strings.TrimSpace(s.cfg.SideConversationID)},
+		{agentTokenEnv, strings.TrimSpace(s.cfg.Token)},
+	}
+	managed := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		managed[e.name] = struct{}{}
+	}
+	base := os.Environ()
+	out := make([]string, 0, len(base)+len(entries))
+	for _, pair := range base {
+		name, _, _ := strings.Cut(pair, "=")
+		if _, ok := managed[name]; ok {
+			continue
+		}
+		out = append(out, pair)
+	}
+	for _, e := range entries {
+		if e.value != "" {
+			out = append(out, e.name+"="+e.value)
+		}
+	}
+	return out
 }
