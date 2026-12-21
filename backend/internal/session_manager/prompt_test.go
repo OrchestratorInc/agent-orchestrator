@@ -181,7 +181,7 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"project_instructions_update",
 		`ao project set-config mer --agent-rules "<text>"`,
 		"## Git and PRs/MRs",
-		"Do not merge or rebase the base branch, or a stacked parent's branch, into your PR/MR unless it has a merge conflict or someone asks. To retry a flaky check, use the CI provider's retry (for GitHub Actions, `gh run rerun <run-id> --failed`; for GitLab or external checks, their own retry); never push an empty commit to re-trigger CI.",
+		"Do not merge or rebase the base branch, or a stacked parent's branch, into your PR/MR unless it has a merge conflict, someone asks, or the base branch requires PRs/MRs to be up to date before merging (then update it once, when it is otherwise ready). To retry a flaky check, use the CI provider's retry (for GitHub Actions, `gh run rerun <run-id> --failed`; for GitLab or external checks, their own retry); never push an empty commit to re-trigger CI.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing %q:\n%s", want, got)
