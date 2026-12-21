@@ -168,12 +168,13 @@ export function interfaceTransitionNextPoll(args: {
 	// 404 at 300ms indefinitely. 401/403/429 never reach the scheduler: the hook
 	// stops polling on those (see `shouldKeepPolling`), because retrying a
 	// rejected password arms the lockout.
+	const provisioning = args.status?.reasonCode === "WORKSPACE_PROVISIONING";
 	return interfaceTransitionPollDelay({
 		blocked: Boolean(mobileInterfaceTransitionRecoveryMessage(args.status?.transition)),
 		live: mobileInterfaceTransitionIsActive(args.status?.transition),
 		livePollMs: 300,
-		readinessPending: nativeSessionReadinessPending(args.status),
-		readinessAttempts: args.readinessAttempts ?? 0,
+		readinessPending: provisioning || nativeSessionReadinessPending(args.status),
+		readinessAttempts: provisioning ? 0 : (args.readinessAttempts ?? 0),
 		consecutiveFailures: args.consecutiveFailures ?? 0,
 		sessionGone: isSessionGone(args.failureStatus),
 	});

@@ -299,8 +299,17 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 				continue
 			}
 		}
+		if err := m.admitAgentRelaunch(ctx, id); err != nil {
+			releaseHarness()
+			release()
+			if !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrResumeInProgress) {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		allowed, err := m.attemptVersionMove(ctx, id, moves)
 		if err != nil || !allowed {
+			m.endAgentResume(id)
 			releaseHarness()
 			release()
 			if err != nil {
@@ -314,7 +323,7 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 		if move, ok := moves[id]; ok {
 			expected = []domain.SessionVersionMove{move}
 		}
-		if _, err := m.resumeAgentWithMode(ctx, id, true, releaseHarness, expected...); err != nil {
+		if _, err := m.resumeAdmittedAgent(ctx, id, true, releaseHarness, expected...); err != nil {
 			release()
 			errs = append(errs, errors.Errorf("resume %s after a failed version move: %w", id, err))
 			continue

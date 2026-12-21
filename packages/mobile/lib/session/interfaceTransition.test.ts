@@ -41,6 +41,12 @@ describe("mobile interface transition polling", () => {
 		expect(interfaceTransitionPollInterval({ transition: { phase: "completed" } })).toBeUndefined();
 	});
 
+	it("keeps polling during long setup and stops when ready", () => {
+		const status = { reasonCode: "WORKSPACE_PROVISIONING" };
+		expect(interfaceTransitionPollInterval(status, nativeSessionReadinessAttempts)).toBe(1_000);
+		expect(interfaceTransitionPollInterval({})).toBeUndefined();
+	});
+
 	it.each(["NATIVE_SESSION_MISSING", "NATIVE_SESSION_UNVERIFIED"])(
 		"rechecks %s once a second, since it clears without the user doing anything",
 		(reasonCode) => {

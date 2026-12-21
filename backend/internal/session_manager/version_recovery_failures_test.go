@@ -382,6 +382,11 @@ func TestVersionMoveInstallerHoldPreservesBudgetAndResumeClaim(t *testing.T) {
 		mgr.endAgentResume(rec.ID)
 	}
 	gate.held = false
+	mgr.transitionClaims[rec.ID] = 1
+	if err := mgr.RetryVersionMoves(t.Context()); err != nil || store.moves[rec.ID].Attempts != 0 || gate.active || len(launcher.started) != 0 {
+		t.Fatalf("claim contention spent a retry or retained the harness: err=%v move=%+v", err, store.moves[rec.ID])
+	}
+	delete(mgr.transitionClaims, rec.ID)
 	launcher.beforeStart = func(ChatStart) {
 		if !gate.active {
 			t.Fatal("retry released the harness before launch")
