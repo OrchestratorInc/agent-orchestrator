@@ -29,7 +29,7 @@ import { Frost, FROST_TAIL, pillFrostStops } from "../frost";
 import { headerBackOptions } from "../headerBack";
 import { HeaderPill, HeaderPillButton, pillBackOptions } from "../headerPill";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
@@ -106,6 +106,8 @@ import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useOrchestratorMode } from "../orchestratorMode";
+import { useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
 
@@ -180,7 +182,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	// A V2 orchestrator's chat reads as its messages, not its working turns.
 	const orchestratorMode = useOrchestratorMode(currentHostId);
-	const orchestratorChat = useMemo(() => ({ v2: "projectName" in session && orchestratorMode === "v2" }), [session, orchestratorMode]);
+	const orchestratorLink = "projectName" in session ? session : undefined;
+	// Its own name and face, with the Orchestrator V2 experiment on.
+	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
+	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
+	const { scheme } = useThemeState();
+	const orchestratorChat = useMemo(() => ({
+		v2: Boolean(orchestratorLink) && orchestratorMode === "v2",
+		tint: orchestratorFace ? botBubbleHex(orchestratorFace.look, scheme) : undefined,
+	}), [orchestratorLink, orchestratorMode, orchestratorFace?.look, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
@@ -615,7 +625,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// title (ChatWorkspace: sessionTitle || session.title || snapshot.title). This
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
-	const title = sessionName || conversation.snapshot?.title || session.id;
+	const title = orchestratorFace?.name || sessionName || conversation.snapshot?.title || session.id;
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
 	// What this chat's agent offers on "/", kept for the New task page's list
 	// (see rememberedSkills), so a task started next lists the same skills.
@@ -677,12 +687,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						subtitle={projectName}
 						harness={headerHarness}
 						state={headerState}
+						face={orchestratorFace?.look}
 					/>
 				);
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerState, navigation, projectName, title, t]);
+	}, [goBack, headerHarness, headerState, navigation, orchestratorFace?.look, projectName, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -1232,8 +1243,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const active = snapshot.turns.some((turn) => turn.state === "running" || turn.state === "queued");
 	// An orchestrator's chat speaks of the workers it starts, not as a worker's would.
 	// The store lists workers apart from orchestrators, so any session on the project is one.
-	const emptyHeading = orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
-	const idlePlaceholder = orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
+	// A V2 orchestrator's empty chat leads with its objective, and its composer addresses it by name.
+	const emptyHeading = orchestratorFace?.objective ?? orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
+	const idlePlaceholder = orchestratorFace ? `Message ${orchestratorFace.name}…` : orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
 	const brokenServers = brokenMcpServers(snapshot);
 	// Once per run of the session, like the desktop: a restart starts its tool servers again.
 	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);

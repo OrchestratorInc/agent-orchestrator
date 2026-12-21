@@ -1419,6 +1419,10 @@ const TimelineItem = memo(function TimelineItem({
 	const rowEstimate = windowWidth - 2 * space.xl;
 	const userRow = useMenuRowWidth(rowEstimate);
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
+	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
+	const { tint } = useOrchestratorChat();
+	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
+	const tintedText = tint ? TINTED_TEXT : undefined;
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
 			if (editor) return <View style={styles.userRow}>{editor}</View>;
@@ -1439,9 +1443,9 @@ const TimelineItem = memo(function TimelineItem({
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
 					}}>
-						<View style={[styles.userBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
+						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, item.content?.some((content) => content.type === "excerpt" && content.text) && { width: bubbleWidth }]}>
 							<SentResponseQuotes content={item.content} />
-							{body ? <Text style={styles.userText}>{body}</Text> : null}
+							{body ? <Text style={[styles.userText, tintedText]}>{body}</Text> : null}
 							{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 							{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
 							{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
@@ -1496,7 +1500,7 @@ const TimelineItem = memo(function TimelineItem({
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
+			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={[styles.userText, tintedText]}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
 			<SteerNote detail={detail} />
 		</View>;
 	}
@@ -2620,6 +2624,8 @@ function lastLine(value: string): string { return value.trimEnd().split("\n").at
 function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; const seconds = Math.round(ms / 1000); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`; }
 /** The Review pill's drawn height; its hit slop makes up the rest of a touch target. */
 const REVIEW_PILL_HEIGHT = 32;
+
+const TINTED_TEXT = { color: "#ffffff" } as const;
 
 const makeStyles = (t: Theme) => {
 	// Every card in the timeline has one shape: the card radius, and the

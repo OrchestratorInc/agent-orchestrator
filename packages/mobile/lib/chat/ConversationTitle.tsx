@@ -1,6 +1,7 @@
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { agentLabel } from "../../../product-ui/src/agents";
 import { AgentLogo } from "../AgentLogo";
+import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, space, type } from "../tokens";
@@ -41,11 +42,14 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	face,
 }: {
 	title: string;
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	/** A V2 orchestrator's look token: its face leads instead of the agent's logo. */
+	face?: string;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -63,7 +67,7 @@ export function ConversationTitle({
 			accessibilityLabel={conversationTitleAccessibilityLabel(title, subtitle, harness, state)}
 			style={[styles.header, { maxWidth }]}
 		>
-			<AgentLogo harness={harness} size={22} />
+			{face ? <OrchestratorFace look={face} size={24} /> : <AgentLogo harness={harness} size={22} />}
 			<View style={styles.copy}>
 				{/* Capped: past them the title grew out of the bar into the status bar. */}
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>

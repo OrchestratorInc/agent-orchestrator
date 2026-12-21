@@ -86,3 +86,14 @@ export function botShades(token: string, scheme: BotScheme): { base: string; sid
 	const base = botColorHex(color, scheme);
 	return { base, side: mixColor(base, "#000000", 0.22), foot: mixColor(base, "#000000", 0.38), top: mixColor(base, "#ffffff", 0.16) };
 }
+
+/**
+ * The person's bubble in a bot's chat: its colour darkened 18%, under white
+ * text. The palette shares one lightness, so every colour gets the same
+ * contrast (about 5:1). Undefined for an unknown colour, which keeps the
+ * default bubble.
+ */
+export function botBubbleHex(token: string, scheme: BotScheme): string | undefined {
+	const { color } = parseBotLook(token);
+	return isBotColor(color) ? mixColor(botColorHex(color, scheme), "#000000", 0.18) : undefined;
+}

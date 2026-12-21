@@ -16,6 +16,8 @@ import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
+import { OrchestratorFace } from "./orchestrator/OrchestratorFace";
+import { useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -25,6 +27,8 @@ export function projectMonogram(name: string): string {
 }
 
 const SQUARE = 52;
+/** An orchestrator's face inside its square. */
+const FACE = 40;
 /** Every square's slot, so a dragged one moves a whole slot at a time. */
 const SLOT = 76;
 /** How long a square is held before it lifts to be dragged. */
@@ -573,15 +577,19 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	const status = orchestratorStatus(t, row.link);
 	const running = row.action === "open";
 	const cloud = isCloudHost(row.project.hostId);
+	// On a V2 machine the square is the orchestrator's face, under its own name.
+	const presentation = useOrchestratorPresentation(row.project.hostId, row.project.name, row.project.identity);
+	const face = presentation.kind === "orchestrator" ? presentation : undefined;
+	const name = presentation.name;
 	// Per source, as the picture moves from its URL to its kept file: once any
 	// has drawn, the initials stay hidden while the next one loads.
 	const [loadedUri, setLoadedUri] = useState<string | undefined>(() => (picture && drawnPictures.has(picture) ? picture : undefined));
 	const [failedUri, setFailedUri] = useState<string>();
-	const logo = picture && failedUri !== picture ? picture : undefined;
+	const logo = !face && picture && failedUri !== picture ? picture : undefined;
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${row.project.name} orchestrator${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
+			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
 			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -601,6 +609,11 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 					<View style={[styles.square, selected && styles.squareSelected, pressed && styles.squarePressed]}>
 						{busy ? (
 							<ActivityIndicator size="small" color={t.textSecondary} />
+						) : face ? (
+							// A stopped or never-started orchestrator rests dimmed, as a logo does.
+							<View style={!running && !selected && styles.logoIdle}>
+								<OrchestratorFace look={face.look} size={FACE} />
+							</View>
 						) : logo && loadedUri ? null : (
 							<Text
 								maxFontSizeMultiplier={fontScaleCap.chrome}
@@ -650,7 +663,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						numberOfLines={1}
 						style={[styles.name, selected && styles.nameSelected]}
 					>
-						{row.project.name}
+						{name}
 					</Text>
 					{machine ? (
 						<Text maxFontSizeMultiplier={fontScaleCap.chrome} numberOfLines={1} style={styles.machine}>

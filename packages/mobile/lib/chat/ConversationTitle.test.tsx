@@ -7,6 +7,7 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 }));
 
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
+vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("react-native", () => ({
 	StyleSheet: { create: (styles: unknown) => styles },
 	Text,
@@ -37,6 +38,13 @@ describe("ConversationTitle", () => {
 		const children = childrenOf(element);
 		expect(children[0].type).toBe(AgentLogo);
 		expect(children[0].props).toMatchObject({ harness: "claude-code", size: 22 });
+	});
+
+	it("leads a V2 orchestrator's chat with its face instead of the agent's logo", () => {
+		const element = ConversationTitle({ title: "QA", subtitle: "app", harness: "claude-code", face: "teal.tuner" }) as unknown as Element;
+		const [lead] = childrenOf(element);
+		expect(lead.type).toBe("OrchestratorFace");
+		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 24 });
 	});
 
 	// The bar shows the state as a dot only; the word is for screen readers.

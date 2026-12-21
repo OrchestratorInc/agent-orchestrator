@@ -9,12 +9,10 @@ import { radius, space, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { orchestratorMessageOf } from "./orchestratorChat";
 import type { ConversationActivity } from "./types";
-import { useOrchestratorChat } from "./orchestratorChatContext";
 
 /** A tell or digest, drawn as the orchestrator's reply: its headline, then the rest behind "Show more". */
 export function OrchestratorMessageRow({ activity }: { activity: ConversationActivity }) {
 	const styles = useThemedStyles(makeStyles);
-	const { tint } = useOrchestratorChat();
 	const [open, setOpen] = useState(false);
 	const message = orchestratorMessageOf(activity);
 	if (!message) return null;
@@ -22,7 +20,7 @@ export function OrchestratorMessageRow({ activity }: { activity: ConversationAct
 	const body = [message.text, list].filter(Boolean).join("\n\n");
 	return (
 		<View style={styles.row} testID="orchestrator-message">
-			<View style={[styles.bubble, tint ? [styles.tinted, { backgroundColor: tint }] : null]}>
+			<View style={styles.bubble}>
 				<ChatMarkdown text={body} />
 				{message.detail ? (
 					open ? <View style={styles.detail}><ChatMarkdown text={message.detail} /></View> : (
@@ -49,9 +47,8 @@ export function OrchestratorEraMarker({ era }: { era: "v1" | "v2" }) {
 function makeStyles(t: Theme) {
 	return StyleSheet.create({
 		row: { paddingTop: space.sm, paddingBottom: space.xs, alignItems: "flex-start" },
-		// Without a tint the message reads as the agent's reply does: on the page, not in a bubble.
+		// It reads as the agent's reply does: on the page, not in a bubble.
 		bubble: { alignSelf: "stretch" },
-		tinted: { alignSelf: "flex-start", maxWidth: "88%", borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
 		detail: { marginTop: space.sm },
 		more: { alignSelf: "flex-start", marginTop: space.xs },
 		moreText: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textSecondary, fontSize: type.footnote.fontSize },
