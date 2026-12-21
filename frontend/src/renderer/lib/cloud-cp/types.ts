@@ -626,7 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectSetupSnapshotStatus, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -1236,6 +1236,8 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** Until when the sandbox is kept from its idle pause (keep-awake); absent when it pauses as usual. */
+	keepAwakeUntil?: string;
 	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
 	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
@@ -1316,6 +1318,15 @@ export interface CloudCpSideChatEventPage {
 	events: CloudCpSideChatEvent[];
 	hasMore: boolean;
 	nextAfter: number;
+}
+
+/** GET /orgs/{orgId}/projects/{projectId}/setup-snapshot (owners and admins). */
+export type CloudCpProjectSetupSnapshotStatus = ProjectSetupSnapshotStatus;
+
+/** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/keep-awake */
+export interface CloudCpSessionKeepAwakeResponse {
+	sessionId: string;
+	keepAwakeUntil?: string;
 }
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */

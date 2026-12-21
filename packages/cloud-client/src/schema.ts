@@ -972,6 +972,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/setup-snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The state of the project's setup snapshot (ProjectConfig.setupSnapshot) on the organization's Cloud VM providers: whether one is ready for the project's current Setup, and why the last build failed when none is. A failed build is not tried again for the same Setup, environment and repositories until retryAfter; changing any of them builds at once. Organization owners and admins only: the reason quotes the end of a failed step's output (known secret values masked). A deployment that does not offer setup-snapshots answers with state none. */
+        get: operations["getProjectSetupSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
         parameters: {
             query?: never;
@@ -1757,6 +1777,27 @@ export interface paths {
         /** @description Pins the session in the caller's sidebar. A pin is one person's: nobody else sees the session move. Pinning a pinned session keeps its first pin time. */
         post: operations["pinSession"];
         delete: operations["unpinSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/keep-awake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Keeps the session's sandbox from its idle pause for the given minutes from now (replacing any earlier keep-awake), for a dev server or a long job nobody is watching. The sandbox still pauses when the session is paused by hand, ends, or its plan's limits stop it, and the time it stays awake is billed as usual. Offered with the keep-awake feature; otherwise 404 KEEP_AWAKE_UNAVAILABLE. Anyone who may send to the session may keep it awake. */
+        post: operations["keepSessionAwake"];
+        /** @description The session pauses when idle again, as usual. */
+        delete: operations["stopKeepingSessionAwake"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6016,7 +6057,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. setup-snapshots when new Freestyle and boat sessions of a project with Setup steps boot from a snapshot taken after Setup ran (ProjectConfig.setupSnapshot) and skip Setup; without it a client shows no setup snapshot settings. keep-awake when a session's sandbox can be kept from its idle pause for a while (keepSessionAwake, Session.keepAwakeUntil). Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6489,6 +6530,7 @@ export interface components {
             coder?: components["schemas"]["ProjectCoderConfig"];
             postCreate?: components["schemas"]["ProjectScriptCommands"];
             preRemove?: components["schemas"]["ProjectScriptCommands"];
+            setupSnapshot?: components["schemas"]["ProjectSetupSnapshot"];
             repos?: components["schemas"]["ProjectAdditionalRepositories"];
             agentStartsIn?: components["schemas"]["ProjectAgentStartsIn"];
             workingDirectory?: components["schemas"]["ProjectWorkingDirectory"];
@@ -6549,6 +6591,48 @@ export interface components {
         };
         /** @description A project's Setup (postCreate) or Cleanup (preRemove) shell commands, the same settings a local project has. Setup commands run in order with sh -c in the session's working directory after its checkout and before the coding agent starts, once per session, each within its time limit (30 minutes unless the step sets timeoutMinutes, 1 to 120); a failing step keeps the agent from starting until the session is reopened. Cleanup commands run in order before the session's workspace is deleted (Coder, boat, Freestyle and Docker), best effort, each within its time limit (10 minutes unless the step sets timeoutMinutes) and the whole run within the sum of them (at least 10 minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND, AO_SESSION_BRANCH, AO_WORKSPACE_DIR, AO_WORKTREE_PATH, AO_SOURCE_TREE_PATH, AO_REPOSITORY_URL, AO_PROJECT_ID and AO_PROJECT_NAME. An empty array clears them. A stored step of the form "(\ncd -- '../<folder>' || exit 1\n<command>\n)" runs in that additional repository's folder, which must be one of the project's repositories. A stored step whose first line is "# ao-timeout: <N>m" runs with a time limit of N minutes (1 to 120). Only organization owners and admins may set them. */
         ProjectScriptCommands: (string | components["schemas"]["ProjectScriptStep"])[];
+        /** @description How a project's sessions skip Setup, where the control plane offers setup-snapshots (Freestyle and boat sessions only; Coder and bring-your-own compute sessions run Setup as before). The control plane runs the project's Setup (postCreate) once in a throwaway VM on the repository's default branch, with the project's environment variables, and snapshots it with the coding agents, the worker, the checkout and everything Setup produced. A new session boots that snapshot, moves its checkout to the latest default branch, runs refresh instead of Setup, and starts services. The snapshot is rebuilt when Setup changes, when the default branch is pushed (at most every few minutes), when AO's worker or coding agents are updated, and every refreshIntervalMinutes. Until a snapshot for the current Setup exists, sessions run Setup as before. refresh holds the steps run in place of Setup on a session that booted a setup snapshot (quick incremental work such as "pnpm install --prefer-offline"), in the same form and environment as Setup steps; when one fails the session runs the full Setup instead, and empty runs nothing. Only organization owners and admins may set it. */
+        ProjectSetupSnapshot: {
+            /** @description Absent or true uses setup snapshots where the control plane offers them; false always runs Setup in each session. */
+            enabled?: boolean;
+            refresh?: components["schemas"]["ProjectScriptCommands"];
+            /** @description Long-running processes (a database, a dev server) each session starts in the background with sh -c in the main repository's checkout once Setup or refresh is done, on every worker start. Their output goes to a log in the sandbox; a service that exits is not restarted. The agent starts without waiting for them. */
+            services?: components["schemas"]["ProjectNamedCommand"][];
+            /** @description Named commands the project's agents are told about (build, test, lint), so they run the project's own instead of guessing. */
+            commands?: components["schemas"]["ProjectNamedCommand"][];
+            /** @description How often a used snapshot is rebuilt from the latest default branch; absent is the control plane's default (60). */
+            refreshIntervalMinutes?: number;
+            /** @description True starts the coding agent once the main repository is checked out and its own Setup steps (those without a repository) ran, and checks out the additional repositories (repos) and runs their Setup steps in the background while the session already runs. Each additional checkout holds .git/ao-ready once its steps succeeded, or .git/ao-setup-failed with the failure when one did not; the agent is told so. Absent or false keeps every repository checked out before any Setup step runs. Leave it off when a main repository step uses another repository. A session booted from a setup snapshot already has every repository set up and is not affected. */
+            backgroundRepositories?: boolean;
+        };
+        ProjectSetupSnapshotStatus: {
+            /**
+             * @description none: no setup snapshot (setup snapshots off, no Setup, or none asked for yet); building: one is being built and none is ready; ready: one for the project's current Setup is ready; failed: the last build failed and none is ready.
+             * @enum {string}
+             */
+            state: "none" | "building" | "ready" | "failed";
+            /**
+             * Format: date-time
+             * @description When the newest ready setup snapshot was built.
+             */
+            builtAt?: string;
+            failure?: components["schemas"]["ProjectSetupSnapshotFailure"];
+        };
+        ProjectSetupSnapshotFailure: {
+            /** Format: date-time */
+            failedAt: string;
+            /** @description Why the build failed, for example a Setup step's exit code and the end of its output, or an additional repository that could not be checked out. Known secret values are masked. */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description The build is not tried again for the same Setup, environment and repositories before this time. Sessions run Setup themselves meanwhile.
+             */
+            retryAfter: string;
+        };
+        ProjectNamedCommand: {
+            name: string;
+            command: string;
+        };
         /** @description Coder dev-kit settings inherited by every Coder session of the project. */
         ProjectCoderConfig: {
             /**
@@ -6685,6 +6769,7 @@ export interface components {
             };
             postCreate?: components["schemas"]["ProjectScriptCommands"];
             preRemove?: components["schemas"]["ProjectScriptCommands"];
+            setupSnapshot?: components["schemas"]["ProjectSetupSnapshot"];
             repos?: components["schemas"]["ProjectAdditionalRepositories"];
             agentStartsIn?: components["schemas"]["ProjectAgentStartsIn"];
             workingDirectory?: components["schemas"]["ProjectWorkingDirectory"];
@@ -8685,6 +8770,11 @@ export interface components {
              * @description When the caller pinned the session; present only while pinned.
              */
             pinnedAt?: string;
+            /**
+             * Format: date-time
+             * @description Until when the session's sandbox is kept from its idle pause (keepSessionAwake); absent when it pauses as usual.
+             */
+            keepAwakeUntil?: string;
             agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
             sideChats?: components["schemas"]["SideChatAvailability"];
             /** Format: date-time */
@@ -9620,6 +9710,19 @@ export interface components {
             /** Format: uuid */
             sessionId: string;
             agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
+        };
+        KeepSessionAwakeInput: {
+            /** @description How long to keep the session awake; absent is 240 (4 hours). */
+            minutes?: number;
+        };
+        SessionKeepAwakeResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            /**
+             * Format: date-time
+             * @description Absent when the session is not kept awake.
+             */
+            keepAwakeUntil?: string;
         };
         SessionPinResponse: {
             /** Format: uuid */
@@ -13546,6 +13649,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProjectSetupSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setup snapshot's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSetupSnapshotStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getBrowserSignins: {
         parameters: {
             query?: never;
@@ -15185,6 +15312,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPinResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    keepSessionAwake: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepSessionAwakeInput"];
+            };
+        };
+        responses: {
+            /** @description Until when the session is kept awake. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionKeepAwakeResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopKeepingSessionAwake: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session is no longer kept awake. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionKeepAwakeResponse"];
                 };
             };
             default: components["responses"]["Error"];

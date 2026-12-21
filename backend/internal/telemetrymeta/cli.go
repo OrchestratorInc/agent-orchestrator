@@ -253,6 +253,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao session exit-agent":   {},
 	"ao session fork":         {},
 	"ao session interrupt":    {},
+	"ao session keep-awake":   {},
 	"ao session kill":         {},
 	"ao session move":         {},
 	"ao session rename":       {},
