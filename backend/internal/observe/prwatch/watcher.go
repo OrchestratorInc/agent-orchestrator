@@ -37,7 +37,8 @@ const (
 
 // Provider reads watched pull requests.
 type Provider interface {
-	FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error)
+	// FetchWatchedPRs tells spend the cost of each response and asks it before each further request.
+	FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error)
 	FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error)
 }
 
@@ -67,6 +68,7 @@ type Deps struct {
 type Watcher struct {
 	mu          sync.Mutex
 	limit       int
+	remaining   int
 	d           Deps
 	wake        chan struct{}
 	lookedAt    map[string]time.Time
@@ -146,12 +148,11 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
 	defer cancel()
-	prs, allowance, err := w.d.Provider.FetchWatchedPRs(ctx, []domain.PRWatchRef{ref})
+	prs, err := w.d.Provider.FetchWatchedPRs(ctx, []domain.PRWatchRef{ref}, w.spender(ctx, now))
 	if err != nil {
 		w.pause(err, now)
 		return "", err
 	}
-	w.count(allowance, now)
 	pr := prs[ref.Key()]
 	if pr.Read != ports.WatchedPRFound || pr.HeadSHA == "" {
 		return "", errors.New("GitHub did not return the PR head")
@@ -189,12 +190,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	for i, t := range batch {
 		refs[i] = t.ref
 	}
-	prs, allowance, err := w.d.Provider.FetchWatchedPRs(ctx, refs)
+	prs, err := w.d.Provider.FetchWatchedPRs(ctx, refs, w.spender(ctx, now))
 	if err != nil {
 		w.pause(err, now)
 		return err
 	}
-	w.count(allowance, now)
 	for _, ref := range refs {
 		w.lookedAt[ref.Key()] = now
 	}
@@ -213,7 +213,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if matched && w.d.Matched != nil {
 		w.d.Matched()
 	}
-	w.d.Logger.Debug("pr watch: looked", "prs", len(refs), "thread_reads", len(threads), "spent_this_hour", w.spent, "remaining", allowance.Remaining)
+	w.d.Logger.Debug("pr watch: looked", "prs", len(refs), "thread_reads", len(threads), "spent_this_hour", w.spent, "remaining", w.remaining)
 	return errors.Join(errs...)
 }
 
@@ -340,10 +340,21 @@ func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t p
 	return t, nil
 }
 
+// threadsPerPage is how many review threads one read returns.
+const threadsPerPage = 100
+
+// spender counts each response of a read and allows another request only while watching may spend more. Callers hold mu.
+func (w *Watcher) spender(ctx context.Context, now time.Time) func(ports.WatchAllowance) bool {
+	return func(allowance ports.WatchAllowance) bool {
+		w.count(allowance, now)
+		return w.allowed(ctx, now, 1)
+	}
+}
+
 func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
 	w.spent += max(1, allowance.Cost)
 	if allowance.Limit > 0 {
-		w.limit = allowance.Limit
+		w.limit, w.remaining = allowance.Limit, allowance.Remaining
 		if allowance.Remaining < allowance.Limit/2 {
 			w.pausedUntil = now.Add(Backoff)
 		}
@@ -434,7 +445,12 @@ func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threa
 					how = append(how, fmt.Sprintf("%d %s", part.count, part.text))
 				}
 			}
-			return fmt.Sprintf("Every review comment of the user is answered (%s).", strings.Join(how, ", "))
+			outcome := fmt.Sprintf("Every review comment of the user is answered (%s).", strings.Join(how, ", "))
+			// GitHub gives no snapshot across pages, so two agreeing reads make a mistake unlikely, not impossible.
+			if threads.Total > threadsPerPage {
+				outcome += fmt.Sprintf(" The PR has %d review threads, read in several requests: check that each of the user's comments is still answered before acting.", threads.Total)
+			}
+			return outcome
 		}
 	}
 	return ""

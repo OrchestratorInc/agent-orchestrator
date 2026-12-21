@@ -22,21 +22,25 @@ const (
 	maxWatchedContextPages = 4
 )
 
-// FetchWatchedPRs reads what PR watches need of up to ports.MaxWatchedPRBatch PRs, in one request. One PR that cannot be
-// read does not fail the others.
-func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error) {
+// FetchWatchedPRs reads what PR watches need of up to ports.MaxWatchedPRBatch PRs, in one request, plus at most
+// maxWatchedContextPages more for PRs with over 100 checks. One PR that cannot be read does not fail the others. spend
+// is told the cost of every response, the first included, and is asked before each further request; nil allows none.
+func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
 	data, missing, err := p.watchedQuery(ctx, refs, watchedPRFields)
 	if err != nil {
-		return nil, ports.WatchAllowance{}, err
+		return nil, err
 	}
+	more := spend != nil && spend(watchAllowance(data))
 	out := make(ports.WatchedPRs, len(refs))
-	allowance, pages := watchAllowance(data), maxWatchedContextPages
+	pages := maxWatchedContextPages
 	for i, ref := range refs {
 		pr, ok := watchedPRNode(data, i)
 		switch {
 		case ok:
-			if state, _ := pr["state"].(string); state == "OPEN" {
-				p.readRemainingWatchedContexts(ctx, ref, pr, &pages, &allowance)
+			if state, _ := pr["state"].(string); state == "OPEN" && more {
+				if more, err = p.readRemainingWatchedContexts(ctx, ref, pr, &pages, spend); err != nil {
+					return nil, err
+				}
 			}
 			out[ref.Key()] = watchedPR(pr)
 		case missing[watchedAlias(i)]:
@@ -45,38 +49,39 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 			out[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRUnreadable}
 		}
 	}
-	return out, allowance, nil
+	return out, nil
 }
 
-// readRemainingWatchedContexts appends the check contexts past the first page to pr, while pages last. It stops, leaving
-// the contexts incomplete so CI stays unknown, when a request fails or the head commit moved between pages.
-func (p *Provider) readRemainingWatchedContexts(ctx context.Context, ref domain.PRWatchRef, pr map[string]any, pages *int, allowance *ports.WatchAllowance) {
+// readRemainingWatchedContexts appends the check contexts past the first page to pr while pages last and spend allows
+// another request. It stops, leaving the contexts incomplete so CI stays unknown, when the head commit moved between
+// pages. It reports whether spend still allows requests, and returns a failed request's error.
+func (p *Provider) readRemainingWatchedContexts(ctx context.Context, ref domain.PRWatchRef, pr map[string]any, pages *int, spend func(ports.WatchAllowance) bool) (bool, error) {
 	contexts, head := statusContexts(pr), watchedHeadOID(pr)
 	for contexts != nil && head != "" && pageInfoHasMore(contexts) && *pages > 0 {
 		cursor := pageInfoEndCursor(contexts)
 		if cursor == "" {
-			return
+			return true, nil
 		}
 		*pages--
 		query := fmt.Sprintf("query{ rateLimit{ cost limit remaining resetAt }\nrepo: repository(owner:%s,name:%s){ pullRequest(number:%d){ commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:100,after:%s){ %s } } } } } } }\n}",
 			graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, graphQLString(cursor), watchedContextFields)
 		data, err := p.client.doGraphQL(ctx, query, nil)
 		if err != nil {
-			return
+			return false, errors.Errorf("github scm: read checks of %s: %w", ref, err)
 		}
-		page := watchAllowance(data)
-		allowance.Cost += page.Cost
-		if page.Limit > 0 {
-			allowance.Limit, allowance.Remaining, allowance.ResetAt = page.Limit, page.Remaining, page.ResetAt
-		}
+		more := spend(watchAllowance(data))
 		repo, _ := data["repo"].(map[string]any)
 		pagePR, _ := repo["pullRequest"].(map[string]any)
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil || watchedHeadOID(pagePR) != head {
-			return
+			return more, nil
 		}
 		appendStatusContextNodes(contexts, pageContexts)
+		if !more {
+			return false, nil
+		}
 	}
+	return true, nil
 }
 
 // watchedHeadOID is the commit whose checks a watched PR read carries.
@@ -159,6 +164,10 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	out.UpdatedAt, _ = pr["updatedAt"].(string)
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
+	}
+	// A check list with pages left unread cannot say CI finished, even with a failure among what was read.
+	if contexts := statusContexts(pr); contexts != nil && pageInfoHasMore(contexts) {
+		return out
 	}
 	switch ciSummaryFromGraphQL(pr) {
 	case domain.CIPassing:

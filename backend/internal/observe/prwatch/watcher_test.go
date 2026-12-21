@@ -63,9 +63,13 @@ type fakeProvider struct {
 	firstReads int
 }
 
-func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error) {
+func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
 	p.batches = append(p.batches, refs)
-	return p.prs, p.allowance, p.err
+	if p.err != nil {
+		return nil, p.err
+	}
+	spend(p.allowance)
+	return p.prs, nil
 }
 
 func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
@@ -314,5 +318,8 @@ func TestPRWatchMultiPageThreadsMustAgreeTwice(t *testing.T) {
 	f.pass(Interval)
 	if f.matched != 1 {
 		t.Fatal("two agreeing reads did not end the watch")
+	}
+	if outcome := f.store.find("w").Outcome; !strings.Contains(outcome, "101 review threads") || !strings.Contains(outcome, "before acting") {
+		t.Fatalf("outcome = %q, want it to ask for a check before acting", outcome)
 	}
 }
