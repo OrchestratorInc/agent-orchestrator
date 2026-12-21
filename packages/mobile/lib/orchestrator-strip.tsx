@@ -27,8 +27,6 @@ export function projectMonogram(name: string): string {
 }
 
 const SQUARE = 52;
-/** An orchestrator's face inside its square. */
-const FACE = 40;
 /** Every square's slot, so a dragged one moves a whole slot at a time. */
 const SLOT = 76;
 /** How long a square is held before it lifts to be dragged. */
@@ -606,13 +604,20 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 		>
 			{({ pressed }) => (
 				<>
-					<View style={[styles.square, selected && styles.squareSelected, pressed && styles.squarePressed]}>
+					<View
+						style={[
+							styles.square,
+							face && styles.faceSquare,
+							selected && (face ? styles.faceSelected : styles.squareSelected),
+							pressed && (face ? styles.facePressed : styles.squarePressed),
+						]}
+					>
 						{busy ? (
 							<ActivityIndicator size="small" color={t.textSecondary} />
 						) : face ? (
 							// A stopped or never-started orchestrator rests dimmed, as a logo does.
 							<View style={!running && !selected && styles.logoIdle}>
-								<OrchestratorFace look={face.look} size={FACE} />
+								<OrchestratorFace look={face.look} size={SQUARE} />
 							</View>
 						) : logo && loadedUri ? null : (
 							<Text
@@ -703,6 +708,10 @@ const makeStyles = (t: Theme) =>
 		},
 		squareSelected: { backgroundColor: t.bgElevatedHover, borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		squarePressed: { backgroundColor: t.bgElevatedHover, transform: [{ scale: 0.96 }] },
+		// An orchestrator's face is its own avatar: no square behind it.
+		faceSquare: { backgroundColor: "transparent" },
+		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
+		facePressed: { transform: [{ scale: 0.96 }] },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
