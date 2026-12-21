@@ -13,8 +13,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
@@ -253,9 +251,6 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	resetGen := c.resetGeneration(id)
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
-		if internalTriggerFailure(err) {
-			sentryobs.CaptureBackground(context.WithoutCancel(ctx), err, "autoreview", "auto_review_trigger", map[string]string{"agent": string(eval.harness)})
-		}
 		fp := eval.fingerprint
 		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
 			fp = postEval.fingerprint
@@ -493,14 +488,6 @@ func pausedDecision(streak *triggerStreak, now time.Time) Decision {
 
 func triggerFailureCode(code string) bool {
 	return code == "trigger_failed" || code == "trigger_paused"
-}
-
-// internalTriggerFailure reports a start that failed inside AO, not one refused
-// for the worker's own state (no PR, an agent that is not installed).
-func internalTriggerFailure(err error) bool {
-	return !errors.Is(err, reviewcore.ErrInvalid) && !errors.Is(err, reviewcore.ErrNotFound) &&
-		!errors.Is(err, reviewcore.ErrConflict) && !errors.Is(err, ports.ErrAgentBinaryNotFound) &&
-		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp string, d Decision) {

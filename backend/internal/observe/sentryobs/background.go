@@ -32,7 +32,6 @@ var backgroundComponents = map[string]struct{}{
 	"mcp":             {},
 	"review":          {},
 	"agent_accounts":  {},
-	"autoreview":      {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -51,7 +50,6 @@ var backgroundOperationLabels = map[string]string{
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",
-	"auto_review_trigger":  "Automatic review failed to start",
 	"helper_exit":          "Helper process exited with an error",
 	"helper_panic":         "Helper process panicked",
 	"review_trigger":       "Automatic review start failed",
