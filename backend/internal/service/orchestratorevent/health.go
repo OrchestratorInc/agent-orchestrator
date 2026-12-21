@@ -240,7 +240,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 	var errs []error
 	for _, rec := range waiting {
 		project, ok := t.project(rec.ProjectID)
-		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.TargetSessionID != "" {
+		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.FilterReason == domain.ReportReasonUserStarted || rec.TargetSessionID != "" {
 			continue
 		}
 		if !project.Config.Digest.Enabled {
@@ -526,6 +526,10 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	}
 	byProject := map[domain.ProjectID][]domain.ReportRecord{}
 	for _, rec := range waiting {
+		// A task the user started rides along on the next turn; it never wakes the orchestrator by itself.
+		if rec.FilterReason == domain.ReportReasonUserStarted {
+			continue
+		}
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
 	}
 	working := map[domain.ProjectID]bool{}

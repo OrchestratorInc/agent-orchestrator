@@ -231,8 +231,9 @@ const (
 	ReportFilterHold      ReportFilterDecision = "hold"
 )
 
-// ReportReasonUserStarted is why a report of a worker the user started themselves is saved but not delivered.
-const ReportReasonUserStarted = "the user started this task; saved for lookup, not delivered"
+// ReportReasonUserStarted is why a report of a worker the user started themselves rides along
+// on the orchestrator's next turn without waking it or reaching the user's digest.
+const ReportReasonUserStarted = "the user started this task; rides along on the next turn"
 
 // ReportLane is the queue a report waits in.
 type ReportLane struct {

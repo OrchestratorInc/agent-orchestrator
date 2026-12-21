@@ -138,8 +138,8 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		parentID := strings.TrimSpace(cfg.ParentSessionID)
 		hasParent := cfg.HasParent || parentID != ""
 		v2Worker := cfg.V2 && orchestratorID != "" && (parentID == "" || parentID == orchestratorID)
-		// A task the user started saves its reports even while no orchestrator
-		// runs, so one started later can still look it up.
+		// A task the user started reports even while no orchestrator runs, so
+		// one started later still gets its reports on its next turn.
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn))
 		if orchestratorID != "" {
@@ -540,7 +540,7 @@ type workerScope struct {
 	reportsTo string
 	// v2Reports: the worker reports to an Orchestrator V2 orchestrator, which takes done, blocked and waiting only.
 	v2Reports bool
-	// usersOwn: the user started this V2 worker, so its reports are saved for the orchestrator but not delivered.
+	// usersOwn: the user started this V2 worker, so its reports reach the orchestrator on its next turn without waking it.
 	usersOwn bool
 	// links: the app's session links resolve for this worker.
 	links bool
@@ -607,7 +607,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 	if s.reports && s.v2Reports {
 		intro, wakes := "Report to "+s.reportsTo+" only when it matters.", " It wakes the orchestrator."
 		if s.usersOwn {
-			intro = "The user started this task themselves, so give results and questions to them in your reply. Also save a report at the points below, so the orchestrator can look the task up. It is not told about your reports unless the user asked it to watch this task."
+			intro = "The user started this task themselves, so give results and questions to them in your reply. Also send a report at the points below: the orchestrator gets it with its next turn, so it knows what you did, but it is not woken by it unless the user asked it to watch this task."
 			wakes = ""
 		}
 		sections = append(sections, `## Worker Reports

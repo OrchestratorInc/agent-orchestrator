@@ -20,29 +20,54 @@ func (f *flow) userWorker() domain.SessionID {
 	return rec.ID
 }
 
-func (f *flow) wantSavedOnly(rec domain.ReportRecord) {
+func (f *flow) wantRidesAlong(rec domain.ReportRecord) {
 	f.t.Helper()
 	got := f.get(rec.ID)
-	if got.DeliveryState != domain.ReportAcknowledged || got.FilterReason != domain.ReportReasonUserStarted || got.DeliveredTurnID != "" {
-		f.t.Fatalf("report = %s %q, want saved without delivery", got.DeliveryState, got.FilterReason)
+	if got.DeliveryState != domain.ReportPending || got.FilterDecision != domain.ReportFilterRideAlong || got.FilterReason != domain.ReportReasonUserStarted {
+		f.t.Fatalf("report = %s %s %q, want riding along on the next turn", got.DeliveryState, got.FilterDecision, got.FilterReason)
 	}
 }
 
-func TestUserStartedTaskReportsAreSavedNotDelivered(t *testing.T) {
+func TestUserStartedTaskReportsRideAlongOnTheNextWake(t *testing.T) {
 	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	mine, own := f.userWorker(), f.session(domain.KindWorker)
 	for _, state := range []domain.ReportState{domain.ReportDone, domain.ReportBlocked, domain.ReportWaiting} {
-		f.wantSavedOnly(f.report(mine, state, "my task: "+string(state)))
+		f.wantRidesAlong(f.report(mine, state, "my task: "+string(state)))
 	}
 	f.afterGather()
-	f.settle(f.healthLoop(domain.OrchestratorModeV2))
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	f.settle(h)
+	f.now = f.now.Add(domain.DigestDoneMaxAge + time.Minute)
+	f.settle(h)
 	if len(f.delivery.sent) != 0 {
 		t.Fatalf("a task the user started woke the orchestrator: %+v", f.delivery.sent)
 	}
+	items, err := f.store.ListPendingOrchestratorDigestItems(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("a task the user started reached the user's digest: %+v", items)
+	}
 	f.report(own, domain.ReportDone, "orchestrator's task")
 	f.afterGather()
-	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "orchestrator's task") || strings.Contains(f.delivery.sent[0].message, "my task") {
-		t.Fatalf("submissions = %+v, want only the orchestrator's own worker", f.delivery.sent)
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "orchestrator's task") || !strings.Contains(f.delivery.sent[0].message, "my task: done") {
+		t.Fatalf("submissions = %+v, want the orchestrator's own worker with the user's task riding along", f.delivery.sent)
+	}
+}
+
+func TestUserStartedTaskReportsRideAlongOnTheUsersNextMessage(t *testing.T) {
+	f := newFlow(t)
+	mine := f.userWorker()
+	done := f.report(mine, domain.ReportDone, "picker ready")
+	f.settle(f.healthLoop(domain.OrchestratorModeV2))
+	batch, err := f.coordinator.PreparePiggyback(f.ctx, f.orchestratorID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Reports) != 1 || batch.Reports[0].ID != done.ID || !strings.Contains(batch.AppendToUserMessage("hi"), "picker ready") {
+		t.Fatalf("chat batch = %+v, want the user's task report", batch.Reports)
 	}
 }
 
@@ -56,7 +81,7 @@ func TestWatchedUserStartedTaskWakesTheOrchestrator(t *testing.T) {
 		h := f.healthLoop(domain.OrchestratorModeV2)
 		f.setPaused(paused)
 		f.tick(h)
-		f.wantSavedOnly(f.report(mine, domain.ReportBlocked, "which color?"))
+		f.wantRidesAlong(f.report(mine, domain.ReportBlocked, "which color?"))
 		f.report(mine, domain.ReportDone, "picker ready")
 		f.settle(h)
 		if paused {
@@ -66,8 +91,8 @@ func TestWatchedUserStartedTaskWakesTheOrchestrator(t *testing.T) {
 			f.setPaused(false)
 			f.settle(h)
 		}
-		if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "picker ready") || strings.Contains(f.delivery.sent[0].message, "which color?") {
-			t.Fatalf("paused=%v: submissions = %+v, want the watched report only", paused, f.delivery.sent)
+		if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "picker ready") {
+			t.Fatalf("paused=%v: submissions = %+v, want one wake with the watched report", paused, f.delivery.sent)
 		}
 	}
 }
@@ -78,7 +103,7 @@ func TestUnpauseLeavesOutUserStartedTasks(t *testing.T) {
 	h := f.healthLoop(domain.OrchestratorModeV2)
 	f.setPaused(true)
 	f.tick(h)
-	f.wantSavedOnly(f.report(mine, domain.ReportDone, "finished"))
+	f.wantRidesAlong(f.report(mine, domain.ReportDone, "finished"))
 	f.setPaused(false)
 	f.settle(h)
 	if len(f.delivery.sent) != 0 {
