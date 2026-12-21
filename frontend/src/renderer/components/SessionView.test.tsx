@@ -795,8 +795,9 @@ vi.mock("./CloudSessionNotificationReader", () => ({
 		<span data-conversation-shown={conversationShown ? "true" : "false"} data-testid="cloud-notification-reader" />
 	),
 }));
-const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
+const { browserDestroy, browserOpenLink, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
+	browserOpenLink: vi.fn(async (_url: string) => undefined),
 	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean } | undefined },
 	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
 }));
@@ -829,6 +830,7 @@ vi.mock("../hooks/useBrowserView", () => ({
 			annotationMode: false,
 			setAnnotationMode: vi.fn(),
 			destroy: browserDestroy,
+			openLink: browserOpenLink,
 		};
 	},
 }));
@@ -861,6 +863,7 @@ vi.mock("./DeviceRevealWatcher", () => ({
 }));
 vi.mock("./SessionInspector", async () => {
 	const { createContext, useContext } = await import("react");
+	const { AppLink } = await import("./AppLink");
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
@@ -938,6 +941,7 @@ vi.mock("./SessionInspector", async () => {
 				<button type="button" onClick={onWorkerMessageSent}>
 					send review feedback
 				</button>
+				<AppLink href="https://github.com/acme/app/pull/7">open pr on github</AppLink>
 				{view === "files" ? filesView : null}
 				{view === "artifacts" ? (
 					<ArtifactsViewMock onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} />
@@ -1604,6 +1608,22 @@ describe("SessionView", () => {
 		expect(file).toHaveTextContent("src/menu.tsx");
 		expect(file).toHaveAttribute("data-mode", "diff");
 		expect(file).toHaveAttribute("data-source", "snapshot:7:");
+	});
+
+	it.each([
+		["opens a running Cloud worker's links in its own Browser tab", undefined, true],
+		["leaves an ended Cloud worker's links to the system browser, as a local one's", true, false],
+	] as const)("%s", (_name, isTerminated, inApp) => {
+		browserOpenLink.mockClear();
+		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("link", { name: "open pr on github" }));
+		expect(browserOpenLink.mock.calls).toEqual(inApp ? [["https://github.com/acme/app/pull/7"]] : []);
 	});
 
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
