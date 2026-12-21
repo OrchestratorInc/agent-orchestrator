@@ -213,10 +213,13 @@ describe("download", () => {
 		const good = cloudFile("site/my page.html", "<p>hi</p>", true);
 		const cut = cloudFile("cut.mp4", "whole video");
 		cloud.stored.set("cut.mp4", Buffer.from("half"));
-		const result = await download([good, cut, cloudFile("../../escape.txt", "x"), cloudFile("SITE/My Page.html", "same name here"), cloudFile(".versions/old.txt", "x")]);
+		// Saved again in the app after the export, at the same size.
+		const edited = cloudFile("notes.md", "draft 1");
+		cloud.stored.set("notes.md", Buffer.from("draft 2"));
+		const result = await download([good, cut, edited, cloudFile("../../escape.txt", "x"), cloudFile("SITE/My Page.html", "same name here"), cloudFile(".versions/old.txt", "x")]);
 		expect(result.files).toEqual([{ path: "site/my page.html", registered: true }]);
 		expect(Object.fromEntries(result.left.map((file) => [file.path, file.reason]))).toEqual({
-			"cut.mp4": "checksum_mismatch", "../../escape.txt": "invalid_path", "SITE/My Page.html": "duplicate_path", ".versions/old.txt": "invalid_path",
+			"cut.mp4": "checksum_mismatch", "notes.md": "checksum_mismatch", "../../escape.txt": "invalid_path", "SITE/My Page.html": "duplicate_path", ".versions/old.txt": "invalid_path",
 		});
 		expect(await fs.readFile(staged("site/my page.html"), "utf8")).toBe("<p>hi</p>");
 		expect((await fs.stat(staged("site/my page.html"))).mtime.toISOString()).toBe("2026-10-24T10:00:00.000Z");

@@ -446,6 +446,7 @@ type Store interface {
 	SetTaskPreparationBase(ctx context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error)
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
+	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -524,9 +525,13 @@ type Manager struct {
 	defaultBranchFetchedAt      map[string]time.Time
 	defaultBranchFreshAt        map[string]time.Time // last successful fetch, per repository and base ref
 	taskPreparationsMu          sync.Mutex
-	taskPreparations            map[domain.TaskPreparationToken]*taskPreparation
-	taskNamingSlots             chan struct{}
-	taskPreparationTTL          time.Duration
+	// taskAgentTail closes when the last queued early-agent change finishes;
+	// each change waits for the one before it. Guarded by taskPreparationsMu.
+	taskAgentTail      chan struct{}
+	taskPreparations   map[domain.TaskPreparationToken]*taskPreparation
+	taskNamingSlots    chan struct{}
+	taskNamingDelay    time.Duration
+	taskPreparationTTL time.Duration
 	// Snapshot before the listener binds; background cleanup must never reclaim
 	// a preparation opened in this daemon after the listener is live.
 	startupTaskPreparations []domain.SessionRecord
@@ -1377,6 +1382,7 @@ func New(d Deps) *Manager {
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
 		taskPreparations:               make(map[domain.TaskPreparationToken]*taskPreparation),
 		taskNamingSlots:                make(chan struct{}, 4),
+		taskNamingDelay:                defaultTaskNamingDelay,
 		asyncChatSpawns:                make(map[domain.SessionID]*asyncChatSpawnRun),
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
@@ -1492,6 +1498,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
+	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
@@ -1527,6 +1534,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// sets none for the role (#4898, #5954). A spawn from any session in the
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
+	NoteSpawnHarness(ctx, resolvedHarness)
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions
@@ -1650,7 +1658,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Resolve the effective agent config (project base + role override + spawn
 	// override) and validate the model before any durable state is created. A
 	// model the harness cannot honor should not leave a seed row behind.
-	explicitModel := cfg.AgentConfig.Model != ""
+	// A model taken from Settings is a default, not one the request named.
+	explicitModel := cfg.AgentConfig.Model != "" && !cfg.ModelFromSettings
 	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
@@ -1770,6 +1779,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	var prep *taskPreparation
 	if cfg.AutomationRunID == nil && cfg.Branch == "" {
 		prep = m.claimTaskPreparation(cfg.TaskPreparation, cfg.ProjectID)
+		if prep != nil {
+			if err := m.settleTaskAgent(ctx, prep); err != nil {
+				m.returnTaskPreparation(prep)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
+		}
 	}
 	var rec domain.SessionRecord
 	if prep != nil {
@@ -1889,17 +1904,34 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
-	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
-	if err != nil {
-		m.cleanupArtifactDir(id)
-		if prep != nil {
-			cleanupCtx, cancel := spawnRollbackContext(ctx)
-			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			cancel()
-		} else {
-			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+	earlyAgent := false
+	var systemPromptFile string
+	if prep != nil {
+		// Decided while the session is still hidden.
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat)
+		if err != nil {
+			m.returnTaskPreparation(prep)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
 		}
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		if earlyAgent {
+			prep.agentMu.Lock()
+			systemPromptFile = prep.systemPromptFile
+			prep.agentMu.Unlock()
+		}
+	}
+	if !earlyAgent || systemPromptFile == "" {
+		systemPromptFile, err = m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		}
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -1992,6 +2024,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			promptBytes:       promptBytes,
 			systemPromptBytes: systemPromptBytes,
 			preparation:       prep,
+			earlyAgent:        earlyAgent,
 			releaseHarness:    releaseHarness,
 		})
 		if err == nil {
@@ -2171,6 +2204,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			} else {
 				agentConfig.Model = ""
 				adapterConfig.Model = ""
+				// A Settings effort went with the Settings model it replaced.
+				// (The catalog lists no Memcode efforts, so this only matters
+				// when no saved catalog was available to drop it earlier.)
+				if cfg.EffortFromSettings {
+					agentConfig.Effort = ""
+					adapterConfig.Effort = ""
+				}
 			}
 		}
 		if modelErr != nil {
@@ -2448,6 +2488,26 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
+	if err != nil && (cfg.ModelFromSettings || cfg.EffortFromSettings) {
+		// A saved Settings default never blocks a launch: a refused default
+		// effort is dropped, and a refused default model takes a default
+		// effort with it. What the request named is still validated.
+		switch {
+		case errors.Is(err, ports.ErrUnsupportedEffort) && cfg.EffortFromSettings:
+			m.logger.Warn("spawn: default effort from Settings is unsupported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
+			cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			return m.resolveAgentConfig(ctx, cfg, project)
+		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
+			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
+			cfg.AgentConfig.Model, cfg.ModelFromSettings = "", false
+			if cfg.EffortFromSettings {
+				cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			}
+			return m.resolveAgentConfig(ctx, cfg, project)
+		}
+	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {
 		// A fork copies the original's model as it was stored, which can be a
 		// short name only that agent's terminal accepts. The fork still opens,

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[] }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[] }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
@@ -17,6 +17,7 @@ vi.mock("../../hooks/useSwitchHistoryRead", () => ({
 	},
 }));
 vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: null }) }));
+vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: state.presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
 	PageTopbar: ({ lead }: { lead: ReactNode }) => <header>{lead}</header>,
@@ -69,6 +70,14 @@ describe("BotChatSurface", () => {
 		expect(chat).toBeEmptyDOMElement();
 		// Nothing stands in for its hello, so the chat shows the start until it arrives.
 		expect(chat).toHaveAttribute("data-hide-startup", "false");
+	});
+
+	it("leaves a Cloud chat's opening to the orchestrator in Orchestrator V2, and counts its reader as present", () => {
+		state.cloud = { orgId: "org-1", orchestratorV2: true };
+		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
+		expect(chat).toBeEmptyDOMElement();
+		expect(chat).toHaveAttribute("data-hide-startup", "false");
+		expect(state.presence).toHaveBeenLastCalledWith("org-1", "home-1", true);
 	});
 
 	it("opens a Cloud chat made in the onboarding on a plain hello, with no record of the answer", () => {

@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUp, Loader2, MessageSquare, Pencil, Plus, Square, X } from "@/components/app-icons";
+import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
@@ -18,6 +18,9 @@ import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
+import { useDictation } from "./useDictation";
+import { useDictationHold } from "./useDictationHold";
+import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
@@ -123,6 +126,17 @@ export function SideComposer({
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
+	const dictationEnabled = useUiStore((state) => state.dictation);
+	const dictationUpgrade = useDictationUpgrade(side.id);
+	const dictation = useDictation({
+		// The composer is reused when the active side changes: end the run with its side.
+		ownerKey: side.id,
+		onText: (text) => editor.current?.dictate(text),
+		onEnd: (keep) => editor.current?.endDictation(keep),
+	});
+	const dictating = dictation.phase !== "idle";
+	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
 		if (!sending) {
@@ -171,7 +185,8 @@ export function SideComposer({
 		if (editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
 		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
-	}, [draft.text]);
+		// The composer is reused across sides: two equal drafts still need the destination's text.
+	}, [draft.text, side.id]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
@@ -179,6 +194,7 @@ export function SideComposer({
 		ready &&
 		!sending &&
 		!deliveryPending &&
+		!dictating &&
 		Boolean(draft.text.trim() || files.length || draft.attachments.length || draft.references.length);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
@@ -268,6 +284,9 @@ export function SideComposer({
 					<ComposerEditor
 						ref={editor}
 						enterSends={enterSends}
+						disabled={dictating}
+						dictating={dictating}
+						finishing={dictation.phase === "finishing"}
 						concealed={sending && !concealExpired}
 						label="Side chat question"
 						placeholder={
@@ -306,6 +325,8 @@ export function SideComposer({
 							return chosen?.value;
 						}}
 						onEnter={(next, event) => {
+							// The final wording is not in yet; the send waits for it.
+							if (dictating) return true;
 							if (event.shiftKey) return false;
 							if (compactHandled.current) {
 								compactHandled.current = false;
@@ -356,6 +377,11 @@ export function SideComposer({
 							onAttach(pasted);
 						}}
 					/>
+					{dictation.error ? (
+						<p role="status" className="px-1.5 text-xs leading-snug text-warning">
+							{dictation.error}
+						</p>
+					) : null}
 					<div className="flex h-7 items-center gap-1.5">
 						<div
 							role="group"
@@ -392,6 +418,55 @@ export function SideComposer({
 								disabled={!ready || sending}
 							/>
 						</div>
+						{dictationEnabled ? (
+							<Button
+								type="button"
+								variant={dictating ? "primary" : "quiet"}
+								size="icon-sm"
+								shape="pill"
+								disabled={!dictating && (!ready || sending)}
+								// Keep focus in the editor, where the words appear.
+								onMouseDown={(event) => event.preventDefault()}
+								onPointerDown={
+									hold.enabled && !dictating
+										? (event) => {
+												event.preventDefault();
+												event.currentTarget.setPointerCapture(event.pointerId);
+												holdStartedHere.current = hold.press();
+												if (!holdStartedHere.current) return;
+												editor.current?.focus();
+												void dictationUpgrade.requestStart(dictation.toggle);
+											}
+										: undefined
+								}
+								onPointerUp={hold.enabled ? () => hold.release() : undefined}
+								onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+								onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
+								onClick={(event) => {
+									// Only a pointer press that started the run is handled above; a click that
+									// stops a keyboard-started recording still falls through.
+									if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+										holdStartedHere.current = false;
+										return;
+									}
+									hold.reset();
+									editor.current?.focus();
+									if (dictating) dictation.toggle();
+									else void dictationUpgrade.requestStart(dictation.toggle);
+								}}
+								aria-label={dictating ? t("sideChat.stopDictation") : t("sideChat.dictate")}
+								aria-pressed={dictating}
+								className="shrink-0"
+							>
+								{dictating ? (
+									<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+										<span className="size-2 rounded-(--radius-swatch) bg-current" />
+									</span>
+								) : (
+									<Mic aria-hidden="true" className="size-icon-sm" />
+								)}
+							</Button>
+						) : null}
 						<Button
 							type={running && !canSend ? "button" : "submit"}
 							variant="primary"
@@ -411,6 +486,7 @@ export function SideComposer({
 					</div>
 				</form>
 			</div>
+			{dictationUpgrade.dialog}
 		</div>
 	);
 }

@@ -60,6 +60,7 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateOrchestratorRequest,
 	CloudCpSetOrchestratorIdentityRequest,
 	CloudCpProjectRepository,
+	CloudCpProjectRoutineList,
 	CloudCpProjectRepositoryChange,
 	CloudCpEnsureChatRequest,
 	CloudCpEnsureChatResult,
@@ -1013,6 +1014,12 @@ export interface CloudCpClient {
 	createOrchestrator(orgId: string, body: CloudCpCreateOrchestratorRequest, options?: CloudCpMutationOptions): Promise<CloudCpProjectResponse>;
 	/** PATCH /orgs/{orgId}/projects/{projectId}/bot: the orchestrator's name, look, objective and setup state. */
 	setOrchestratorIdentity(orgId: string, projectId: string, body: CloudCpSetOrchestratorIdentityRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** PATCH /orgs/{orgId}/projects/{projectId}/orchestrator-mode: V1 or V2, for everyone in the project. */
+	setOrchestratorMode(orgId: string, projectId: string, mode: "v1" | "v2", options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
+	/** GET /orgs/{orgId}/projects/{projectId}/routines: what its V2 orchestrator does on a schedule. */
+	listProjectRoutines(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
+	/** POST /orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause */
+	pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options?: CloudCpRequestOptions): Promise<CloudCpProjectRoutineList>;
 	/** GET /orgs/{orgId}/projects/{projectId}/repos: every repository, its main one first. */
 	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
 	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
@@ -1165,6 +1172,20 @@ function withoutProjectLayout(body: CloudCpProjectSettingsRequest): CloudCpProje
 	if (!body.config || !("layout" in body.config)) return body;
 	const { layout: _layout, ...config } = body.config as Record<string, unknown>;
 	return { ...body, config: config as CloudCpProjectSettingsRequest["config"] };
+}
+
+/**
+ * This computer's time zone, such as Asia/Kolkata, sent with a message so a
+ * routine an orchestrator adds for the sender runs in it without asking. None
+ * when the zone can't be read.
+ */
+export function userTimezoneHeaders(): Record<string, string> | undefined {
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return zone ? { "X-AO-Timezone": zone } : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClient {
@@ -1474,9 +1495,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
-			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { signal: o?.signal })),
+			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { copyArtifacts: "true" }, signal: o?.signal })),
 		searchChats: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>
@@ -1719,6 +1740,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		sendSessionMessage: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
 				body,
+				headers: userTimezoneHeaders(),
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
@@ -2046,6 +2068,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setOrchestratorIdentity: (orgId, projectId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/identity`, { body, signal: o?.signal }),
+		setOrchestratorMode: (orgId, projectId, mode, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, signal: o?.signal, resourceForbidden: true }),
+		listProjectRoutines: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines`, { signal: o?.signal }),
+		pauseProjectRoutine: (orgId, projectId, routineId, paused, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused }, signal: o?.signal }),
 		listProjectRepositories: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
 		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>

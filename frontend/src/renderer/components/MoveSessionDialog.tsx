@@ -587,6 +587,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					...(projectId ? { projectId } : { clone: { remoteUrl: repositoryUrl, destinationParent: cloneParent, repoKey: repo } }),
 					moveId,
 					expectTranscript: Boolean(preview.data?.transcript),
+					cloudKeepsArtifacts: offering.artifacts || Boolean(preview.data?.artifacts),
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
 					...(branch ? { branch } : {}),
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
@@ -639,9 +640,10 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? repoName.split("/").at(-1) }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
 				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
 				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
+				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
 				...moved.warnings];
 			// Files that are only in Cloud are said until the person has read it.
-			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed ? { durationMs: 0, dismissible: true } : {}) });
+			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });
 		} catch (failure) {
 			// Kept only while the import here may have started a session, or
 			// Orchestrator Cloud may still be running the export.

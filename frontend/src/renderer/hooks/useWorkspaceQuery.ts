@@ -796,12 +796,18 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		// How Orchestrator V2 shows the project's orchestrator, from a control
 		// plane that offers orchestrators.
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
+		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",
 		sessions: sessions
 			.filter((session) => session.projectId === project.id)
-			.map((session) => toCloudWorkspaceSession(session, project, orgId)),
+			.map((session) => {
+				const row = toCloudWorkspaceSession(session, project, orgId);
+				return project.orchestratorMode === "v2" && row.cloud && row.kind === "orchestrator"
+					? { ...row, cloud: { ...row.cloud, orchestratorV2: true as const } }
+					: row;
+			}),
 	};
 }
 
@@ -1301,6 +1307,15 @@ export function useCloudSessionQuery(
 
 function isCloudNotFound(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status === 404;
+}
+
+/** Whether the Cloud projects, the person's own or shared with them, are still being read for the first time. */
+export function useCloudWorkspacesLoading(enabled = true): boolean {
+	const { loading } = useCloudCp(enabled);
+	const org = useCloudOrg(enabled);
+	const own = useCloudProjectsQuery({ enabled });
+	const shared = useSharedCloudWorkspacesQuery({ enabled });
+	return enabled && (loading || org.isLoading || own.isLoading || shared.isLoading);
 }
 
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {

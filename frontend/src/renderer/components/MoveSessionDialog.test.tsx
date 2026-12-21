@@ -25,7 +25,7 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	uploadCloudTranscript: vi.fn(),
 	navigate: vi.fn(),
 	cloud: {
-		features: [] as string[], projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
+		features: [] as string[], keepsArtifacts: false, projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
 		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
@@ -69,7 +69,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 vi.mock("../lib/cloud-attachments", () => ({ uploadCloudTranscript }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.signedIn && cloud.orgId ? { id: cloud.orgId } : undefined }) }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, artifacts: cloud.keepsArtifacts, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
 vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -80,7 +80,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudProjectsQueryKey: ["cloud-projects"],
 	workspaceQueryOptions: { queryKey: ["workspace", "local"], queryFn: async () => daemon.localProjects },
 }));
-vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
+vi.mock("../hooks/useAgentReadinessQuery", () => ({ useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
 
 const session = {
 	id: "app-1", title: "Fix login", workspaceId: "app", workspaceName: "app", provider: "claude-code", status: "working",
@@ -137,6 +137,7 @@ beforeEach(() => {
 	useUnsettledMoveStore.getState().set(":app-1", undefined);
 	useUnsettledMoveStore.getState().set("box-a:app-1", undefined);
 	cloud.features = ["session.branch"];
+	cloud.keepsArtifacts = false;
 	cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App" }];
 	cloud.sessions = [];
 	daemon.repo = "git@github.com:acme/app.git";
@@ -929,6 +930,16 @@ describe("moving a Cloud session to this computer", () => {
 		expect(await screen.findByText("2 files, 1.0 MB")).toBeTruthy();
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("1 artifact file (1.0 MB) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file. clip.mp4"));
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+	});
+
+	it("says no artifact files came when Cloud did not list them, and keeps the Cloud session", async () => {
+		cloud.keepsArtifacts = true;
+		renderHere();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			body: expect.stringContaining("didn't list this session's artifact files, so none were copied here. The Cloud session is kept"), durationMs: 0,
+		}));
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 	});
 
