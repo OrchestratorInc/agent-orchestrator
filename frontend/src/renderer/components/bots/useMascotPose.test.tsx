@@ -1,6 +1,6 @@
-import { act, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { rest } from "../../lib/bot-poses";
+import { rest } from "../../lib/bot-figure";
 import { BotMascot } from "./BotMascot";
 import { type Frame, loopPosition, WorkingMascot } from "./useMascotPose";
 
@@ -34,13 +34,16 @@ describe("a working mascot", () => {
 		</WorkingMascot.Provider>
 	);
 
-	it("mounts mid-loop where it would be, not from the start, so a switch, reload or second pane does not replay it", () => {
-		const running = render(working());
-		const resting = render(<BotMascot color="violet.drummer" />);
-		// Well into the loop: playing its instrument, not at rest.
-		act(() => void vi.advanceTimersByTime(2010));
-		const mountedNow = render(working());
-		expect(mountedNow.container.innerHTML).toBe(running.container.innerHTML);
-		expect(mountedNow.container.innerHTML).not.toBe(resting.container.innerHTML);
+	it("draws a thinking face where the wall clock says, so a switch, reload or second pane carries on instead of starting over", () => {
+		vi.setSystemTime(2010);
+		const first = render(working()).container.innerHTML;
+		// Mounted again at the same moment: the same face, not the start of a loop.
+		const again = render(working()).container.innerHTML;
+		vi.setSystemTime(5400);
+		const later = render(working()).container.innerHTML;
+		const resting = render(<BotMascot color="violet.drummer" />).container.innerHTML;
+		expect(again).toBe(first);
+		expect(later).not.toBe(first);
+		expect(first).not.toBe(resting);
 	});
 });

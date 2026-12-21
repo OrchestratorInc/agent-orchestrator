@@ -3,6 +3,8 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
+import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
+import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwitchHistoryRead";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { useBotChatStyle } from "../../stores/ui-store";
@@ -61,6 +63,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2);
 	const chatStyle = useBotChatStyle(bot.id);
+	// The chat opens on its whole history: a cached copy that changed while the page
+	// was away (a reply that landed meanwhile) is caught up before it mounts, instead
+	// of drawing the old copy and filling in under the reader. A host's or Cloud
+	// bot's chat reads through its own path.
+	const historyHold = useHistoryReadHold(home && !hostId && readsSessionChatHistory(home) ? home.id : undefined, SESSION_HOLD_LIMIT_MS);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
@@ -120,6 +127,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
 							<BotNotice>{t("orchestratorView.loading")}</BotNotice>
+						) : home && historyHold !== "none" ? (
+							historyHold === "loading" ? <BotNotice>{t("orchestratorView.loading")}</BotNotice> : null
 						) : home ? (
 							// Every setup stack opens on the greeting, stamped with when the bot was made.
 							<TimelineStartTime.Provider value={bot.createdAt || undefined}>

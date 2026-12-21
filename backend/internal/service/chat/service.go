@@ -3891,6 +3891,9 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
+	if settings.ApprovalMode == "" {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}
@@ -3900,11 +3903,7 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 		if fixed {
-			// A request that leaves the mode out changes something else.
-			if settings.ApprovalMode != "" {
-				return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
-			}
-			settings.ApprovalMode = previous.ApprovalMode
+			return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
 		}
 	}
 	settings.OpenCodeMode = previous.OpenCodeMode
@@ -3917,6 +3916,21 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	}
 	if settings.FastMode && !previous.FastMode && !domain.CanUseFastMode(controller.harness) {
 		return domain.ConversationSettings{}, apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", controller.harness), nil)
+	}
+	if validator, ok := controller.conv.(ports.ChatTurnSettingsValidator); ok {
+		changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
+		if settings.Model != previous.Model {
+			changed.Model = settings.Model
+		}
+		if settings.ReasoningEffort != previous.ReasoningEffort {
+			changed.Effort = settings.ReasoningEffort
+		}
+		if settings.ApprovalMode != previous.ApprovalMode {
+			changed.Approval = settings.ApprovalMode
+		}
+		if err := validator.ValidateTurnSettings(changed); err != nil {
+			return domain.ConversationSettings{}, err
+		}
 	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err

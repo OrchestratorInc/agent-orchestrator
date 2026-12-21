@@ -305,6 +305,7 @@ type Controller struct {
 	// until this controller sends a turn.
 	dispatchedApproval    ports.PermissionMode
 	hasDispatchedApproval bool
+	approvalRev           uint64
 	// dispatchingTurnID is AO's durable turn row while SendTurn is in flight.
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
@@ -1915,9 +1916,11 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	providerMessage := msg
+	var providerMessage ports.ChatUserMessage
 	if providerOverride != nil {
 		providerMessage = *providerOverride
+	} else {
+		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
@@ -2062,6 +2065,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
 	}
+	if err := c.restoreOverflow(ctx, prompt.Text+"\n"+prompt.DeliveryContentJSON); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 
 	now := c.now()
 	newTurnID := c.newID()
@@ -2189,7 +2195,17 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previousApproval := c.settings.ApprovalMode
 	c.settings = settings
+	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+		if c.approvalRev == 0 {
+			c.approvalRev = 1
+		}
+		c.approvalRev++
+		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
+			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -2344,6 +2360,21 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	if c.approvalRev == 0 {
+		c.approvalRev = 1
+	}
+	if c.settings != (domain.ConversationSettings{}) {
+		msg.Settings = ports.ChatTurnSettings{
+			Model:            c.settings.Model,
+			Effort:           c.settings.ReasoningEffort,
+			Approval:         c.settings.ApprovalMode,
+			Fast:             c.settings.FastMode,
+			Plan:             c.settings.PlanMode,
+			ApprovalRevision: c.approvalRev,
+		}
+	} else {
+		msg.Settings.ApprovalRevision = c.approvalRev
+	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -3288,18 +3319,30 @@ func (c *Controller) ResolveInput(
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
-	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
+	err := responder.ResolveInput(ctx, requestID, response)
+	committed := errors.Is(err, ports.ErrChatReplyUndelivered) || errors.Is(err, ports.ErrChatReplyUnconfirmed)
+	if err != nil && !committed {
 		return errors.Errorf("resolve input %s: %w", requestID, err)
+	}
+	deliveryErr := err
+	persistCtx := ctx
+	if deliveryErr != nil {
+		// The provider already committed the answer; a cancelled caller must not
+		// keep it out of history.
+		persistCtx = context.WithoutCancel(ctx)
 	}
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
+	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
+	}
 	return nil
 }
 
@@ -4909,6 +4952,12 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 }
 
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
+	c.mu.Lock()
+	stopped := c.state == ports.ChatControllerStopped
+	c.mu.Unlock()
+	if stopped {
+		return
+	}
 	pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID)
 	if err != nil {
 		c.log.Debug("chat pending-interaction check failed",

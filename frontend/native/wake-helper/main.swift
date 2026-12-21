@@ -272,89 +272,91 @@ func serve() throws {
         throw NSError(domain: "recovery", code: 1)
     }
     while !stopping {
-        watchdog.beat()
-        let now = Date().timeIntervalSince1970
-        let uptime = ProcessInfo.processInfo.systemUptime
-        let requests = try requests()
-        let live = policy.live(requests, now: uptime, wall: now, identity: processStart)
-        let existing = Set(requests.map(\.id))
-        ownership.journal.blocked = ownership.journal.blocked.filter { existing.contains($0.key) }
-        let (onBattery, percent) = power()
-        let safetyReason = !platformSupported ? "unsupported" : WakePolicy.safety(
-            thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
-            onBattery: onBattery, percent: percent)
-        try ownership.latch(live, reason: safetyReason, persist: { try write($0, journalURL) })
-        for lease in live {
-            try ownership.latch([lease], reason: WakePolicy.safety(
+        try autoreleasepool {
+            watchdog.beat()
+            let now = Date().timeIntervalSince1970
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let requests = try requests()
+            let live = policy.live(requests, now: uptime, wall: now, identity: processStart)
+            let existing = Set(requests.map(\.id))
+            ownership.journal.blocked = ownership.journal.blocked.filter { existing.contains($0.key) }
+            let (onBattery, percent) = power()
+            let safetyReason = !platformSupported ? "unsupported" : WakePolicy.safety(
                 thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
-                onBattery: onBattery, percent: percent, minimumPercent: lease.stopBatteryPercent ?? 10),
-                persist: { try write($0, journalURL) })
-        }
-        let accepted = live.filter { ownership.journal.blocked[$0.id] == nil }
-        if rootProperty("AppleClamshellState") == false && accepted.contains(where: { $0.restoreDisplay == true || $0.darkenKeyboard == true }) { effects.lights.sampleOpen() }
-        try effects.prune(Set(live.map(\.id)))
-        let effectsWanted = rootProperty("AppleClamshellState") == true && docked() == false
-            ? accepted.filter { $0.wantsEffects } : []
-        struct RecoveryRequest: Codable { let id: String; let writtenAt: Double }
-        let recoveryURL = directory.appendingPathComponent("effects-recovery.json")
-        let recovery = try? read(RecoveryRequest.self, recoveryURL)
-        let forceRecovery = recovery.map { UUID(uuidString: $0.id) != nil && now - $0.writtenAt >= -5 && now - $0.writtenAt < 30 } ?? false
-        let effectOK = effects.reconcile(effectsWanted, owners: Set(live.map(\.pid)), forceRecovery: forceRecovery && effectsWanted.isEmpty)
-        let thermal: String
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: thermal = "nominal"
-        case .fair: thermal = "fair"
-        case .serious: thermal = "serious"
-        case .critical: thermal = "critical"
-        @unknown default: thermal = "unknown"
-        }
-        let powerOK = reconcilePower(accepted, onBattery: onBattery, percent: percent, thermal: thermal,
-            force: forceRecovery && !accepted.contains { ($0.lowPowerBatteryPercent ?? 0) > 0 || $0.lowPowerOnSeriousHeat == true })
-        if forceRecovery && effectsWanted.isEmpty && effectOK && powerOK { try? FileManager.default.removeItem(at: recoveryURL) }
-        if !effectOK {
-            try effects.block(effectsWanted, reason: effects.reason)
-        }
-        let effectReason = effects.reason.isEmpty ? (effects.journal.blocked.values.first ?? "") : effects.reason
-        var reason = ""
-        var active = false
-        let lidClosed = rootProperty("AppleClamshellState") == true
-        var idleActive = !accepted.isEmpty && assertions.update(idle: true,
-            display: accepted.contains { $0.displayAwake == true } && !lidClosed)
-        if !idleActive { _ = assertions.update(idle: false, display: false) }
-        let lidLeases = idleActive ? accepted.filter { $0.wantsLid } : []
-        if !accepted.isEmpty && !idleActive { reason = "native_failed" }
-        if lidLeases.isEmpty {
-            if !restore() { reason = "recovery_failed" }
-        } else if rootProperty("AppleClamshellState") != nil {
-            if ownership.journal.owned {
-                active = setLidSleepDisabled(true)
-            } else {
-                active = try ownership.acquire(persist: { try write($0, journalURL) },
-                                               disable: { setLidSleepDisabled(true) })
+                onBattery: onBattery, percent: percent)
+            try ownership.latch(live, reason: safetyReason, persist: { try write($0, journalURL) })
+            for lease in live {
+                try ownership.latch([lease], reason: WakePolicy.safety(
+                    thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
+                    onBattery: onBattery, percent: percent, minimumPercent: lease.stopBatteryPercent ?? 10),
+                    persist: { try write($0, journalURL) })
             }
-            // The registry's causes-sleep property updates on lid/power
-            // events, not synchronously with this command. An accepted
-            // native command arms the control; don't falsely fail an
-            // open-lid acquisition by treating that property as an ACK.
-            if !active { reason = "native_failed" }
-        } else { reason = "native_failed" }
-        let closedUndocked = active && rootProperty("AppleClamshellState") == true && docked() != true
-        if displayPolicy.needsSleep(closedUndocked: closedUndocked) && !displaySleep() {
-            for lease in accepted { ownership.journal.blocked[lease.id] = "display_failed" }
-            try write(ownership.journal, journalURL)
-            active = false
-            reason = restore() ? "display_failed" : "recovery_failed"
+            let accepted = live.filter { ownership.journal.blocked[$0.id] == nil }
+            if rootProperty("AppleClamshellState") == false && accepted.contains(where: { $0.restoreDisplay == true || $0.darkenKeyboard == true }) { effects.lights.sampleOpen() }
+            try effects.prune(Set(live.map(\.id)))
+            let effectsWanted = rootProperty("AppleClamshellState") == true && docked() == false
+                ? accepted.filter { $0.wantsEffects } : []
+            struct RecoveryRequest: Codable { let id: String; let writtenAt: Double }
+            let recoveryURL = directory.appendingPathComponent("effects-recovery.json")
+            let recovery = try? read(RecoveryRequest.self, recoveryURL)
+            let forceRecovery = recovery.map { UUID(uuidString: $0.id) != nil && now - $0.writtenAt >= -5 && now - $0.writtenAt < 30 } ?? false
+            let effectOK = effects.reconcile(effectsWanted, owners: Set(live.map(\.pid)), forceRecovery: forceRecovery && effectsWanted.isEmpty)
+            let thermal: String
+            switch ProcessInfo.processInfo.thermalState {
+            case .nominal: thermal = "nominal"
+            case .fair: thermal = "fair"
+            case .serious: thermal = "serious"
+            case .critical: thermal = "critical"
+            @unknown default: thermal = "unknown"
+            }
+            let powerOK = reconcilePower(accepted, onBattery: onBattery, percent: percent, thermal: thermal,
+                force: forceRecovery && !accepted.contains { ($0.lowPowerBatteryPercent ?? 0) > 0 || $0.lowPowerOnSeriousHeat == true })
+            if forceRecovery && effectsWanted.isEmpty && effectOK && powerOK { try? FileManager.default.removeItem(at: recoveryURL) }
+            if !effectOK {
+                try effects.block(effectsWanted, reason: effects.reason)
+            }
+            let effectReason = effects.reason.isEmpty ? (effects.journal.blocked.values.first ?? "") : effects.reason
+            var reason = ""
+            var active = false
+            let lidClosed = rootProperty("AppleClamshellState") == true
+            var idleActive = !accepted.isEmpty && assertions.update(idle: true,
+                display: accepted.contains { $0.displayAwake == true } && !lidClosed)
+            if !idleActive { _ = assertions.update(idle: false, display: false) }
+            let lidLeases = idleActive ? accepted.filter { $0.wantsLid } : []
+            if !accepted.isEmpty && !idleActive { reason = "native_failed" }
+            if lidLeases.isEmpty {
+                if !restore() { reason = "recovery_failed" }
+            } else if rootProperty("AppleClamshellState") != nil {
+                if ownership.journal.owned {
+                    active = setLidSleepDisabled(true)
+                } else {
+                    active = try ownership.acquire(persist: { try write($0, journalURL) },
+                                                   disable: { setLidSleepDisabled(true) })
+                }
+                // The registry's causes-sleep property updates on lid/power
+                // events, not synchronously with this command. An accepted
+                // native command arms the control; don't falsely fail an
+                // open-lid acquisition by treating that property as an ACK.
+                if !active { reason = "native_failed" }
+            } else { reason = "native_failed" }
+            let closedUndocked = active && rootProperty("AppleClamshellState") == true && docked() != true
+            if displayPolicy.needsSleep(closedUndocked: closedUndocked) && !displaySleep() {
+                for lease in accepted { ownership.journal.blocked[lease.id] = "display_failed" }
+                try write(ownership.journal, journalURL)
+                active = false
+                reason = restore() ? "display_failed" : "recovery_failed"
+            }
+            if !active && ownership.journal.owned && reason != "recovery_failed" {
+                if !restore() { reason = "recovery_failed" }
+            }
+            if reason == "display_failed" || reason == "recovery_failed" {
+                _ = assertions.update(idle: false, display: false)
+                idleActive = false
+            }
+            if reason.isEmpty { reason = lowPower.reason.isEmpty ? effectReason : lowPower.reason }
+            try write(WakeStatus(version: protocolVersion, updatedAt: now, active: idleActive, reason: reason,
+                                 leases: idleActive ? accepted.map(\.id) : [], blocked: ownership.journal.blocked, lidActive: active, effectsBlocked: effects.journal.blocked), statusURL)
         }
-        if !active && ownership.journal.owned && reason != "recovery_failed" {
-            if !restore() { reason = "recovery_failed" }
-        }
-        if reason == "display_failed" || reason == "recovery_failed" {
-            _ = assertions.update(idle: false, display: false)
-            idleActive = false
-        }
-        if reason.isEmpty { reason = lowPower.reason.isEmpty ? effectReason : lowPower.reason }
-        try write(WakeStatus(version: protocolVersion, updatedAt: now, active: idleActive, reason: reason,
-                             leases: idleActive ? accepted.map(\.id) : [], blocked: ownership.journal.blocked, lidActive: active, effectsBlocked: effects.journal.blocked), statusURL)
         sleep(2)
     }
 }

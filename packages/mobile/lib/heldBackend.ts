@@ -158,6 +158,8 @@ export function holdArtifactsBackend(slot: LiveSlot<ArtifactsBackend>, first: Ar
 		remove: (sessionId, path) => on((live) => live.remove(sessionId, path)),
 		versions: (sessionId, path, signal) => on((live) => live.versions(sessionId, path, signal), signal),
 		...(first.syncVersions ? { syncVersions: (sessionId: string, path: string, signal?: AbortSignal) => on((live) => live.syncVersions!(sessionId, path, signal), signal) } : {}),
+		...(first.history ? { history: (sessionId: string, path: string, signal?: AbortSignal) => on((live) => live.history!(sessionId, path, signal), signal) } : {}),
+		...(first.savedVersionSource ? { savedVersionSource: heldSource(slot, (live, sessionId: string, path: string, version: number) => live.savedVersionSource?.(sessionId, path, version)) } : {}),
 		version: (sessionId, path, version, signal) => on((live) => live.version(sessionId, path, version, signal), signal),
 		restore: (sessionId, path, version) => on((live) => live.restore(sessionId, path, version)),
 		...verifiedBy(slot),

@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import { type Pose, rest, turnFrames } from "../../lib/bot-poses";
+import { type Pose, rest, turnFrames } from "../../lib/bot-figure";
 
 export const WorkingMascot = createContext<"working" | "paused" | null>(null);
 
@@ -11,7 +11,8 @@ const blink: Frame[] = [
 ];
 const previewBlink: Frame[] = [[1800, rest], ...blink, [1800, rest]];
 const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
-const activeFrames: Frame[] = [...play, ...blink, ...play, [240, { eyes: "smile" }]];
+/** A face at work thinks for as long as the turn runs; `BotMascot` moves it on the wall clock. */
+const thinking: Pose = { think: true };
 const sequence: Frame[] = [
 	[480, rest],
 	...blink,
@@ -146,7 +147,7 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			}
 			let gaze = rest;
 			let current = rest;
-			const frames = busy ? activeFrames : blinking ? previewBlink : sequence;
+			const frames = blinking ? previewBlink : sequence;
 			const idle = () => {
 				const at = loopPosition(frames, Date.now());
 				let index = at.index;
@@ -160,13 +161,16 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 				next(at.left);
 			};
 			if (working) {
-				idle();
+				setPose(thinking);
 				return;
 			}
 			setPose(rest);
 			if (!sidebar && el.getBoundingClientRect().height < 32) return;
 			const animate = !sidebar && !!el.closest("[data-bot-panel]");
-			if (animate || busy || blinking) idle();
+			if (busy) {
+				current = thinking;
+				setPose(thinking);
+			} else if (animate || blinking) idle();
 
 			unsubscribe = subscribe((point) => {
 				const frame = follow(el, sidebar, point);
