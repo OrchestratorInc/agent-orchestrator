@@ -1095,3 +1095,142 @@ func TestOldHelperOnlyBlocksLidRequests(t *testing.T) {
 		t.Fatalf("closed-lid request must still report the upgrade, got %v", err)
 	}
 }
+
+type failAfterNthStore struct {
+	memoryStore
+	failAfter int
+}
+
+func (f *failAfterNthStore) SaveAwake(ctx context.Context, d string) error {
+	if f.failAfter > 0 && f.writes >= f.failAfter {
+		return errors.New("disk full")
+	}
+	return f.memoryStore.SaveAwake(ctx, d)
+}
+
+func TestStartReconcileFailureWakesIdleRunLoop(t *testing.T) {
+	store := &failAfterNthStore{}
+	ac := false
+	percent := 80
+	host := &fakeHost{observation: domain.AwakeObservation{OnBattery: &ac, BatteryPercent: &percent, Thermal: "nominal"}}
+	bindings := &fakeBindings{alive: true}
+	s, err := New(context.Background(), store, host, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tickInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	readyDeadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		ready := s.activeRules != nil
+		s.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(readyDeadline) {
+			t.Fatal("Run loop did not complete initial reconciliation")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	s.mu.Lock()
+	host.reason = "low_battery"
+	store.failAfter = store.writes + 1
+	s.mu.Unlock()
+	if err := s.Start(ctx, domain.StartAwakeRequest{Scope: "ao", Mode: "indefinite"}); err == nil {
+		t.Fatal("expected Start to fail when reconcile save fails")
+	}
+	s.mu.Lock()
+	pending := s.reconcileSavePending
+	store.failAfter = 0
+	s.mu.Unlock()
+	if !pending {
+		t.Fatal("expected reconcileSavePending after failed reconcile and rollback save")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		cleared := !s.reconcileSavePending
+		s.mu.Unlock()
+		if cleared {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Run loop did not wake after Start reconcile failure to clear reconcileSavePending")
+}
+
+func TestSafetyStopContinuesSessionExpiryChecks(t *testing.T) {
+	s, _, h, b, now := fixture(t)
+	s.tickInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	start(t, s, domain.StartAwakeRequest{Mode: "duration", DurationSeconds: 60})
+	start(t, s, domain.StartAwakeRequest{Scope: "session", SessionID: "work-1", Mode: "indefinite"})
+
+	s.mu.Lock()
+	h.observation.Thermal = "critical"
+	s.mu.Unlock()
+
+	waitFor := func(desc string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor("critical_heat safety stop", func() bool {
+		state := s.Status()
+		return !state.Active && state.Reason == "critical_heat"
+	})
+
+	s.mu.Lock()
+	obsBefore := h.observes
+	*now = now.Add(61 * time.Second)
+	b.alive = false
+	s.mu.Unlock()
+
+	waitFor("timed and bound sessions to end during safety stop", func() bool {
+		sessions := s.Status().Sessions
+		return len(sessions) == 2 &&
+			sessions[0].EndedAt != nil && sessions[0].EndReason == "expired" &&
+			sessions[1].EndedAt != nil && sessions[1].EndReason == "session_ended"
+	})
+
+	s.mu.Lock()
+	obsAfter := h.observes
+	stillTicking := s.needsTick()
+	s.mu.Unlock()
+	if obsAfter != obsBefore {
+		t.Fatalf("expected no host observations during critical_heat safety stop, got %d -> %d", obsBefore, obsAfter)
+	}
+	if stillTicking {
+		t.Fatal("expected needsTick to become false once timed and bound sessions ended")
+	}
+}

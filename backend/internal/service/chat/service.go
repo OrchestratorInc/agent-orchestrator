@@ -96,12 +96,13 @@ type Service struct {
 	renderCheck      RenderCheck
 	renderMeasure    RenderMeasure
 	// renderMeasures tracks background measures, so tests can wait for them.
-	renderMeasures     sync.WaitGroup
-	sides              *sideManager
-	wakeChat           func(context.Context, domain.SessionID) error
-	resumeAgent        func(context.Context, domain.SessionID) error
-	coldSwitchLaunch   ColdSwitchLauncher
-	hibernationEnabled func() bool
+	renderMeasures        sync.WaitGroup
+	sides                 *sideManager
+	sideCleanupStartDelay time.Duration
+	wakeChat              func(context.Context, domain.SessionID) error
+	resumeAgent           func(context.Context, domain.SessionID) error
+	coldSwitchLaunch      ColdSwitchLauncher
+	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
 	orchestratorsBypass func(context.Context) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
@@ -400,7 +401,8 @@ type Options struct {
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
-	VersionRefresh func() (time.Duration, bool)
+	VersionRefresh        func() (time.Duration, bool)
+	SideCleanupStartDelay time.Duration
 }
 
 // New builds a Chat service.
@@ -448,6 +450,7 @@ func New(opts Options) *Service {
 		hibernationEnabled:     opts.HibernationEnabled,
 		orchestratorsBypass:    opts.OrchestratorPermissionsFixed,
 		versionRefresh:         opts.VersionRefresh,
+		sideCleanupStartDelay:  opts.SideCleanupStartDelay,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
@@ -1527,6 +1530,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
+		controller.freshEmptyArtifacts = cfg.ProviderConversationID == "" && !cfg.ForkFirstStart && cfg.ForkHandoffNote == ""
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
@@ -3892,6 +3896,9 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
+	if settings.ApprovalMode == "" {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}
@@ -3901,11 +3908,7 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 		if fixed {
-			// A request that leaves the mode out changes something else.
-			if settings.ApprovalMode != "" {
-				return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
-			}
-			settings.ApprovalMode = previous.ApprovalMode
+			return domain.ConversationSettings{}, ErrOrchestratorPermissionsFixed
 		}
 	}
 	settings.OpenCodeMode = previous.OpenCodeMode
@@ -3918,6 +3921,21 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	}
 	if settings.FastMode && !previous.FastMode && !domain.CanUseFastMode(controller.harness) {
 		return domain.ConversationSettings{}, apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", controller.harness), nil)
+	}
+	if validator, ok := controller.conv.(ports.ChatTurnSettingsValidator); ok {
+		changed := ports.ChatTurnSettings{Fast: settings.FastMode, Plan: settings.PlanMode}
+		if settings.Model != previous.Model {
+			changed.Model = settings.Model
+		}
+		if settings.ReasoningEffort != previous.ReasoningEffort {
+			changed.Effort = settings.ReasoningEffort
+		}
+		if settings.ApprovalMode != previous.ApprovalMode {
+			changed.Approval = settings.ApprovalMode
+		}
+		if err := validator.ValidateTurnSettings(changed); err != nil {
+			return domain.ConversationSettings{}, err
+		}
 	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err

@@ -4461,6 +4461,30 @@ describe("ChatWorkspace timeline", () => {
 			await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
 			expect(screen.getByText("1 File Changed")).toBeInTheDocument();
 		});
+
+		// A cached copy, still live, caught up as the chat opens (a bot's chat switched
+		// back to after its reply landed): the turn settles before the reader saw it run.
+		it("lands a turn that settled as the chat opened without sliding its rows or fading the live row", async () => {
+			const original = Element.prototype.animate;
+			const animate = vi.fn(function (this: Element, _frames: Keyframe[] | PropertyIndexedKeyframes | null) {
+				return { cancel: vi.fn(), finished: Promise.resolve() } as unknown as Animation;
+			});
+			Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+			try {
+				const view = render(shown("visible", turnSnapshot("running")));
+				view.rerender(shown("visible", turnSnapshot("completed")));
+				await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
+				const settleMotion = animate.mock.contexts.filter((element, call) => {
+					const frames = animate.mock.calls[call]?.[0];
+					const slides = Array.isArray(frames) && frames.some((frame) => String(frame.transform ?? "").startsWith("translateY"));
+					return slides || (element as Element).hasAttribute("data-turn-live-row");
+				});
+				expect(settleMotion).toHaveLength(0);
+				expect(screen.getByText("The report script is ready.")).toBeInTheDocument();
+			} finally {
+				Element.prototype.animate = original;
+			}
+		});
 	});
 
 	it.each([
