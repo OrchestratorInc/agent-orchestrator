@@ -75,10 +75,42 @@ func TestDeriveTurnStall(t *testing.T) {
 	t.Run("running child subagent keeps worker working", func(t *testing.T) {
 		rec := base
 		rec.Mode = domain.SessionModeTUI
-		rec.Metadata.ClaudeActivityFacts = `{"parentAt":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `,"children":{"child-1":{"running":true,"at":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `}}}`
+		rec.Metadata.RuntimeLaunchID = "launch-1"
+		rec.Metadata.AgentSessionID = "native-1"
+		rec.Metadata.ClaudeActivityFacts = `{"launchId":"launch-1","nativeSessionId":"native-1","parentAt":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `,"children":{"child-1":{"running":true,"at":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `}}}`
 		stalled, silentMs := deriveTurnStall(rec, domain.ConversationLiveness{}, false, now)
 		if stalled || silentMs != 0 {
 			t.Fatalf("got (%v, %d), want (false, 0)", stalled, silentMs)
+		}
+	})
+
+	t.Run("stale TUI child facts are ignored in Chat mode or mismatched launch", func(t *testing.T) {
+		chatRec := base
+		chatRec.Mode = domain.SessionModeChat
+		chatRec.Metadata.ClaudeActivityFacts = `{"launchId":"launch-1","parentAt":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `,"children":{"child-1":{"running":true,"at":` + strconv.FormatInt(activeSince.UnixNano(), 10) + `}}}`
+		if stalled, _ := deriveTurnStall(chatRec, domain.ConversationLiveness{}, false, now); !stalled {
+			t.Fatal("stale TUI child blob suppressed quiet detection in Chat mode")
+		}
+		tuiRec := base
+		tuiRec.Mode = domain.SessionModeTUI
+		tuiRec.Metadata.RuntimeLaunchID = "launch-2"
+		tuiRec.Metadata.ClaudeActivityFacts = chatRec.Metadata.ClaudeActivityFacts
+		if stalled, _ := deriveTurnStall(tuiRec, domain.ConversationLiveness{}, false, now); !stalled {
+			t.Fatal("stale child blob from previous launch suppressed quiet detection")
+		}
+	})
+
+	t.Run("recent terminal hook and prompt timestamps keep worker working", func(t *testing.T) {
+		rec := base
+		rec.Mode = domain.SessionModeTUI
+		rec.Metadata.NativeIdentityObservedAt = recent
+		if stalled, _ := deriveTurnStall(rec, domain.ConversationLiveness{}, false, now); stalled {
+			t.Fatal("recent NativeIdentityObservedAt flagged as stalled")
+		}
+		rec2 := base
+		rec2.Metadata.LatestUserPromptAt = recent
+		if stalled, _ := deriveTurnStall(rec2, domain.ConversationLiveness{}, false, now); stalled {
+			t.Fatal("recent LatestUserPromptAt flagged as stalled")
 		}
 	})
 

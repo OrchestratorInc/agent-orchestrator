@@ -3958,9 +3958,17 @@ session_conversation AS (
     FROM wanted_session
 ),
 conversation_life AS (
-    SELECT conversation_id, updated_at FROM conversation_messages
+    SELECT m.conversation_id, m.updated_at
+    FROM conversation_messages AS m
+    WHERE m.conversation_id IN (
+        SELECT conversation_id FROM session_conversation WHERE conversation_id IS NOT NULL
+    )
     UNION ALL
-    SELECT conversation_id, updated_at FROM conversation_activities
+    SELECT a.conversation_id, a.updated_at
+    FROM conversation_activities AS a
+    WHERE a.conversation_id IN (
+        SELECT conversation_id FROM session_conversation WHERE conversation_id IS NOT NULL
+    )
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
        MAX(conversation_life.updated_at) AS last_life_at,

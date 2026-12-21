@@ -12,16 +12,21 @@ import (
 const DefaultTurnStallAfter = 10 * time.Minute
 
 type turnActivityFacts struct {
-	ParentAt    int64 `json:"parentAt"`
-	LastChildAt int64 `json:"lastChildAt"`
-	SnapshotAt  int64 `json:"snapshotAt"`
-	Children    map[string]struct {
+	LaunchID        string `json:"launchId"`
+	NativeSessionID string `json:"nativeSessionId"`
+	ParentAt        int64  `json:"parentAt"`
+	LastChildAt     int64  `json:"lastChildAt"`
+	SnapshotAt      int64  `json:"snapshotAt"`
+	Children        map[string]struct {
 		Running bool  `json:"running"`
 		At      int64 `json:"at"`
 	} `json:"children"`
 }
 
 func hookFactLiveness(rec domain.SessionRecord) (newest time.Time, hasRunningChild bool) {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
+		return time.Time{}, false
+	}
 	var blob string
 	switch rec.Harness {
 	case domain.HarnessClaudeCode:
@@ -36,6 +41,12 @@ func hookFactLiveness(rec domain.SessionRecord) (newest time.Time, hasRunningChi
 	}
 	var facts turnActivityFacts
 	if err := json.Unmarshal([]byte(blob), &facts); err != nil {
+		return time.Time{}, false
+	}
+	if facts.LaunchID != "" && rec.Metadata.RuntimeLaunchID != "" && facts.LaunchID != rec.Metadata.RuntimeLaunchID {
+		return time.Time{}, false
+	}
+	if facts.NativeSessionID != "" && rec.Metadata.AgentSessionID != "" && facts.NativeSessionID != rec.Metadata.AgentSessionID {
 		return time.Time{}, false
 	}
 	for _, at := range []int64{facts.ParentAt, facts.LastChildAt, facts.SnapshotAt} {
@@ -75,8 +86,17 @@ func deriveTurnStall(
 		return false, 0
 	}
 	newest := rec.Activity.LastActivityAt
-	if convLife.LastLifeAt.After(newest) {
-		newest = convLife.LastLifeAt
+	for _, candidate := range []time.Time{
+		convLife.LastLifeAt,
+		rec.Metadata.LatestUserPromptAt,
+		rec.Metadata.LatestAssistantUpdateAt,
+	} {
+		if candidate.After(newest) {
+			newest = candidate
+		}
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Metadata.NativeIdentityObservedAt.After(newest) {
+		newest = rec.Metadata.NativeIdentityObservedAt
 	}
 	hookAt, hasRunningChild := hookFactLiveness(rec)
 	if hasRunningChild {
