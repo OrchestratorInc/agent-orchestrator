@@ -7,34 +7,28 @@ import (
 )
 
 func TestObjectiveTemplateDefaults(t *testing.T) {
-	if _, ok := OrchestratorObjectiveTemplateRules("migration-engineer"); ok {
-		t.Fatal("removed template available")
+	rules, ok := OrchestratorObjectiveTemplateRules("pr-reviewer")
+	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") || !strings.Contains(rules, "Watch only") || !strings.Contains(rules, `"addressed"`) {
+		t.Fatalf("PR Reviewer rules = %q", rules)
 	}
-	for _, tc := range []struct{ template, event, schedule string }{
-		{"pr-reviewer", "addressed", "0 9 * * *"},
-		{"qa-engineer", "new_commits", "0 9 * * *"},
-		{"security-engineer", "", "0 9 * * *"},
-		{"cost-cutter", "", "0 9 * * 1"},
-		{"ios-engineer", "closed", "0 9 * * 1-5"},
-		{"android-engineer", "closed", "0 9 * * 1-5"},
-
-		{"latency-optimizer", "", "0 9 * * 1"},
-		{"metric-optimizer", "", "0 9 * * 1"},
-	} {
-		t.Run(tc.template, func(t *testing.T) {
-			rules, ok := OrchestratorObjectiveTemplateRules(tc.template)
-			if !ok || OrchestratorObjectiveTemplateNeedsPRWatch(tc.template) != (tc.event != "") || (tc.event != "" && (!strings.Contains(rules, "Watch only") || !strings.Contains(rules, `"`+tc.event+`"`))) {
-				t.Fatalf("unexpected watch policy for %s", tc.template)
-			}
-			var cfg ProjectConfig
-			cfg.SeedObjectiveRoutines(tc.template, time.Now())
-			if err := ValidateRoutines(cfg.Routines); err != nil {
-				t.Fatal(err)
-			}
-			if len(cfg.Routines) != 1 || cfg.Routines[0].Schedule != tc.schedule || !cfg.Routines[0].ObjectiveManaged || cfg.Routines[0].DeliversDigest != (tc.schedule == "0 9 * * *") {
-				t.Fatal(cfg.Routines)
-			}
-		})
+	var cfg ProjectConfig
+	cfg.SeedObjectiveRoutines("pr-reviewer", time.Now())
+	if err := ValidateRoutines(cfg.Routines); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != MorningBriefRoutineName || cfg.Routines[0].Schedule != "0 9 * * *" || !cfg.Routines[0].DeliversDigest {
+		t.Fatal(cfg.Routines)
+	}
+	// The other ready objectives are not set up yet: they start like one the user wrote, with a daily check.
+	for _, template := range []string{"qa-engineer", "security-engineer", "cost-cutter", "ios-engineer", "android-engineer", "latency-optimizer", "metric-optimizer", "migration-engineer"} {
+		if _, ok := OrchestratorObjectiveTemplateRules(template); ok || OrchestratorObjectiveTemplateNeedsPRWatch(template) {
+			t.Errorf("%s comes set up", template)
+		}
+		var other ProjectConfig
+		other.SeedObjectiveRoutines(template, time.Now())
+		if len(other.Routines) != 1 || other.Routines[0].Name != dailyProgressName || other.Routines[0].Schedule != "0 9 * * *" {
+			t.Errorf("%s routines = %+v", template, other.Routines)
+		}
 	}
 }
 
@@ -65,7 +59,7 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 	now := time.Now()
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
 	cfg.SeedObjectiveRoutines("", now)
-	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != weeklyProgressName {
+	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.UpdateObjectiveRoutines(false, new(true), now)
@@ -73,21 +67,12 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.UpdateObjectiveRoutines(false, new(false), now)
-	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != weeklyProgressName {
+	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
 	}
 	cfg.UpdateObjectiveRoutines(false, new(true), now)
 	cfg.UpdateObjectiveRoutines(true, nil, now)
-	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != weeklyProgressName {
+	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)
-	}
-}
-
-func TestObjectiveQAWatchIncludesPassingPRs(t *testing.T) {
-	rules, _ := OrchestratorObjectiveTemplateRules("qa-engineer")
-	for _, want := range []string{"open PRs authored by the user", "even if QA passed", "renew the watch"} {
-		if !strings.Contains(rules, want) {
-			t.Fatalf("missing %q", want)
-		}
 	}
 }

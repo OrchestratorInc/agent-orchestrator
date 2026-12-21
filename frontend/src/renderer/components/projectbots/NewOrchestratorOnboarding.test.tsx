@@ -143,7 +143,7 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).not.toHaveBeenCalled();
 		expect(screen.getByRole("checkbox", { name: "web-app" })).toBeChecked();
 		await next();
-		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT), objectiveTemplate: "qa-engineer", objectiveEdited: false });
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: expect.stringContaining(QA_TEXT), objectiveTemplate: "qa-engineer" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { names: ["web-app"], paths: ["/src/web"] }, done: true });
 		expect(startChat).toHaveBeenCalledWith("orchestrator-3");
@@ -205,7 +205,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.type(objective(), "Test the checkout flow");
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Add later" }));
-		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow", objectiveTemplate: "qa-engineer", objectiveEdited: true });
+		expect(create).toHaveBeenCalledWith({ name: "QA Engineer", color: "teal.tuner", objective: "Test the checkout flow", objectiveTemplate: "qa-engineer" });
 	});
 
 	it("makes one from scratch with no objective when the box is left empty", async () => {
@@ -320,7 +320,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
 		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
 		await next();
-		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear"), objectiveTemplate: "pr-reviewer", objectiveEdited: false });
+		expect(createCloud).toHaveBeenCalledWith({ name: "PR Reviewer", color: "violet.listener", objective: expect.stringContaining("Keep my PR review queue clear"), objectiveTemplate: "pr-reviewer" });
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
 		expect(startChat).not.toHaveBeenCalled();
 		expect(create).not.toHaveBeenCalled();

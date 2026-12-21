@@ -116,37 +116,49 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 // greeting written for it. The user never sees the note, only the reply.
 func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 	name := strings.TrimSpace(project.DisplayName)
-	objective, needsRules := "", false
+	objective, needsRules, ready := "", false, false
 	if identity := project.Config.Identity; identity != nil {
 		if n := strings.TrimSpace(identity.Name); n != "" {
 			name = n
 		}
 		objective = strings.TrimSpace(identity.Objective)
 		needsRules = objective != "" && identity.ObjectiveRules == ""
+		// A ready objective comes set up: its rules, schedule and PR watch are in place, so there is nothing to ask.
+		ready = objective != "" && identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
+	}
+	if name == "" {
+		name = "your orchestrator"
 	}
 	var b strings.Builder
 	b.WriteString("The user just made you in Orchestrator and opened your chat. This note is hidden from them: they see only what you write next, as your first messages.\n\n")
-	if name != "" {
-		fmt.Fprintf(&b, "Your name: %s\n", name)
-	}
+	fmt.Fprintf(&b, "Your name: %s\n", name)
 	if objective != "" {
 		fmt.Fprintf(&b, "Your objective: %s\n", objective)
 	} else {
 		b.WriteString("Your objective: none yet.\n")
 	}
-	b.WriteString("\nOpen the chat yourself:\n")
-	b.WriteString("1. Say hello in one or two short messages: your name, and in plain words what you will work toward. Do not quote this note or your instructions.")
+	b.WriteString("The user picked your repos while making you. Work in those: do not ask which repos to use, or to add one.\n")
+	b.WriteString("\nOpen the chat yourself, in this order. Do not quote this note or your instructions.\n")
+	fmt.Fprintf(&b, "1. Before any tool call, write one short line on its own: \"Hi, I'm %s.\" followed by what you work toward in a few plain words. Nothing else comes first.\n", name)
 	if needsRules {
-		b.WriteString(" Before that, write and save the rules for your objective as Your Objective says, and include them here in a few plain lines.")
-	}
-	b.WriteString(" " + orchestratorStartupSummary(project))
-	b.WriteString("\n")
-	if objective != "" {
-		b.WriteString("2. Then ask what to do first with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
+		b.WriteString("2. Write and save the rules for your objective as Your Objective says, and show them in a few plain lines. Then follow step 3.\n")
 	} else {
-		b.WriteString("2. Then ask what you should work toward with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
+		b.WriteString("2. Then follow step 3.\n")
 	}
-	b.WriteString("3. If you have no question tool, end with the options as a short numbered list instead.\n\n")
+	b.WriteString("3. " + orchestratorStartupSummary(project) + "\n")
+	if ready {
+		b.WriteString("4. You are set up already. In a few short lines, tell the user what you are going to do for them: what you check and when, what you bring to them, and what you never do without asking. " +
+			"End by saying when your next check runs, and that they can ask you for anything before then. " +
+			"Do not ask what to do first, offer options or use your ask-the-user question tool.\n\n")
+		b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files in this turn.")
+		return b.String()
+	}
+	if objective != "" {
+		b.WriteString("4. Then ask what to do first with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
+	} else {
+		b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
+	}
+	b.WriteString("5. If you have no question tool, end with the options as a short numbered list instead.\n\n")
 	b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files until the user answers.")
 	return b.String()
 }

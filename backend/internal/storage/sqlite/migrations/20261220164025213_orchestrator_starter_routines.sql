@@ -3,8 +3,8 @@
 UPDATE projects
 SET config = json_set(config, '$.routines', json_array(json_object(
     'id', 'rt_' || lower(hex(randomblob(16))),
-    'name', 'Weekly progress check',
-    'schedule', '0 9 * * 1',
+    'name', 'Daily progress check',
+    'schedule', '0 9 * * *',
     'instruction', 'Review progress toward your objective and open follow-ups. Summarize changes, blockers and the next step. Stay quiet if nothing changed or there is no objective.',
     'runAs', 'orchestrator',
     'objectiveManaged', json('true'),

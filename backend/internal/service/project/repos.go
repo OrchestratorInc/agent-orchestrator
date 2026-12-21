@@ -262,10 +262,10 @@ func (m *Service) createOwnedProject(ctx context.Context, in AddInput, id domain
 	identity.V2Marked = true
 	if identity.ObjectiveTemplate != "" {
 		rules, ok := domain.OrchestratorObjectiveTemplateRules(identity.ObjectiveTemplate)
-		if !ok {
-			return Project{}, apierr.Invalid("UNKNOWN_OBJECTIVE_TEMPLATE", fmt.Sprintf("There is no ready objective called %q", identity.ObjectiveTemplate), nil)
-		}
-		if identity.ObjectiveRules == "" && strings.TrimSpace(identity.Objective) != "" {
+		// A ready objective that does not come set up yet starts like one the user wrote.
+		if !ok || strings.TrimSpace(identity.Objective) == "" {
+			identity.ObjectiveTemplate = ""
+		} else if identity.ObjectiveRules == "" {
 			identity.ObjectiveRules = rules
 			identity.PRWatch = domain.OrchestratorObjectiveTemplateNeedsPRWatch(identity.ObjectiveTemplate)
 		}

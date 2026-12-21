@@ -96,3 +96,26 @@ func TestOrchestratorGreetingStatesPRWatchLimit(t *testing.T) {
 		t.Fatalf("an orchestrator without PR watch should not mention a limit:\n%s", got)
 	}
 }
+
+func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
+	project := domain.ProjectRecord{DisplayName: "pr-reviewer"}
+	project.Config.Identity = &domain.OrchestratorIdentity{Name: "PR Reviewer", Objective: "Keep my PR review queue clear.", ObjectiveTemplate: "pr-reviewer", ObjectiveRules: "- review", PRWatch: true, SetUp: true}
+	got := orchestratorGreetingPrompt(project)
+	hi := strings.Index(got, `"Hi, I'm PR Reviewer."`)
+	summary := strings.Index(got, "routine list")
+	if hi < 0 || summary < hi || !strings.Contains(got, "Before any tool call") {
+		t.Fatalf("the greeting should say hi before any lookup:\n%s", got)
+	}
+	for _, want := range []string{"You are set up already", "Do not ask what to do first", "do not ask which repos"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("ready greeting is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "2 to 4 options") {
+		t.Fatalf("a ready objective should not offer options:\n%s", got)
+	}
+	project.Config.Identity.ObjectiveTemplate = ""
+	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "2 to 4 options") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
+		t.Fatalf("a written objective should say hi and still offer options:\n%s", got)
+	}
+}

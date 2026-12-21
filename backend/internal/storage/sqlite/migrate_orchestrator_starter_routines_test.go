@@ -38,7 +38,7 @@ func TestOrchestratorStarterRoutines(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if len(cfg.Routines) != 1 || !cfg.Routines[0].ObjectiveManaged || cfg.Routines[0].CreatedAt.IsZero() || cfg.Routines[0].Schedule != "0 9 * * 1" || domain.ValidateRoutines(cfg.Routines) != nil {
+		if len(cfg.Routines) != 1 || !cfg.Routines[0].ObjectiveManaged || cfg.Routines[0].CreatedAt.IsZero() || cfg.Routines[0].Schedule != "0 9 * * *" || domain.ValidateRoutines(cfg.Routines) != nil {
 			t.Fatalf("bad schedule: %s", raw)
 		}
 	}

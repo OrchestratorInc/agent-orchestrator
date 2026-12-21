@@ -230,7 +230,7 @@ export function NewOrchestratorOnboarding() {
 					name: shownName.trim(),
 					color: look,
 					objective: objectiveText,
-					...(objective ? { objectiveTemplate: objective.id, objectiveEdited: objectiveText !== templateText.trim() } : {}),
+					...(objective ? { objectiveTemplate: objective.id } : {}),
 				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
@@ -252,7 +252,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, startChat, t, templateText]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, startChat, t]);
 
 	if (step === "repos") {
 		return (

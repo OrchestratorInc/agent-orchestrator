@@ -667,16 +667,20 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if own.Identity.ObjectiveRules != "" || own.Identity.PRWatch || len(own.Routines) != 1 || own.Routines[0].Schedule != "0 9 * * 1" {
+	if own.Identity.ObjectiveRules != "" || own.Identity.PRWatch || len(own.Routines) != 1 || own.Routines[0].Schedule != "0 9 * * *" {
 		t.Fatalf("own objective config = %+v", own)
 	}
-	for id := range map[string]bool{"cost-cutter": true, "security-engineer": true, "latency-optimizer": true, "metric-optimizer": true} {
-		if cfg, err := add(id, domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: id}); err != nil || cfg.Identity.PRWatch || strings.Contains(cfg.Identity.ObjectiveRules, "PR watch") {
-			t.Fatalf("%s identity = %+v, %v; its objective needs no PR watch", id, cfg.Identity, err)
+	// The other ready objectives, and unknown ones, start like one the user wrote: no template, rules or PR watch.
+	for _, id := range []string{"qa-engineer", "cost-cutter", "nope"} {
+		cfg, err := add(id, domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: id})
+		if err != nil || cfg.Identity.ObjectiveTemplate != "" || cfg.Identity.ObjectiveRules != "" || cfg.Identity.PRWatch || len(cfg.Routines) != 1 || cfg.Routines[0].Schedule != "0 9 * * *" {
+			t.Fatalf("%s config = %+v, %v; want it set up like a written objective", id, cfg, err)
 		}
 	}
-	if _, err := add("Unknown", domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: "nope"}); err == nil {
-		t.Fatal("an unknown template was accepted")
+	// Adding to the ready objective's text keeps it set up.
+	edited, err := add("Reviews 2", domain.OrchestratorIdentity{SetUp: true, Objective: "Keep my queue clear. Also tell me where to look deeper.", ObjectiveTemplate: "pr-reviewer"})
+	if err != nil || edited.Identity.ObjectiveTemplate != "pr-reviewer" || edited.Identity.ObjectiveRules != rules || !edited.Identity.PRWatch {
+		t.Fatalf("edited ready objective = %+v, %v", edited.Identity, err)
 	}
 }
 
