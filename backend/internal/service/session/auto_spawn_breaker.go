@@ -128,6 +128,11 @@ type autoSpawnAttempt struct {
 	settings string
 	trace    *sessionmanager.SpawnTrace
 	implicit bool // runs in Chat only because Chat is the default
+	// fallback and fallbackClears are the Terminal launch's streak and, for a
+	// manual attempt, its clears, pinned at admission so a fallback outcome
+	// settles against that generation only.
+	fallback       *autoSpawnStreak
+	fallbackClears map[autoSpawnKey]*autoSpawnStreak
 }
 type autoSpawnAttemptKey struct{}
 
@@ -177,42 +182,45 @@ func (b *autoSpawnBreaker) collectClears(attempt *autoSpawnAttempt) {
 	}
 }
 
-// relaunch moves an unsettled attempt to the mode the start actually ran in,
-// so a default Chat start that fell back to Terminal counts as, and recovers,
-// that Terminal launch. It is not refused: the start already ran.
+// pinFallback records, at admission, the Terminal launch a default Chat
+// start becomes if the manager falls back.
+func (b *autoSpawnBreaker) pinFallback(attempt *autoSpawnAttempt) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	terminal := *attempt
+	terminal.key.mode = domain.SessionModeTUI
+	if !attempt.automatic {
+		b.collectClears(&terminal)
+		attempt.fallbackClears = terminal.clears
+		return
+	}
+	streak := b.current(terminal.key, attempt.settings)
+	if streak == nil {
+		streak = &autoSpawnStreak{settings: attempt.settings}
+		b.streaks[terminal.key] = streak
+	}
+	attempt.fallback = streak
+}
+
+// relaunch moves an unsettled default Chat attempt that fell back to Terminal
+// onto the Terminal launch pinned at admission, so it counts as, and
+// recovers, that launch. It is not refused: the start already ran.
 func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.SessionMode, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if attempt.settled || mode == "" || attempt.key.mode == mode {
+	if attempt.settled || !attempt.implicit || mode != domain.SessionModeTUI || attempt.key.mode == mode {
 		return
 	}
 	if attempt.state != nil && attempt.state.probing && b.streaks[attempt.key] == attempt.state {
 		// The probe never reached its own mode, so the pause starts a new cooldown.
 		attempt.state.probing = false
 	}
-	if attempt.implicit {
-		chat := attempt.key
-		chat.mode = domain.SessionModeChat
-		if mode == domain.SessionModeTUI {
-			if b.fallbacks == nil {
-				b.fallbacks = map[autoSpawnKey]time.Time{}
-			}
-			b.fallbacks[chat] = now
-		} else {
-			delete(b.fallbacks, chat)
-		}
+	if b.fallbacks == nil {
+		b.fallbacks = map[autoSpawnKey]time.Time{}
 	}
+	b.fallbacks[attempt.key] = now
 	attempt.key.mode = mode
-	if !attempt.automatic {
-		b.collectClears(attempt)
-		return
-	}
-	streak := b.current(attempt.key, attempt.settings)
-	if streak == nil {
-		streak = &autoSpawnStreak{settings: attempt.settings}
-		b.streaks[attempt.key] = streak
-	}
-	attempt.state = streak
+	attempt.state, attempt.clears = attempt.fallback, attempt.fallbackClears
 }
 
 func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey, now time.Time) bool {
@@ -375,7 +383,10 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, pause.Message),
 					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
-			attempt.implicit = implicit && !terminal
+			if implicit && !terminal {
+				attempt.implicit = true
+				s.autoSpawns.pinFallback(attempt)
+			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
 	}
