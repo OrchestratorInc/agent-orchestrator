@@ -164,6 +164,7 @@ import { cn } from "../lib/utils";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { SidebarToastSlot } from "./SidebarToastSlot";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
@@ -1515,6 +1516,7 @@ export const Sidebar = memo(function Sidebar({
 			</>
 			)}
 
+			{footerBell && <SidebarToastSlot />}
 			{/* Footer: update rows on top, then one row with the account on the
 			    left and the Mobile menu (Connect mobile, Stay Awake) and Settings
 			    as icons. No divider. Bottom spacing stays inside the footer so

@@ -10737,6 +10737,11 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	--popover: var(--ao-float-fill);
 }
 
+[data-slot="sidebar-inner"] .toast-card {
+	--toast-radius: var(--radius-lg);
+	box-shadow: none;
+}
+
 /* A card that opens something brightens under the pointer, and shows the
  * focus ring of its title button around the whole card. */
 .toast-card[data-openable]:hover {

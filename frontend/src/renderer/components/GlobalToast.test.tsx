@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SidebarToastProvider, SidebarToastSlot } from "./SidebarToastSlot";
 import { GlobalToast } from "./GlobalToast";
 import { showMove, useMoveStore } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
@@ -111,31 +112,28 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
-	it("aligns the deck directly beneath expanded Quick Details", () => {
-		const panel = document.createElement("div");
-		panel.className = "center-panel-surface";
-		panel.getBoundingClientRect = () => new DOMRect(240, 8, 720, 780);
-		const toolbar = document.createElement("div");
-		toolbar.className = "workspace-topbar-container";
-		toolbar.getBoundingClientRect = () => new DOMRect(240, 8, 720, 40);
-		const details = document.createElement("aside");
-		details.dataset.slot = "quick-details-card";
-		details.dataset.state = "expanded";
-		details.getBoundingClientRect = () => new DOMRect(534, 58, 296, 260);
-		panel.append(toolbar, details);
-		document.body.append(panel);
-		try {
-			const { showGlobalToast } = useUiStore.getState();
-			showGlobalToast("First", undefined, { durationMs: 0 });
-			showGlobalToast("Second", undefined, { durationMs: 0 });
-			render(<GlobalToast />);
-			expect(deck().style.left).toBe("294px");
-			expect(deck().style.width).toBe("296px");
-			expect(deck().style.top).toBe("322px");
-			expect(screen.getByText("First").closest(".toast-slot")).toHaveClass("origin-bottom");
-		} finally {
-			panel.remove();
-		}
+	it("moves one deck between the sidebar and bottom left without restarting its timer", () => {
+		vi.useFakeTimers();
+		const shell = (expanded: boolean) => (
+			<SidebarToastProvider>
+				<GlobalToast />
+				<aside>{expanded && <SidebarToastSlot />}</aside>
+			</SidebarToastProvider>
+		);
+		const { rerender } = render(shell(true));
+		act(() => useUiStore.getState().showGlobalToast("Copied", undefined, { durationMs: 3000 }));
+		const sidebar = screen.getByRole("complementary");
+		expect(sidebar).toContainElement(deck());
+		expect(deck()).not.toHaveClass("fixed");
+		act(() => vi.advanceTimersByTime(1000));
+		rerender(shell(false));
+		expect(sidebar).not.toContainElement(deck());
+		expect(deck()).toHaveClass("fixed", "left-3", "bottom-3");
+		rerender(shell(true));
+		expect(sidebar).toContainElement(deck());
+		expect(screen.getAllByText("Copied")).toHaveLength(1);
+		act(() => vi.advanceTimersByTime(2000));
+		expect(deck()).toBeNull();
 	});
 
 	it("shows the newest toast in front with older ones as edges, and fans them out on a click", () => {

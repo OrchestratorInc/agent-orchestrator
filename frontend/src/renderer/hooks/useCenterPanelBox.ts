@@ -2,18 +2,16 @@ import { useLayoutEffect, useState } from "react";
 import type { ViewportRect } from "./useLiveBrowserViewportRect";
 
 const PANEL_SELECTOR = ".center-panel-surface";
-const DETAILS_SELECTOR = '[data-slot="quick-details-card"][data-state="expanded"]:not([inert])';
 const TOPBAR_SELECTOR = ".workspace-topbar-container";
 
 /** The panel's rect and corner radius, and how far a top bar laid out along
  * its top edge reaches into it (0 without one). */
-export type CenterPanelBox = ViewportRect & { radius: string; topInset: number; quickDetails?: Pick<ViewportRect, "left" | "right" | "bottom"> };
+export type CenterPanelBox = ViewportRect & { radius: string; topInset: number };
 
 function sameBox(a: CenterPanelBox | null, b: CenterPanelBox | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
-	return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.radius === b.radius && a.topInset === b.topInset &&
-		a.quickDetails?.left === b.quickDetails?.left && a.quickDetails?.right === b.quickDetails?.right && a.quickDetails?.bottom === b.quickDetails?.bottom;
+	return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.radius === b.radius && a.topInset === b.topInset;
 }
 
 /**
@@ -22,7 +20,7 @@ function sameBox(a: CenterPanelBox | null, b: CenterPanelBox | null): boolean {
  * to sit inside the panel and be clipped by its edge, without being rendered
  * inside it (Electron drag regions follow DOM order).
  */
-export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | null {
+export function useCenterPanelBox(): CenterPanelBox | null {
 	const [box, setBox] = useState<CenterPanelBox | null>(null);
 	useLayoutEffect(() => {
 		let observed: Element[] = [];
@@ -53,15 +51,6 @@ export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | n
 					next.topInset = Math.max(next.topInset, Math.round(rect.bottom - next.top));
 				}
 			}
-			if (next && trackQuickDetails) {
-				for (const details of document.querySelectorAll(DETAILS_SELECTOR)) {
-					const rect = details.getBoundingClientRect();
-					if (!rect.width || !rect.height || rect.right <= next.left || rect.left >= next.right || rect.bottom <= next.top || rect.top >= next.bottom) continue;
-					if (rect.left < next.left || rect.right > next.right) continue;
-					next.quickDetails = { left: rect.left, right: rect.right, bottom: rect.bottom };
-					break;
-				}
-			}
 			setBox((current) => (sameBox(current, next) ? current : next));
 		};
 		const scheduleMeasure = () => {
@@ -71,8 +60,7 @@ export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | n
 		// Panels and bars mount and unmount with routes; only a changed set is observed.
 		const sync = () => {
 			syncFrame = 0;
-			const selectors = trackQuickDetails ? [PANEL_SELECTOR, TOPBAR_SELECTOR, DETAILS_SELECTOR] : [PANEL_SELECTOR, TOPBAR_SELECTOR];
-			const found = [...document.querySelectorAll(selectors.join(", "))];
+			const found = [...document.querySelectorAll(`${PANEL_SELECTOR}, ${TOPBAR_SELECTOR}`)];
 			if (found.length === observed.length && found.every((element, index) => element === observed[index])) return;
 			resizeObserver.disconnect();
 			observed = found;
@@ -85,11 +73,7 @@ export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | n
 		};
 		sync();
 		const mutationObserver = new MutationObserver(scheduleSync);
-		mutationObserver.observe(document.body, {
-			childList: true,
-			subtree: true,
-			...(trackQuickDetails && { attributeFilter: ["data-state", "inert"] }),
-		});
+		mutationObserver.observe(document.body, { childList: true, subtree: true });
 		window.addEventListener("resize", scheduleMeasure);
 		// The shell animates its inset (sidebar, fullscreen), which moves a panel
 		// without resizing it.
@@ -106,6 +90,6 @@ export function useCenterPanelBox(trackQuickDetails = false): CenterPanelBox | n
 			window.removeEventListener("resize", scheduleMeasure);
 			document.removeEventListener("transitionend", onTransitionEnd);
 		};
-	}, [trackQuickDetails]);
+	}, []);
 	return box;
 }
