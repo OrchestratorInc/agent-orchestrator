@@ -1025,10 +1025,13 @@ func TestCloudSubagents(t *testing.T) {
 		case len(parts) >= 2 && parts[0] == "sessions" && subagents[parts[1]] != nil:
 			w.WriteHeader(http.StatusNotFound)
 		case len(parts) == 5 && parts[2] == "side-chats" && parts[4] == "events":
-			write(map[string]any{"hasMore": false, "nextAfter": 3, "events": []cloudFakeEvent{
+			write(map[string]any{"hasMore": false, "nextAfter": 5, "events": []cloudFakeEvent{
 				{1, "side_chat.user_message", map[string]any{"sideTurnId": "t1", "text": "Review auth"}, "2026-12-05T10:00:01Z"},
 				{2, "side_chat.assistant_delta", map[string]any{"sideTurnId": "t1", "itemId": "i1", "text": "No bugs."}, "2026-12-05T10:00:02Z"},
 				{3, "side_chat.turn_completed", map[string]any{"sideTurnId": "t1"}, "2026-12-05T10:00:03Z"},
+				{4, "side_chat.turn_started", map[string]any{"sideTurnId": "t2"}, "2026-12-05T10:00:04Z"},
+				{5, "side_chat.approval_requested", map[string]any{"sideTurnId": "t2", "requestId": "r1", "summary": "Run go test",
+					"decisions": []map[string]string{{"id": "allow_once", "label": "Allow"}, {"id": "reject_once", "label": "Reject"}}}, "2026-12-05T10:00:05Z"},
 			}})
 		case len(parts) >= 4 && parts[2] == "side-chats":
 			w.WriteHeader(http.StatusAccepted)
@@ -1062,6 +1065,15 @@ func TestCloudSubagents(t *testing.T) {
 	}
 	if out, err = f.run(t, "session", "history", "sa1"); err != nil || !strings.Contains(out, "Review auth") || !strings.Contains(out, "No bugs.") {
 		t.Fatalf("history: %v %q", err, out)
+	}
+	if out, err = f.run(t, "session", "answer", "sa1"); err != nil || !strings.Contains(out, "Run go test") || !strings.Contains(out, "Allow") {
+		t.Fatalf("answer list: %v %q", err, out)
+	}
+	if _, err := f.run(t, "session", "answer", "sa1", "allow", "--request", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/approvals/r1/decide"); len(sent) != 1 || sent[0].body["decisionId"] != "allow_once" {
+		t.Fatalf("answer request %+v", sent)
 	}
 	if _, err := f.run(t, "send", "--session", "sa1", "--message", "and tests?"); err != nil {
 		t.Fatal(err)

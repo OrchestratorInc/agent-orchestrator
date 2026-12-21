@@ -50,7 +50,7 @@ const cloudMocks = vi.hoisted(() => ({
 	startInterfaceTransition: vi.fn(),
 	resolveFileReference: vi.fn(),
 	listSideChats: vi.fn(),
-	listSubagents: vi.fn(async () => ({ subagents: [] })),
+	listSubagents: vi.fn(async () => ({ subagents: [] as unknown[] })),
 	createSideChat: vi.fn(),
 	updateSideChat: vi.fn(),
 	closeSideChat: vi.fn(),

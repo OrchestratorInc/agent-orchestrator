@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -85,6 +86,7 @@ func (c *commandContext) cloudStartSubagent(ctx context.Context, payload []byte)
 		return nil, usageError{fmt.Errorf("--permission %s is not available on Orchestrator Cloud: use default, accept-edits, auto or bypass-permissions", req.ApprovalMode)}
 	}
 	body := map[string]string{"brief": req.Prompt, "agent": req.Harness, "model": req.Model, "effort": req.Effort, "mode": mode}
+	maps.DeleteFunc(body, func(_, value string) bool { return value == "" })
 	if req.DisplayNameExplicit {
 		body["name"] = req.DisplayName
 	}
@@ -127,8 +129,6 @@ func (c *commandContext) cloudSend(ctx context.Context, id, text string) error {
 	return c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/messages"), map[string]string{"text": text}, uuid.NewString(), nil)
 }
 
-// cloudEndSubagentTurn stops a subagent's turn (stop-turn) or ends it (kill).
-// Cloud sessions themselves take neither from here yet.
 func (c *commandContext) cloudEndSubagentTurn(ctx context.Context, id, action string) (any, error) {
 	subagent, err := c.cloudSubagent(ctx, id)
 	if cloudNotFound(err) {
@@ -146,8 +146,23 @@ func (c *commandContext) cloudEndSubagentTurn(ctx context.Context, id, action st
 	return struct{}{}, c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil)
 }
 
-// cloudSubagents lists subagents as sessions of kind subagent: those of the
-// session (or below the subagent) query names, else of every open session.
+func (c *commandContext) cloudResolveSubagentApproval(ctx context.Context, id, requestID string, payload []byte) (any, error) {
+	subagent, err := c.cloudSubagent(ctx, id)
+	if cloudNotFound(err) {
+		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (POST sessions/%s/conversation/approvals)", id))
+	}
+	if err != nil {
+		return nil, err
+	}
+	var decision struct {
+		DecisionID string `json:"decisionId"`
+	}
+	if err := json.Unmarshal(payload, &decision); err != nil {
+		return nil, err
+	}
+	return struct{}{}, c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/approvals/"+url.PathEscape(requestID)+"/decide"), decision, "", nil)
+}
+
 func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (sessionListResponse, error) {
 	out := sessionListResponse{Sessions: []sessionDTO{}}
 	parent := query.Get("parentSessionId")
@@ -186,25 +201,25 @@ func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (
 	return out, nil
 }
 
-// cloudSubagentEvents reads a subagent's side-chat events as the session
-// chat events they mirror, filtered as cloudEvents' query asks.
 func (c *commandContext) cloudSubagentEvents(ctx context.Context, subagent cloudSubagentWire, query url.Values) (cloudEventPage, error) {
+	after, _ := strconv.ParseInt(query.Get("after"), 10, 64)
+	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
 	var all []cloudEvent
-	for after := int64(0); ; {
+	for next := after; ; {
 		var page struct {
 			Events    []cloudEvent `json:"events"`
 			HasMore   bool         `json:"hasMore"`
 			NextAfter int64        `json:"nextAfter"`
 		}
-		rel := cloudSubagentPath(subagent, "/events?"+url.Values{"after": {strconv.FormatInt(after, 10)}, "limit": {cloudEventPageLimit}}.Encode())
+		rel := cloudSubagentPath(subagent, "/events?"+url.Values{"after": {strconv.FormatInt(next, 10)}, "limit": {cloudEventPageLimit}}.Encode())
 		if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &page); err != nil {
 			return cloudEventPage{}, err
 		}
 		all = append(all, page.Events...)
-		if !page.HasMore || page.NextAfter <= after {
+		if !page.HasMore || page.NextAfter <= next {
 			break
 		}
-		after = page.NextAfter
+		next = page.NextAfter
 	}
 	types := map[string]bool{}
 	for _, name := range strings.Split(query.Get("types"), ",") {
@@ -212,8 +227,6 @@ func (c *commandContext) cloudSubagentEvents(ctx context.Context, subagent cloud
 			types[name] = true
 		}
 	}
-	after, _ := strconv.ParseInt(query.Get("after"), 10, 64)
-	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
 	page := cloudEventPage{Events: []cloudEvent{}}
 	for _, e := range all {
 		e.Type = "chat." + strings.TrimPrefix(e.Type, "side_chat.")

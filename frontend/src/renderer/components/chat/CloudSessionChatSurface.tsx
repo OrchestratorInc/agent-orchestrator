@@ -3323,18 +3323,19 @@ export function CloudSessionChatSurface({
 				...(attachmentIds.length ? { attachmentIds } : {}),
 			};
 	}, []);
-	const sideBackend = useMemo(() => cloud ? cloudSideChatBackend({
+	const sideBackendOptions = useMemo(() => cloud ? {
 		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage, toMessage: toSideMessage,
-	}) : undefined, [client, cloud?.orgId, toSideMessage]);
+	} : undefined, [client, cloud?.orgId, toSideMessage]);
+	const sideBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend(sideBackendOptions), [sideBackendOptions]);
 	const [cloudSubagents, setCloudSubagents] = useState<CloudCpSubagent[]>();
-	const subagentBackend = useMemo(() => cloud ? cloudSideChatBackend({
-		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage, toMessage: toSideMessage,
+	const subagentBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend({
+		...sideBackendOptions,
 		listSides: async (sessionId) => {
-			const { subagents } = await client.listSubagents(cloud.orgId, sessionId);
+			const { subagents } = await client.listSubagents(sideBackendOptions.orgId, sessionId);
 			setCloudSubagents((current) => JSON.stringify(current) === JSON.stringify(subagents) ? current : subagents);
 			return subagents.map(cloudSubagentSide);
 		},
-	}) : undefined, [client, cloud?.orgId, toSideMessage]);
+	}), [client, sideBackendOptions]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
@@ -3370,7 +3371,7 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
-	const subagentsHosted = Boolean(cloud && ready && subagentBackend && subagentContainer !== undefined && onRevealSubagents && onSubagentsAvailableChange);
+	const subagentsHosted = Boolean(cloud && ready && !readOnly && subagentBackend && subagentContainer !== undefined && onRevealSubagents && onSubagentsAvailableChange);
 	const subagentChats = useIndependentSideChats(
 		session.id, models, [], stageSideAttachments, false, subagentsHosted,
 		(annotation) => {

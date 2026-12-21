@@ -243,6 +243,8 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudStartSubagent(ctx, payload)
 	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
 		out, err = c.cloudSubagentResult(ctx, parts[1])
+	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && parts[3] == "approvals" && parts[5] == "resolve":
+		out, err = c.cloudResolveSubagentApproval(ctx, parts[1], parts[4], payload)
 	case method == http.MethodPost && session && len(parts) == 3 && (parts[2] == "stop-turn" || parts[2] == "kill"):
 		out, err = c.cloudEndSubagentTurn(ctx, parts[1], parts[2])
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
@@ -433,6 +435,7 @@ type cloudEventPayload struct {
 	QueuedTurnID      string            `json:"queuedTurnId"`
 	Reason            string            `json:"reason"`
 	Content           []json.RawMessage `json:"content"`
+	Decisions         []pendingDecision `json:"decisions"`
 	Activity          *struct {
 		ID      string         `json:"id"`
 		Kind    string         `json:"kind"`
@@ -588,6 +591,9 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 			approval := &cloudEntry{Kind: "activity", ID: "cloud-approval-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
 				ActivityKind: "approval", Status: "pending", Summary: cmp.Or(p.Summary, "Permission required"), RequestID: p.RequestID, CreatedAt: at}
+			if len(p.Decisions) > 0 {
+				approval.Detail = map[string]any{"decisions": p.Decisions}
+			}
 			approvals[p.RequestID] = approval
 			entries = append(entries, approval)
 		case "chat.approval_decided":
