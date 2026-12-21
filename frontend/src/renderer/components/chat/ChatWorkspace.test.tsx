@@ -29,7 +29,7 @@ import {
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
+import type { ChatSteerOutcome, ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
@@ -2759,8 +2759,8 @@ describe("ChatWorkspace timeline", () => {
 	it("sends a steer's fallback exactly as typed, without artifact comments added after the steer went out", async () => {
 		const snapshot = { ...chatFixtureEmpty, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
 		const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
-		let refuse: (value: unknown) => void = () => {};
-		const onSteer = vi.fn(() => new Promise((resolve) => { refuse = resolve; }));
+		let refuse: (value: ChatSteerOutcome) => void = () => {};
+		const onSteer = vi.fn(() => new Promise<ChatSteerOutcome>((resolve) => { refuse = resolve; }));
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		try {
 			render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
