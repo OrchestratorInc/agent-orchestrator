@@ -129,9 +129,9 @@ func TestRetentionBatchesResumesAndSkipsReferencedReports(t *testing.T) {
 
 func TestRetentionDeletesOldDeliveredDigestItems(t *testing.T) {
 	r := newOutcomeRig(t)
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "old"})
+	r.queueDigest("old")
 	r.userWrites()
-	r.done(domain.WakeDoneInput{Outcome: domain.WakeOutcomeDigest, Reason: "x", Message: "still waiting"})
+	r.queueDigest("still waiting")
 	r.now = r.now.Add(61 * 24 * time.Hour)
 	if err := NewRetention(r.store, nil, nil, nil).Run(r.ctx, r.projects(), r.now); err != nil {
 		t.Fatal(err)

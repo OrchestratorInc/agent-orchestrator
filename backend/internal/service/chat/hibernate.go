@@ -244,7 +244,7 @@ func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.launchChange || o.promptRefresh) && candidate.Kind == domain.KindOrchestrator {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -818,11 +818,12 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 // refusal.
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
-	case err == nil, errors.Is(err, ports.ErrChatAuthRequired):
+	// An agent's answer keeps its meaning even if a deadline also ended the attempt.
+	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
-	case wakeCtx.Err() == nil, agentAnswered(err):
+	case wakeCtx.Err() == nil:
 		return false
 	}
 	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)

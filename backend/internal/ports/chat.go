@@ -131,6 +131,16 @@ var (
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
 
+// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
+// provider itself because the launch it needs changed (an Orchestrator V2
+// orchestrator's fixed permissions): the session should start again rather than
+// wait for the user to resume it.
+var ErrChatLaunchChanged = errors.New("chat provider launch changed")
+
+// ErrChatRuntimeSettingUnsupported means a live turn-setting change cannot be
+// applied to the running provider session and requires restarting Chat.
+var ErrChatRuntimeSettingUnsupported = errors.New("chat runtime setting change is unsupported")
+
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
 // only when every dimension is legacy hook text; trusted text and AO high-water
@@ -609,6 +619,8 @@ type ChatTurnSettings struct {
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
 	Plan bool
+	// ApprovalRevision orders this snapshot against live SetApprovalMode updates.
+	ApprovalRevision uint64
 }
 
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
@@ -1138,6 +1150,16 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ErrChatReplyUndelivered means the answer was committed locally but the
+// provider transport refused the write. The saved answer must still be kept in
+// history, and the caller is told the delivery failed.
+var ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
+
+// ErrChatReplyUnconfirmed means the answer was committed locally and the caller
+// stopped waiting before the transport reported the write outcome. Delivery may
+// still have succeeded; the saved answer must be kept either way.
+var ErrChatReplyUnconfirmed = errors.New("chat reply delivery was not confirmed")
+
 // ChatEventKind discriminates ChatEvent. These are provider-neutral: a driver
 // translates its native notifications into this set and drops what has no
 // meaning here rather than inventing semantics.
@@ -1470,6 +1492,19 @@ type ChatConversation interface {
 // daemon-side controller and deliberately leaves provider work alive.
 type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
+}
+
+// ChatTurnSettingsValidator is optionally implemented by a live conversation
+// that checks per-turn setting changes against the running provider process
+// before AO persists them.
+type ChatTurnSettingsValidator interface {
+	ValidateTurnSettings(settings ChatTurnSettings) error
+}
+
+// ChatApprovalModeSetter is optionally implemented by a live conversation so an
+// approval-mode change saved mid-turn takes effect before the next permission request.
+type ChatApprovalModeSetter interface {
+	SetApprovalMode(mode PermissionMode, revision uint64)
 }
 
 // ChatProviderTerminator is optionally implemented when explicit session

@@ -109,6 +109,9 @@ export const aoBridge: AoBridge =
 					window.removeEventListener("blur", onBlur);
 				};
 			},
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,

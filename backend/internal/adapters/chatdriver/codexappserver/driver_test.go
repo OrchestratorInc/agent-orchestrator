@@ -40,8 +40,9 @@ func (f fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 // scriptedServer answers client requests from a canned table and lets a test push
 // notifications and server->client requests at the driver.
 type scriptedServer struct {
-	t        *testing.T
-	toClient io.WriteCloser
+	t          *testing.T
+	toClient   io.WriteCloser
+	fromClient io.Closer
 
 	mu                sync.Mutex
 	responses         map[string]string
@@ -130,8 +131,9 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 	serverReads, clientWrites := io.Pipe()
 
 	srv := &scriptedServer{
-		t:        t,
-		toClient: serverWrites,
+		t:          t,
+		toClient:   serverWrites,
+		fromClient: serverReads,
 		responses: map[string]string{
 			"initialize":     `{"userAgent":"ao/0.164.0","codexHome":"/tmp/.codex"}`,
 			"model/list":     `{"data":[{"id":"gpt-test","displayName":"GPT Test","isDefault":true}]}`,
@@ -521,6 +523,42 @@ func TestSendTurnRejectsEmptyText(t *testing.T) {
 
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "  "}); err == nil {
 		t.Fatal("expected empty text to be rejected")
+	}
+}
+
+func TestSendTurnForwardsImageContent(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conv.Close() }()
+
+	if !conv.Capabilities().Has(ports.ChatCapabilityImages) {
+		t.Fatal("codex conversation should advertise ChatCapabilityImages")
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "fix issue pr",
+		Content: []ports.ChatContent{
+			{Type: "image", Data: "aGk=", MIMEType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Input []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			URL  string `json:"url"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatalf("turn/start params: %v", err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Type != "text" || params.Input[0].Text != "fix issue pr" ||
+		params.Input[1].Type != "image" || params.Input[1].URL != "data:image/png;base64,aGk=" {
+		t.Fatalf("input = %+v", params.Input)
 	}
 }
 
@@ -1334,10 +1372,10 @@ func TestNoFileEditsKeepsTheReadOnlySandbox(t *testing.T) {
 		mode   ports.PermissionMode
 		policy string
 	}{
-		{ports.PermissionModeBypassPermissions, "on-request"},
-		{ports.PermissionModeAcceptEdits, "on-request"},
-		{ports.PermissionModeAuto, "on-request"},
-		{ports.PermissionModeAsk, "on-request"},
+		{ports.PermissionModeBypassPermissions, "untrusted"},
+		{ports.PermissionModeAcceptEdits, "untrusted"},
+		{ports.PermissionModeAuto, "untrusted"},
+		{ports.PermissionModeAsk, "untrusted"},
 	} {
 		policy, sandbox, _ := launchApprovalSettings(tc.mode, false, true)
 		if policy != tc.policy || sandbox != "read-only" {
@@ -1374,7 +1412,7 @@ func TestNoFileEditsThreadStartsReadOnly(t *testing.T) {
 	if err := json.Unmarshal(start.Params, &startParams); err != nil {
 		t.Fatal(err)
 	}
-	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "on-request" || startParams["approvalsReviewer"] != "user" {
+	if startParams["sandbox"] != "read-only" || startParams["approvalPolicy"] != "untrusted" || startParams["approvalsReviewer"] != "user" {
 		t.Fatalf("no-edit thread settings = %#v", startParams)
 	}
 }
@@ -2170,4 +2208,28 @@ func TestFailureOriginStack(t *testing.T) {
 	errorstest.RequireStackless(t, errConversationClosed)
 	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
 	errorstest.RequireStackless(t, ErrConnClosed)
+}
+
+// An orchestrator's commands reach AO (untrusted approvals): ao and read-only
+// commands run, anything else is declined without asking the user, including
+// network writes the read-only sandbox would let through.
+func TestNoFileEditsDecidesCommandsItself(t *testing.T) {
+	for command, want := range map[string]string{
+		"/bin/zsh -lc 'ao session list'":     "accept",
+		"/bin/zsh -lc 'gh pr view 4'":        "accept",
+		"git status":                         "accept",
+		"/bin/zsh -lc 'gh pr merge 4'":       "decline",
+		"/bin/zsh -lc 'git push origin dev'": "decline",
+		"curl -X POST https://example.com":   "decline",
+		"":                                   "decline",
+	} {
+		conv := &conversation{noFileEdits: true, writableDir: "/nonexistent-ao/artifacts/ao-1", launchMode: ports.PermissionModeBypassPermissions, pending: map[string]*parkedRequest{}}
+		params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "cmd-1", "command": command})
+		result, err := conv.handleServerRequest(context.Background(), serverRequest{
+			Method: codexproto.MethodItemCommandExecutionRequestApproval, ID: json.RawMessage(`7`), Params: params,
+		})
+		if err != nil || !reflect.DeepEqual(result, map[string]any{"decision": want}) || len(conv.pending) != 0 {
+			t.Fatalf("%q: command = %#v, %v, pending = %#v, want %s", command, result, err, conv.pending, want)
+		}
+	}
 }

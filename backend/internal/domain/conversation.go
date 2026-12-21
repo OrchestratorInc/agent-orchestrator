@@ -204,6 +204,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.

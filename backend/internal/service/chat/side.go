@@ -463,7 +463,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return domain.SideConversation{}, err
 	}
@@ -2275,14 +2275,19 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 }
 
 func (m *sideManager) cleanupLoop() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	firstWait := 30 * time.Second
+	if m.service.sideCleanupStartDelay > 0 {
+		firstWait += m.service.sideCleanupStartDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	m.retryCleanup()
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(30 * time.Second)
 			m.retryCleanup()
 		}
 	}

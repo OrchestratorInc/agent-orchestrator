@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -113,6 +114,16 @@ type ProviderSwitchSendResult struct {
 	State    *domain.ProviderSwitchState
 }
 
+// A target can accept ordinary sends as soon as it is published. Keep its
+// held queue reserved until Resume is recorded or the attempt fails.
+type resumeSwitchKey struct{}
+
+type switchResume struct{ done atomic.Bool }
+
+func (c *Controller) waitingForResume(ctx context.Context) bool {
+	return c.pendingResume != nil && !c.pendingResume.done.Load() && ctx.Value(resumeSwitchKey{}) != c.pendingResume
+}
+
 // SwitchProviderAndSend switches, then sends msg to the agent it switched to:
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
@@ -136,9 +147,15 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		if err != nil {
 			return ProviderSwitchSendResult{}, err
 		}
+		if !delivered {
+			resume := &switchResume{}
+			defer resume.done.Store(true)
+			ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
+		}
 	}
-	// A retry of a message still queued behind its switch finds the old agent running.
-	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
+	// A queued pick has not switched yet. Resume has already switched once,
+	// even if it needs to switch back when its message reaches the front.
+	switched := !delivered || request.ResumeTurnID != "" || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
 	if !delivered {
 
 		// A retry after the switch went through finds the target already active,
@@ -730,7 +747,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if noteInput.UnfinishedRequest, err = s.unfinishedRequest(ctx, conversation.ID, request.ResumeTurnID); err != nil {
 		return err
 	}
-	startCfg, sourceDriver, err := s.branchLaunchConfig(source)
+	startCfg, sourceDriver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
 	}
@@ -879,7 +896,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 // one it can: Kimi in its default, Pi with permissions bypassed, as the picker
 // shows beforehand.
 func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode) {
-	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(source), request)
+	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(ctx, source), request)
 }
 
 // switchPermissionsFrom is switchPermissions for a source whose current mode is
@@ -925,11 +942,11 @@ func (s *Service) latestSwitchMarker(ctx context.Context, conversationID string)
 	return providerSwitchActivityDetail{}, false
 }
 
-func (s *Service) sourcePermissions(source *Controller) ports.PermissionMode {
+func (s *Service) sourcePermissions(ctx context.Context, source *Controller) ports.PermissionMode {
 	s.mu.RLock()
 	launched := s.startConfigs[source.owner()].Permissions
 	s.mu.RUnlock()
-	return ports.NormalizePermissionMode(cmp.Or(source.Settings().ApprovalMode, launched, ports.PermissionModeAuto))
+	return ports.NormalizePermissionMode(cmp.Or(s.releasedSettings(ctx, source).ApprovalMode, launched, ports.PermissionModeAuto))
 }
 
 // adoptTargetsLiveModel saves the model the target runs when its chat does not

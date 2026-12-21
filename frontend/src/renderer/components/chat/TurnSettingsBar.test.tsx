@@ -798,6 +798,47 @@ describe("ACP session config options", () => {
 		expect(screen.queryByRole("button", { name: "Permission mode" })).not.toBeInTheDocument();
 	});
 
+	it("shows no permission control when the chat's permissions are fixed", () => {
+		const { rerender } = render(
+			<TurnSettingsBar
+				models={[]}
+				settings={{}}
+				configOptions={[OPTIONS[0], OPTIONS[2]]}
+				onChangeConfigOption={vi.fn()}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent("Opus 5");
+		expect(screen.queryByRole("button", { name: "Permission mode" })).not.toBeInTheDocument();
+
+		rerender(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{}}
+				onChange={vi.fn()}
+				onRememberPermissions={vi.fn()}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+
+		// Plan stays; the permission control does not come back beside it.
+		rerender(
+			<TurnSettingsBar
+				harness="codex"
+				models={[]}
+				settings={{ planMode: true }}
+				onChange={vi.fn()}
+				onRememberPermissions={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+				permissionsFixed
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
+		expect(screen.queryByText("Remember for this project")).not.toBeInTheDocument();
+	});
+
 	it("keeps plan and agent modes out of the permissions menu", async () => {
 		const user = userEvent.setup();
 		render(
@@ -1799,6 +1840,38 @@ describe("Cursor's live Agent/Plan/Ask mode catalog", () => {
 		expect(screen.getAllByRole("button", { name: "Model mode for the next turn" })).toHaveLength(1);
 		expect(screen.queryByRole("button", { name: "Mode" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("switch", { name: "Plan Mode" })).not.toBeInTheDocument();
+	});
+
+	it("does not render a duplicate Plan pill in unified mode when the standalone picker is on Plan", () => {
+		const agentSwitch = { projectId: "p", onPendingChange: vi.fn() };
+		const { rerender } = render(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{}}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "plan" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Model mode for the next turn" })).toHaveTextContent("Plan");
+		expect(screen.queryByRole("button", { name: "Plan mode is on. Turn it off" })).not.toBeInTheDocument();
+
+		rerender(
+			<TurnSettingsBar
+				harness="cursor"
+				models={[]}
+				settings={{ planMode: true }}
+				configOptions={[CURSOR_MODELS, { ...CURSOR_MODES, currentValue: "agent" }]}
+				onChange={vi.fn()}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={agentSwitch}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Plan mode is on. Turn it off" })).toBeInTheDocument();
 	});
 });
 

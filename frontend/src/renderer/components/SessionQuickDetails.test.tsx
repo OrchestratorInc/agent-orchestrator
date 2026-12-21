@@ -577,6 +577,23 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
 	});
 
+	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
+		let slot: HTMLDivElement | null = null;
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				connectorsRef={(node) => { slot = node; }}
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+		expect(slot).not.toBeNull();
+		expect(slot!.className).not.toContain("h-7");
+	});
+
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
@@ -610,8 +627,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(toggle).toHaveTextContent("Show less");
 	});
 
-	it("pauses and resumes a bot's routine from the switch beside its row", () => {
-		const onRoutinePaused = vi.fn();
+	it("shows a paused routine as Paused, with no switch", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				botRoutines={[
@@ -620,23 +636,14 @@ describe("SessionQuickDetailsPanel", () => {
 				]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
-				onRoutinePaused={onRoutinePaused}
 				orchestrator
-				routinePausing={["r2"]}
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
 			/>,
 		);
 
-		const [on, off] = screen.getAllByRole("switch");
-		expect(on).toBeChecked();
-		expect(off).not.toBeChecked();
-		expect(off).toBeDisabled();
 		expect(screen.getAllByTestId("quick-details-bot-routine")[1]).toHaveTextContent("Paused");
-		fireEvent.click(on!);
-		expect(onRoutinePaused).toHaveBeenLastCalledWith("r1", true);
-		// The switch is not inside the row's button.
-		expect(on!.closest("[data-quick-details-row]")).toBeNull();
+		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
 	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
@@ -830,6 +837,47 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(row(number).querySelector('[data-checks-state="starting"]')).toBeNull();
 			expect(row(number)).toHaveTextContent("Open");
 		}
+	});
+
+	it("uses fresher summary facts and htmlUrl match instead of falling back to number and Open", () => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: "https://github.com/new-org/repo/pull/160",
+				htmlUrl: "https://github.com/org/repo/pull/160",
+				number: 160,
+				title: "fix(pr): keep row status current",
+				state: "open",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+				mergeability: { state: "mergeable" },
+				review: { decision: "approved", hasUnresolvedHumanComments: false, reviews: [] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/160",
+						number: 160,
+						state: "open",
+						ci: "unknown",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Keep row status current");
+		expect(row).toHaveTextContent("Ready to merge");
+		expect(row).not.toHaveTextContent("Open");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {

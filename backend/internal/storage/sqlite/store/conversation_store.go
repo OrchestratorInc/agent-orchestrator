@@ -595,7 +595,7 @@ func (s *Store) CreateAndActivateConversationBranch(
 // CommitProviderSwitch atomically publishes the fresh provider branch and the
 // target harness/controller metadata. Provider startup happens before this
 // method; until it commits, the old branch remains the durable owner.
-func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity) error {
+func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity, request domain.ProviderSwitchRequest) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit provider switch", func(q *gen.Queries) error {
@@ -645,6 +645,21 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 			ProviderItemID: activity.ProviderItemID, CreatedAt: rec.UpdatedAt, UpdatedAt: rec.UpdatedAt,
 		}); err != nil {
 			return err
+		}
+		// A fresh session must not receive earlier prompts. A reset that was
+		// itself queued has already reached the front and starts the new session.
+		if request.ResetContext && request.QueuedTurnID == "" {
+			if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
+				ConversationID: branch.ConversationID, CompletedAt: timeToNullTime(rec.UpdatedAt),
+			}); err != nil {
+				return errors.Errorf("interrupt queue before fresh session: %w", err)
+			}
+		}
+		// Resume releases the queue in the transaction that appends its message.
+		if request.ResumeTurnID == "" {
+			if err := q.ReleaseConversationQueue(ctx, branch.ConversationID); err != nil {
+				return errors.Errorf("release queue after provider switch: %w", err)
+			}
 		}
 		// A forced switch has cancelled its queue by now, so any turn still queued is one
 		// a held queue keeps for the new agent: it runs after this row, not where its
@@ -2138,12 +2153,15 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 	}
 }
 
-// SettleOrphanedTurns marks anything a dead controller left in flight. A turn the
-// controller was running is not evidence the work finished, so it settles as
-// failed rather than silently completing.
-func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error {
+// SettleOrphanedTurns fails work left in flight by a dead controller. A restart
+// on the same provider branch can name its conversation to keep held intake.
+func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
+	heldConversationID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
+	if err != nil {
+		return err
+	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
 			UpdatedAt:          now,
@@ -2155,10 +2173,24 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
+			HeldConversationID: heldConversationID,
 		}); err != nil {
 		return errors.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
 	return nil
+}
+
+// The failure records the hold. Inferring one from history here would undo a
+// release or inherit the previous provider's failure after a switch.
+func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (string, error) {
+	if conversationID == "" {
+		return "", nil
+	}
+	held, err := conversationQueueHeld(ctx, q, conversationID, now)
+	if !held {
+		return "", err
+	}
+	return conversationID, nil
 }
 
 // SettleStrandedActivities settles rows on finished turns and child runs or idle
@@ -2215,16 +2247,16 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 // therefore scoped through turns handled by this session, not current ownership
 // of the conversation.
 //
-// Startup deliberately uses SettleOrphanedTurns and FailPending* directly: no
-// controller owns the abandoned generation then, and that repair must remain
-// unconditional.
+// Startup uses SettleOrphanedTurns and FailPending* directly to repair the
+// abandoned generation.
 func (s *Store) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	keepHeldQueue bool,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, keepHeldQueue, false)
 }
 
 // CleanupOwnedControllerWorkForQuit settles owned work during an explicit
@@ -2236,7 +2268,7 @@ func (s *Store) CleanupOwnedControllerWorkForQuit(
 	conversationID, generation string,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, true)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false, true)
 }
 
 func (s *Store) cleanupOwnedControllerWorkWithMode(
@@ -2244,10 +2276,10 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	interruptOnQuit bool,
+	keepHeldQueue, interruptOnQuit bool,
 ) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, interruptOnQuit)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, keepHeldQueue, interruptOnQuit)
 	}
 
 	s.writeMu.Lock()
@@ -2256,7 +2288,7 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now, interruptOnQuit)
+			ctx, q, session, conversationID, generation, now, keepHeldQueue, interruptOnQuit)
 		return cleanupErr
 	})
 	return owned, err
@@ -2268,7 +2300,7 @@ func cleanupOwnedControllerWork(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	interruptOnQuit bool,
+	keepHeldQueue, interruptOnQuit bool,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
 	if err != nil {
@@ -2291,7 +2323,8 @@ func cleanupOwnedControllerWork(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, errors.Errorf("read conversation %s: %w", conversationID, err)
 	}
-	if err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session {
+	currentOwner := err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session
+	if currentOwner {
 		if err := q.FailDetachedSubagentActivities(ctx,
 			gen.FailDetachedSubagentActivitiesParams{
 				UpdatedAt: now, ConversationID: conversationID,
@@ -2308,10 +2341,18 @@ func cleanupOwnedControllerWork(
 			return false, errors.Errorf("interrupt stopped turns for %s: %w", session, err)
 		}
 	} else {
+		var heldConversationID string
+		if keepHeldQueue && currentOwner {
+			heldConversationID, err = heldQueueForSettlement(ctx, q, conversationID, now)
+			if err != nil {
+				return false, err
+			}
+		}
 		if err := q.SettleStoppedControllerTurns(ctx,
 			gen.SettleStoppedControllerTurnsParams{
 				CompletedAt:        sql.NullTime{Time: now, Valid: true},
 				HandledBySessionID: session,
+				HeldConversationID: heldConversationID,
 			}); err != nil {
 			return false, errors.Errorf("settle orphaned turns for %s: %w", session, err)
 		}
@@ -2398,6 +2439,19 @@ func (s *Store) ListVisibleRunningTurnProviderIDs(
 		return nil, errors.Errorf("list visible running turns for %s: %w", conversationID, err)
 	}
 	return providerTurnIDs, nil
+}
+
+// FixConversationApprovalMode saves a mode the user did not choose and keeps
+// theirs in ReplacedApprovalMode. A conversation already in mode is unchanged.
+func (s *Store) FixConversationApprovalMode(ctx context.Context, conversationID string, mode domain.PermissionMode, now time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.FixConversationApprovalMode(ctx, gen.FixConversationApprovalModeParams{
+		ApprovalMode: nullableString(string(mode)), UpdatedAt: now, ID: conversationID,
+	}); err != nil {
+		return errors.Errorf("fix approval mode for %s: %w", conversationID, err)
+	}
+	return nil
 }
 
 // SetConversationSettings records the provider choices for the next turn.
@@ -3052,7 +3106,11 @@ func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationI
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
 func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error) {
-	row, err := s.conversationReader(ctx).SelectConversationQueueHoldTurn(ctx, conversationID)
+	return conversationQueueHeld(ctx, s.conversationReader(ctx), conversationID, now)
+}
+
+func conversationQueueHeld(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (bool, error) {
+	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -5359,6 +5417,10 @@ func conversationToDomain(row gen.Conversation) domain.ConversationRecord {
 	}
 	if row.CurrentSessionID != nil {
 		rec.SessionID = *row.CurrentSessionID
+	}
+	if row.ReplacedApprovalMode.Valid {
+		replaced := domain.PermissionMode(row.ReplacedApprovalMode.String)
+		rec.ReplacedApprovalMode = &replaced
 	}
 	rec.Usage = usageFromRow(row)
 	rec.RateLimits = rateLimitsFromRow(row)

@@ -63,10 +63,6 @@ type Snapshot struct {
 	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
 	// by default.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
-	// Developer mode). Off by default. It gates nothing in the daemon: bots,
-	// their API and the CLI work either way, and their data is kept.
-	BotsExperience bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Settings, Developer mode), which the app keeps in step with its own
 	// switch. Off by default. While it is off the daemon records no
@@ -75,6 +71,9 @@ type Snapshot struct {
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
+	// OrchestratorNotifications is which V2 orchestrator messages notify the
+	// user (Settings, Notifications).
+	OrchestratorNotifications domain.OrchestratorNotifications
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -434,28 +433,6 @@ func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChr
 	return s.Get(ctx)
 }
 
-// BotsExperienceStore persists the Bots Experience switch. It is separate
-// from Store so stores that predate bots need not implement it.
-type BotsExperienceStore interface {
-	SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error
-}
-
-// ErrBotsExperienceUnsupported reports a store that cannot save the switch.
-var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
-
-// SetBotsExperience switches whether the app shows the bot UI. It gates
-// nothing in the daemon.
-func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
-	store, ok := s.store.(BotsExperienceStore)
-	if !ok {
-		return Snapshot{}, ErrBotsExperienceUnsupported
-	}
-	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Get(ctx)
-}
-
 // NotificationsRevampStore persists the Notifications revamp switch. It is
 // separate from Store so stores that predate it need not implement it.
 type NotificationsRevampStore interface {
@@ -511,6 +488,35 @@ func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.Orchestra
 	}
 	if changed := s.modeChanged.Load(); changed != nil && *changed != nil {
 		(*changed)(ctx, mode)
+	}
+	return s.Get(ctx)
+}
+
+// OrchestratorNotificationsStore persists the orchestrator notification switches.
+type OrchestratorNotificationsStore interface {
+	SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate, now time.Time) error
+}
+
+// ErrOrchestratorNotificationsUnsupported reports a store that cannot save the switches.
+var ErrOrchestratorNotificationsUnsupported = errors.New("orchestrator notification settings are not supported by this store")
+
+// OrchestratorNotifications is the saved switches, or the defaults when they cannot be read.
+func (s *Service) OrchestratorNotifications(ctx context.Context) domain.OrchestratorNotifications {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.DefaultOrchestratorNotifications()
+	}
+	return snapshot.OrchestratorNotifications
+}
+
+// SetOrchestratorNotifications saves the switches the update names.
+func (s *Service) SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate) (Snapshot, error) {
+	store, ok := s.store.(OrchestratorNotificationsStore)
+	if !ok {
+		return Snapshot{}, ErrOrchestratorNotificationsUnsupported
+	}
+	if err := store.SetOrchestratorNotifications(ctx, update, s.now()); err != nil {
+		return Snapshot{}, err
 	}
 	return s.Get(ctx)
 }
