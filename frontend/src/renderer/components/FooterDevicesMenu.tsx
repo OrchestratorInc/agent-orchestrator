@@ -102,13 +102,11 @@ export function FooterDevicesMenu({
 	onOpenDevicesPage,
 	tabIndex,
 	rail = false,
-	side = "top",
 }: {
 	onOpenDevicesPage: () => void;
 	tabIndex?: number;
 	/** The collapsed sidebar's icon rail: a rail button, and the menu opens to its right. */
 	rail?: boolean;
-	side?: "top" | "bottom";
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -740,11 +738,11 @@ export function FooterDevicesMenu({
 						)}
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side={rail ? "right" : side}>{label}</TooltipContent>
+				<TooltipContent side={rail ? "right" : "top"}>{label}</TooltipContent>
 			</Tooltip>
 			{attention ? <span className="sr-only" id={triggerDescriptionId}>{t("devices.awakeAttention")}</span> : null}
 			{/* Keeps its icons: the device kinds and the QR mark name these rows faster than words. */}
-			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu={menuId} side={rail ? "right" : side} sideOffset={8}>
+			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu={menuId} side={rail ? "right" : "top"} sideOffset={8}>
 				{pairedName !== null ? (
 					<div className="flex flex-col items-center gap-2 px-2 pb-4 pt-5 text-center" data-devices-paired="" role="status">
 						<span className="grid size-7 place-items-center rounded-full bg-status-ready/15 text-status-ready">

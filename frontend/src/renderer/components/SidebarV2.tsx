@@ -1251,7 +1251,6 @@ export const SidebarV2 = memo(function SidebarV2({
 										<MessagesSquare aria-hidden="true" />
 									</SidebarStripButton>
 								) : null}
-								<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} side="bottom" tabIndex={isCollapsed ? -1 : 0} />
 							</>
 						) : null}
 						<span className="flex-1" />
@@ -1365,13 +1364,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
 						</Tooltip>
-					</SidebarMenuItem>
-					<SidebarMenuItem className="ml-0.5 flex" data-sidebar-rail-action="">
-						<FooterDevicesMenu
-							onOpenDevicesPage={selection.goMobileDevices}
-							rail
-							tabIndex={isCollapsed ? 0 : -1}
-						/>
 					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
@@ -1620,6 +1612,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								tabIndex={isCollapsed ? -1 : 0}
 								usageActive={selection.isUsage}
 							/>
+							<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
 							{footerBell}
 							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
 								<Settings aria-hidden="true" />
@@ -1645,6 +1638,11 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
+						<FooterDevicesMenu
+							onOpenDevicesPage={selection.goMobileDevices}
+							rail
+							tabIndex={isCollapsed ? 0 : -1}
+						/>
 						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>

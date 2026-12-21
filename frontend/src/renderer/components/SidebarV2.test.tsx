@@ -1011,10 +1011,10 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
 		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
-		expect(within(topNav).getByTestId("rail-devices-menu")).toBeInTheDocument();
+		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
 	});
 
-	it("groups destinations with Search and keeps the account, bell and Settings in the footer", async () => {
+	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 		cloudSessionState.configured = true;
@@ -1026,11 +1026,12 @@ describe("Sessions view menu (group by, density)", () => {
 		const buttons = within(toolbar).getAllByRole("button");
 		expect(buttons[0]).toHaveAccessibleName("Automations");
 		expect(buttons[1]).toHaveAccessibleName("Artifacts");
-		expect(buttons.at(-2)).toHaveAccessibleName(/^Devices/);
+		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
 
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
 		expect(within(footer).getByTestId("footer-app-menu")).toHaveTextContent("Alex");
+		expect(within(footer).getByRole("button", { name: /^Devices/ })).toBeInTheDocument();
 		expect(within(footer).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
 		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
 		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
