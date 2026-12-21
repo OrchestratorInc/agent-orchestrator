@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -516,6 +517,7 @@ type Manager struct {
 	dataDir                     string
 	runFilePath                 string
 	clock                       func() time.Time
+	launchedAt                  atomic.Int64 // when this run began (NoteInterruptedWork), Unix ns
 	reconcileWorkers            int
 	defaultBranchRefreshTimeout time.Duration
 	defaultBranchFetchMu        sync.Mutex
@@ -654,6 +656,8 @@ type Manager struct {
 	computerUseSpawns map[domain.SessionID]computerUseSnapshot
 	connectorsMu      sync.Mutex
 	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
+	aoMCPMu           sync.Mutex
+	aoMCP             func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
 	// devicesOffered reports whether devices are on (Developer mode) and the
 	// user opted in; nil is off.
 	devicesMu      sync.Mutex
@@ -1524,6 +1528,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// sets none for the role (#4898, #5954). A spawn from any session in the
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
+	NoteSpawnHarness(ctx, resolvedHarness)
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions
@@ -4627,12 +4632,17 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 
 // ExitAgent stops only the current agent controller. The AO session, worktree,
 // terminal identity, and provider-native conversation remain available for an
-// exact ResumeAgentWithMode call.
+// exact ResumeAgentWithMode call. It is a stop on purpose, so the restart
+// sweep does not start the agent again.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true)
+	return m.exitAgent(ctx, id, true, true)
 }
 
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn bool) (domain.SessionRecord, error) {
+// exitAgent is ExitAgent. stopTurn false refuses an agent mid-turn (a move to
+// another computer waits for it to finish); cancelRestart false keeps the
+// restart markers a quit recorded before stopping, so a crash mid-stop still
+// resumes.
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, cancelRestart bool) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4689,6 +4699,12 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 	}
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
+	}
+	if !cancelRestart {
+		return exited, nil
+	}
+	if err := m.cancelRestart(id); err != nil {
+		return exited, errors.Errorf("exit agent %s: cancel restart: %w", id, err)
 	}
 	return exited, nil
 }
@@ -8388,12 +8404,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 
 	if projectID != "" {
-		workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, projectID)
 		if err != nil {
 			return "", err
 		}
 		if workspacePrompt != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
+			cfg.RepoNames = repoNames
 		}
 	}
 	if kind == domain.KindWorker {
@@ -8521,28 +8538,31 @@ func (m *Manager) orchestratorV2SkillPointer(chat bool) string {
 	return pointer + "\n\n" + chatPagesSection
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (prompt string, repoNames []string, err error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return "", nil
+		return "", nil, nil
 	}
 	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
 	if err != nil {
-		return "", errors.Errorf("list workspace repos for prompt: %w", err)
+		return "", nil, errors.Errorf("list workspace repos for prompt: %w", err)
+	}
+	for _, repo := range repos {
+		repoNames = append(repoNames, repo.Name, repo.RelativePath)
 	}
 	if project.RootManaged {
-		return ownedRootPrompt(kind, repos), nil
+		return ownedRootPrompt(kind, repos), repoNames, nil
 	}
 	switch kind {
 	case domain.KindOrchestrator:
-		return workspaceOrchestratorPrompt(repos), nil
+		return workspaceOrchestratorPrompt(repos), repoNames, nil
 	case domain.KindWorker:
-		return workspaceWorkerPrompt(repos), nil
+		return workspaceWorkerPrompt(repos), repoNames, nil
 	default:
-		return "", nil
+		return "", nil, nil
 	}
 }
 

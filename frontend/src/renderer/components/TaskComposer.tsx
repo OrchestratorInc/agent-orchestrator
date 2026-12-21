@@ -276,7 +276,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [model, setModel] = useState("");
 	const [mode, setMode] = useState("");
-	const [effort, setEffort] = useState("");
+	const [effort, setEffort] = useState<string | undefined>(undefined);
 	const [agent, setAgent] = useState("");
 	const [agentTouched, setAgentTouched] = useState(false);
 	const [modelTouched, setModelTouched] = useState(false);
@@ -292,9 +292,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
-	useEffect(() => setAccountPicks({}), [hostId]);
-	const [branchDraft, setBranchDraft] = useState("");
+	const prevHostIdRef = useRef(hostId);
 	useEffect(() => {
+		if (prevHostIdRef.current === hostId) return;
+		prevHostIdRef.current = hostId;
+		setAccountPicks((current) => (Object.keys(current).length === 0 ? current : {}));
+	}, [hostId]);
+	const [branchDraft, setBranchDraft] = useState("");
+	const prevBranchScopeRef = useRef(`${hostId ?? ""}:${projectId ?? ""}`);
+	useEffect(() => {
+		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
+		if (prevBranchScopeRef.current === nextScope) return;
+		prevBranchScopeRef.current = nextScope;
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -356,9 +365,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		() => readTaskComposerPreferences(preferenceContext),
 		[preferenceContext],
 	);
-	const agentDrafts = useRef<Record<string, TaskComposerAgentPreference>>({
+	const [agentDrafts, setAgentDrafts] = useState<Record<string, TaskComposerAgentPreference>>(() => ({
 		...persistedPreferences?.agents,
-	}).current;
+	}));
 	const createCloudTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -717,7 +726,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// run, else the last agent picked here; a project's own agent is unaffected.
 	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
 	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
-	const selectedAgent = agent || defaultWorkerAgent;
+	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
 	// The connection a cloud task with this agent runs on; its catalog follows it.
@@ -812,7 +821,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			previous.some((value, index) => (index === 0 || value !== "") && value !== identity[index]);
 		if (isCloudProject) previousCloudIdentity.current = identity;
 		if (identityChanged) {
-			for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
+			setAgentDrafts({});
 			cloudCredentialScopes.current = {};
 		}
 		let credentialChanged = false;
@@ -821,17 +830,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const previousScope = cloudCredentialScopes.current[selectedAgent];
 			credentialChanged = previousScope !== undefined && previousScope !== scope;
 			cloudCredentialScopes.current[selectedAgent] = scope;
-			if (credentialChanged) delete agentDrafts[selectedAgent];
+			if (credentialChanged) {
+				setAgentDrafts((current) => {
+					if (!Object.prototype.hasOwnProperty.call(current, selectedAgent)) return current;
+					const next = { ...current };
+					delete next[selectedAgent];
+					return next;
+				});
+			}
 		}
 		if (!identityChanged && !credentialChanged) return;
 		setModel("");
 		setMode("");
-		setEffort("");
+		setEffort(undefined);
 		setModelTouched(false);
 		setEffortTouched(false);
 		setFastMode(false);
 		setAutoCompactWindow(undefined);
-	}, [agentDrafts, cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
+	}, [cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
 	// Local picks name this computer's models, which a Cloud worker may not run,
 	// and Cloud picks name the account's, which this computer may not. Moving
 	// between a local and a Cloud project parks the picks of the project left,
@@ -844,11 +860,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const pickOrigin = useRef({ cloud: isCloudProject, context: preferenceContext, agent: selectedAgent });
 	const parkedPicks = useRef<Record<string, ParkedComposerPicks>>({});
 	const parkedDrafts = useRef<Record<string, Record<string, TaskComposerAgentPreference>>>({});
-	// Set for the update that brings a pick back, so the defaults below (which
-	// still see that update's untouched state) do not replace it. Only what is
-	// brought back is held; everything else follows the project's defaults.
-	const restoringModel = useRef(false);
-	const restoringEffort = useRef(false);
 	useEffect(() => {
 		const origin = pickOrigin.current;
 		if (origin.context === preferenceContext) return;
@@ -856,21 +867,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 			pickOrigin.current = { ...origin, context: preferenceContext };
 			return;
 		}
-		parkedPicks.current[origin.context] = { agent: origin.agent, model, mode, effort, modelTouched, effortTouched };
+		parkedPicks.current[origin.context] = { agent: origin.agent, model, mode, effort: effort ?? "", modelTouched, effortTouched };
 		parkedDrafts.current[origin.context] = { ...agentDrafts };
 		pickOrigin.current = { cloud: isCloudProject, context: preferenceContext, agent: selectedAgent };
 		const entered = parkedPicks.current[preferenceContext];
 		const ownAgent = entered !== undefined && entered.agent === selectedAgent;
 		const keepModel = ownAgent && entered.modelTouched;
 		const keepEffort = ownAgent && entered.effortTouched;
-		restoringModel.current = keepModel;
-		restoringEffort.current = keepEffort;
-		for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
-		Object.assign(agentDrafts, parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents);
+		setAgentDrafts({ ...(parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents) });
 		setModel(keepModel ? entered.model : "");
 		setMode(keepModel ? entered.mode : "");
 		setModelTouched(keepModel);
-		setEffort(keepEffort ? entered.effort : "");
+		setEffort(keepEffort ? entered.effort : undefined);
 		setEffortTouched(keepEffort);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a move only, with the picks as they were
 	}, [isCloudProject, preferenceContext]);
@@ -1153,17 +1161,28 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudEffortsUnknown = isCloudProject &&
 		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
+	const resetEffortForModel = useCallback(
+		(value: string) => setEffort(effortTouched ? value : undefined),
+		[effortTouched],
+	);
 	const { selected: effortModel } = useModelTuning({
 		models: cloudEffortsUnknown ? undefined : catalogModels,
 		model: selectedModel,
-		effort,
+		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
-		onEffortReset: setEffort,
+		onEffortReset: resetEffortForModel,
 	});
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
 	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
+	const defaultEffortSupported =
+		!effortModel ||
+		effortModel.efforts === undefined ||
+		effortModel.efforts.includes(defaultEffortForSelectedAgent);
+	const resolvedEffort = effort !== undefined
+		? effort
+		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
 	const inheritedEffort = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
 	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
@@ -1200,9 +1219,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// selected, and sends it, so the picker matches what the task runs with.
 	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
-		? effort && effort !== "default" && (cloudEffortsUnknown || effortOptions.includes(effort)) ? effort : cloudDefaultEffort
-		: effort && effort !== "default"
-		? effort
+		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
+		: resolvedEffort && resolvedEffort !== "default"
+		? resolvedEffort
 		: aoDefaultEffort ?? (isStandalone && effortOptions.includes(implicitEffort) ? implicitEffort : "");
 	// Cursor's effort and thinking are part of its model id; its effort button swaps the id.
 	const cursorFamilies = listsModelVariants(selectedAgent)
@@ -1364,15 +1383,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onRetry={refreshSelectedModels}
 		/>
 	) : modelAuthIssue ? undefined : modelWarningText;
-	useEffect(() => {
-		if (!agentTouched) setAgent(defaultWorkerAgent);
-	}, [agentTouched, defaultWorkerAgent]);
-	useEffect(() => {
-		if (!modelTouched && !restoringModel.current) {
-			setModel(defaultModelForSelectedAgent);
-			setMode(defaultModeForSelectedAgent);
-		}
-	}, [defaultModelForSelectedAgent, defaultModeForSelectedAgent, modelTouched]);
 	// An endpoint that takes over the harness, or replaces its endpoint, runs
 	// only the models it lists: a pick from the list before it starts over on
 	// the endpoint's default.
@@ -1385,14 +1395,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel("");
 		setModelTouched(false);
 	}, [endpointId, pickOffEndpoint]);
-	useEffect(() => {
-		if (!effortTouched && !restoringEffort.current) setEffort(defaultEffortForSelectedAgent || cloudDefaultEffort);
-	}, [cloudDefaultEffort, defaultEffortForSelectedAgent, effortTouched]);
-	// The update that brought a pick back is over; defaults apply again.
-	useEffect(() => {
-		restoringModel.current = false;
-		restoringEffort.current = false;
-	});
 
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
@@ -1414,7 +1416,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// A level the user picked, as the task sends it; one the task does not
 		// send as picked (its model lacks it, or it is the default) is not kept.
 		const effortChosen = effortTouched
-			? requestedEffort !== undefined && requestedEffort === effort
+			? requestedEffort !== undefined && requestedEffort === (effort ?? "")
 			: rememberedEffortIsExplicit;
 		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		return {
@@ -1527,7 +1529,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			cancelTaskPreparation(preparationAfterSubmit, hostId);
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				agentDrafts[selectedAgent] = preference;
+				setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;
@@ -1615,12 +1617,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setStatus(undefined);
 		setErrorAction(undefined);
 		setBranchOverride("");
-		if (selectedAgent) agentDrafts[selectedAgent] = rememberedPreference("agent-switch");
+		if (selectedAgent) {
+			const preference = rememberedPreference("agent-switch");
+			setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+		}
 		setAgent(value);
 		setAgentTouched(true);
 		setModel("");
 		setMode("");
-		setEffort("");
+		setEffort(undefined);
 		setModelTouched(false);
 		setEffortTouched(false);
 		setFastMode(false);
@@ -1678,7 +1683,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// A cloud task shows the effort it sends.
-	const shownEffort = isCloudProject ? effectiveEffort : effort;
+	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
 	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
@@ -1714,7 +1719,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (catalogUsesModes) {
 				setMode(next.model ?? "");
 				setModel("");
-				setEffort("");
+				setEffort(effortTouched ? "" : undefined);
 			} else {
 				setModel(next.model ?? "");
 				setMode("");
@@ -1852,7 +1857,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// cloud model Cloud's catalog does not list may still take it. The
 				// cloud default shows no effort, so it starts from the project's.
 				if (isCloudProject && value === "") {
-					setEffort(inheritedEffort);
+					setEffort(effortTouched ? inheritedEffort : undefined);
 					return;
 				}
 				const listed = cloudCatalog?.models.find((item) => item.id === value);
@@ -1860,7 +1865,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 					? listed.efforts
 					: modelCatalog?.models?.find((item) => item.id === value)?.efforts;
 				const keepUnknown = isCloudProject && !listed && nextEfforts === undefined;
-				setEffort((current) => (current !== "" && !keepUnknown && !nextEfforts?.includes(current) ? "" : current));
+				setEffort((current) => {
+					const active = current ?? (defaultEffortForSelectedAgent || cloudDefaultEffort);
+					if (active === "" || keepUnknown || nextEfforts?.includes(active)) return current;
+					return effortTouched ? "" : undefined;
+				});
 			},
 			onModeChange: (value: string) => {
 				setMode(value);
@@ -1868,7 +1877,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				setModelTouched(true);
 				// A mode replaces the model entirely, so no model vouches for a
 				// previously chosen level any more.
-				setEffort("");
+				setEffort(effortTouched ? "" : undefined);
 			},
 		},
 		effort: cursorChoice ? {
