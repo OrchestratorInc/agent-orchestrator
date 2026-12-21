@@ -1,7 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudWorkspaceReviewSummaryQueryOptions, REVIEW_SUMMARY_MAX_FAILED_POLLS, reviewSummaryPollingStopped } from "../hooks/useCloudWorkspaceReview";
+import { CloudCpError, type CloudCpClient, type CloudCpWorkspaceReviewResponse } from "../lib/cloud-cp";
+import { resetCloudWorkerStartingForTests } from "../lib/cloud-worker-starting";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
 import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
@@ -67,8 +70,10 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 	clientForSessionHost: () => ({ GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args) }),
 }));
 
+// Cloud is off unless a test hands the panel a client.
+const cloudCp = vi.hoisted(() => ({ value: { client: {} as unknown, ready: false, baseUrl: "" } }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
+	useCloudCp: () => cloudCp.value,
 }));
 
 // The move menu's availability hooks reach Cloud; each test says what they offer.
@@ -1596,5 +1601,91 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		expect(card).toHaveAttribute("data-state", "collapsed");
 		expect(card).toHaveAttribute("data-motion", "animated");
 		expect(card).toHaveAttribute("data-transition", "slide");
+	});
+});
+
+describe("SessionQuickDetailsPanel Cloud changes", () => {
+	const baseUrl = "https://cloud.example";
+	const review = (summary: CloudCpWorkspaceReviewResponse["summary"], extra: Partial<CloudCpWorkspaceReviewResponse> = {}): CloudCpWorkspaceReviewResponse => ({
+		workspaceVersion: "v1",
+		files: [],
+		truncated: false,
+		sections: { unstaged: [], staged: [], untracked: [], committed: [] },
+		commits: [],
+		summary,
+		...extra,
+	});
+	const cloudSession = () => makeSession({ cloud: { orgId: "org-1" } as WorkspaceSession["cloud"], runtimeConnected: true, prs: [], artifactFiles: [] });
+	const advance = (ms: number) => act(async () => {
+		await vi.advanceTimersByTimeAsync(ms);
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		resetCloudWorkerStartingForTests();
+		cloudCp.value = { client: {}, ready: false, baseUrl: "" };
+	});
+
+	// The control plane serves the summary it kept while the worker reads a
+	// fresh one, with its age. Under a minute it reads as current; older, the
+	// row says when it was read, in the file count's place so the row does not
+	// grow; a fresh summary brings the file count back.
+	it("says how long ago a kept summary was read once it is a minute old", async () => {
+		vi.useFakeTimers();
+		const totals = { files: 2, additions: 12, deletions: 3 };
+		const answers = [review(totals, { resultAgeSeconds: 30 }), review(totals, { resultAgeSeconds: 125 }), review(totals)];
+		const getWorkspaceReview = vi.fn(async () => answers.shift() ?? review(totals));
+		cloudCp.value = { client: { getWorkspaceReview }, ready: true, baseUrl };
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={cloudSession()} subagentsAvailable={false} />);
+		const row = () => screen.getByTestId("quick-details-changes-row");
+
+		await advance(0);
+		expect(within(row()).getByText("+12")).toBeInTheDocument();
+		expect(screen.queryByTestId("quick-details-changes-age")).not.toBeInTheDocument();
+		expect(within(row()).getByText("2 files")).toBeInTheDocument();
+
+		// Past the 5 s poll, so its answer has reached the panel.
+		await advance(5_500);
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId("quick-details-changes-age")).toHaveTextContent("2 min. ago");
+		expect(row()).toHaveAccessibleName(/^Changes\s*2 min\. ago\s*12 lines added, 3 lines deleted$/);
+
+		await advance(5_000);
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(3);
+		expect(screen.queryByTestId("quick-details-changes-age")).not.toBeInTheDocument();
+		expect(row()).toHaveAccessibleName(/^Changes\s*2 files\s*12 lines added, 3 lines deleted$/);
+	});
+
+	// Quick details and the Changes panel read one cache entry. Each reader's
+	// own poll timer used to keep its own pace, so a quick-details poll every
+	// 5 s kept a failing summary asked after the panel's backoff had stopped.
+	it("stops polling the shared summary for quick details and the Changes panel after repeated failures", async () => {
+		vi.useFakeTimers();
+		const getWorkspaceReview = vi.fn(async () => {
+			throw new CloudCpError("The worker is still reading the workspace's changes.", { status: 429, code: "WORKSPACE_REVIEW_PREPARING", retryAfterMs: 5_000 });
+		});
+		const client = { getWorkspaceReview } as unknown as CloudCpClient;
+		cloudCp.value = { client, ready: true, baseUrl };
+		const session = cloudSession();
+		const queryClient = makeQueryClient();
+		// The Changes panel's summary, as the Files panel reads it.
+		const changesPanel = cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: "org-1", sessionId: session.id, enabled: true, visible: true });
+		const unsubscribe = new QueryObserver(queryClient, changesPanel as never).subscribe(() => undefined);
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />, queryClient);
+		try {
+			await advance(30 * 60_000);
+			expect(queryClient.getQueryCache().findAll({ queryKey: ["cloud-workspace-review"] })).toHaveLength(1);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(REVIEW_SUMMARY_MAX_FAILED_POLLS);
+			expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: changesPanel.queryKey, exact: true }))).toBe(true);
+
+			// Stopped for both readers: nothing more is sent on its own.
+			await advance(60 * 60_000);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(REVIEW_SUMMARY_MAX_FAILED_POLLS);
+			// No totals yet, and not mistaken for a clean workspace.
+			expect(screen.queryByTestId("quick-details-diff-stats")).not.toBeInTheDocument();
+			expect(within(screen.getByTestId("quick-details-changes-row")).queryByText("No changes")).not.toBeInTheDocument();
+		} finally {
+			unsubscribe();
+		}
 	});
 });

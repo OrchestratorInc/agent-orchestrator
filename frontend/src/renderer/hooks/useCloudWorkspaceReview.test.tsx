@@ -335,6 +335,40 @@ describe("Cloud workspace review summary polling", () => {
 		}
 	});
 
+	// The control plane answers WORKSPACE_REVIEW_PREPARING after waiting for
+	// the worker, and the client has already asked again after its
+	// Retry-After. The poll leaves it to its next backed-off poll, as a
+	// timeout; the worker is up, so the session's other reads do not wait.
+	it("leaves a summary the control plane is still preparing to the next poll", async () => {
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("preparing", { status: 429, code: "WORKSPACE_REVIEW_PREPARING" }))).toBe(false);
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("busy", { status: 429, code: "RATE_LIMITED" }))).toBe(true);
+		vi.useFakeTimers();
+		const queryClient = new QueryClient();
+		const getWorkspaceReview = vi.fn(async () => {
+			throw new CloudCpError("The worker is still reading the workspace's changes.", { status: 429, code: "WORKSPACE_REVIEW_PREPARING", retryAfterMs: 5_000 });
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-preparing", visible: true,
+		});
+		const unsubscribe = new QueryObserver(queryClient, options as never).subscribe(() => undefined);
+		try {
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+			expect(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })?.state.status).toBe("error");
+			expect(cloudWorkerStartingWait("org-1", "session-preparing")).toBe(false);
+
+			// Asked again by its backed-off poll (10 s), not before.
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(getWorkspaceReview).toHaveBeenCalledTimes(2);
+		} finally {
+			unsubscribe();
+			queryClient.clear();
+		}
+	});
+
 	// One session sent about a thousand failing summary requests in 14 hours:
 	// every 5 s poll waited out the control plane's 504 and was retried
 	// twice. A summary that keeps timing out now asks once per backed-off

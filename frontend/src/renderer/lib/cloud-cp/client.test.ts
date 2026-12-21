@@ -727,6 +727,51 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(stillPreparing).toHaveBeenCalledTimes(4);
 	});
 
+	// The control plane serves the review summary it kept while the worker
+	// reads a fresh one, saying how old it is in X-AO-Result-Age.
+	it("reads a kept review summary's age and leaves a fresh one without it", async () => {
+		const review = { workspaceVersion: "v1", files: [], truncated: false, sections: { unstaged: [], staged: [], untracked: [], committed: [] }, commits: [], summary: { files: 1, additions: 2, deletions: 0 } };
+		const answer = (headers: Record<string, string>) => new Response(JSON.stringify(review), { status: 200, headers: { "Content-Type": "application/json", ...headers } });
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(answer({ "X-AO-Result-Age": "95" }))
+			.mockResolvedValueOnce(answer({}))
+			.mockResolvedValueOnce(answer({ "X-AO-Result-Age": "soon" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceReview("org", "s")).resolves.toEqual({ ...review, resultAgeSeconds: 95 });
+		const fresh = await client.getWorkspaceReview("org", "s");
+		expect(fresh).toEqual(review);
+		expect(fresh).not.toHaveProperty("resultAgeSeconds");
+		await expect(client.getWorkspaceReview("org", "s")).resolves.not.toHaveProperty("resultAgeSeconds");
+	});
+
+	// With no summary kept, the control plane answers WORKSPACE_REVIEW_PREPARING
+	// while the worker still reads one; asking again joins that read.
+	it("asks again for a review summary the control plane is still preparing, as for a view", async () => {
+		const preparing = () => new Response(JSON.stringify({ code: "WORKSPACE_REVIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } });
+		const review = { workspaceVersion: "v1", files: [], truncated: false, sections: { unstaged: [], staged: [], untracked: [], committed: [] }, commits: [], summary: { files: 0, additions: 0, deletions: 0 } };
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(preparing())
+			.mockResolvedValueOnce(new Response(JSON.stringify(review), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceReview("org", "s", { repository: "docs" })).resolves.toEqual(review);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+			"https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/workspace/review?repository=docs",
+			"https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/workspace/review?repository=docs",
+		]);
+
+		const stillPreparing = vi.fn(async () => preparing());
+		const giveUp = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: stillPreparing as typeof fetch });
+		await expect(giveUp.getWorkspaceReview("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_REVIEW_PREPARING" });
+		expect(stillPreparing).toHaveBeenCalledTimes(4);
+
+		// A view's preparing code is not the summary's: it fails at once.
+		const viewCode = vi.fn(async () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } }));
+		const other = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: viewCode as typeof fetch });
+		await expect(other.getWorkspaceReview("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_VIEW_PREPARING" });
+		expect(viewCode).toHaveBeenCalledTimes(1);
+	});
+
 	it("posts restore intent for one deleted, encoded session", async () => {
 		const fetchMock = vi.fn(async () =>
 			new Response(

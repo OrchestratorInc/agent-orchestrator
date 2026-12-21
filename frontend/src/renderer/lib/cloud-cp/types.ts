@@ -1660,6 +1660,12 @@ export interface CloudCpWorkspaceReviewResponse {
 	 * parameter. Absent for a single-repository session.
 	 */
 	repositories?: CloudCpWorkspaceRepository[];
+	/**
+	 * How old the summary was when it arrived, in whole seconds: set by the
+	 * client from X-AO-Result-Age when the control plane served the summary it
+	 * kept while the worker reads a fresh one. Absent for a fresh summary.
+	 */
+	resultAgeSeconds?: number;
 }
 
 /** One repository checked out in a cloud session's workspace. */

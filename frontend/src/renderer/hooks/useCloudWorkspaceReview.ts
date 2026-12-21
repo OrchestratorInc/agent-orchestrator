@@ -14,7 +14,7 @@ import type {
 	CloudCpWorkspaceReviewView,
 } from "../lib/cloud-cp";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, workspaceRepositoryOf } from "../lib/cloud-cp";
+import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, WORKSPACE_REVIEW_PREPARING_CODE, workspaceRepositoryOf } from "../lib/cloud-cp";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
@@ -107,10 +107,13 @@ export function reviewSummaryPollingStopped(query: ReviewSummaryQuery | undefine
  * A timeout from the control plane waiting on the worker (504, WORKER_TIMEOUT,
  * TRANSPORT_TIMEOUT) is not asked again within the same poll: each try waits
  * out the control plane's whole timeout, and the poll's own backoff spaces
- * the next one.
+ * the next one. So is a summary the control plane is still preparing
+ * (WORKSPACE_REVIEW_PREPARING), which comes after that wait and which the
+ * client has already asked again after its Retry-After.
  */
 export function cloudWorkspaceReviewSummaryRetry(failureCount: number, error: Error): boolean {
 	if (isCloudWorkerTimeout(error)) return false;
+	if (error instanceof CloudCpError && error.code === WORKSPACE_REVIEW_PREPARING_CODE) return false;
 	return cloudWorkspaceReviewRetry(failureCount, error);
 }
 
