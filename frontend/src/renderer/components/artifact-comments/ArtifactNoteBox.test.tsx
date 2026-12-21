@@ -47,7 +47,7 @@ describe("ArtifactNoteBox", () => {
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("Add comment to the file");
 		await userEvent.unhover(screen.getByRole("button", { name: "Add comment to the file" }));
 		await userEvent.hover(screen.getByRole("button", { name: "Send to the agent" }));
-		expect(await screen.findByRole("tooltip", { name: /Send to the agent/ })).toBeInTheDocument();
+		expect(await screen.findByRole("tooltip", { name: /Send to the agent/ })).not.toHaveTextContent(/Shift|⇧/);
 	});
 
 	it("adds the trimmed comment on Enter", async () => {
@@ -68,7 +68,7 @@ describe("ArtifactNoteBox", () => {
 		expect(onAdd).toHaveBeenCalledExactlyOnceWith("Use a TTL");
 	});
 
-	it("puts the comment in the chat box on the Add to chat shortcut, and sends it on Ctrl/Cmd+Shift+Enter", async () => {
+	it("puts the comment in the chat box on the Add to chat shortcut, and sends it on Ctrl/Cmd+Enter", async () => {
 		const onAddToChat = vi.fn();
 		const onSendInChat = vi.fn();
 		const { onAdd, textbox, view } = setup({ onAddToChat, onSendInChat });
@@ -80,7 +80,7 @@ describe("ArtifactNoteBox", () => {
 
 		const again = setup({ onAddToChat, onSendInChat });
 		await userEvent.type(again.textbox, "Cache it");
-		expect(fireEvent.keyDown(again.textbox, { key: "Enter", shiftKey: true, ...primary() })).toBe(false);
+		expect(fireEvent.keyDown(again.textbox, { key: "Enter", ...primary() })).toBe(false);
 		expect(onSendInChat).toHaveBeenCalledExactlyOnceWith("Cache it");
 		expect(onAddToChat).toHaveBeenCalledTimes(1);
 		expect(again.onAdd).not.toHaveBeenCalled();

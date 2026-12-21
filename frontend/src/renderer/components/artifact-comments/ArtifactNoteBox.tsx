@@ -87,7 +87,7 @@ export function ArtifactNoteBox({
 	onDraft?: (text: string) => void;
 	/** Set on a note already added: the box edits it, and this removes it. */
 	onRemove?: () => void;
-	/** Adds the note and sends it to the agent now: the Send in chat icon and Ctrl/Cmd+Shift+Enter. Unset while editing. */
+	/** Adds the note and sends it to the agent now: the Send in chat icon and Ctrl/Cmd+Enter. Unset while editing. */
 	onSendInChat?: (text: string) => void;
 	/** The text the note is on: copying with nothing selected in the box copies it. */
 	quote?: string;
@@ -117,7 +117,7 @@ export function ArtifactNoteBox({
 		});
 	}, [opener]);
 	const mac = isMacPlatform();
-	const sendKeys = shortcutBindingKeys({ key: "↵", ctrl: !mac, meta: mac, shift: true, alt: false }, mac);
+	const sendKeys = shortcutBindingKeys({ key: "↵", ctrl: !mac, meta: mac, shift: false, alt: false }, mac);
 	const addKeys = shortcutBindingKeys({ key: "↵", ctrl: false, meta: false, shift: false, alt: false }, mac);
 	useEffect(() => {
 		const frame = window.requestAnimationFrame(() => {
@@ -217,7 +217,7 @@ export function ArtifactNoteBox({
 								event.preventDefault();
 								event.stopPropagation();
 								if (!event.repeat) add();
-							} else if (event.key === "Enter" && event.shiftKey && !event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+							} else if (event.key === "Enter" && !event.shiftKey && !event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
 								event.preventDefault();
 								event.stopPropagation();
 								if (!event.repeat && onSendInChat) add("send");

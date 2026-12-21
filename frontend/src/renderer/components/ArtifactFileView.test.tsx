@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
-import { isMacPlatform } from "../lib/platform";
 
 const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.fn(), putMock: vi.fn(), remotePostMock: vi.fn() }));
 
@@ -493,7 +492,7 @@ describe("ArtifactFileView", () => {
 		expect(await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" })).toBeInTheDocument();
 	});
 
-	it("adds a comment with Enter from a box with Add comment and a Send in chat icon, no Cancel or Send, and Cmd/Ctrl+Enter sends nothing", async () => {
+	it("adds a comment with Enter from a box with Add comment and a Send in chat icon and no Cancel", async () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
@@ -512,8 +511,6 @@ describe("ArtifactFileView", () => {
 		expect(within(box).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Send to the agent", "Add comment to the file"]);
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 		await userEvent.type(textbox, "Use a TTL");
-		fireEvent.keyDown(textbox, { key: "Enter", [isMacPlatform() ? "metaKey" : "ctrlKey"]: true });
-		expect(notesOn("sess-1", "plan.md")).toBeUndefined();
 		fireEvent.keyDown(textbox, { key: "Enter" });
 
 		await waitFor(() => expect(notesOn("sess-1", "plan.md")).toEqual([{ place: { kind: "selection", quote: "Cache the session list." }, feedback: "Use a TTL" }]));
