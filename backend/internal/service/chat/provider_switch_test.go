@@ -27,9 +27,7 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	// Give the source a complete durable exchange so the target assertion proves
 	// the bootstrap came from AO's canonical rows, not provider scrollback.
 	completeTurn(t, h, "keep this context", "provider-turn-1")
-	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-		return len(snapshot.Messages) == 2
-	})
+	awaitIdleWithMessages(t, h, 2)
 
 	// A turn this session had in the Terminal UI lives in the terminal turn
 	// table. The note is built from both stores, merged by time.
@@ -346,7 +344,6 @@ func startChildThatOutlivesItsParent(t *testing.T, h *harness) {
 		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-child-1", ProviderConversationID: "child-thread-1"},
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted},
 	)
-	awaitControllerReady(t, h)
 	// The child's turn exists before the next prompt is sent, and is older than it.
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
 		for _, turn := range snapshot.Turns {
@@ -356,6 +353,7 @@ func startChildThatOutlivesItsParent(t *testing.T, h *harness) {
 		}
 		return false
 	})
+	awaitControllerReady(t, h)
 }
 
 // A Codex child keeps running after its parent turn completes, with nothing pending
@@ -3545,6 +3543,7 @@ func TestSwitchProviderTakesTheModeV2Replaced(t *testing.T) {
 	ctx := context.Background()
 	h, _, driver := newEditHarness(t, false)
 	completeTurn(t, h, "keep this context", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions}); err != nil {
 		t.Fatal(err)
 	}
