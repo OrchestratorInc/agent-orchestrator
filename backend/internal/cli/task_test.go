@@ -43,6 +43,7 @@ func TestTaskAgentCommands(t *testing.T) {
 		payload string
 	}{
 		{"create test --priority P0 --hosts pc,server --after T-1,T-2 --parent T-3 --review bob", `{"action":"create","title":"test","priority":"P0","hosts":["pc","server"],"after":["T-1","T-2"],"parent":"T-3","review":"bob"}`},
+		{"edit T-1 --rev 1 --definition {\"type\":\"discovery\"} --ste-reviewed", `{"action":"edit","task":"T-1","revision":1,"definition":{"type":"discovery"},"ste_reviewed":true}`},
 		{"create plan --summary", `{"action":"create","title":"plan","summary":true}`},
 		{"batch [{\"key\":\"a\",\"title\":\"plan\"}]", `{"action":"batch","tasks":[{"key":"a","title":"plan"}]}`},
 		{"tree T-1 --limit 10 --depth 2 --offset 1", `{"action":"tree","task":"T-1","limit":10,"depth":2,"offset":1}`},

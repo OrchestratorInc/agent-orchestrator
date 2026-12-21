@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS queue_runs (
  PRIMARY KEY(task,generation)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_active_run ON queue_runs(task) WHERE ended_at IS NULL;
+CREATE TABLE IF NOT EXISTS queue_history (
+ task TEXT NOT NULL REFERENCES queue_tasks(id), revision INTEGER NOT NULL,
+ actor TEXT NOT NULL, created_at TEXT NOT NULL, action TEXT NOT NULL, snapshot TEXT NOT NULL,
+ PRIMARY KEY(task,revision)
+);
 CREATE TABLE IF NOT EXISTS queue_receipts (
  actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL,
  PRIMARY KEY(actor,request_id)
@@ -66,11 +71,11 @@ def initialize(db):
     db.executescript(SCHEMA)
     db.execute("BEGIN IMMEDIATE")
     version = db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()
-    if version and version[0] not in ("1", "2"):
+    if version and version[0] not in ("1", "2", "3"):
         raise ContractError("Unsupported queue schema")
-    if not version or version[0] != "2":
+    if not version or version[0] != "3":
         columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
-        for field in FIELDS:
+        for field in (*FIELDS, "definition"):
             if field not in columns:
                 db.execute(f"ALTER TABLE queue_tasks ADD COLUMN {field} TEXT")
         # Preserve existing claims. An unattached agent requires explicit release.
@@ -79,8 +84,59 @@ def initialize(db):
             SELECT t.id,t.generation,t.owner,t.execution_host,n.session_id,?
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
-        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','2')")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','3')")
     db.commit()
+
+
+SECTIONS = {
+    "execution": ("objective", "inputs", "implementation", "deliverables", "verification"),
+    "discovery": ("question", "background", "hypothesis", "method", "expected_output"),
+}
+
+
+def task_definition(actor, summary, definition, ste_reviewed, title, fields, existing=None):
+    if summary:
+        if definition is not None:
+            raise ContractError("Groups cannot have task definitions")
+        return None
+    if definition is None and existing is None:
+        raise ContractError("Supply an execution or discovery definition with --definition")
+    has_instructions = bool(fields.keys() - {"source"})
+    if has_instructions and (definition is not None or existing["definition"]):
+        raise ContractError("Put the instructions and acceptance criteria in the definition")
+    if definition is None and has_instructions and not is_principal(actor):
+        raise ContractError("Replace legacy instructions with a complete definition")
+    if definition is None:
+        result = existing["definition"]
+    else:
+        kind = definition.get("type") if isinstance(definition, dict) else None
+        if not isinstance(kind, str) or kind not in SECTIONS:
+            raise ContractError("Definition type must be execution or discovery")
+        sections = SECTIONS[kind]
+        if set(definition).difference(sections, {"type"}):
+            raise ContractError(f"Allowed {kind} fields are type, {', '.join(sections)}")
+        result = {"type": kind}
+        for key in sections:
+            if key == "hypothesis" and key not in definition:
+                continue
+            value = text(definition.get(key), key, 12000).strip()
+            if "\x00" in value or value.lower() in {"todo", "tbd", "...", "?"}:
+                raise ContractError(f"Replace the placeholder in {key} with specific information")
+            result[key] = value
+        if sum(map(len, result.values())) - len(kind) > 12000:
+            raise ContractError("Task sections exceed 12000 characters in total")
+
+    if not is_principal(actor) and (definition is not None or title is not None):
+        if ste_reviewed is not True:
+            raise ContractError("Check clarity, jargon and ASD-STE100 compliance before setting --ste-reviewed")
+        prose = dict(result) if definition is not None else {}
+        if title is not None:
+            prose["title"] = text(title, "task title", 500)
+        for key, value in prose.items():
+            for sentence in re.split(r"[.!?](?:\s+|$)|\n", value):
+                if len(sentence.split()) > 25:
+                    raise ContractError(f"Shorten the sentence in {key}. Use at most 25 words.")
+    return json.dumps(result) if result else None
 
 
 def metadata(values):
@@ -126,6 +182,8 @@ def decode(row):
     item = dict(row)
     item["hosts"] = json.loads(item["hosts"])
     item["summary"] = bool(item["summary"])
+    if item["definition"]:
+        item["definition"] = json.loads(item["definition"])
     return item
 
 
@@ -225,8 +283,8 @@ class TaskQueue:
                     raise QueueError("TASK_FORBIDDEN", "Unregistered host")
                 if self.planner:
                     if self.actor != PRINCIPAL or self.session or action not in {
-                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove"}:
-                        raise QueueError("TASK_FORBIDDEN", "Desktop enrollment permits planning only")
+                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove", "review"}:
+                        raise QueueError("TASK_FORBIDDEN", "Desktop access permits planning and principal review only")
                 elif not db.execute(
                         """SELECT 1 FROM pilot_hosts WHERE id=?1 AND agent=?2 AND session=?3
                            UNION ALL SELECT 1 FROM pilot_sessions WHERE host=?1 AND agent=?2 AND session=?3""",
@@ -260,13 +318,23 @@ class TaskQueue:
 
     def record(self, db, decision, action, task, **extra):
         item = get_task(db, task)
+        if action in ("created", "edited", "submitted", "reviewed") and not item["summary"]:
+            snapshot = {key: item[key] for key in (
+                "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation")}
+            if action in ("submitted", "reviewed"):
+                snapshot.update(result=item["result"], evidence=item["evidence"])
+            if action == "reviewed":
+                snapshot["feedback"] = item["feedback"]
+            db.execute("""INSERT INTO queue_history(task,revision,actor,created_at,action,snapshot)
+                       VALUES (?,?,?,?,?,?)""",
+                       (task, item["revision"], self.actor, now(), action, json.dumps(snapshot)))
         self.store.record(db, decision, "queue." + action, {
             "id": task, "revision": item["revision"], "generation": item["generation"],
             "owner": item["owner"], "state": item["state"], **extra})
         return {"task": item}
 
     def create(self, db, title, priority="P2", summary=False, parent=None, hosts=None, after=None, review=None,
-               brief=None, acceptance=None, source=None):
+               brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False):
         decision = self.permit(db, "create")
         if type(summary) is not bool or (summary and (after or review or hosts)):
             raise ContractError("Summary tasks group work and cannot have hosts, prerequisites or a reviewer")
@@ -280,12 +348,13 @@ class TaskQueue:
         task = f"T-{seq}"
         placement = self.placement(["any"] if hosts is None else hosts)
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
+        encoded = task_definition(self.actor, summary, definition, ste_reviewed, title, fields)
         db.execute("""INSERT INTO queue_tasks
-            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source)
-            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?)""",
+            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition)
+            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)""",
                    (seq, task, text(title, "task title", 500), self.actor, now(), summary, parent,
                     priority_value(priority), json.dumps(placement), review,
-                    fields.get("brief"), fields.get("acceptance"), fields.get("source")))
+                    fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded))
         for dep in after or ():
             add_edge(db, task, dep)
         return self.record(db, decision, "created", task, parent=parent, after=after or [])
@@ -340,19 +409,23 @@ class TaskQueue:
         return item, decision
 
     def edit(self, db, task, revision, title=None, priority=None, hosts=None,
-             brief=None, acceptance=None, source=None):
+             brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False, review=None):
         item, decision = self.plan(db, task, revision)
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
-        if title is None and priority is None and hosts is None and not fields:
+        if review is not None and (review != PRINCIPAL or item["summary"] or item["reviewer"] or
+                                   not is_principal(self.actor)):
+            raise ContractError("Only the principal can add a review to a task without a reviewer")
+        if title is None and priority is None and hosts is None and not fields and definition is None and review is None:
             raise ContractError("Specify at least one change")
         if hosts is not None and item["summary"]:
             raise ContractError("Summary tasks do not have placement")
-        db.execute("""UPDATE queue_tasks SET title=?,priority=?,hosts=?,brief=?,acceptance=?,source=?,
+        encoded = task_definition(self.actor, item["summary"], definition, ste_reviewed, title, fields, item)
+        db.execute("""UPDATE queue_tasks SET title=?,priority=?,hosts=?,brief=?,acceptance=?,source=?,definition=?,reviewer=?,
                    revision=revision+1 WHERE id=?""",
                    (item["title"] if title is None else text(title, "task title", 500),
                     item["priority"] if priority is None else priority_value(priority),
                     json.dumps(item["hosts"] if hosts is None else self.placement(hosts)),
-                    *(fields.get(field, item[field]) for field in FIELDS), task))
+                    *(fields.get(field, item[field]) for field in FIELDS), encoded, review or item["reviewer"], task))
         return self.record(db, decision, "edited", task)
 
     def move(self, db, task, revision, parent):
@@ -382,7 +455,10 @@ class TaskQueue:
                 "dependencies": links(db, task, reverse, transitive)}
 
     def show(self, db, task):
-        return {"task": get_task(db, task), "dependencies": links(db, task),
+        history = [dict(revision=row["revision"], actor=row["actor"], created_at=row["created_at"],
+                        action=row["action"], **json.loads(row["snapshot"]))
+                   for row in db.execute("SELECT * FROM queue_history WHERE task=? ORDER BY revision", (task,))]
+        return {"task": get_task(db, task), "history": history, "dependencies": links(db, task),
                 "dependents": links(db, task, reverse=True)}
 
     def tree(self, db, task=None, limit=100, offset=0, depth=12):
@@ -544,12 +620,14 @@ class TaskQueue:
         if item["execution_host"] != self.host:
             raise QueueError("TASK_FORBIDDEN", "Submit from the owning execution host")
         state = "review" if item["reviewer"] else "done"
-        db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,revision=revision+1 WHERE id=?",
+        db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,feedback=NULL,revision=revision+1 WHERE id=?",
                    (state, text(result, "result"), text(evidence, "evidence"), task))
         return self.record(db, decision, "submitted", task)
 
     def review(self, db, task, revision, approve, body):
         item, decision = self.transition(db, task, revision, "review", ("review",))
+        if self.planner and item["reviewer"] != PRINCIPAL:
+            raise QueueError("TASK_FORBIDDEN", "This task has a different reviewer")
         if type(approve) is not bool or self.actor == item["owner"]:
             raise ContractError("Review requires a decision by a separate reviewer")
         state = "done" if approve else "open"

@@ -95,9 +95,17 @@ def exercise():
         dict(key="root", title="Native host check " + run[:8], summary=True),
         dict(key="pc", title="Verify Windows runtime", parent="@root", hosts=["pc"]),
         dict(key="linux", title="Verify Linux runtime", parent="@root", hosts=["the-closet"],
-             review="pc-worker", acceptance="Linux host evidence and matching reply"),
+             review="pc-worker"),
         dict(key="join", title="Compare native runtime evidence", parent="@root", after=["@pc", "@linux"]),
     ]
+    for row in plan[1:]:
+        compare = row["key"] == "join"
+        row.update(ste_reviewed=True, definition=dict(
+            type="execution", objective="Show the operator which system ran each check. The machine name alone is insufficient.",
+            inputs=SOURCE, implementation="Compare both reports." if compare else "Read the local system name and version.",
+            deliverables="Record the result and evidence in this task.",
+            verification="Check for one Windows report and one Linux report." if compare else
+                         "Compare the system name with the required system. Do not use the host name as proof."))
     ids = task("batch", json.dumps([dict(row, source=SOURCE) for row in plan]),
                "--request-id", "check-" + run)["ids"]
     print(ids["root"], "  Shared plan created on the-closet", flush=True)

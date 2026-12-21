@@ -87,6 +87,7 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 		return resp.Body.String()
 	}
 	const path = "/worker/v1/demo/queue"
+	const definition = `,"ste_reviewed":true,"definition":{"type":"discovery","question":"Which test fails?","background":"See log 1.","method":"Repeat each test.","expected_output":"List the failures."}}`
 	const ready = `{"action":"ready"}`
 	request(w.Peer, path, ready, nil, 403)
 	request(w.Peer, path, ready, &x509.Certificate{Raw: []byte("revoked")}, 403)
@@ -94,7 +95,7 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	request(w.Peer, "/api/v1/projects/demo/team", ready, cert, 404)
 	request(w.Peer, "/worker/v1/other/queue", ready, cert, 404)
 	request(w.Peer, path, `{"action":"create","title":"test","hosts":["missing"]}`, cert, 400)
-	request(w.Peer, path, `{"action":"create","title":"test","hosts":["pc"]}`, cert, 200)
+	request(w.Peer, path, `{"action":"create","title":"test","hosts":["pc"]`+definition, cert, 200)
 	request(w.Peer, path, `{"action":"cancel","task":"T-1","revision":1,"reason":"wrong actor"}`, cert, 403)
 	var result struct{ Result struct{ Host, Actor string } }
 	if err := json.Unmarshal([]byte(request(w.Peer, path, `{"action":"next"}`, cert, 200)), &result); err != nil || result.Result.Actor != w.Agent || result.Result.Host != w.Host {
@@ -109,7 +110,7 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	if first == second || !strings.Contains(first, "codex-") || !strings.Contains(second, "claude-code-") || first != request(w.Peer, native, ready, cert, 200) {
 		t.Fatal("desktop queue identity not stable and isolated")
 	}
-	request(w.Peer, native, `{"action":"create","title":"Agent task"}`, cert, 200)
+	request(w.Peer, native, `{"action":"create","title":"Agent task","review":"principal"`+definition, cert, 200)
 	const edit = `{"action":"edit","task":"T-2","revision":1,"priority":"P0","hosts":["pc"]}`
 	request(w.Peer, native, edit, planner, 403)
 	request(w.Peer, path, edit, cert, 403)
@@ -126,11 +127,17 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 	request(w.Peer, path, `{"action":"dep_add","task":"T-2","revision":2,"prerequisite":"T-1"}`, planner, 200)
 	request(w.Peer, path, `{"action":"dep_remove","task":"T-2","revision":3,"prerequisite":"T-1"}`, planner, 200)
 	request(w.Peer, path, `{"action":"move","task":"T-2","revision":4,"parent":null}`, planner, 200)
+	request(w.Peer, native, `{"action":"claim","task":"T-2"}`, cert, 200)
+	request(w.Peer, native, `{"action":"submit","task":"T-2","revision":6,"result":"Test 1 failed.","evidence":"log1"}`, cert, 200)
+	request(w.Peer, path, `{"action":"review","task":"T-2","revision":7,"approve":false,"body":"Include the test input."}`, planner, 200)
+	if !strings.Contains(request(w.Peer, native, `{"action":"show","task":"T-2"}`, cert, 200), "Include the test input.") {
+		t.Fatal("The agent cannot see the review.")
+	}
 	const otherPath = "/worker/v1/aoq-second/queue"
 	request(w.Peer, otherPath, `{"action":"list"}`, cert, 404)
 	request(w.Peer, otherPath, `{"action":"list"}`, planner, 200)
 	request(w.Peer, otherPath, `{"action":"show","task":"T-1"}`, planner, 404)
-	request(w.Peer, otherPath, `{"action":"create","title":"Other project"}`, cert, 200)
+	request(w.Peer, otherPath, `{"action":"create","title":"Other project"`+definition, cert, 200)
 	if strings.Contains(request(w.Peer, path, `{"action":"list"}`, planner, 200), "Other project") {
 		t.Fatal("cross-project leak")
 	}

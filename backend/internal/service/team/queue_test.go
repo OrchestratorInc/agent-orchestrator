@@ -115,7 +115,7 @@ func TestTeamTaskQueueEmbedded(t *testing.T) {
 		}
 		return string(out)
 	}
-	queue("lead", `{"action":"create","title":"Pilot","review":"lead"}`)
+	queue("lead", `{"action":"create","title":"Pilot","review":"lead","ste_reviewed":true,"definition":{"type":"discovery","question":"Which test fails?","background":"See log 1.","method":"Repeat each test.","expected_output":"List the failures."}}`)
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)

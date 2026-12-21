@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { canPlan, type PilotTask, type PilotTree, type PlanChange, type TaskDetails } from "../../shared/pilot-tree";
+import { taskSections, type TaskDefinition, canPlan, type PilotTask, type PilotTree, type PlanChange, type TaskDetails } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
@@ -21,7 +21,7 @@ export function PlanDialog(props: Props) {
 	});
 	return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
 		<DialogContent className="pilot-plan" aria-describedby={undefined} showCloseButton={!busy} onInteractOutside={event => event.preventDefault()}>
-			<DialogTitle>{id ? "Edit " + id : target.parent ? "New subtask" : "New task"}</DialogTitle>
+			<DialogTitle>{target.edit?.state === "review" ? "Review " + id : id ? "Edit " + id : target.parent ? "New subtask" : "New task"}</DialogTitle>
 			{id && !details.data ? details.isError ? <button onClick={() => void details.refetch()}>Unable to load task. Retry</button> : "Loading task…" :
 				<PlanForm {...props} details={details.data} busy={busy} setBusy={setBusy} />}
 		</DialogContent>
@@ -34,6 +34,11 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 	const [current, setCurrent] = useState(details?.task);
 	const [title, setTitle] = useState(current?.title ?? "");
 	const [brief, setBrief] = useState(current?.brief ?? "");
+	const [kind, setKind] = useState<TaskDefinition["type"]>(current?.definition?.type ?? "execution");
+	const [values, setValues] = useState<Record<string, string>>(current?.definition ?? {});
+	const [review, setReview] = useState(false);
+	const [body, setBody] = useState("");
+	const reviewing = current?.state === "review" && current.reviewer === "principal" && tree.actor === "principal";
 	const [priority, setPriority] = useState(current?.priority ?? "P2");
 	const [summary, setSummary] = useState(current?.summary ?? false);
 	const [placement, setPlacement] = useState(current?.hosts.join(",") ?? "any");
@@ -50,7 +55,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 		(after.includes(t.id) || (t.state !== "cancelled" && (t.id + " " + t.title).toLowerCase().includes(filter.trim().toLowerCase()))))
 		.sort((a, b) => Number(after.includes(b.id)) - Number(after.includes(a.id)));
 	const moved = current && parent !== (current.parent ?? "");
-	const locked = !!current && (!canPlan(current, tree.actor) ||
+	const locked = !!current && ((!reviewing && !canPlan(current, tree.actor)) ||
 		(all.find(t => t.id === current.id)?.revision ?? 0) > current.revision);
 	const disabled = busy || !!retry || locked;
 
@@ -68,7 +73,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 			}
 			setRetry(undefined);
 			saved(result.task);
-			if (change.kind === "create" || change.kind === "edit") {
+			if (change.kind === "create" || change.kind === "edit" || change.kind === "review") {
 				close();
 				return;
 			}
@@ -84,13 +89,46 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 		}
 	}
 
+	if (reviewing) {
+		function decide(approve: boolean) {
+			if (!current || disabled || !body.trim()) return;
+			void submit({ kind: "review", id: current.id, revision: current.revision, approve, body, requestId: crypto.randomUUID() });
+		}
+		return <form onSubmit={event => event.preventDefault()}>
+			<fieldset disabled={disabled}>
+				<strong>{current.title} · Revision {current.revision}</strong>
+				{current.definition && taskSections[current.definition.type].map(([key, label]) =>
+					current.definition?.[key] && <div key={key}><strong>{label}</strong><div>{current.definition[key]}</div></div>)}
+				{details?.history?.filter(event => event.action === "reviewed" && event.state === "open").map(event =>
+					<details key={event.revision}><summary>Requested changes · R{event.revision}</summary>{event.feedback}</details>)}
+				<div>Result<div>{current.result}</div></div>
+				<div>Evidence<div>{current.evidence}</div></div>
+				<label>Review notes<textarea value={body} rows={4} maxLength={12000} onChange={e => setBody(e.target.value)}
+					placeholder="Give the reason for approval or specify the changes and the test for each change." /></label>
+			</fieldset>
+			{(locked || error) && <p role="alert">{error || "The task changed. Open it again."}</p>}
+			<footer>{retry ? <button onClick={() => void submit(retry)}>Retry save</button> : <>
+				<button disabled={disabled || !body.trim()} onClick={() => decide(false)}>Request changes</button>
+				<button disabled={disabled || !body.trim()} onClick={() => decide(true)}>Approve</button>
+			</>}</footer>
+		</form>;
+	}
+
+	const sections = taskSections[kind];
+	const definition: TaskDefinition = { type: kind };
+	for (const [key] of sections) {
+		if (values[key]?.trim()) definition[key] = values[key].trim();
+	}
+	const total = sections.reduce((sum, [key]) => sum + (definition[key]?.length ?? 0), 0);
+	const incomplete = !summary && (total > 12000 || sections.some(([key]) => key !== "hypothesis" && !definition[key]));
+
 	function save() {
-		const fields = { title, priority, brief, hosts: summary ? [] : placement.split(","), requestId: crypto.randomUUID() };
+		const fields = { title, priority, brief: summary ? brief : "", definition: summary ? undefined : definition, review: !summary && review, hosts: summary ? [] : placement.split(","), requestId: crypto.randomUUID() };
 		if (current) void submit({ ...fields, kind: "edit", id: current.id, revision: current.revision });
 		else void submit({ ...fields, kind: "create", parent: parent || null, after: summary ? [] : after });
 	}
 
-	return <form onSubmit={event => { event.preventDefault(); if (!disabled && !moved && title.trim()) save(); }}>
+	return <form onSubmit={event => { event.preventDefault(); if (!disabled && !moved && !incomplete && title.trim()) save(); }}>
 		<fieldset disabled={disabled}>
 			{!current && <div className="plan-kind">
 				<button type="button" aria-pressed={!summary} onClick={() => setSummary(false)}>Task</button>
@@ -98,8 +136,24 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 			</div>}
 			{summary && <p>Groups organize subtasks. Agents claim the individual tasks inside them.</p>}
 			<label>Title<input autoFocus value={title} maxLength={500} required placeholder="What needs doing?" onChange={e => setTitle(e.target.value)} /></label>
-			<label>Description<textarea rows={2} maxLength={12000} value={brief} required={!!current?.brief}
-				placeholder="Instructions for the agent" onChange={e => setBrief(e.target.value)} /></label>
+			{summary ? <label>Description<textarea rows={2} maxLength={12000} value={brief} required={!!current?.brief}
+				placeholder="Instructions for the agent" onChange={e => setBrief(e.target.value)} /></label> : <>
+				{current?.feedback && <div>Requested changes<div>{current.feedback}</div></div>}
+				{current && !current.definition && <div>Use the original instructions to complete the fields.
+					{[current.brief, current.source, current.acceptance].map((value, index) => value && <div key={index}>{value}</div>)}</div>}
+				<label>Task type<select value={kind} onChange={e => setKind(e.target.value as TaskDefinition["type"])}>
+					<option value="execution">Execution · Deliver a result</option>
+					<option value="discovery">Discovery · Answer a question</option>
+				</select></label>
+				{sections.map(([key, label, hint]) => <label key={key}>{label}{key === "hypothesis" && " (optional)"}
+					<small>{hint}</small>
+					<textarea aria-label={label} rows={2} required={key !== "hypothesis"} maxLength={12000}
+						value={values[key] ?? ""} onChange={e => setValues({ ...values, [key]: e.target.value })} />
+				</label>)}
+				<small>{total} / 12000 characters</small>
+				{current?.reviewer ? <p>Reviewer · {current.reviewer}</p> : tree.actor === "principal" &&
+					<label className="plan-review"><input type="checkbox" checked={review} onChange={e => setReview(e.target.checked)} />Require my review</label>}
+			</>}
 			<div className="plan-grid">
 				<label>Priority<select value={priority} onChange={e => setPriority(e.target.value)}>
 					{["P0 · Urgent", "P1 · High", "P2 · Normal", "P3 · Low"].map(name => <option key={name} value={name.slice(0, 2)}>{name}</option>)}
@@ -141,7 +195,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 		<footer>
 			<button type="button" disabled={busy} onClick={close}>{current ? "Close" : "Cancel"}</button>
 			{retry ? <button type="button" disabled={busy} onClick={() => void submit(retry)}>Retry save</button> :
-				<button disabled={disabled || !!moved || !title.trim() || (!!current?.brief && !brief.trim())} type="submit">
+				<button disabled={disabled || !!moved || !title.trim() || incomplete || (summary && !!current?.brief && !brief.trim())} type="submit">
 					{busy ? "Saving…" : current ? "Save changes" : summary ? "Create group" : parent ? "Create subtask" : "Create task"}
 				</button>}
 		</footer>

@@ -31,7 +31,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				cmd.Flags().Int(flag, 0, "Expected task revision (required)")
 			case "after", "hosts":
 				cmd.Flags().StringSlice(flag, nil, taskFlagHelp[flag])
-			case "transitive", "reverse", "summary", "approve", "return", "unread":
+			case "transitive", "reverse", "ste-reviewed", "summary", "approve", "return", "unread":
 				cmd.Flags().Bool(flag, false, taskFlagHelp[flag])
 			default:
 				cmd.Flags().String(flag, "", taskFlagHelp[flag])
@@ -69,10 +69,10 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 						return usageError{fmt.Errorf("--%s requires a nonempty list", key)}
 					}
 					values[key] = list
-				case "approve", "return", "summary", "transitive", "reverse", "unread":
+				case "approve", "return", "ste-reviewed", "summary", "transitive", "reverse", "unread":
 					b, _ := cmd.Flags().GetBool(key)
 					if b {
-						values[key] = true
+						values[strings.ReplaceAll(key, "-", "_")] = true
 					}
 				default:
 					field := strings.ReplaceAll(key, "-", "_")
@@ -101,6 +101,13 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 			if action == "move" && values["parent"] == "root" {
 				values["parent"] = nil
 			}
+			if raw, ok := values["definition"].(string); ok {
+				var definition map[string]any
+				if err := json.Unmarshal([]byte(raw), &definition); err != nil || definition == nil {
+					return usageError{fmt.Errorf("--definition requires a JSON object")}
+				}
+				values["definition"] = definition
+			}
 			if action == "batch" {
 				var tasks []map[string]any
 				if err := json.Unmarshal([]byte(values["tasks"].(string)), &tasks); err != nil || len(tasks) < 1 || len(tasks) > 100 {
@@ -108,7 +115,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["tasks"] = tasks
 			}
-			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil {
+			if action == "edit" && values["title"] == nil && values["priority"] == nil && values["hosts"] == nil && values["brief"] == nil && values["source"] == nil && values["acceptance"] == nil && values["definition"] == nil && values["review"] == nil {
 				return usageError{fmt.Errorf("specify a field to edit")}
 			}
 			if !sessionIDPattern.MatchString(strings.TrimSpace(os.Getenv("AO_SESSION_ID"))) {
@@ -144,8 +151,8 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 	)
 	root.AddCommand(deps,
 		command("batch JSON", "Create a plan atomically with @key references", "batch", []string{"tasks"}, "request-id"),
-		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "brief", "acceptance", "source", "request-id"),
-		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "brief", "acceptance", "source", "request-id"),
+		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
+		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("move TASK", "Change a task's parent without changing readiness", "move", id, "rev", "parent", "request-id"),
 		command("list", "List tasks in priority order", "list", nil, "state", "owner", "reviewer"),
 		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth"),
@@ -173,7 +180,9 @@ var taskRequired = map[string][]string{
 
 var taskFlagHelp = map[string]string{
 	"limit": "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",
-	"brief": "Task details", "acceptance": "Completion criteria", "source": "Source link or message reference",
+	"definition":   "Complete JSON object with type execution (objective, inputs, implementation, deliverables, verification) or discovery (question, background, optional hypothesis, method, expected_output)",
+	"ste-reviewed": "Confirm clear, jargon-free language and ASD-STE100 review for agent-written tasks",
+	"brief":        "Group or legacy task details", "acceptance": "Completion criteria", "source": "Source link or message reference",
 	"priority": "P0 (highest) through P3 (default P2)", "hosts": "Comma-separated allowed host names or any",
 	"parent": "Parent summary ID (root to detach on move)", "summary": "Create a grouping task that cannot be claimed",
 	"after": "Comma-separated prerequisite task IDs", "review": "Reviewer agent ID or principal",

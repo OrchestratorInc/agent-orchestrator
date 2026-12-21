@@ -19,7 +19,9 @@ Select **New task** in the task pane. Choose **Task** for work an agent can clai
 
 | Field | Meaning |
 | --- | --- |
-| Title and description | What needs to be done and the instructions the agent should follow |
+| Title | A short name for the task |
+| Task type | Execution for a result or Discovery for an answer |
+| Require my review | Stop after submission until you approve the result or request changes |
 | Priority | P0 is the highest priority, followed by P1, P2 and P3 |
 | Allowed machines | Any enrolled machine or an explicit set of hosts for claims |
 | Parent group | Where the item appears in the task hierarchy |
@@ -28,6 +30,52 @@ Select **New task** in the task pane. Choose **Task** for work an agent can clai
 Use the plus button on a group to create a child. Use the pencil on an open task to edit it. An enrolled desktop planner can revise agent-created open tasks too. Moving a task or changing its prerequisites in the editor takes effect immediately. Revision checks detect concurrent edits.
 
 Use the search box and state filter to narrow the tree. Groups display completion counts and can be expanded to reveal their children.
+
+## Write the task definition
+
+Use one task for one result or one question. Use a group to keep related tasks together.
+The principal can complete the form. A planning agent can supply the same fields through the [task CLI](task-cli.md#plan-work).
+Each task has a limit of 12,000 characters for all sections together.
+
+| Execution | What to write |
+| --- | --- |
+| Objective | State what must change, who needs the change and why. Identify what the evidence does not show. |
+| Inputs | Link the applicable revisions, specifications or previous tasks. |
+| Implementation | Give the agreed behavior, limits and sequence. Explain the reasons for important choices. Let the owner select routine methods. |
+| Deliverables | Name the result and tell the reviewer where to inspect it. |
+| Verification | Give the expected observation. Explain how to detect an incorrect pass. Identify the tests that belong to later work. |
+
+| Discovery | What to write |
+| --- | --- |
+| Question | Ask one question. If applicable, name the decision or person that needs the answer. |
+| Background | Give the input and the observed result. Link the evidence. Identify the uncertainty. |
+| Hypothesis | Give a possible explanation. Leave this field empty if you have no hypothesis. |
+| Method | Specify what to change, what to keep constant and which comparison can distinguish the possible answers. |
+| Expected output | Specify the answer, evidence, limits and effect on the next decision. Say when to stop for a decision. |
+
+Existing tasks keep their original instructions. To change an old task in the form, complete its definition.
+You can still inspect the original instructions after the change.
+
+## Review a result and request changes
+
+1. Select **Require my review** when you create the task. You can also add this requirement to an open task without a reviewer.
+2. In the task tree, select the **review** filter. Select **Review** on the task.
+3. Compare the result and evidence with the definition. Check the artifact revision.
+4. Enter **Review notes**. Select **Approve** to complete the task. Select **Request changes** to return it to its owner.
+
+For example, write “The report gives a total of 12 tests. It does not show which tests ran.
+Add the test names and results. Check that each of the 12 names occurs once.”
+
+A return keeps the task ID, owner and definition. The task opens again.
+The owner must claim it again and submit new evidence. Tasks that depend on it must wait for approval.
+
+Expand the task to see **Requested changes**. Open **Task history** to compare definitions, submissions and decisions.
+Each entry includes the author, time and task revision. Revision numbers can skip because claims also change the task revision.
+History starts with the update that added this feature. AO cannot restore results that earlier versions replaced.
+
+Use review notes for a correction to the agreed result. If the requirement changes, edit the definition while the task is open.
+If the request adds an independent result, create a separate task. Add a dependency only if one result requires the other.
+Keep the decision in the task record, even if you discuss it in chat.
 
 ## Understand readiness
 
