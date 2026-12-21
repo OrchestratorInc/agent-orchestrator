@@ -2450,7 +2450,7 @@ func (c *Controller) dispatch(
 	// reconnect can drain the same prompt after the provider completes it. ACP's
 	// deferred start crosses the provider boundary only after binding succeeds.
 	if !hasDeferredStart && !claimed {
-		if err := c.store.MarkTurnDispatching(ctx, turnID); err != nil {
+		if err := c.store.MarkTurnDispatching(context.WithoutCancel(ctx), turnID); err != nil {
 			return domain.ConversationTurn{}, errors.Errorf("mark turn dispatching: %w", err)
 		}
 	}
@@ -2543,7 +2543,7 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
 	}
-	if err := c.store.BindTurnToProvider(ctx, turnID, ref.ProviderTurnID, c.now()); err != nil {
+	if err := c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
 		failFollowers("batch provider binding is uncertain: " + err.Error())
