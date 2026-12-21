@@ -431,7 +431,3 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
 	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
 }
-
-export function turnForItem(snapshot: ConversationSnapshot, item: ConversationItem): ConversationTurn | undefined {
-	return item.turnId ? snapshot.turns.find((turn) => turn.id === item.turnId) : undefined;
-}
