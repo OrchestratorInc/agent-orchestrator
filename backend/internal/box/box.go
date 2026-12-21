@@ -61,10 +61,15 @@ func State(root string) string {
 // Repo returns the boxed session's own repository.
 func Repo(root string) string { return filepath.Join(State(root), "repo") }
 
-// Repos returns the repository of every boxed session under a managed worktree root.
-func Repos(managedRoot string) []string {
-	repos, _ := filepath.Glob(filepath.Join(managedRoot, stateDir, "*", "repo"))
-	return repos
+// repoState returns the state folder whose Repo contains path, or "".
+func repoState(path string) string {
+	marker := string(filepath.Separator) + stateDir + string(filepath.Separator)
+	before, after, _ := strings.Cut(filepath.Clean(path), marker)
+	parts := strings.Split(after, string(filepath.Separator))
+	if len(parts) < 2 || parts[1] != "repo" {
+		return ""
+	}
+	return before + marker + parts[0]
 }
 
 // Borrowed returns the file naming the project's objects folder, which Repo
@@ -191,12 +196,12 @@ func Git(name string, args []string) (string, []string) {
 	if base := filepath.Base(name); base != "git" && base != "git.exe" {
 		return name, args
 	}
-	root, named := "", false
+	root, state, named := "", "", false
 	for i := 0; i+1 < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		switch args[i] {
 		case "-C":
 			i++
-			root = Root(args[i])
+			root, state = Root(args[i]), repoState(args[i])
 		case "-c", "--git-dir", "--work-tree", "--namespace":
 			i++
 		}
@@ -204,17 +209,27 @@ func Git(name string, args []string) (string, []string) {
 	for _, arg := range args {
 		named = named || Root(arg) != ""
 	}
-	if !named {
+	if !named && state == "" {
 		return name, args
 	}
 	args = append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)
-	if root == "" {
+	if root == "" && state == "" {
 		return name, args
 	}
 	git := realGit(name)
-	settings := filepath.Join(State(root), "config")
+	var profile string
+	if state == "" {
+		state = State(root)
+		profile = gitProfile(root, git)
+	} else {
+		if runtime.GOOS != "darwin" {
+			return name, args
+		}
+		profile = repoProfile(state, git)
+	}
+	settings := filepath.Join(state, "config")
 	return "/usr/bin/sandbox-exec", append([]string{
-		"-p", gitProfile(root, git),
+		"-p", profile,
 		"/usr/bin/env", "GIT_CONFIG_GLOBAL=" + filepath.Join(settings, "gitconfig"), "XDG_CONFIG_HOME=" + settings, git,
 	}, args...)
 }
@@ -224,7 +239,28 @@ func gitProfile(root, git string) string {
 	if err != nil {
 		paths = gitPaths{worktree: root}
 	}
-	settings := filepath.Join(State(root), "config")
+	paths.write = append(paths.write, paths.worktree)
+	return sandboxProfile(paths, State(root), git)
+}
+
+// repoProfile is for git started in Repo itself, whose refs, logs and objects
+// the session can replace with links to files outside the box.
+func repoProfile(state, git string) string {
+	if resolved, err := filepath.EvalSymlinks(state); err == nil {
+		state = resolved
+	}
+	repo := filepath.Join(state, "repo")
+	common := filepath.Join(repo, ".git")
+	borrowed, _ := os.ReadFile(filepath.Join(state, "borrowed"))
+	boxes := filepath.Join(filepath.Dir(filepath.Dir(state)), Dir)
+	return sandboxProfile(gitPaths{
+		common: repo, borrowed: strings.TrimSpace(string(borrowed)), write: []string{common},
+		deny: []string{filepath.Join(common, "hooks"), filepath.Join(common, "objects", "info", "alternates")},
+	}, state, git, `(regex #"^`+regexp.QuoteMeta(boxes)+`(/[^/]+(/`+regexp.QuoteMeta(filepath.Base(state))+`(/.*)?)?)?$")`)
+}
+
+func sandboxProfile(paths gitPaths, state, git string, extra ...string) string {
+	settings := filepath.Join(state, "config")
 	if resolved, err := filepath.EvalSymlinks(settings); err == nil {
 		settings = resolved
 	}
@@ -240,11 +276,13 @@ func gitProfile(root, git string) string {
 	}
 	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny mach-lookup)\n(deny appleevent-send)\n(deny lsopen)\n(deny job-creation)\n")
 	rule("deny file-read-data file-read-xattr", subpaths("/Users", "/Volumes", "/private/tmp", "/private/var/folders")...)
-	rule("allow file-read-data file-read-xattr", append(subpaths(paths.worktree, paths.admin, paths.common, paths.borrowed, settings, filepath.Dir(filepath.Dir(git))), scratch)...)
+	rule("allow file-read-data file-read-xattr", append(subpaths(paths.worktree, paths.admin, paths.common, paths.borrowed, settings, filepath.Dir(filepath.Dir(git))), append(extra, scratch)...)...)
 	rule("deny file-write*")
-	rule("allow file-write*", append(subpaths(append(paths.write, paths.worktree)...), scratch, `(literal "/dev/null")`, `(literal "/dev/tty")`)...)
+	rule("allow file-write*", append(subpaths(paths.write...), append(extra, scratch, `(literal "/dev/null")`, `(literal "/dev/tty")`)...)...)
 	if len(paths.deny) > 0 {
 		rule("deny file-write*", subpaths(paths.deny...)...)
+	}
+	if paths.admin != "" {
 		rule("deny file-write-unlink", "(literal "+quote(paths.worktree)+")", "(literal "+quote(paths.admin)+")")
 	}
 	return profile.String()

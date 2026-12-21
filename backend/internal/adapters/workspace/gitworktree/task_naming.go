@@ -25,25 +25,19 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 	if err := w.validateBranch(ctx, repos[0].RepoPath, branch); err != nil {
 		return info, err
 	}
-	var walled []string
-	for _, repo := range box.Repos(w.managedRoot) {
-		if out, err := w.run(ctx, w.binary, "-C", repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"); err == nil {
-			walled = append(walled, strings.Fields(string(out))...)
-		}
-	}
+	var walledProject string
 	refsByRepo := make([][]string, len(repos))
 	for i, repo := range repos {
-		refsByRepo[i] = append(refsByRepo[i], walled...)
-		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", walledBranchPrefix)
 		if err != nil {
 			return info, err
 		}
 		if box.Root(repo.Path) != "" {
-			project, err := w.repoPath(info.Root.ProjectID)
+			walledProject, err = w.repoPath(info.Root.ProjectID)
 			if err != nil {
 				return info, err
 			}
-			shared, err := w.run(ctx, w.binary, "-C", project, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+			shared, err := w.run(ctx, w.binary, "-C", walledProject, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", walledBranchPrefix)
 			if err != nil {
 				return info, err
 			}
@@ -55,7 +49,7 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 					return info, errors.Errorf("gitworktree: temporary task branch %s is already pushed", ref)
 				}
 			} else {
-				ref = strings.TrimPrefix(ref, "refs/heads/")
+				ref = strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), walledBranchPrefix)
 			}
 			refsByRepo[i] = append(refsByRepo[i], ref)
 		}
@@ -80,7 +74,20 @@ candidates:
 				}
 			}
 		}
+		claim := walledBranchPrefix + candidate + root
+		if walledProject != "" {
+			pin := fmt.Sprintf("%s%s/0", walledPinPrefix, info.Root.SessionID)
+			if _, err := w.run(ctx, w.binary, "-C", walledProject, "update-ref", claim, pin, ""); err != nil {
+				if claimed, _ := w.refExists(ctx, walledProject, claim); claimed {
+					continue
+				}
+				return info, err
+			}
+		}
 		renamed, retry, err := w.renameTaskCandidate(ctx, info, repos, candidate+root)
+		if walledProject != "" && renamed.Root.Branch != candidate+root {
+			_, _ = w.run(ctx, w.binary, "-C", walledProject, "update-ref", "-d", claim)
+		}
 		if retry {
 			continue
 		}

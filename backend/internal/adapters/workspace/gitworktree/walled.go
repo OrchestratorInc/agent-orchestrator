@@ -12,7 +12,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const walledPinPrefix = "refs/ao/walled/"
+const (
+	walledPinPrefix    = "refs/ao/walled/"
+	walledBranchPrefix = "refs/ao/walled-branches/"
+)
 
 // openWalledRepo returns the walled session's own repository, made on first use.
 // It borrows source's objects and has only the refs the session starts from.

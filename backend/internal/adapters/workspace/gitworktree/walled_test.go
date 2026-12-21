@@ -2,6 +2,7 @@ package gitworktree
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -91,6 +92,32 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
+	outside := filepath.Join(tmp, "outside")
+	writeFile(t, tmp, "outside", "keep\n")
+	for _, link := range []string{gitOutput(t, git, info.Path, "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"), filepath.Join(private, ".git", "packed-refs")} {
+		saved, readErr := os.ReadFile(link)
+		if err := os.RemoveAll(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = ws.moveBranches(ctx, []branchMove{{info.Path, renamed.Root.Branch, "ao/planted/root"}})
+		_, _ = ws.moveBranches(ctx, []branchMove{{info.Path, "ao/planted/root", renamed.Root.Branch}})
+		_, _ = ws.run(ctx, git, "-C", private, "pack-refs", "--all")
+		if got, err := os.ReadFile(outside); err != nil || string(got) != "keep\n" {
+			t.Fatalf("git followed the agent's link %s out of the wall: %q %v", link, got, err)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if readErr == nil {
+			if err := os.WriteFile(link, saved, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	runGit(t, git, info.Path, "symbolic-ref", "HEAD", "refs/heads/"+renamed.Root.Branch)
 	if err := ws.Destroy(ctx, renamed.Root); err != nil {
 		t.Fatal(err)
 	}
