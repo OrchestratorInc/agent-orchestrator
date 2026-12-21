@@ -961,16 +961,6 @@ export const SidebarV2 = memo(function SidebarV2({
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
 		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
 	}, [orderedWorkspaces]);
-	const router = useRouter({ warn: false });
-	const openNewChat = () => {
-		const eligible = projectWorkspaces.filter((project) => !project.shared && !project.standaloneAgent);
-		openNewTask({
-			projectId: lastProjectId(eligible) ?? STANDALONE_WORKSPACE_ID,
-			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
-			localWorkspaces: projectWorkspaces,
-			navigate: remoteNavigate,
-		});
-	};
 	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
@@ -1245,9 +1235,6 @@ export const SidebarV2 = memo(function SidebarV2({
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
 						{!settingsPage ? (
 							<>
-								<SidebarStripButton data-telemetry-id="sidebar.new_session" label={t("shell.newChat")} onClick={openNewChat} shortcut="new-session">
-									<Plus aria-hidden="true" />
-								</SidebarStripButton>
 								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
 									<CalendarClock aria-hidden="true" />
 								</SidebarStripButton>
@@ -1321,15 +1308,6 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
 					<SidebarGroupContent>
 						<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
-							<SidebarMenuItem>
-								<SidebarTopNavRow
-									data-telemetry-id="sidebar.new_session"
-									icon={<Plus aria-hidden="true" />}
-									label={t("shell.newChat")}
-									onClick={openNewChat}
-									tooltip={t("shell.newChat")}
-								/>
-							</SidebarMenuItem>
 							<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
 						</SidebarMenu>
 					</SidebarGroupContent>
@@ -1457,7 +1435,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} onNewChat={openNewChat} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -2560,7 +2538,7 @@ const ProjectItem = memo(function ProjectItem({
 								dndId={sessionDndId(projectKey)}
 								testId={`session-list-${projectKey}`}
 								className={cn(
-									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-px",
+									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-0",
 									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
@@ -2845,7 +2823,7 @@ function SidebarGroupHeader({
 				aria-expanded={expanded}
 				aria-label={toggleLabel}
 				className={cn(
-					"flex h-7 w-full min-w-0 items-center gap-2 rounded-lg pl-1.5 text-left text-control outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+					"flex h-6 w-full min-w-0 items-center gap-2 rounded-lg pl-1.5 text-left text-control outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 					active ? "text-foreground" : "text-muted-foreground group-hover/group-header:text-foreground",
 					"pr-1",
 					children ? actionsReserveClassName : undefined,
@@ -2899,15 +2877,18 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 
 /** The Sessions header: a new session, and the ⋯ menu of grouping, density and the archive. */
 function SessionsSectionHeader({
-	onNewChat,
+	projects,
 	remoteProjects,
 	onMarkAllRead,
 }: {
-	onNewChat: () => void;
+	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
 	// The list holds every project's sessions, so its archive is the shell's
 	// archive modal with no project chosen: every project and the projectless ones.
 	const onOpenArchive = (hostId?: string) => useUiStore.getState().openArchive({ hostId, returnFocus: menuFocusReturnTarget() });
@@ -2919,6 +2900,9 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
+	// A project shared with this person belongs to its organization, and a Cloud
+	// standalone agent is one session, so neither takes a new one.
+	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
 			{/* A new chat in the project last worked in (Projectless when there is
@@ -2929,7 +2913,15 @@ function SessionsSectionHeader({
 						aria-label={t("shell.newSession")}
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
-						onClick={onNewChat}
+						onClick={() =>
+							openNewTask({
+								projectId: lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID,
+								isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+								localWorkspaces: projects,
+								navigate,
+								requestNewTask,
+							})
+						}
 						size="none"
 						type="button"
 						variant="quiet"
@@ -3357,14 +3349,12 @@ function ScratchpadSection({
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
 	);
-	// A shortcut can open a session in here while the group is shut. Open it
-	// for that session; only a change of session does this, so shutting the
-	// group while staying on one of its sessions holds.
+	const startingTitle = useUiStore((state) => visibleSessions.length === 0 ? state.startingStandaloneTitle : undefined);
 	const activeSessionId = selection.activeSessionId;
-	useEffect(() => {
-		if (activeSessionId && visibleSessions.some((session) => session.id === activeSessionId)) setCollapsed(false);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [activeSessionId]);
+	const activeInGroup = activeSessionId && visibleSessions.some((session) => session.id === activeSessionId) ? activeSessionId : undefined;
+	useLayoutEffect(() => {
+		if (startingTitle || activeInGroup) setCollapsed(false);
+	}, [activeInGroup, startingTitle]);
 	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
@@ -3385,7 +3375,7 @@ function ScratchpadSection({
 	// With every session archived, the section keeps one row: the way to them,
 	// rather than a header with nothing under it.
 	const archivedCount = useMemo(() => workspace.sessions.filter(scratchpadArchivesSession).length, [workspace.sessions]);
-	const showArchivedRow = listedSessions.length === 0 && archivedCount > 0;
+	const showArchivedRow = !startingTitle && listedSessions.length === 0 && archivedCount > 0;
 	const commitSessionOrder = useCallback(
 		(next: string[] | null) => {
 			if (!next) return;
@@ -3422,11 +3412,11 @@ function ScratchpadSection({
 			className={cn(
 				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
 				// Open, it ends with the same room as an open project group.
-				!collapsed && listedSessions.length > 0 ? "mb-2.5" : "mb-1",
+				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-2.5" : "mb-1",
 			)}
 			data-scratchpad-section=""
 		>
-			<SectionBody open={listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
+			<SectionBody open={Boolean(startingTitle) || listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
 				{/* Labelled like the project groups below, so these rows read as one group too. */}
 				{/* Its group label is a project's: the same header, opening and shutting the list. */}
 				<SidebarGroupHeader
@@ -3437,6 +3427,12 @@ function ScratchpadSection({
 					telemetryId="sidebar.no_project"
 				/>
 				{collapsed ? null : (<>
+				{startingTitle ? (
+					<div className={SECTION_ROW_CLASS} role="status">
+						<SessionActivityGlyph state="working" />
+						<span className="truncate">{startingTitle}</span>
+					</div>
+				) : null}
 				<SidebarSectionScroller
 					className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 					testId="sidebar-scratchpad-scroller"
@@ -3445,7 +3441,7 @@ function ScratchpadSection({
 					<SessionReorderList
 						dndId={sessionDndId(STANDALONE_WORKSPACE_ID)}
 						testId={`session-list-${STANDALONE_WORKSPACE_ID}`}
-						className="mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5"
+						className="mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 pt-0 pb-0.5"
 						sessions={listedSessions}
 						sessionIds={listedSessionIds}
 						activeSessionId={selection.activeSessionId}

@@ -592,12 +592,15 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		if (!report && !frozen) dropReportPrompt(draftScope);
 	}, [draftScope, frozen, report]);
 	pendingRef.current = pending;
+	const startingStandaloneTitle = echo && !hostId && projectId === STANDALONE_WORKSPACE_ID
+		? briefName(echo.text) || t("chat.startup.startingSession")
+		: undefined;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
 	useLayoutEffect(() => {
-		useUiStore.getState().setNewChatSending(pending);
+		useUiStore.getState().setNewChatSending(pending, startingStandaloneTitle);
 		return () => useUiStore.getState().setNewChatSending(false);
-	}, [pending]);
+	}, [pending, startingStandaloneTitle]);
 	// After a refused send the composer shows the load error itself, so the notice
 	// drops the text and keeps only the action, which the composer cannot show.
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;

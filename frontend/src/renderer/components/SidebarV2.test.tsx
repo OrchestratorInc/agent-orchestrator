@@ -708,6 +708,19 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
 	});
 
+	it("shows the first Standalone send before the workspace arrives and clears it on failure", () => {
+		window.localStorage.setItem("ao.sidebar.noProjectCollapsed", "1");
+		renderSidebar({ workspaces: [project] });
+		expect(document.querySelector("[data-scratchpad-label]")).toBeNull();
+
+		act(() => useUiStore.getState().setNewChatSending(true, "Fix the build"));
+		expect(document.querySelector("[data-scratchpad-label] [data-group-header]")).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("Fix the build").closest('[role="status"]')).not.toBeNull();
+
+		act(() => useUiStore.getState().setNewChatSending(false));
+		expect(document.querySelector("[data-scratchpad-label]")).toBeNull();
+	});
+
 	it("leaves Standalone off a session's second line when the list is grouped by project", () => {
 		useSidebarViewStore.setState({ groupBy: "projects", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -1008,7 +1021,6 @@ describe("Sessions view menu (group by, density)", () => {
 		renderSidebar({ workspaces: [project], initialOpen: false });
 		expect(document.querySelector("[data-sidebar-nav-strip]")).toBeNull();
 		const topNav = document.querySelector<HTMLElement>("[data-sidebar-topnav]")!;
-		expect(topNav).toHaveTextContent("New chat");
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
 		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
@@ -1025,9 +1037,8 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const buttons = within(toolbar).getAllByRole("button");
-		expect(buttons[0]).toHaveAccessibleName("New chat");
-		expect(buttons[1]).toHaveAccessibleName("Automations");
-		expect(buttons[2]).toHaveAccessibleName("Artifacts");
+		expect(buttons[0]).toHaveAccessibleName("Automations");
+		expect(buttons[1]).toHaveAccessibleName("Artifacts");
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
 		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
@@ -1041,8 +1052,6 @@ describe("Sessions view menu (group by, density)", () => {
 
 		await user.click(within(toolbar).getByRole("button", { name: "Usage" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
-		await user.click(within(toolbar).getByRole("button", { name: "New chat" }));
-		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new" }));
 		await user.click(within(toolbar).getByRole("button", { name: "Search" }));
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
