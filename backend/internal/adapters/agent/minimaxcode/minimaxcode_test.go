@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -377,4 +378,9 @@ func TestSnapshotFollowsSymlinkedSkills(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(target, "dangling")); !os.IsNotExist(err) {
 		t.Fatalf("dangling skill link produced output: %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := (&Plugin{}).GetRestoreCommand(context.Background(), ports.RestoreConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/minimaxcode")
 }

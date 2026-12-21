@@ -44,6 +44,7 @@ function TooltipContent({
 	children,
 	hideArrow = false,
 	shortcut,
+	keys: fixedKeys,
 	container,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content> & {
@@ -52,8 +53,10 @@ function TooltipContent({
 	container?: HTMLElement | null;
 	/** Command whose keybinding is shown beside the label as muted glyphs (⌘ K), like the Cmd+K palette. */
 	shortcut?: AppShortcutId;
+	/** Keys that are not a command's (Enter in a box), shown the same way. */
+	keys?: readonly string[];
 }) {
-	const keys = useShortcutKeys(shortcut);
+	const keys = useShortcutKeys(shortcut) ?? fixedKeys;
 	return (
 		<TooltipPrimitive.Portal container={container}>
 			<TooltipPrimitive.Content
@@ -73,7 +76,7 @@ function TooltipContent({
 					</span>
 				) : null}
 				{hideArrow ? null : (
-					<TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-overlay fill-overlay" />
+					<TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-(--radius-swatch) bg-overlay fill-overlay" />
 				)}
 			</TooltipPrimitive.Content>
 		</TooltipPrimitive.Portal>

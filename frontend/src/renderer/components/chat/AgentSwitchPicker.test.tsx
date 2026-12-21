@@ -13,7 +13,11 @@ import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgen
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: unavailableGet }) }));
-vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }) }));
+const ensureReadiness = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }),
+	useEnsureAgentReadiness: (options: unknown) => { ensureReadiness(options); return true; },
+}));
 const hostSettings = vi.hoisted(() => ({ value: undefined as { chatHarnesses: string[] } | undefined }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: hostSettings.value }) }));
 const cloudModels = vi.hoisted(() => vi.fn());
@@ -81,6 +85,7 @@ describe("AgentModelPicker", () => {
 	beforeEach(() => {
 		useUiStore.setState({ developerMode: false });
 		unavailableGet.mockReset().mockResolvedValue({ data: { agents: [] }, error: undefined });
+		ensureReadiness.mockReset();
 		readiness.agents = [];
 		hostSettings.value = undefined;
 		window.localStorage.clear();
@@ -396,6 +401,48 @@ describe("AgentModelPicker", () => {
 			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && ["Alpha", "Beta"].includes(node.textContent ?? "")))
 			.map((node) => node.textContent?.trim().split(/\s/)[0]);
 		expect(order).toEqual(["Three", "Alpha", "One", "Two"]);
+	});
+
+	it.each([
+		{
+			name: "does not split the lead model's group in a multi-vendor list",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-carbon", label: "Gemini 4 Carbon" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5" }],
+				modelId: "gemini-4-neon", modelLabel: "Gemini 4 Neon", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google", "Anthropic"],
+			want: ["Gemini 4 Neon", "Gemini 4 Carbon", "Anthropic", "Claude Opus 5.5"],
+		},
+		{
+			name: "omits the heading for a single-maker list with no lead model",
+			harness: "agy",
+			current: {
+				models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }, { id: "gemini-helium", label: "Gemini Helium" }],
+				modelId: undefined, modelLabel: "AGY", efforts: [{ value: "high", label: "High" }], effort: "high",
+			},
+			headings: ["Google"],
+			want: ["Gemini 4 Hydrogen", "Gemini Helium"],
+		},
+		{
+			name: "keeps the heading when grouped models follow ungrouped models",
+			harness: "kimi",
+			current: {
+				models: [{ id: "kimi-native", label: "Kimi Native" }, { id: "moonshot/k2", label: "K2", group: "Moonshot" }],
+				modelId: undefined, modelLabel: "Kimi",
+			},
+			headings: ["Moonshot"],
+			want: ["Kimi Native", "Moonshot", "K2"],
+		},
+	])("$name", async ({ harness, current, headings, want }) => {
+		const user = userEvent.setup();
+		open(undefined, false, harness, current);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const menu = screen.getAllByRole("menu")[0];
+		const order = [...menu.querySelectorAll("*")]
+			.filter((node) => node.getAttribute("role") === "menuitemradio" || (node.children.length === 0 && headings.includes(node.textContent ?? "")))
+			.map((node) => node.textContent?.trim());
+		expect(order).toEqual(want);
 	});
 
 	it("holds another agent as pending when its logo is picked, keeping the menu open", async () => {
@@ -729,10 +776,25 @@ describe("AgentModelPicker", () => {
 			.toEqual(["Claude Code", "Codex", "AGY", "Grok"]);
 	});
 
+	it("checks the agents it has not checked yet when the menu opens", async () => {
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "kimi"] };
+		readiness.agents = [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("codex", "Codex"),
+			agentReadiness("kimi", "Kimi", { authentication: "unknown" }),
+		] satisfies AgentReadinessSnapshot[];
+		const user = userEvent.setup();
+		open();
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: false }));
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: true }));
+	});
+
 	it("hides agents that are not installed or signed in", async () => {
 		readiness.agents = [
 			agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
 			agentReadiness("cursor", "Cursor", { installation: "not_installed" }),
+			agentReadiness("kimi", "Kimi", { installation: "not_installed" }),
 		] satisfies AgentReadinessSnapshot[];
 		const user = userEvent.setup();
 		open();
@@ -744,6 +806,25 @@ describe("AgentModelPicker", () => {
 		expect(rail.getAllByRole("radio")[0]).toHaveAccessibleName("Claude Code");
 		// Usable agents stay: only the unusable ones are left out.
 		expect(rail.getByRole("radio", { name: "OpenCode" })).not.toHaveAttribute("aria-disabled");
+		// Search still finds them by name, each with the step it is missing, and opens its setup.
+		const original = useUiStore.getState().openGlobalSettings;
+		const openGlobalSettings = vi.fn();
+		useUiStore.setState({ openGlobalSettings });
+		onTestFinished(() => useUiStore.setState({ openGlobalSettings: original }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "codex");
+		expect(screen.getByRole("menuitem", { name: /^Codex.*Not signed in.*Sign in$/ })).toBeInTheDocument();
+		expect(screen.queryByText("No matching models.")).not.toBeInTheDocument();
+		await user.clear(search);
+		// A query that is the agent's name puts it above the models other agents list under that name.
+		await user.type(search, "kimi");
+		const models = await screen.findAllByRole("menuitemradio", { name: /kimi/ });
+		const named = screen.getByRole("menuitem", { name: /^Kimi.*Not installed.*Install$/ });
+		expect(named.compareDocumentPosition(models[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await user.clear(search);
+		await user.type(search, "cursor");
+		await user.click(screen.getByRole("menuitem", { name: /^Cursor.*Not installed.*Install$/ }));
+		await waitFor(() => expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ focusAgentId: "cursor" })));
 	});
 
 	it("keeps a pending agent that stops being usable on the rail, dimmed, with none of its models pickable", async () => {
@@ -795,6 +876,37 @@ describe("AgentModelPicker", () => {
 		expect(cloudModels).toHaveBeenCalledWith("org-1", "codex", expect.anything());
 		fireEvent.click(row);
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-cloud" }));
+	});
+
+	it("shows the models an Antigravity plan lacks with what they need, and never picks one", async () => {
+		cloudModels.mockResolvedValue({
+			source: "worker", cliVersion: "1.5.23",
+			models: [
+				{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+				{ id: "gemini-4-carbon-low", displayName: "Gemini 4 Carbon (Low)", default: false },
+			],
+			unavailableModels: ["Neon (High)", "Neon (Low)", "Carbon (High)"].map((name) => ({
+				id: `gemini-4-${name.toLowerCase().replace(/[()]/g, "").replace(" ", "-")}`, displayName: `Gemini 4 ${name}`, default: false, description: "Needs Google AI Pro or Ultra",
+			})),
+		});
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+					agentSwitch={{ projectId: "", cloudOrgId: "org-1", pending: { harness: "agy" }, onPendingChange }}
+				/>
+			</QueryClientProvider>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const locked = await screen.findByRole("menuitemradio", { name: /Gemini 4 Neon.*Needs Google AI Pro or Ultra/ });
+		expect(locked).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(locked);
+		expect(onPendingChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Carbon/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "agy", model: "gemini-4-carbon-low" }));
 	});
 
 	it("opens the Cloud harness settings from a Cloud task's gear, as a new chat in a Cloud project names no view", async () => {

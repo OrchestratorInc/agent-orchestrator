@@ -113,7 +113,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				kind: "item",
 				id: "switch-interface",
 				disabled: switchAction.disabled,
-				icon: <RoundedInterfaceIcon className="size-icon-lg" target={agentMenu.switchTarget} />,
+				icon: <RoundedInterfaceIcon className="size-icon-md" target={agentMenu.switchTarget} />,
 				label: agentMenu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
 				onSelect: switchAction.run,
 				title: switchAction.reason,

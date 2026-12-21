@@ -2,6 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { orchestratorProjectSections, projectDetailSessions, projectPageStats } from "../../lib/orchestratorView";
 import { ProjectMachineIndicator, ProjectPageHeader } from "../../lib/project-card";
@@ -241,10 +242,10 @@ function ProjectScreenContent() {
 					) : linkHealth === "reconnecting" ? (
 						<EmptyState icon="refresh-cw" title="Reconnecting…" message="This project loads once the app reconnects." />
 					) : (
-						<EmptyState icon="wifi-off" title="Machine offline" message="This project loads once the app reconnects." />
+						<MachineOfflineState message="This project loads once the app reconnects." />
 					)
 				) : (
-					<EmptyState icon="folder" title="Project not found" message="It may have been removed from Orchestrator." />
+					<EmptyState icon="folder" title="Project not found" message="It may have been removed from Orchestrator." action={<Button title="Open projects" icon="folder" onPress={() => router.dismissTo("/projects")} />} />
 				)
 			) : (
 				<WorkerBoardList
@@ -255,8 +256,7 @@ function ProjectScreenContent() {
 					onEmptyChange={setNoWorkersShown}
 					showProject={false}
 					contentBottomInset={insets.bottom + addFabClearance + space.xxl}
-					// The "N updated" pill floats below the glass header, not under the
-					// status bar, where it covered the Dynamic Island and took no taps.
+					// Android's refresh spinner starts below the glass header.
 					overlayTopInset={glassInset}
 					refreshing={refreshing}
 					onRefresh={onRefresh}

@@ -290,7 +290,7 @@ describe("jump to latest", () => {
 	});
 	// iOS ends the list's own scrolls with onMomentumScrollEnd; that must not stop the follow.
 	it("lets only a drag stop following the newest message", () => {
-		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);");
+		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);");
 	});
 	// A follow is queued a frame ahead. Output that arrived just before a drag
 	// queued one that then ran mid-fling, carried the list back to its end, and
@@ -307,15 +307,20 @@ describe("jump to latest", () => {
 		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
+	// iOS reports each instant step of the jump as momentum ending.
+	it("lets the jump take the list from a fling still under way", () => {
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("if (!personSettles(dragging.current, released, releasedAt.current)) {\n\t\t\tdragging.current = false;");
+	});
 	it("follows again only once the person comes to rest right at the end", () => {
-		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 	});
 	// Android reports momentum after every touch-up, even a still one, so output
 	// that lands between letting go at the end and the momentum's end is not
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
@@ -329,7 +334,7 @@ describe("jump to latest", () => {
 	// and with different slops per path it showed on settle and hid on the next
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
-		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
 		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
@@ -338,7 +343,14 @@ describe("jump to latest", () => {
 	it("moves its own content with the keyboard under a floating composer", () => {
 		expect(source).toContain('keyboardLiftBehavior="always"');
 		expect(source).toContain("return { transform: [{ translateY: hold - growth }] };");
-		expect(source).toContain("const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);");
+	});
+	// Lines typed into the composer are scroll room, not a lift of the whole
+	// list: lifted, the conversation's start went under the header, out of reach.
+	it("gives the composer's typed lines scroll room, so the conversation's start stays reachable", () => {
+		expect(source).toContain("extraContentPadding={composerGrowth}");
+		expect(source).toContain("const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;");
+		expect(source).toContain("keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));");
+		expect(source).toContain("const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);");
 	});
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {
@@ -347,7 +359,7 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
 	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
 	// while it follows; every follow JS would make asks it to, so a resume within
@@ -404,7 +416,8 @@ describe("elicitation boolean input", () => {
 	// everywhere else in the flow.
 	it("hosts the universal native switch", () => {
 		expect(source).toContain("<ElicitationInputField key={name}");
-		expect(fieldSource).toContain('import { Host, Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { InlineHost } from "../native-host";');
 		for (const file of [source, fieldSource]) expect(file).not.toMatch(/import \{[^}]*\bSwitch\b[^}]*\} from "react-native"/);
 	});
 });
@@ -472,7 +485,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", "label=\"Progress\""]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");
@@ -485,7 +498,7 @@ describe("card shape", () => {
 	// r8 with 1px, r12 with a hairline and r16 had grown up side by side.
 	it("gives every card one radius and one edge width", () => {
 		expect(styles).toContain('const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;');
-		for (const name of ["systemSignal", "runDetail", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
+		for (const name of ["systemSignal", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
 		expect(styles).not.toMatch(/borderRadius: \d/);
 		// The origin message's 2pt bar is a quote mark, not an edge.
 		expect(styles).not.toMatch(/[bB]order(?!LeftWidth: 2)\w*Width: \d/);
@@ -497,7 +510,10 @@ describe("timeline rows", () => {
 	const styles = source.slice(source.indexOf("const makeStyles"));
 
 	it("are touch targets that press the platform's way", () => {
-		for (const row of ["activityRow", "runSummary", "subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		for (const row of ["subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		// Steps and runs draw at the desktop's compact height and press through the rest of a full target.
+		for (const row of ["activityRow", "runSummary", "liveRow"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{ minHeight: STEP_ROW_HEIGHT,`));
+		expect(source.match(/hitSlop=\{STEP_ROW_SLOP\}/g)?.length).toBeGreaterThanOrEqual(7);
 		expect(source.match(/usePressFeedback\("row"\)/g)?.length).toBeGreaterThanOrEqual(10);
 		expect(source).not.toContain("press.opacity");
 		expect(styles).toMatch(/\n\t+statusRow: \{ minHeight: touchTarget,/);
@@ -546,8 +562,18 @@ describe("state in words", () => {
 	it("names a failed command or tool call instead of only turning it red", () => {
 		const command = source.slice(source.indexOf("function GenericActivityRow"), source.indexOf("function TerminalInput"));
 		const tool = source.slice(source.indexOf("function McpToolRow"), source.indexOf("function JsonPayload"));
-		expect(command).toContain('{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}');
-		expect(tool).toContain('{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}');
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(command).toContain("<StepState activity={activity} failed={failed} />");
+		expect(tool).toContain("<StepState activity={activity} failed={failed} />");
+		expect(state).toContain('outcome.tone === "exit" ? styles.stepExit : outcome.tone === "failed" ? styles.runFailed : styles.activityStopped');
+	});
+
+	it("shows an edit's line counts beside how it ended, not instead of it", () => {
+		const edit = source.slice(source.indexOf("function FileChangeActivity"), source.indexOf("function FileChangeRow"));
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(edit).toContain("<StepState activity={activity} failed={failed} />");
+		expect(edit).toContain("{files.length > 0 && !stepInProgress(activity) ? <DiffStat");
+		expect(state).not.toContain("DiffStat");
 	});
 
 	it("heads the empty conversation", () => {
@@ -613,7 +639,7 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
@@ -674,7 +700,7 @@ describe("keyboard frames on Android", () => {
 	});
 
 	it("keeps the keyboard from Compose hosts that ignore it", () => {
-		const patch = read("../../patches/@expo+ui+57.0.26.patch");
+		const patch = read("../../patches/@expo+ui+58.1.2.patch");
 		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
 		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
 		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
@@ -700,5 +726,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("rendered pages", () => {
+	// A cloud session's chat frames its control plane's pages; a machine's chat never does.
+	it("reads a cloud render route only inside a cloud session's chat", () => {
+		expect(source).toContain("const cloudChat = useCloudChat();");
+		expect(source).toContain('readRenderRef(item.detail, cloudChat ? "cloud" : "machine")');
+		for (const screen of ["../cloud/CloudSessionScreen.tsx", "../cloud/CloudReviewerScreen.tsx"]) {
+			expect(readFileSync(new URL(screen, import.meta.url), "utf8"), screen).toMatch(/<CloudChatScope value>\s*<ChatTimeline/);
+		}
 	});
 });

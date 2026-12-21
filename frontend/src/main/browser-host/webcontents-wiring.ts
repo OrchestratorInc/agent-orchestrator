@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { isSessionDeepLink } from "../../shared/deep-links";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -103,6 +104,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  openSessionLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -127,6 +129,10 @@ export function hardenWebContents(
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
+      if (isSessionDeepLink(url)) {
+        openSessionLink(url);
+        return;
+      }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;

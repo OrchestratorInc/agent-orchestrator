@@ -163,3 +163,80 @@ export function canvasKeyAction(
 	}
 	return undefined;
 }
+
+export const CANVAS_FRAME_GAP = 80;
+/** The view shape auto-placement keeps the board fitting (backend placementAspect). */
+const PLACEMENT_ASPECT = 1.6;
+/** How close two spots' fit or area must be to count as equal (backend placementTie). */
+const PLACEMENT_TIE = 0.995;
+/** How far from the origin a frame can sit (backend canvas.MaxCoordinate). */
+const MAX_COORDINATE = 1_000_000;
+
+type PlaceSpot = { x: number; y: number; fit: number; area: number };
+
+function betterSpot(a: PlaceSpot, b: PlaceSpot): boolean {
+	if (a.fit < b.fit * PLACEMENT_TIE) return true;
+	if (b.fit < a.fit * PLACEMENT_TIE) return false;
+	if (a.area < b.area * PLACEMENT_TIE) return true;
+	if (b.area < a.area * PLACEMENT_TIE) return false;
+	if (a.y !== b.y) return a.y < b.y;
+	return a.x < b.x;
+}
+
+/** Whether a frame at x, y would overlap a frame or sit closer than the gap to one. */
+function crowds(frames: readonly Rect[], x: number, y: number, width: number, height: number): boolean {
+	const gap = CANVAS_FRAME_GAP;
+	return frames.some((f) => x < f.x + f.width + gap && x + width + gap > f.x && y < f.y + f.height + gap && y + height + gap > f.y);
+}
+
+/**
+ * Where a new frame without coordinates goes; mirrors backend canvas.nextPlace
+ * so the skeleton shown while a frame is drawn sits where the frame lands.
+ * It tries the spot right of each frame, below each frame, a new row under
+ * each and a new column after each, drops any that crowd a frame, and keeps
+ * the one that leaves the board most zoomed in when fitted to the view; on a
+ * tie the smaller board wins (holes fill first), then the topmost, then the
+ * leftmost. Spots past the board's edge are never chosen.
+ */
+export function nextCanvasFramePlace(frames: readonly Rect[], width: number, height: number): Point {
+	if (frames.length === 0) return { x: 0, y: 0 };
+	const gap = CANVAS_FRAME_GAP;
+	let minX = frames[0]!.x;
+	let minY = frames[0]!.y;
+	let maxRight = frames[0]!.x + frames[0]!.width;
+	let maxBottom = frames[0]!.y + frames[0]!.height;
+	for (let i = 1; i < frames.length; i += 1) {
+		const f = frames[i]!;
+		if (f.x < minX) minX = f.x;
+		if (f.y < minY) minY = f.y;
+		if (f.x + f.width > maxRight) maxRight = f.x + f.width;
+		if (f.y + f.height > maxBottom) maxBottom = f.y + f.height;
+	}
+	const seen = new Set<string>();
+	const candidates: Point[] = [];
+	const add = (x: number, y: number) => {
+		if (Math.abs(x) > MAX_COORDINATE || Math.abs(y) > MAX_COORDINATE) return;
+		const key = `${x},${y}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		candidates.push({ x, y });
+	};
+	add(maxRight + gap, minY);
+	add(minX, maxBottom + gap);
+	for (const f of frames) {
+		add(f.x + f.width + gap, f.y);
+		add(f.x, f.y + f.height + gap);
+		add(minX, f.y + f.height + gap);
+		add(f.x + f.width + gap, minY);
+	}
+	let best: PlaceSpot | undefined;
+	for (const c of candidates) {
+		if (crowds(frames, c.x, c.y, width, height)) continue;
+		const w = Math.max(maxRight, c.x + width) - Math.min(minX, c.x);
+		const h = Math.max(maxBottom, c.y + height) - Math.min(minY, c.y);
+		const spot = { x: c.x, y: c.y, fit: Math.max(w / PLACEMENT_ASPECT, h), area: w * h };
+		if (!best || betterSpot(spot, best)) best = spot;
+	}
+	// Every clear spot is past the board's edge: the canvas refuses the frame.
+	return best ? { x: best.x, y: best.y } : { x: maxRight + gap, y: minY };
+}

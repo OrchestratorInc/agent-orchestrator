@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -32,7 +33,20 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	return conversationFixtureIn(t, newTestStore(t))
+	s, session, conversation, _ := guardedConversationFixture(t)
+	return s, session, conversation
+}
+
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
+func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	dbPath := filepath.Join(dir, "ao.db")
+	installRowRevisionGuard(t, dbPath)
+	s, session, conversation := conversationFixtureIn(t, s)
+	return s, session, conversation, dbPath
 }
 
 func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {
@@ -505,8 +519,21 @@ func TestFirstOrchestratorControllerMovesProvisioningQueue(t *testing.T) {
 			t.Fatalf("message %s at sequence %d, past the returned latest %d", message.ID, message.Sequence, opened.LatestSequence)
 		}
 	}
-	if !reflect.DeepEqual(texts, []string{"opening brief", "edited follow-up", "interrupted drain"}) {
-		t.Fatalf("visible project messages = %q, want the queued prompts after the boundary, in order", texts)
+	// The earlier orchestrator's history stays above the reset; the adopted
+	// prompts follow it, in order.
+	if !reflect.DeepEqual(texts, []string{"earlier orchestrator work", "opening brief", "edited follow-up", "interrupted drain"}) {
+		t.Fatalf("visible project messages = %q, want the earlier history, then the queued prompts after the boundary, in order", texts)
+	}
+	var boundary int64
+	for _, activity := range page.Activities {
+		if activity.ID == reset.ID {
+			boundary = activity.Sequence
+		}
+	}
+	for _, message := range page.Messages[1:] {
+		if boundary == 0 || message.Sequence <= boundary {
+			t.Fatalf("adopted prompt %q at sequence %d, want after the reset at %d", message.Text, message.Sequence, boundary)
+		}
 	}
 	for _, id := range []string{"queued-turn-0", "queued-turn-1", "queued-turn-3"} {
 		turn, err := s.TurnByID(ctx, id)
@@ -1076,7 +1103,10 @@ func TestConversationSnapshotPageReachesPastTheActivityBoundForAPrompt(t *testin
 	}
 }
 
-func TestProjectConversationPageStartsAtCurrentContextReset(t *testing.T) {
+// A project conversation keeps its history across orchestrators: the earlier
+// orchestrator's messages stay above the new one's context reset, while only
+// turns it finished show.
+func TestProjectConversationKeepsHistoryAcrossContextReset(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "project-reset")
@@ -1124,9 +1154,11 @@ func TestProjectConversationPageStartsAtCurrentContextReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pending reset page: %v", err)
 	}
-	if len(pending.Messages) != 0 || len(pending.Activities) != 0 || len(pending.Turns) != 0 || pending.HasMoreBefore {
-		t.Fatalf("pending reset page = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			pending.Messages, pending.Activities, pending.Turns, pending.HasMoreBefore)
+	if got := texts(pending.Messages); !reflect.DeepEqual(got, []string{"old orchestrator history"}) {
+		t.Fatalf("pending reset page messages = %v, want the earlier orchestrator's history", got)
+	}
+	if got := turnIDs(pending.Turns); len(got) != 0 {
+		t.Fatalf("pending reset page turns = %v; the earlier orchestrator's unfinished turn is not the new one's", got)
 	}
 	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID: "context-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
@@ -1145,26 +1177,22 @@ func TestProjectConversationPageStartsAtCurrentContextReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if got := texts(page.Messages); !reflect.DeepEqual(got, []string{"fresh orchestrator work"}) {
+	if got := texts(page.Messages); !reflect.DeepEqual(got, []string{"old orchestrator history", "fresh orchestrator work"}) {
 		t.Fatalf("page messages = %v", got)
 	}
-	if got := activitySummaries(page.Activities); len(got) != 0 {
-		t.Fatalf("page activities = %v", got)
+	if got := activitySummaries(page.Activities); !reflect.DeepEqual(got, []string{"old project activity", "Started a fresh agent context."}) {
+		t.Fatalf("page activities = %v, want the history above the reset divider", got)
 	}
 	if got := turnIDs(page.Turns); !reflect.DeepEqual(got, []string{"fresh-turn"}) {
 		t.Fatalf("page turns = %v", got)
-	}
-	if page.HasMoreBefore {
-		t.Fatalf("page HasMoreBefore = true; old orchestrator history must not be pageable from replacement")
 	}
 
 	older, err := s.LoadConversationSnapshotPage(ctx, conversation.ID, page.OldestSequence, 10)
 	if err != nil {
 		t.Fatalf("older page: %v", err)
 	}
-	if len(older.Messages) != 0 || len(older.Activities) != 0 || older.HasMoreBefore {
-		t.Fatalf("older page = messages %#v activities %#v hasMore %v, want empty at reset boundary",
-			older.Messages, older.Activities, older.HasMoreBefore)
+	if len(older.Messages) != 0 || older.HasMoreBefore {
+		t.Fatalf("older page = messages %#v hasMore %v, want nothing before the first message", older.Messages, older.HasMoreBefore)
 	}
 	if older.ActiveBranch.ID != conversation.ActiveBranchID {
 		t.Fatalf("older page active branch = %q, want %q", older.ActiveBranch.ID, conversation.ActiveBranchID)
@@ -1217,9 +1245,15 @@ func TestProjectConversationFreshContextRebindWritesResetBoundaryAtomically(t *t
 	if err != nil {
 		t.Fatalf("LoadConversationSnapshotPage: %v", err)
 	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after atomic reset = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
+	// The reset divider is written with the rebind, under the history it follows.
+	if got := texts(page.Messages); !reflect.DeepEqual(got, []string{"old orchestrator history"}) {
+		t.Fatalf("page after atomic reset messages = %v", got)
+	}
+	if got := activitySummaries(page.Activities); !reflect.DeepEqual(got, []string{"Agent context reset."}) {
+		t.Fatalf("page after atomic reset activities = %v, want the reset divider", got)
+	}
+	if got := turnIDs(page.Turns); len(got) != 0 {
+		t.Fatalf("page after atomic reset turns = %v, want none of the earlier orchestrator's open turns", got)
 	}
 }
 
@@ -1450,9 +1484,12 @@ func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 		}
 	}
 
-	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"}); !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
+	err := s.ReorderQueuedTurns(ctx, conversation, []string{"queued-1", "missing"})
+	if !errors.Is(err, store.ErrInvalidQueuedTurnOrder) {
 		t.Fatalf("invalid reorder error = %v, want ErrInvalidQueuedTurnOrder", err)
 	}
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+	errorstest.RequireStackless(t, store.ErrInvalidQueuedTurnOrder)
 }
 
 func TestUpdateQueuedTurnMessage(t *testing.T) {
@@ -2026,7 +2063,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	}
 
 	owned, err := s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+		ctx, session, conversation, "stale-generation", true, histClock.Add(time.Minute))
 	if err != nil || owned {
 		t.Fatalf("stale CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2058,7 +2095,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateRunning, domain.ActivityStatusPending)
 
 	owned, err = s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+		ctx, session, conversation, "gen-1", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("owned CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2141,7 +2178,7 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 		}
 	}
 
-	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+	if err := s.SettleOrphanedTurns(ctx, session, "", histClock.Add(time.Minute)); err != nil {
 		t.Fatalf("SettleOrphanedTurns: %v", err)
 	}
 	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
@@ -2155,6 +2192,9 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 	// Nothing settles a compaction row with no turn once its controller is gone.
 	if states["cycle-compaction"] != domain.ActivityStatusFailed {
 		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
+	}
+	if row := activitiesByID(t, s, conversation)["cycle-compaction"]; string(row.Detail) != `{"event":"compaction","error":"No result reported"}` {
+		t.Fatalf("unreported compaction detail = %s", row.Detail)
 	}
 	// Other turn-less rows settle by their own updates, as before.
 	if states["cycle-tool"] != domain.ActivityStatusRunning {
@@ -2232,7 +2272,7 @@ func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
 	seedWork(newSession, "new-generation", "new", histClock.Add(time.Minute))
 
 	owned, err := s.CleanupOwnedControllerWork(ctx, oldSession, conversation.ID,
-		"old-generation", histClock.Add(2*time.Minute))
+		"old-generation", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("CleanupOwnedControllerWork(old): owned=%v err=%v", owned, err)
 	}
