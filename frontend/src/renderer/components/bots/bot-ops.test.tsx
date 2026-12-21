@@ -90,11 +90,12 @@ describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 			routines: [
 				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false },
 				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: away, paused: false },
+				{ id: "c", name: "Morning brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false, objectiveManaged: true, runAs: "orchestrator" },
 			],
 		});
 	});
 
-	it("reads and pauses them in Cloud, naming a time zone that is not this computer's", async () => {
+	it("reads and pauses them in Cloud without the objective's own, naming a time zone that is not this computer's", async () => {
 		const { result } = show(inCloud, target);
 		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", `Every day at 9:00 am (${away})`]));
 		act(() => result.current.setPaused!("a", true));
