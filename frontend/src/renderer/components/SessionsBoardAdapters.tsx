@@ -66,6 +66,7 @@ import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -871,6 +872,8 @@ export function DeleteArchivedSessionDialog({
 				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
 				return;
 			}
+			// Kept files keep their threads; deleted ones take them along.
+			if (!keeping) useArtifactCommentsStore.getState().pruneSession(session.id, session.hostId);
 			onOpenChange(false);
 			onDeleted?.();
 			if (links) warnLinksStillLive(t, await links.unpublish());

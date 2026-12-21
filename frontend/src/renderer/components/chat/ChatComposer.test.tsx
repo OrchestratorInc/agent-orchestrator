@@ -807,6 +807,32 @@ describe("send keys", () => {
 		expect(onSend).toHaveBeenCalledWith("a different question");
 	});
 
+	it("sends waiting notes with a plain Enter while a queued message could be steered", async () => {
+		const onSteer = vi.fn();
+		const { onSend, field } = renderComposer({ willQueue: true, canSteer: true, onSteer, queuedDock: <div>Queued message</div>, contextSendable: true });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("does nothing on a plain Enter in an empty box with a queued message and no notes", async () => {
+		const onSteer = vi.fn();
+		const { onSend, field } = renderComposer({ willQueue: true, canSteer: true, onSteer, queuedDock: <div>Queued message</div> });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onSend).not.toHaveBeenCalled();
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("offers Send, not Continue, after a stop while notes wait to go on their own", async () => {
+		const onContinue = vi.fn();
+		const { onSend } = renderComposer({ onContinue, contextSendable: true });
+		expect(screen.queryByRole("button", { name: "Continue turn" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		expect(onSend).toHaveBeenCalledOnce();
+		expect(onContinue).not.toHaveBeenCalled();
+	});
+
 	it("keeps Stop while the agent is working, even when a stopped turn could be continued", () => {
 		renderComposer({ willQueue: true, onInterrupt: vi.fn(), onContinue: vi.fn() });
 		expect(screen.getByRole("button", { name: "Stop turn" })).toBeInTheDocument();
@@ -2324,6 +2350,21 @@ describe("steering", () => {
 		const draft = readChatSessionDraft({ sessionId, incarnation });
 		expect(draft.composer.text).toBe("possibly delivered guidance");
 		expect(draft.composer.delivery).toBeUndefined();
+	});
+
+	it("tells the workspace when abandoning recovery lets the held delivery go", async () => {
+		const sessionId = "steer-abandon-notifies";
+		const incarnation = "2026-08-26T10:00:00.000Z";
+		const onUnsentChange = vi.fn();
+		render(<ChatComposer onSend={vi.fn()} onSteer={vi.fn().mockRejectedValue(new Error("outcome unknown"))} canSteer willQueue draftSessionId={sessionId} draftSessionIncarnation={incarnation} onUnsentChange={onUnsentChange} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "possibly delivered guidance");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await screen.findByRole("button", { name: "Abandon recovery" });
+		const before = onUnsentChange.mock.calls.length;
+		await userEvent.click(screen.getByRole("button", { name: "Abandon recovery" }));
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		expect(onUnsentChange.mock.calls.length).toBeGreaterThan(before);
 	});
 
 	it.each([false, true])("keeps live steer completion owned until its response settles (response lost: %s)", async (responseLost) => {

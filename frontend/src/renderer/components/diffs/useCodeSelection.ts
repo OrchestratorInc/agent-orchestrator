@@ -200,6 +200,13 @@ export function codeSelectionRange(host: HTMLElement): Range | null {
 	return range && !range.collapsed && host.shadowRoot?.contains(range.startContainer) && host.shadowRoot.contains(range.endContainer) ? range : null;
 }
 
+/** The text a selection covers, part lines included, as the rows read it. */
+export function selectedCodeText({ snapshot: { anchor, focus, rows } }: Pick<CodeSelection, "snapshot">): string {
+	const [start, end] = anchor.rowIndex < focus.rowIndex || (anchor.rowIndex === focus.rowIndex && anchor.offset <= focus.offset) ? [anchor, focus] : [focus, anchor];
+	if (start.rowIndex === end.rowIndex) return start.text.slice(start.offset, end.offset);
+	return [start.text.slice(start.offset), ...rows.slice(1, -1).map((row) => row.text), end.text.slice(0, end.offset)].join("\n");
+}
+
 /** Reads the rows a selection covers inside one Pierre surface, or null. */
 export function readCodeSelection(host: HTMLElement, dragging = false): CodeSelection | null {
 	const root = host.shadowRoot as ShadowRootWithSelection | null;
