@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpProject } from "../lib/cloud-cp/types";
@@ -41,7 +42,7 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 			// Signed out there is nothing to switch. While sign-in is still being read the
 			// projects can't be listed yet: say so rather than drop the switch.
 			if (!ready) {
-				if (loading) throw new Error("Orchestrator Cloud sign-in is still loading");
+				if (loading) throw new AoError("CLOUD_SIGN_IN_LOADING", "Orchestrator Cloud sign-in is still loading");
 				return;
 			}
 			const { data: listed = [], error } = await projects.refetch();
