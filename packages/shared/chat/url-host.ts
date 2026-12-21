@@ -6,8 +6,9 @@
  * step named from a URL would read "URL" on the phone instead of the site.
  */
 export function urlHost(url: string): string | undefined {
-	// As `URL` parses http(s), a backslash ends the authority like a slash does.
-	const match = /^(https?):[\\/]{2}(?:[^@/\\?#]*@)?(\[[^\]]+\]|[^/\\?#:]+)(?::(\d*))?(?:[/\\?#]|$)/i.exec(url.trim());
+	// As `URL` parses http(s), a backslash ends the authority like a slash does, and
+	// the userinfo runs to the authority's last `@`.
+	const match = /^(https?):[\\/]{2}(?:[^/\\?#]*@)?(\[[^\]]+\]|[^/\\?#:]+)(?::(\d*))?(?:[/\\?#]|$)/i.exec(url.trim());
 	if (!match) return undefined;
 	const scheme = match[1]!.toLowerCase();
 	const hostname = match[2]!.toLowerCase();

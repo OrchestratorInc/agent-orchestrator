@@ -48,6 +48,10 @@ describe("step labels on the phone", () => {
 describe("urlHost", () => {
 	it("reads a host as URL.host does, without React Native's URL", () => {
 		expect(urlHost("https://user:pw@Example.com/a?b#c")).toBe("example.com");
+		// The userinfo runs to the authority's last `@`, as `URL` reads it.
+		expect(urlHost("http://a@b@evil.com/")).toBe("evil.com");
+		expect(urlHost("http://user:p@ss@host:8080/")).toBe("host:8080");
+		expect(urlHost("https://example.com/x@y?q=a@b#c@d")).toBe("example.com");
 		expect(urlHost("http://localhost:3000/x")).toBe("localhost:3000");
 		expect(urlHost("http://example.com:80")).toBe("example.com");
 		expect(urlHost("https://[::1]:8443/")).toBe("[::1]:8443");
