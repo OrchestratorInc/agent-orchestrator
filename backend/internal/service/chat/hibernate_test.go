@@ -391,7 +391,7 @@ func TestChatViewKeepsCompletedSessionWarmUntilReleasedOrExpired(t *testing.T) {
 		if err := h.svc.SetChatView(ctx, testSession, "viewer-1", true); err != nil {
 			t.Fatal(err)
 		}
-		h.advance(61 * time.Second)
+		h.advance(91 * time.Second)
 		if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
 			t.Fatalf("hibernate after expired lease = %v, %v", hibernated, err)
 		}

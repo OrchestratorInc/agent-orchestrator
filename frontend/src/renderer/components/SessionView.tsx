@@ -197,6 +197,8 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	getWindowChatDraftRisks,
+	setWindowChatDraftRisk,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -508,7 +510,7 @@ function cloudStartupStage(observedState: string | undefined, workerConnected: b
 /** How often the startup screen reads the session's events while their stream is down or still opening. */
 const STARTUP_EVENTS_POLL_MS = 2_000;
 
-const CHAT_VIEW_LEASE_MS = 30_000;
+const CHAT_VIEW_RENEW_MS = 25_000;
 
 /**
  * The furthest startup step a session's events confirm, with when it was
@@ -831,8 +833,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	});
 	useEffect(
-		() => () => aoBridge.app.setChatDraftRisk?.([]),
-		[sessionId],
+		() => () => {
+			const remaining = getWindowChatDraftRisks(uiSessionId);
+			if (remaining.length > 0) aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+			else aoBridge.app.setChatDraftRisk?.([]);
+		},
+		[sessionId, uiSessionId],
 	);
 	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
 	// The session's own organization decides whether it can be shared (feature=share).
@@ -1769,7 +1775,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[chatDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
-		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
+		setWindowChatDraftRisk("unsaved-files", cloudDirtyPaths.length > 0);
+		return () => setWindowChatDraftRisk("unsaved-files", false);
+	}, [cloudDirtyPaths.length]);
+	useEffect(() => {
+		const windowRisks = getWindowChatDraftRisks();
+		const published = windowRisks.length > 0 ? windowRisks : draftRisks;
+		aoBridge.app.setChatDraftRisk?.(published, chatDraftDialogCopy(published));
 	}, [draftRisks, t]);
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
@@ -2769,9 +2781,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!chatViewActive) return;
 		const viewId = crypto.randomUUID();
 		let left = false;
+		let activated = false;
 		let refreshed = false;
-		let renewedAt = Date.now();
+		let renewedAt = 0;
 		let pending = Promise.resolve();
+		let renewal: number | undefined;
 		const setViewActive = async (active: boolean) => {
 			try {
 				const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/chat-view", {
@@ -2796,6 +2810,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		};
 		const renewView = () => {
+			activated = true;
 			pending = pending.catch(() => {}).then(() => {
 				return left ? undefined : setViewActive(true);
 			});
@@ -2805,21 +2820,42 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (left || hostId) return;
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 		};
-		const leaseLapsed = () => Date.now() - renewedAt > CHAT_VIEW_LEASE_MS;
-		void renewView().catch(refreshAfterWakeError);
-		const renewal = window.setInterval(() => {
-			if (document.hidden && leaseLapsed()) return;
-			void renewView().catch(refreshAfterWakeError);
-		}, 10_000);
-		const renewOnReturn = () => {
-			if (!document.hidden && leaseLapsed()) void renewView().catch(refreshAfterWakeError);
+		const stopRenewal = () => {
+			if (renewal !== undefined) {
+				window.clearInterval(renewal);
+				renewal = undefined;
+			}
 		};
-		document.addEventListener("visibilitychange", renewOnReturn);
+		const startRenewal = () => {
+			if (left || document.hidden || renewal !== undefined) return;
+			renewal = window.setInterval(() => {
+				if (document.hidden) {
+					stopRenewal();
+					return;
+				}
+				void renewView().catch(refreshAfterWakeError);
+			}, CHAT_VIEW_RENEW_MS);
+		};
+		const syncVisibility = () => {
+			if (document.hidden) {
+				stopRenewal();
+				return;
+			}
+			if (renewedAt === 0 || Date.now() - renewedAt >= CHAT_VIEW_RENEW_MS) {
+				void renewView().catch(refreshAfterWakeError);
+			}
+			startRenewal();
+		};
+		if (!document.hidden) {
+			void renewView().catch(refreshAfterWakeError);
+			startRenewal();
+		}
+		document.addEventListener("visibilitychange", syncVisibility);
 		return () => {
 			left = true;
-			window.clearInterval(renewal);
-			document.removeEventListener("visibilitychange", renewOnReturn);
-			void setViewActive(false).catch(() => {});
+			stopRenewal();
+			document.removeEventListener("visibilitychange", syncVisibility);
+			if (activated) void setViewActive(false).catch(() => {});
 		};
 	}, [chatViewActive, hostId, queryClient, sessionId]);
 	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
@@ -4344,7 +4380,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					for (const path of request.paths) setCenterFileDirty(path, false);
 					// The main process must not ask again about files the person chose to drop.
 					cloudDirtyPathsRef.current = [];
-					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					setWindowChatDraftRisk("unsaved-files", false);
+					if (request.kind === "quit") {
+						const remaining = getWindowChatDraftRisks();
+						aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+					}
 					request.resolve(true);
 				}}
 				onSave={async () => {
@@ -4364,7 +4404,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						finishCloseCenterFile(request.path);
 					} else {
 						cloudDirtyPathsRef.current = [];
-						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						setWindowChatDraftRisk("unsaved-files", false);
+						if (request.kind === "quit") {
+							const remaining = getWindowChatDraftRisks();
+							aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+						}
 						request.resolve(true);
 					}
 					return true;

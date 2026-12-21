@@ -16,7 +16,7 @@ import (
 )
 
 // View leases survive a missed renderer heartbeat but expire after a crash.
-const chatViewLease = 30 * time.Second
+const chatViewLease = 60 * time.Second
 const chatHibernateGrace = 30 * time.Second
 const endpointRefreshRetryDelay = 10 * time.Millisecond
 

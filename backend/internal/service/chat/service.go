@@ -164,6 +164,9 @@ type Service struct {
 	controllers      map[domain.SessionID]*Controller
 	taskMu           sync.Mutex
 	taskSubscribers  map[chan domain.SessionID]struct{}
+	deltaMu          sync.Mutex
+	deltaSubscribers map[chan domain.ChatDeltaEvent]struct{}
+	onUrgentWrite    func()
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	// handoffInterrupted is the provider turn each session's pending handoff
@@ -179,6 +182,7 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
+	agentReadiness     ports.AgentReadinessProvider
 	mcpOrigins         MCPServerOrigins
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
@@ -1528,6 +1532,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
 		controller.freshEmptyArtifacts = cfg.ProviderConversationID == "" && !cfg.ForkFirstStart && cfg.ForkHandoffNote == ""
+		controller.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(controller, delta) }
+		controller.onUrgentWrite = s.notifyUrgentWrite
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error

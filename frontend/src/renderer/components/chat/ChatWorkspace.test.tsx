@@ -10,7 +10,8 @@ import { ChatComposer } from "./ChatComposer";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
-import { Activity, Profiler, useState, type ComponentProps } from "react";
+import { Activity, Component, Profiler, StrictMode, useState, type ComponentProps, type ReactNode } from "react";
+import * as fileAttachments from "../../hooks/useFileAttachments";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
@@ -323,7 +324,7 @@ describe("ChatWorkspace prompt suggestions", () => {
 		await userEvent.click(editor);
 		fireEvent.keyDown(editor, { key: "Tab", code: "Tab" });
 		await waitFor(() => expect(editor).toHaveTextContent(promptSuggestion.text));
-		expect(readChatSessionDraft(snapshot.sessionId).composer.text).toBe(promptSuggestion.text);
+		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.text).toBe(promptSuggestion.text));
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
@@ -7147,7 +7148,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(composerBox).toContainElement(screen.getByRole("heading", { name: "What do you want to create?" }));
 		expect(composerBox).toContainElement(screen.getByRole("list", { name: "Sample artifact requests" }));
 		// The dock keeps the stack's room above the composer, at least the one-row height.
-		expect(composerBox?.closest(".cursor-chat-composer-dock")).toHaveStyle({ paddingTop: "max(6.5rem, 0px)" });
+		const dock = composerBox?.closest<HTMLElement>(".cursor-chat-composer-dock");
+		expect(dock).toHaveStyle({ paddingTop: "max(6.5rem, var(--welcome-room, 0px))" });
+		expect(dock?.style.getPropertyValue("--welcome-room")).toBe("0px");
 	});
 
 	it("docks the composer once the conversation has content", () => {
@@ -8305,6 +8308,92 @@ describe("ChatWorkspace message actions", () => {
 				incarnation: replacementIncarnation.createdAt,
 			}).composer.text,
 		).toBe("replacement draft");
+	});
+
+	it("mounts workspace content on the very first commit without a blank first render", () => {
+		const snapshot = idleSnapshot();
+		const session = { ...chatSession, createdAt: "2026-08-26T10:00:00.000Z" };
+		const mountObservations: Array<{ phase: string; hasComposer: boolean; hasLog: boolean }> = [];
+		render(
+			<Profiler
+				id="chat-workspace-first-commit"
+				onRender={(_id, phase) => {
+					mountObservations.push({
+						phase,
+						hasComposer: screen.queryByLabelText("Message the agent") !== null,
+						hasLog: screen.queryByRole("log") !== null,
+					});
+				}}
+			>
+				<ChatWorkspace snapshot={snapshot} session={session} onSend={vi.fn()} />
+			</Profiler>,
+		);
+
+		expect(mountObservations.length).toBeGreaterThanOrEqual(1);
+		expect(mountObservations[0]).toEqual({ phase: "mount", hasComposer: true, hasLog: true });
+	});
+
+	it("purges predecessor attachments on incarnation replacement even under StrictMode", async () => {
+		const snapshot = idleSnapshot();
+		const firstIncarnation = { ...chatSession, createdAt: "2026-08-26T10:10:00.000Z" };
+		const replacementIncarnation = { ...chatSession, createdAt: "2026-08-26T10:20:00.000Z" };
+		const purgeSpy = vi.spyOn(fileAttachments, "purgeFileAttachmentsForSession");
+		try {
+			const view = render(
+				<StrictMode>
+					<ChatWorkspace snapshot={snapshot} session={firstIncarnation} onSend={vi.fn()} />
+				</StrictMode>,
+			);
+			expect(purgeSpy).not.toHaveBeenCalled();
+
+			view.rerender(
+				<StrictMode>
+					<ChatWorkspace snapshot={snapshot} session={replacementIncarnation} onSend={vi.fn()} />
+				</StrictMode>,
+			);
+			await waitFor(() => expect(purgeSpy).toHaveBeenCalledWith(snapshot.sessionId));
+			expect(screen.getByLabelText("Message the agent")).toBeInTheDocument();
+		} finally {
+			purgeSpy.mockRestore();
+		}
+	});
+
+	it("preserves the predecessor draft when a replacement render is discarded before commit", () => {
+		const snapshot = idleSnapshot();
+		const firstIncarnation = { ...chatSession, createdAt: "2026-08-26T10:10:00.000Z" };
+		const replacementIncarnation = { ...chatSession, createdAt: "2026-08-26T10:20:00.000Z" };
+		const firstScope = { sessionId: snapshot.sessionId, incarnation: firstIncarnation.createdAt };
+
+		const view = render(<ChatWorkspace snapshot={snapshot} session={firstIncarnation} onSend={vi.fn()} />);
+		expect(writeChatComposerText(firstScope, "unsent predecessor draft").ok).toBe(true);
+		view.unmount();
+
+		class Boundary extends Component<{ children: ReactNode }, { caught: boolean }> {
+			state = { caught: false };
+			static getDerivedStateFromError() {
+				return { caught: true };
+			}
+			render() {
+				return this.state.caught ? <div role="alert">discarded</div> : this.props.children;
+			}
+		}
+		function ThrowInRender(): ReactNode {
+			throw new Error("abort before commit");
+		}
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			render(
+				<Boundary>
+					<ChatWorkspace snapshot={snapshot} session={replacementIncarnation} onSend={vi.fn()} />
+					<ThrowInRender />
+				</Boundary>,
+			);
+			expect(screen.getByRole("alert")).toHaveTextContent("discarded");
+		} finally {
+			consoleError.mockRestore();
+		}
+
+		expect(readChatSessionDraft(firstScope).composer.text).toBe("unsent predecessor draft");
 	});
 
 	it("keeps Chat usable in memory when draft storage cannot activate", async () => {

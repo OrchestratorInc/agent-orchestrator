@@ -635,6 +635,8 @@ type OrchestratorFollowUp struct {
 	RelatedRef         string
 	Attempts           int64
 	MaxAttempts        int64
+	PRSeen             string
+	Outcome            string
 }
 
 type OrchestratorRoutineRun struct {

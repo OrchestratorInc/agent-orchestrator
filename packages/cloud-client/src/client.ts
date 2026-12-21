@@ -25,6 +25,8 @@ import type {
   EnsureChatOrchestratorResult,
   ProjectRepositoryChange,
   ProjectRepositoryList,
+  OrchestratorMode,
+  ProjectRoutineList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
@@ -273,6 +275,24 @@ export class CloudClient {
   setOrchestratorIdentity(orgId: string, projectId: string, input: SetOrchestratorIdentityInput, options: RequestOptions = {}): Promise<{ project: Project }> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/identity`), {
       method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  /** Switches the project's orchestrator between V1 and V2, for everyone in it. */
+  setOrchestratorMode(orgId: string, projectId: string, mode: OrchestratorMode, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator-mode`), {
+      method: "PATCH", body: { mode }, signal: options.signal,
+    });
+  }
+
+  /** What the project's orchestrator does on a schedule. */
+  listProjectRoutines(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines`), options);
+  }
+
+  pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
+      method: "POST", body: { paused }, signal: options.signal,
     });
   }
 
