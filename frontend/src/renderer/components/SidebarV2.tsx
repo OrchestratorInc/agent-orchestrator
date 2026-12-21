@@ -2269,7 +2269,7 @@ const ProjectItem = memo(function ProjectItem({
 						"group/menu-item relative group-data-[collapsible=icon]:mb-0",
 						// An open group ends with room below it, so the next project's
 						// label reads as the start of a new group, not one more row.
-						expanded && sessions.length > 0 && "pb-3 group-data-[collapsible=icon]:pb-0",
+						expanded && sessions.length > 0 && "mb-1 py-1.5 group-data-[collapsible=icon]:py-0",
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
@@ -2541,7 +2541,7 @@ const ProjectItem = memo(function ProjectItem({
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-0",
 									"ml-0",
-									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
+									hiddenSessionCount > 0 ? "pb-px" : "pb-0",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
@@ -2559,7 +2559,7 @@ const ProjectItem = memo(function ProjectItem({
 								<div className={tree ? "sidebar-tree-item" : undefined} data-tree-more={tree ? "" : undefined}>
 									<ShowMoreRow
 										// oxlint-disable-next-line shadcn/no-restyle -- Pressable is unstyled (ui/pressable is in ignoreImports), but @shadcn/lint's className forwarding still treats it as a styled primitive
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : undefined}
+										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "mb-0"}
 										expanded={showAllSessions}
 										label={
 											showAllSessions
@@ -3413,7 +3413,7 @@ function ScratchpadSection({
 			className={cn(
 				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
 				// Open, it ends with the same room as an open project group.
-				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-3.5" : "mb-1",
+				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-1.5 py-1.5" : "mb-1",
 			)}
 			data-active-project={activeInGroup || startingTitle ? "" : undefined}
 			data-scratchpad-section=""
@@ -3443,7 +3443,7 @@ function ScratchpadSection({
 					<SessionReorderList
 						dndId={sessionDndId(STANDALONE_WORKSPACE_ID)}
 						testId={`session-list-${STANDALONE_WORKSPACE_ID}`}
-						className="mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 pt-0 pb-0.5"
+						className="mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0"
 						sessions={listedSessions}
 						sessionIds={listedSessionIds}
 						activeSessionId={selection.activeSessionId}
@@ -3456,6 +3456,7 @@ function ScratchpadSection({
 				</SidebarSectionScroller>
 				{!isCollapsed && hiddenSessionCount > 0 ? (
 					<ShowMoreRow
+						className="mb-0"
 						expanded={showAll}
 						label={showAll ? t("shell.showLessAgents") : t("shell.showMoreAgents", { count: hiddenSessionCount })}
 						onClick={toggleShowAll}

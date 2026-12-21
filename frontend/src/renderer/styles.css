@@ -1088,7 +1088,17 @@ html[data-new-desktop-ui][data-ao-platform="darwin"] .sidebar-v2-sections {
 }
 
 .sidebar-v2-sections [data-active-project] {
-	background-color: color-mix(in oklch, var(--interactive-hover) 55%, transparent);
+	background-color: color-mix(in oklch, var(--interactive-hover) 40%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.sidebar-v2-sections [data-active-project] {
+		animation: sidebar-project-in var(--duration-normal) var(--ease-out);
+	}
+}
+
+@keyframes sidebar-project-in {
+	from { background-color: transparent; }
 }
 
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
