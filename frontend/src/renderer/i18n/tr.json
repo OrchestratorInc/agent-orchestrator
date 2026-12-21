@@ -826,6 +826,8 @@
 	"browser.forward": "İleri",
 	"browser.muteTab": "Sekmeyi sustur",
 	"browser.unmuteTab": "Sekmenin susturmasını kaldır",
+	"browser.loading": "Sayfa yükleniyor…",
+	"browser.loadingUrl": "{{target}} yükleniyor…",
 	"browser.newTab": "Yeni sekme",
 	"browser.onlyTab": "Tek sekme kapatılamaz",
 	"browser.openDevTools": "DevTools'u aç",

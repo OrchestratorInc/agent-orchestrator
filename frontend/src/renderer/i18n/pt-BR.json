@@ -916,6 +916,8 @@
 	"browser.forward": "Avançar",
 	"browser.muteTab": "Silenciar aba",
 	"browser.unmuteTab": "Reativar som da aba",
+	"browser.loading": "Carregando página…",
+	"browser.loadingUrl": "Carregando {{target}}…",
 	"browser.newTab": "Nova aba",
 	"browser.onlyTab": "A única aba não pode ser fechada",
 	"browser.openDevTools": "Abrir DevTools",

@@ -898,6 +898,8 @@
 	"browser.forward": "Vorwärts",
 	"browser.muteTab": "Tab stummschalten",
 	"browser.unmuteTab": "Stummschaltung des Tabs aufheben",
+	"browser.loading": "Seite wird geladen…",
+	"browser.loadingUrl": "{{target}} wird geladen…",
 	"browser.newTab": "Neuer Tab",
 	"browser.onlyTab": "Der einzige Tab kann nicht geschlossen werden",
 	"browser.openDevTools": "DevTools öffnen",

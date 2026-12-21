@@ -893,6 +893,8 @@
 	"browser.forward": "Вперёд",
 	"browser.muteTab": "Выключить звук вкладки",
 	"browser.unmuteTab": "Включить звук вкладки",
+	"browser.loading": "Загрузка страницы…",
+	"browser.loadingUrl": "Загрузка {{target}}…",
 	"browser.newTab": "Новая вкладка",
 	"browser.onlyTab": "Единственную вкладку нельзя закрыть",
 	"browser.openDevTools": "Открыть DevTools",

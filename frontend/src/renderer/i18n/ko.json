@@ -898,6 +898,8 @@
 	"browser.forward": "앞으로",
 	"browser.muteTab": "탭 음소거",
 	"browser.unmuteTab": "탭 음소거 해제",
+	"browser.loading": "페이지 로드 중…",
+	"browser.loadingUrl": "{{target}} 로드 중…",
 	"browser.newTab": "새 탭",
 	"browser.onlyTab": "마지막 탭은 닫을 수 없습니다",
 	"browser.openDevTools": "개발자 도구 열기",

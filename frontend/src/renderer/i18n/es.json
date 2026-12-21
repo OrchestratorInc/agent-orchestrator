@@ -916,6 +916,8 @@
 	"browser.forward": "Adelante",
 	"browser.muteTab": "Silenciar pestaña",
 	"browser.unmuteTab": "Dejar de silenciar la pestaña",
+	"browser.loading": "Cargando página…",
+	"browser.loadingUrl": "Cargando {{target}}…",
 	"browser.newTab": "Nueva pestaña",
 	"browser.onlyTab": "No se puede cerrar la única pestaña",
 	"browser.openDevTools": "Abrir DevTools",
