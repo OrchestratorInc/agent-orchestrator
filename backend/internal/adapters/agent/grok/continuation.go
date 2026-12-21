@@ -102,15 +102,15 @@ func (p *Plugin) ProbeNativeSession(ctx context.Context, ref ports.NativeSession
 			return ports.NativeSessionAvailabilityAvailable, nil
 		}
 	}
+	_, ok, legacyErr := p.LocateTranscript(ctx, ref)
+	if ok && legacyErr == nil {
+		return ports.NativeSessionAvailabilityAvailable, nil
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return ports.NativeSessionAvailabilityUnknown, err
 	}
-	_, ok, err := p.LocateTranscript(ctx, ref)
-	if err != nil {
-		return ports.NativeSessionAvailabilityUnknown, err
-	}
-	if ok {
-		return ports.NativeSessionAvailabilityAvailable, nil
+	if legacyErr != nil {
+		return ports.NativeSessionAvailabilityUnknown, legacyErr
 	}
 	return ports.NativeSessionAvailabilityUnavailable, nil
 }

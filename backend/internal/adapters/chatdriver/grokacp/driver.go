@@ -113,7 +113,8 @@ func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init a
 	if !ok {
 		key = os.Getenv("XAI_API_KEY")
 	}
-	method := authMethod(init, strings.TrimSpace(key) != "", func() string {
+	hasKey := strings.TrimSpace(key) != ""
+	methods := authMethods(init, hasKey, func() string {
 		if cfg.ResolvedBinary == "" {
 			return ""
 		}
@@ -128,16 +129,20 @@ func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init a
 		}
 		return grok.BannerVersion(string(output))
 	})
-	if method == "" {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: method, Meta: map[string]any{"headless": true}})
+	var err error
+	for _, method := range methods {
+		_, err = conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: method, Meta: map[string]any{"headless": true}})
+		var rejected *acpsdk.RequestError
+		if !errors.As(err, &rejected) || rejected.Code != -32000 {
+			return err
+		}
+	}
 	return err
 }
 
-func authMethod(init acpsdk.InitializeResponse, hasKey bool, version func() string) string {
+func authMethods(init acpsdk.InitializeResponse, hasKey bool, version func() string) []string {
 	var cached, apiKey, login bool
 	for _, method := range init.AuthMethods {
 		if method.Agent == nil {
@@ -152,15 +157,18 @@ func authMethod(init acpsdk.InitializeResponse, hasKey bool, version func() stri
 			login = true
 		}
 	}
+	if cached && apiKey && hasKey {
+		return []string{"cached_token", "xai.api_key"}
+	}
 	if cached {
-		return "cached_token"
+		return []string{"cached_token"}
 	}
 	if apiKey {
-		return "xai.api_key"
+		return []string{"xai.api_key"}
 	}
 	// Grok 1.0.116 accepts an environment key but advertises only browser login.
 	if login && hasKey && strings.HasPrefix(version(), "1.") {
-		return "xai.api_key"
+		return []string{"xai.api_key"}
 	}
-	return ""
+	return nil
 }

@@ -179,20 +179,20 @@ func TestGrokHeadlessAuth(t *testing.T) {
 		version string
 		key     bool
 		methods []string
-		want    string
+		want    []string
 	}{
-		{"legacy environment key", "1.0.116", true, []string{"grok.com"}, "xai.api_key"},
-		{"legacy browser only", "1.0.116", false, []string{"grok.com"}, ""},
-		{"unified model endpoint", "2.0.25", false, []string{"xai.api_key", "grok.com"}, "xai.api_key"},
-		{"unified browser only", "2.0.25", true, []string{"grok.com"}, ""},
-		{"preserve login", "2.0.25", true, []string{"xai.api_key", "cached_token"}, "cached_token"},
+		{"legacy environment key", "1.0.116", true, []string{"grok.com"}, []string{"xai.api_key"}},
+		{"legacy browser only", "1.0.116", false, []string{"grok.com"}, nil},
+		{"unified model endpoint", "2.0.25", false, []string{"xai.api_key", "grok.com"}, []string{"xai.api_key"}},
+		{"unified browser only", "2.0.25", true, []string{"grok.com"}, nil},
+		{"preserve login", "2.0.25", true, []string{"xai.api_key", "cached_token"}, []string{"cached_token", "xai.api_key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var init acpsdk.InitializeResponse
 			for _, id := range tc.methods {
 				init.AuthMethods = append(init.AuthMethods, acpsdk.AuthMethod{Agent: &acpsdk.AuthMethodAgent{Id: id}})
 			}
-			if got := authMethod(init, tc.key, func() string { return tc.version }); got != tc.want {
+			if got := authMethods(init, tc.key, func() string { return tc.version }); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("method=%q want %q", got, tc.want)
 			}
 		})

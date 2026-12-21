@@ -2337,8 +2337,8 @@ func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: binary, Output: "grok " + version + " (d45bc0d81417, public 1.0.116) [unified]"}, nil
 	})
-	var ran []string
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
+	var ran ports.InstallCommand
+	s.installCommands = installCommandRunnerFunc(func(_ context.Context, argv ports.InstallCommand, _, _ io.Writer) error {
 		ran = argv
 		version = "2.0.25"
 		return nil
@@ -2348,7 +2348,18 @@ func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
 	}
 	s.workers.Wait()
 	waitForStatus(t, s, TargetGrok, StatusSucceeded)
-	if !slices.Equal(ran, []string{binary, "update"}) {
+	if !slices.Equal(ran.Argv, []string{binary, "update"}) || !slices.Contains(ran.Env, `GROK_BIN_DIR=D:\tools\grok`) {
 		t.Fatalf("ran %v", ran)
+	}
+}
+
+func TestGrokUpdateRejectsApprovalFromDifferentChannel(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/home/test/.grok/bin/grok", Output: "grok 1.0.116"}, nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, "2.0.25"); !errors.Is(err, ErrUpdateVersion) {
+		t.Fatalf("wrong channel approval: %v", err)
 	}
 }

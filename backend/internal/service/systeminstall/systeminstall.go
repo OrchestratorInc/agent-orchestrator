@@ -869,10 +869,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
 				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
-				if !plan.Unsupported && s.goos == "windows" && target == TargetGrok && plan.Method == "official-installer" && strings.HasPrefix(baseline.version, "2.") {
-					plan.Script = nil
-					plan.Command = []string{baseline.path, "update"}
-				}
 			}
 			if target == TargetKimi {
 				binaryPath := ""
@@ -883,6 +879,15 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 				plan = bindKimiInstallerUpdate(s.goos, plan, binaryPath, home, os.Getenv("PATH"))
 			}
 			plan = s.validateNPMUpdateTarget(ctx, plan, plannedPrefix)
+		}
+	}
+	if target == TargetGrok && baseline != nil {
+		installed, ok := baseline.scheme.parse(baseline.version)
+		if latest, valid := baseline.scheme.parse(baseline.latest); !ok || !valid || latest.core[0] != installed.core[0] {
+			baseline.latest = ""
+		}
+		if approved, valid := baseline.scheme.parse(expected); expected != "" && (!ok || !valid || approved.core[0] != installed.core[0]) {
+			return Job{}, ErrUpdateVersion
 		}
 	}
 	if operation == AgentOperationUpdate && expected != "" {
@@ -1435,12 +1440,26 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
+	defer cancel()
+	var grokEnv []string
+	if operation == AgentOperationUpdate && plan.Target == TargetGrok && plan.Method == "official-installer" && baseline != nil && baseline.path != "" {
+		current, err := s.verifier.Verify(ctx, TargetGrok)
+		version, ok := baseline.scheme.find(installedVersionText(TargetGrok, current.ResolvedPath, current.Output))
+		if err != nil || !ok || current.ResolvedPath != baseline.path || version.display != baseline.version {
+			s.finishAgentJob(job, StatusFailed, "", "Could not confirm the same Grok installation. Refresh and retry the update.", "")
+			return
+		}
+		if s.goos == "windows" && version.core[0] == 2 && plan.Script != nil {
+			grokEnv = plan.Script.Env
+			plan.Script = nil
+			plan.Command = []string{baseline.path, "update"}
+		}
+	}
 	plan = plan.withLinkedOpenCodeV1()
 	s.mu.Lock()
 	job.Command = displayCommand(plan)
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
-	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
 	var devinOutput, homebrewOutput *markedOutput
@@ -1482,6 +1501,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	} else {
 		if plan.Method == "official-installer" {
 			env = append(env, vendorUpdateEnv[plan.Target]...)
+			env = append(env, grokEnv...)
 		}
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
