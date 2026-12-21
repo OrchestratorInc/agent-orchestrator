@@ -101,3 +101,48 @@ func TestComputerUseSessionTargetReportsWhereTheChatRuns(t *testing.T) {
 		t.Fatalf("status = %d, session = %q, body = %s", recorder.Code, svc.gotSession, recorder.Body)
 	}
 }
+
+type statusComputerUse struct {
+	ComputerUse
+	fullCalls    int
+	summaryCalls int
+	full         computeruse.Status
+	summary      computeruse.Status
+}
+
+func (s *statusComputerUse) Status(context.Context) (computeruse.Status, error) {
+	s.fullCalls++
+	return s.full, nil
+}
+
+func (s *statusComputerUse) SummaryStatus(context.Context) computeruse.Status {
+	s.summaryCalls++
+	return s.summary
+}
+
+func TestComputerUseStatusSummaryUsesInMemoryPath(t *testing.T) {
+	svc := &statusComputerUse{
+		full:    computeruse.Status{Platform: "darwin", Installed: true, Daemon: computeruse.DaemonRunning, RunsOn: "Studio Mac"},
+		summary: computeruse.Status{Platform: "darwin", Daemon: computeruse.DaemonUnknown, RunsOn: "Studio Mac"},
+	}
+	handler := computerUseRouter(svc)
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/computer-use/status?summary=true", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("summary status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var body computeruse.Status
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if svc.summaryCalls != 1 || svc.fullCalls != 0 || body.RunsOn != "Studio Mac" || body.Platform != "darwin" {
+		t.Fatalf("summaryCalls=%d fullCalls=%d body=%+v", svc.summaryCalls, svc.fullCalls, body)
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/computer-use/status", nil))
+	if recorder.Code != http.StatusOK || svc.fullCalls != 1 || svc.summaryCalls != 1 {
+		t.Fatalf("full status=%d fullCalls=%d summaryCalls=%d", recorder.Code, svc.fullCalls, svc.summaryCalls)
+	}
+}

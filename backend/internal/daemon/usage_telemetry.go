@@ -33,7 +33,7 @@ func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.Ev
 	f := &usageTelemetryFlusher{store: store, sink: sink, identity: identity, milestones: milestones, log: log, archive: make(chan struct{}, 1)}
 	go func() {
 		f.flush(ctx, false)
-		minute := time.NewTicker(time.Minute)
+		minute := time.NewTimer(time.Minute + 23*time.Second)
 		full := time.NewTicker(usageFlushInterval)
 		defer minute.Stop()
 		defer full.Stop()
@@ -42,6 +42,7 @@ func startUsageTelemetry(ctx context.Context, store *sqlite.Store, sink ports.Ev
 			case <-ctx.Done():
 				return
 			case <-minute.C:
+				minute.Reset(time.Minute)
 				f.flush(ctx, true)
 			case <-full.C:
 				f.flush(ctx, false)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -44,6 +43,7 @@ type Daemon interface {
 
 type server struct {
 	daemon Daemon
+	cfg    SessionConfig
 	mcp    *mcp.Server
 
 	toolCalled func(name string, failed bool)
@@ -57,7 +57,7 @@ type server struct {
 
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
-	return newServer(daemon, version).serve(ctx, in, out)
+	return newServer(daemon, SessionConfigFromEnv(), version).serve(ctx, in, out)
 }
 
 // ServeRender answers MCP messages with html_render as the only tool, for a
@@ -65,7 +65,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 // an AO Cloud worker, whose daemon stand-in publishes through its control
 // plane. The tool, its arguments and its answers are html_render's here.
 func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
-	s := &server{daemon: daemon}
+	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
@@ -78,18 +78,18 @@ func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return s.mcp.Run(ctx, transport)
 }
 
-func newServer(daemon Daemon, version string) *server {
-	s := &server{daemon: daemon}
+func newServer(daemon Daemon, cfg SessionConfig, version string) *server {
+	s := &server{daemon: daemon, cfg: cfg}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+	if s.cfg.sessionID() != "" {
 		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
-		if strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")) != "" {
-			mcp.AddTool(s.mcp, browserTool, callBrowser)
+		if strings.TrimSpace(s.cfg.BrowserCapability) != "" {
+			mcp.AddTool(s.mcp, browserTool, s.callBrowser)
 		}
 	}
 	s.addCatalogTools()
@@ -114,7 +114,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
+	if IsFixedTool(name) && (s.cfg.Canvas || !isCanvasTool(name)) {
 		return name
 	}
 	s.cuaMu.Lock()
@@ -160,7 +160,7 @@ type mcpToolArgs struct {
 }
 
 // readMCPToolArgs decodes a call's arguments and returns the session it acts in.
-func readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
+func (s *server) readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
 	raw := req.Params.Arguments
 	var args mcpToolArgs
 	if len(raw) > 0 {
@@ -171,7 +171,7 @@ func readMCPToolArgs(req *mcp.CallToolRequest) (mcpToolArgs, string, error) {
 	if utf8.RuneCountInString(args.HTML) > maxMCPHTMLChars || len(args.HTML) > MaxRenderFileBytes {
 		return args, "", errors.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, MaxRenderFileBytes)
 	}
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	sessionID := s.cfg.sessionID()
 	if sessionID == "" {
 		return args, "", errors.New("ao mcp must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")
 	}
@@ -217,7 +217,7 @@ func mcpText(text string) *mcp.TextContent {
 }
 
 func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, sessionID, err := readMCPToolArgs(req)
+	args, sessionID, err := s.readMCPToolArgs(req)
 	if err != nil {
 		return mcpToolError(err), nil
 	}
@@ -253,7 +253,7 @@ func (s *server) callHTMLPreview(ctx context.Context, req *mcp.CallToolRequest) 
 }
 
 func (s *server) callHTMLRender(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, sessionID, err := readMCPToolArgs(req)
+	args, sessionID, err := s.readMCPToolArgs(req)
 	if err != nil {
 		return mcpToolError(err), nil
 	}

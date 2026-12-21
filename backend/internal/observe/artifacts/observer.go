@@ -18,8 +18,9 @@ const DefaultTickInterval = 30 * time.Second
 
 // Config controls artifact-output reconciliation polling.
 type Config struct {
-	Tick   time.Duration
-	Logger *slog.Logger
+	Tick       time.Duration
+	StartDelay time.Duration
+	Logger     *slog.Logger
 }
 
 type sessionSource interface {
@@ -38,22 +39,24 @@ type versionSink interface {
 // persists a resulting OutputType change through the sink, and hands the
 // session to the version sink.
 type Observer struct {
-	sessions sessionSource
-	sink     outputTypeSink
-	versions versionSink
-	tick     time.Duration
-	logger   *slog.Logger
+	sessions   sessionSource
+	sink       outputTypeSink
+	versions   versionSink
+	tick       time.Duration
+	startDelay time.Duration
+	logger     *slog.Logger
 }
 
 // New builds an artifact-output observer. A nil versions sink captures no
 // versions.
 func New(sessions sessionSource, sink outputTypeSink, versions versionSink, cfg Config) *Observer {
 	o := &Observer{
-		sessions: sessions,
-		sink:     sink,
-		versions: versions,
-		tick:     cfg.Tick,
-		logger:   cfg.Logger,
+		sessions:   sessions,
+		sink:       sink,
+		versions:   versions,
+		tick:       cfg.Tick,
+		startDelay: cfg.StartDelay,
+		logger:     cfg.Logger,
 	}
 	if o.tick <= 0 {
 		o.tick = DefaultTickInterval
@@ -66,7 +69,7 @@ func New(sessions sessionSource, sink outputTypeSink, versions versionSink, cfg 
 
 // Start runs polling until the context is canceled.
 func (o *Observer) Start(ctx context.Context) <-chan struct{} {
-	return observe.StartPollLoop(ctx, o.tick, o.Poll, o.logger, "artifact output observer")
+	return observe.StartStaggeredPollLoop(ctx, o.tick, o.startDelay, o.Poll, o.logger, "artifact output observer")
 }
 
 // Poll reconciles every non-terminated session so a session whose agent

@@ -109,6 +109,7 @@ type Config struct {
 	// DerivedDataDir is Xcode's DerivedData folder; empty is Xcode's default,
 	// on macOS only.
 	DerivedDataDir string
+	ReapStartDelay time.Duration
 	Now            func() time.Time
 }
 
@@ -592,9 +593,10 @@ func New(cfg Config) *Service {
 		s.stopReaper = stop
 		s.reaperDone = make(chan struct{})
 		every := reapEvery
+		startDelay := cfg.ReapStartDelay
 		go func() {
 			defer close(s.reaperDone)
-			s.reap(ctx, every)
+			s.reap(ctx, every, startDelay)
 		}()
 		if cfg.Workspaces != nil {
 			s.background.Add(1)
@@ -604,14 +606,19 @@ func New(cfg Config) *Service {
 	return s
 }
 
-func (s *Service) reap(ctx context.Context, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
+func (s *Service) reap(ctx context.Context, every, startDelay time.Duration) {
+	firstWait := every
+	if startDelay > 0 {
+		firstWait += startDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
+			timer.Reset(every)
 			pass, cancel := context.WithTimeout(ctx, every)
 			s.pruneEnded(pass)
 			cancel()

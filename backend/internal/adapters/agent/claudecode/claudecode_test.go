@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -1950,4 +1951,48 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
 		}
 	})
+}
+
+func TestClaudeInChromeArgsCacheInvalidatesOnFileEdit(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude.json")
+	env := map[string]string{claudeConfigDirEnv: dir}
+	chrome := map[string]any{"chrome": nil}
+
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("missing file: got %#v, want nil", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after create enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after edit disabled: got %#v, want nil", got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"claudeInChromeDefaultEnabled":true }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nextMod := info.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(path, nextMod, nextMod); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, chrome) {
+		t.Fatalf("after same-size mtime edit enabled: got %#v, want %#v", got, chrome)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeInChromeArgs(env, ""); got != nil {
+		t.Fatalf("after remove: got %#v, want nil", got)
+	}
 }

@@ -54,7 +54,7 @@ var readOnlyCuaTools = map[string]bool{"list_windows": true, "get_window_state":
 // (Cua Driver not installed); the list is asked for again on the next
 // tools/list or tools/call.
 func (s *server) loadCuaTools(ctx context.Context) {
-	if os.Getenv(config.EnvComputerUse) != "1" {
+	if !s.cfg.ComputerUse {
 		return
 	}
 	s.cuaMu.Lock()
@@ -112,6 +112,13 @@ func ComputerCall(tool string, arguments map[string]any) cuaCallRequest {
 	}
 }
 
+func (s *server) computerCall(tool string, arguments map[string]any) cuaCallRequest {
+	return cuaCallRequest{
+		Tool: tool, Arguments: arguments, SessionID: s.cfg.sessionID(),
+		Target: strings.TrimSpace(s.cfg.ComputerUseTarget),
+	}
+}
+
 // callCua runs one Cua Driver tool through the daemon and returns its result
 // as text (the window line, the tree or the diff, and the stale snapshots)
 // with each screenshot as an image.
@@ -122,7 +129,7 @@ func (s *server) callCua(ctx context.Context, tool string, raw json.RawMessage) 
 			return mcpToolError(errors.Errorf("invalid arguments: %w", err))
 		}
 	}
-	request := ComputerCall(tool, arguments)
+	request := s.computerCall(tool, arguments)
 	var response cuaCallResponse
 	if err := s.daemon.PostJSON(ctx, "computer-use/call", request, &response); err != nil {
 		return mcpToolError(err)

@@ -29,6 +29,7 @@ const quietAfter = 5 * time.Minute
 type Config struct {
 	DataDir     string
 	Tick        time.Duration
+	StartDelay  time.Duration
 	StaleAfter  time.Duration
 	OutputLines int
 	Clock       func() time.Time
@@ -70,6 +71,7 @@ type Observer struct {
 	runtime     outputReader
 	agents      ports.AgentResolver
 	tick        time.Duration
+	startDelay  time.Duration
 	staleAfter  time.Duration
 	outputLines int
 	clock       func() time.Time
@@ -103,6 +105,7 @@ func New(sessions sessionSource, sink activitySink, runtime outputReader, agents
 		runtime:     runtime,
 		agents:      agents,
 		tick:        cfg.Tick,
+		startDelay:  cfg.StartDelay,
 		staleAfter:  cfg.StaleAfter,
 		outputLines: cfg.OutputLines,
 		clock:       cfg.Clock,
@@ -136,7 +139,7 @@ func New(sessions sessionSource, sink activitySink, runtime outputReader, agents
 // Start runs polling until the context is canceled.
 func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 	if o.startAfter == nil {
-		return observe.StartPollLoop(ctx, o.tick, o.Poll, o.logger, "activity observer")
+		return observe.StartStaggeredPollLoop(ctx, o.tick, o.startDelay, o.Poll, o.logger, "activity observer")
 	}
 	done := make(chan struct{})
 	go func() {
@@ -146,7 +149,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 			return
 		case <-o.startAfter:
 		}
-		<-observe.StartPollLoop(ctx, o.tick, o.Poll, o.logger, "activity observer")
+		<-observe.StartStaggeredPollLoop(ctx, o.tick, o.startDelay, o.Poll, o.logger, "activity observer")
 	}()
 	return done
 }

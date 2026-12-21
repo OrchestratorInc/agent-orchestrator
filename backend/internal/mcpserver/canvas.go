@@ -12,8 +12,6 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
 )
 
 // The design canvas tools: the agent draws frames (self-contained HTML pages)
@@ -73,11 +71,18 @@ const maxCanvasFramesPerCall = 20
 const maxCanvasFrameBytes = 2 << 20
 
 func canvasSessionPath() (string, error) {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	return canvasSessionPathFor(strings.TrimSpace(os.Getenv("AO_SESSION_ID")))
+}
+
+func canvasSessionPathFor(sessionID string) (string, error) {
 	if sessionID == "" {
 		return "", errors.New("ao mcp must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")
 	}
 	return "sessions/" + url.PathEscape(sessionID) + "/canvas", nil
+}
+
+func (s *server) canvasSessionPath() (string, error) {
+	return canvasSessionPathFor(s.cfg.sessionID())
 }
 
 func decodeArgs(raw json.RawMessage, out any) error {
@@ -99,7 +104,7 @@ func mcpJSON(v any) (*mcp.TextContent, error) {
 }
 
 func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -115,7 +120,7 @@ func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 }
 
 func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -221,7 +226,7 @@ func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 
 // callCanvasEditFrame changes part of a frame's page without resending it.
 func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -293,7 +298,7 @@ func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
 // canvasFrameShot renders a frame's page at its own width: the screenshot and
 // a short report, or a note when it cannot (the desktop app is closed).
 func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []mcp.Content {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	sessionID := s.cfg.sessionID()
 	width := min(max(frame.Width, 240), 1600)
 	resp, _, err := s.postRenderCheck(ctx, sessionID, staticFramePage(html), width)
 	if err != nil {
@@ -331,7 +336,7 @@ func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html st
 }
 
 func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -355,7 +360,7 @@ func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage
 // callCanvasScreenshot renders one frame at its own width in the desktop app,
 // the way html_preview checks a page.
 func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -390,7 +395,7 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 }
 
 func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -415,7 +420,7 @@ func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMess
 }
 
 func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -576,10 +581,6 @@ var canvasTools = []*mcp.Tool{
 	},
 }
 
-// canvasOffered reports whether this session's tool server offers the canvas
-// tools: the design canvas (Developer mode) was on as the session started.
-func canvasOffered() bool { return os.Getenv(config.EnvCanvas) == "1" }
-
 var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) *mcp.CallToolResult{
 	"canvas_read": func(s *server, ctx context.Context, _ json.RawMessage) *mcp.CallToolResult {
 		return s.callCanvasRead(ctx)
@@ -594,7 +595,7 @@ var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) 
 
 // addCanvasTools lists the canvas tools when the canvas is on.
 func (s *server) addCanvasTools() {
-	if !canvasOffered() {
+	if !s.cfg.Canvas {
 		return
 	}
 	for _, tool := range canvasTools {

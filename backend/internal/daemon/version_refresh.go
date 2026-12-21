@@ -27,14 +27,15 @@ type versionRefreshSettings interface {
 // that have all moved. It runs whether or not idle hibernation is on, and a
 // moved chat is always started again right away on the new release.
 func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, log *slog.Logger) {
-	ticker := time.NewTicker(versionRefreshSweepTick)
-	defer ticker.Stop()
+	timer := time.NewTimer(versionRefreshSweepTick + 17*time.Second)
+	defer timer.Stop()
 	gauge := staleSessionsGauge{log: log}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(versionRefreshSweepTick)
 		}
 		gauge.observe(ctx, sessions)
 		policy := versionRefreshPolicy(ctx, cfg, settings)

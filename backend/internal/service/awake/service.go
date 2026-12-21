@@ -72,6 +72,8 @@ type Service struct {
 	networkCancel context.CancelFunc
 	agentCancel   context.CancelFunc
 	agentBusy     bool
+	wake          chan struct{}
+	tickInterval  time.Duration
 
 	// Reconciliation keeps failed document changes in memory; retry until durable.
 	reconcileSavePending   bool
@@ -86,7 +88,7 @@ var ErrValidation = errors.New("invalid stay-awake request")
 
 // New loads intent and ends interrupted manual requests.
 func New(ctx context.Context, store Store, host Host, bindings Bindings) (*Service, error) {
-	s := &Service{store: store, host: host, bindings: bindings, now: time.Now, deadlines: map[string]time.Time{}, downloads: map[string]bool{}, ruleMatches: map[string]ruleMatch{}}
+	s := &Service{store: store, host: host, bindings: bindings, now: time.Now, deadlines: map[string]time.Time{}, downloads: map[string]bool{}, ruleMatches: map[string]ruleMatch{}, wake: make(chan struct{}, 1)}
 	raw, err := store.LoadAwake(ctx)
 	if err != nil {
 		return nil, err
@@ -295,8 +297,10 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 		delete(s.deadlines, source.ID)
 		rollback := s.save(ctx)
 		_ = s.reconcile(ctx)
+		s.notifyWake()
 		return errors.Join(err, rollback)
 	}
+	s.notifyWake()
 	return nil
 }
 
@@ -325,7 +329,9 @@ func (s *Service) End(ctx context.Context, id string) error {
 		s.doc = previous
 		return err
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // Extend extends a finite request.
@@ -363,7 +369,9 @@ func (s *Service) Extend(ctx context.Context, id string, seconds int) error {
 			return err
 		}
 		s.deadlines[id] = end
-		return s.reconcile(ctx)
+		err := s.reconcile(ctx)
+		s.notifyWake()
+		return err
 	}
 	return invalid("awake session not found")
 }
@@ -389,7 +397,9 @@ func (s *Service) StopAll(ctx context.Context) error {
 		s.doc = previous
 		return err
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // Resume checks fresh host readings before clearing a safety stop.
@@ -414,7 +424,9 @@ func (s *Service) Resume(ctx context.Context) error {
 		s.doc = previous
 		return err
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // clearDeferredSettings returns whether a previous build enabled a policy that
@@ -505,7 +517,9 @@ func (s *Service) UpdateSettings(ctx context.Context, settings domain.AwakeSetti
 	if !settings.HotspotRecovery && s.networkCancel != nil {
 		s.networkCancel()
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // UpdateRules validates and persists activation rules.
@@ -554,7 +568,9 @@ func (s *Service) UpdateRules(ctx context.Context, rules []domain.AwakeRule) err
 		return err
 	}
 	s.refresh(ctx)
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // Downloads updates typed download heartbeats.
@@ -576,6 +592,7 @@ func (s *Service) Downloads(ids []string) error {
 	}
 	s.downloads = next
 	s.downloadsSeen = s.now()
+	s.notifyWake()
 	return nil
 }
 func (s *Service) downloadActive(id string, now time.Time) bool {
@@ -776,13 +793,38 @@ func (s *Service) reconcile(ctx context.Context) error {
 // Run reconciles requests until shutdown.
 func (s *Service) Run(ctx context.Context) {
 	s.mu.Lock()
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	wakeCh := s.wake
+	tickInterval := s.tickInterval
 	if s.needsObservations() {
 		s.refresh(ctx)
 	}
 	_ = s.reconcile(ctx)
+	ticking := s.needsTick()
 	s.mu.Unlock()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	if tickInterval <= 0 {
+		tickInterval = 5 * time.Second
+	}
+	var ticker *time.Ticker
+	var tickC <-chan time.Time
+	syncTicker := func(want bool) {
+		if want && ticker == nil {
+			ticker = time.NewTicker(tickInterval)
+			tickC = ticker.C
+		} else if !want && ticker != nil {
+			ticker.Stop()
+			ticker = nil
+			tickC = nil
+		}
+	}
+	syncTicker(ticking)
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -802,7 +844,12 @@ func (s *Service) Run(ctx context.Context) {
 			s.mu.Unlock()
 			s.workers.Wait()
 			return
-		case <-ticker.C:
+		case <-wakeCh:
+			s.mu.Lock()
+			ticking = s.needsTick()
+			s.mu.Unlock()
+			syncTicker(ticking)
+		case <-tickC:
 			s.mu.Lock()
 			if s.needsObservations() {
 				s.refresh(ctx)
@@ -810,7 +857,9 @@ func (s *Service) Run(ctx context.Context) {
 			_ = s.reconcile(ctx)
 			task := s.networkTask(ctx)
 			agent := s.agentTask(ctx)
+			ticking = s.needsTick()
 			s.mu.Unlock()
+			syncTicker(ticking)
 			if agent != nil {
 				s.workers.Add(1)
 				go func() { defer s.workers.Done(); s.runAgent(ctx, *agent) }()
@@ -1137,6 +1186,40 @@ func (s *Service) needsObservations() bool {
 	return false
 }
 
+func (s *Service) hasOpenTimedOrBoundSessions() bool {
+	for _, source := range s.doc.Sessions {
+		if source.EndedAt != nil {
+			continue
+		}
+		if _, finite := s.deadlines[source.ID]; finite || source.Scope == "session" || source.Mode == "app" || source.Mode == "download" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) needsTick() bool {
+	if s.needsObservations() || s.reconcileSavePending || s.host.Active() || len(s.activeRules) > 0 || s.hasOpenTimedOrBoundSessions() {
+		return true
+	}
+	for _, rule := range s.doc.Rules {
+		if rule.Suppressed {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) notifyWake() {
+	if s.wake == nil {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // ObserveStatus refreshes settings-page observations at a bounded rate.
 func (s *Service) ObserveStatus(ctx context.Context) domain.AwakeState {
 	s.mu.Lock()
@@ -1196,9 +1279,11 @@ func (s *Service) RevokeLowPower(ctx context.Context) error {
 		return err
 	}
 	if err := s.reconcile(ctx); err != nil {
+		s.notifyWake()
 		s.mu.Unlock()
 		return err
 	}
+	s.notifyWake()
 	s.powerAuthorizationBusy = true
 	s.mu.Unlock()
 	defer s.finishPowerAuthorization(ctx)

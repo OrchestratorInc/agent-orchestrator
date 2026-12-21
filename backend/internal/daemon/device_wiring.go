@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	localdevice "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/device/local"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/devices"
@@ -38,8 +39,9 @@ func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger)
 			}
 			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, Terminated: sess.IsTerminated}, nil
 		},
-		Workspaces: deviceWorkspaces(sessions),
-		Log:        log,
+		Workspaces:     deviceWorkspaces(sessions),
+		ReapStartDelay: 26 * time.Second,
+		Log:            log,
 	})
 }
 
