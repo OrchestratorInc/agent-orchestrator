@@ -193,7 +193,7 @@ export type OrchestratorLink = {
 	latestMessage?: string;
 	/** A reply the person hasn't read yet. */
 	unread?: boolean;
-	/** When the chat last moved: a message either way, else its last event. */
+	/** When the chat last moved: its latest message either way, else its last event. */
 	activityAt?: string | null;
 };
 
@@ -483,7 +483,8 @@ function mapOrchestrator(s: WireSession, projectName: string, identity?: Orchest
 		isRestorable: !!s.isTerminated,
 		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
-		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt, s.lastEventAt, s.updatedAt),
+		// Messages first: a restart or a status change moves its event times, not its conversation.
+		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
 }
 

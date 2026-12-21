@@ -143,6 +143,19 @@ describe("mobile Chat API boundaries", () => {
 		expect(result.orchestrators.find((o) => o.id === "o-2")).not.toHaveProperty("identity");
 	});
 
+	it("dates an orchestrator by its conversation, not by a restart", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [
+				{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat", replyAt: "2026-12-21T10:00:00Z", updatedAt: "2026-12-21T12:00:00Z", latestMessage: " Both green. ", unread: true },
+				{ id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat", updatedAt: "2026-12-21T12:00:00Z" },
+			] }))
+			.mockResolvedValueOnce(response({ projects: [] }));
+		const { orchestrators } = await getSessions(cfg);
+		expect(orchestrators.find((o) => o.id === "o-1")).toMatchObject({ activityAt: "2026-12-21T10:00:00Z", latestMessage: "Both green.", unread: true });
+		expect(orchestrators.find((o) => o.id === "o-2")?.activityAt).toBe("2026-12-21T12:00:00Z");
+	});
+
 	it("creates an orchestrator in its own folder with its identity set up", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(response({ project: { id: "p-9" } }, 201));
 		await expect(createOrchestratorProject(cfg, { name: " PR Reviewer ", color: "violet.listener", objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" })).resolves.toBe("p-9");
