@@ -735,22 +735,38 @@ func TestCancelReceiveRequiresChatShutdown(t *testing.T) {
 	}
 }
 
-func TestTransferMatchesARenamedRepositoryByItsCurrentName(t *testing.T) {
+func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
 	m, store, ws, _ := newMoveManager(t)
-	store.renames = []domain.RepositoryRename{{Host: "github.com", OldName: "untrivial-ai/agent-orchestrator", Name: "orchestratorinc/agent-orchestrator"}}
+	rename := []domain.RepositoryRename{{Host: "github.com", OldName: "untrivial-ai/agent-orchestrator", Name: "orchestratorinc/agent-orchestrator"}}
+	store.renames = rename
 	store.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", RepoOriginURL: "https://github.com/Untrivial-ai/agent-orchestrator.git"}
 	sent, err := m.PrepareTransfer(ctx, "mer-1", "trrename1", toB, false)
-	if err != nil || sent.RepoKey != "github.com/orchestratorinc/agent-orchestrator" {
-		t.Fatalf("prepare key = %q, %v; want the current name", sent.RepoKey, err)
+	if err != nil || sent.RepoKey != "github.com/untrivial-ai/agent-orchestrator" || sent.CurrentRepoKey != "github.com/orchestratorinc/agent-orchestrator" {
+		t.Fatalf("prepare keys = %q, %q, %v; want the old and the current name", sent.RepoKey, sent.CurrentRepoKey, err)
 	}
 
 	m.agents = singleAgent{agent: &recordingAgent{}}
-	store.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: "git@github.com:Untrivial-ai/agent-orchestrator.git"}
 	ws.head = strings.Repeat("a", 40)
-	if _, err := m.ReceiveTransfer(ctx, "web", domain.SessionTransfer{
-		TransferID: "trrecv001", RepoKey: "github.com/orchestratorinc/agent-orchestrator", Branch: "feat/x", HeadSHA: ws.head,
-		Harness: domain.HarnessCodex, HandoffNote: "NOTE",
-	}, ""); err != nil {
-		t.Fatalf("receive into a project on the old name: %v", err)
+	for i, tc := range []struct {
+		origin  string
+		renames []domain.RepositoryRename
+		keys    [2]string
+		want    error
+	}{
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
+		{"git@github.com:Untrivial-ai/agent-orchestrator.git", rename, [2]string{"github.com/orchestratorinc/agent-orchestrator"}, nil},
+		{"https://github.com/acme/web.git", rename, [2]string{sent.RepoKey, sent.CurrentRepoKey}, ErrTransferRepoMismatch},
+	} {
+		id := "web" + string(rune('a'+i))
+		store.renames = tc.renames
+		store.projects[id] = domain.ProjectRecord{ID: id, Path: "/repo/" + id, RepoOriginURL: tc.origin}
+		_, err := m.ReceiveTransfer(ctx, domain.ProjectID(id), domain.SessionTransfer{
+			TransferID: "trrecv00" + string(rune('a'+i)), RepoKey: tc.keys[0], CurrentRepoKey: tc.keys[1], Branch: "feat/x", HeadSHA: ws.head,
+			Harness: domain.HarnessCodex, HandoffNote: "NOTE",
+		}, "")
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("case %d: receive into %s = %v, want %v", i, tc.origin, err, tc.want)
+		}
 	}
 }

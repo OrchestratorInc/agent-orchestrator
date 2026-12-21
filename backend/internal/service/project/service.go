@@ -211,6 +211,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		} else {
 			folderMissing = !exists
 		}
+		key := summaryRepoKey(row)
 		out = append(out, Summary{
 			ID:                domain.ProjectID(row.ID),
 			Name:              projectDisplayName(row),
@@ -220,7 +221,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
-			RepoKey:           summaryRepoKey(row, renames),
+			RepoKey:           key,
+			CurrentRepoKey:    domain.RenamedRepoKey(key, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})
@@ -234,11 +236,11 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	return out, nil
 }
 
-func summaryRepoKey(row domain.ProjectRecord, renames []domain.RepositoryRename) string {
+func summaryRepoKey(row domain.ProjectRecord) string {
 	if row.Kind.WithDefault() != domain.ProjectKindSingleRepo || row.RepoOriginURL == "" {
 		return ""
 	}
-	return domain.RenamedRepoKey(domain.TransferRepoKey(row.RepoOriginURL), renames)
+	return domain.TransferRepoKey(row.RepoOriginURL)
 }
 
 // Get returns one active project by id.

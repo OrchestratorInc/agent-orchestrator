@@ -25,11 +25,11 @@ export function useMoveTargets(session: { hostId?: string; workspaceId: string }
 	if (!session) return { targets: [] };
 	const sourceHost = session.hostId ?? LOCAL_HOST;
 	const workspaces = sourceHost === LOCAL_HOST ? local : remote.filter((workspace) => workspace.hostId === sourceHost);
-	const repoKey = workspaces.find((workspace) => workspace.id === session.workspaceId)?.repoKey;
+	const repo = workspaces.find((workspace) => workspace.id === session.workspaceId);
 	const runsOrchestrator = (hostId: string, projectId: string) =>
 		(hostId === LOCAL_HOST ? local : remote.filter((workspace) => workspace.hostId === hostId))
 			.find((workspace) => workspace.id === projectId)?.sessions.some((other) => isOrchestratorSession(other) && sessionIsActive(other)) ?? false;
-	const targets: (MoveTarget & { projectName: string; orchestrator: boolean })[] = projectsWithRepo(local, remote, repoKey)
+	const targets: (MoveTarget & { projectName: string; orchestrator: boolean })[] = projectsWithRepo(local, remote, repo)
 		.filter((project) => project.hostId !== sourceHost)
 		.map((project) => ({
 			...project,

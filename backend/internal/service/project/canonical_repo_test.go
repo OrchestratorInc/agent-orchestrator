@@ -111,7 +111,7 @@ func TestManager_WarmCanonicalReposLooksUpOnlyGitHubOrigins(t *testing.T) {
 	}
 }
 
-func TestManager_ListKeysRenamedRepoByCurrentName(t *testing.T) {
+func TestManager_ListKeysRenamedRepoByBothNames(t *testing.T) {
 	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
 	store, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
@@ -137,18 +137,18 @@ func TestManager_ListKeysRenamedRepoByCurrentName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	got := map[string]string{}
+	got := map[string][2]string{}
 	for _, p := range list {
-		got[string(p.ID)] = p.RepoKey
+		got[string(p.ID)] = [2]string{p.RepoKey, p.CurrentRepoKey}
 	}
-	want := map[string]string{
-		"old": "github.com/orchestratorinc/agent-orchestrator",
-		"new": "github.com/orchestratorinc/agent-orchestrator",
-		"web": "github.com/acme/web",
+	want := map[string][2]string{
+		"old": {"github.com/untrivial-ai/agent-orchestrator", "github.com/orchestratorinc/agent-orchestrator"},
+		"new": {"github.com/orchestratorinc/agent-orchestrator", ""},
+		"web": {"github.com/acme/web", ""},
 	}
-	for id, key := range want {
-		if got[id] != key {
-			t.Fatalf("RepoKey[%s] = %q, want %q (all: %v)", id, got[id], key, got)
+	for id, keys := range want {
+		if got[id] != keys {
+			t.Fatalf("keys[%s] = %q, want %q (all: %v)", id, got[id], keys, got)
 		}
 	}
 }

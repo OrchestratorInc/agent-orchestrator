@@ -275,10 +275,12 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		branch = ""
 	}
 	renames, _ := m.store.ListRepositoryRenames(ctx)
+	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
 		TransferID:      transferID,
 		Source:          domain.SessionTransferSource{SessionID: id},
-		RepoKey:         domain.RenamedRepoKey(domain.TransferRepoKey(project.RepoOriginURL), renames),
+		RepoKey:         repoKey,
+		CurrentRepoKey:  domain.RenamedRepoKey(repoKey, renames),
 		Branch:          branch,
 		HeadSHA:         head,
 		PreservedRef:    remoteRef,
@@ -837,8 +839,8 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
 	}
 	renames, _ := m.store.ListRepositoryRenames(ctx)
-	key := domain.RenamedRepoKey(domain.TransferRepoKey(project.RepoOriginURL), renames)
-	if key == "" || key != domain.RenamedRepoKey(t.RepoKey, renames) {
+	key := domain.TransferRepoKey(project.RepoOriginURL)
+	if !domain.RepoKeysMatch([]string{key, domain.RenamedRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey}) {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {
