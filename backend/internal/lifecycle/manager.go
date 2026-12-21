@@ -835,7 +835,7 @@ retryProjection:
 	staleBeforeIdle := !s.Timestamp.IsZero() &&
 		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
 		s.Timestamp.Before(rec.Activity.LastActivityAt)
-	parentAt := parentActivityTimestamp(rec)
+	parentAt := parentActivityTimestamp(rec, s.LaunchID)
 	staleBeforeParent := s.SubagentID == "" && !s.Timestamp.IsZero() &&
 		!parentAt.IsZero() && s.Timestamp.Before(parentAt)
 	resetConversationCheckpoint :=

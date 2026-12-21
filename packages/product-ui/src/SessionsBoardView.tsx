@@ -363,15 +363,20 @@ export function SessionCardView({
 		>
 			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
 			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
-			<span
-				aria-label={statusTitle}
-				className="min-w-0 truncate focus-visible:underline"
-				tabIndex={statusPresentation?.title ? 0 : undefined}
-				title={statusTitle}
-			>
-				{renderedStatusLabel}
-				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
-			</span>
+			{statusTitle ? (
+				<span className="min-w-0 truncate" title={statusTitle}>
+					<span className="sr-only">{statusTitle}</span>
+					<span aria-hidden="true">
+						{renderedStatusLabel}
+						{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+					</span>
+				</span>
+			) : (
+				<span className="min-w-0 truncate">
+					{renderedStatusLabel}
+					{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+				</span>
+			)}
 		</span>
 	);
 	const metrics = (

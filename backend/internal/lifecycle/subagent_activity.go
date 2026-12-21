@@ -41,7 +41,10 @@ type subagentActivityFacts struct {
 	PendingEndAt    int64                        `json:"pendingEndAt,omitempty"`
 }
 
-func parentActivityTimestamp(rec domain.SessionRecord) time.Time {
+func parentActivityTimestamp(rec domain.SessionRecord, launchID string) time.Time {
+	if rec.FirstSignalAt.IsZero() {
+		return time.Time{}
+	}
 	var raw string
 	switch rec.Harness {
 	case domain.HarnessClaudeCode:
@@ -56,6 +59,9 @@ func parentActivityTimestamp(rec domain.SessionRecord) time.Time {
 	}
 	var facts subagentActivityFacts
 	if err := json.Unmarshal([]byte(raw), &facts); err != nil || facts.ParentAt <= 0 {
+		return time.Time{}
+	}
+	if launchID != "" && facts.LaunchID != "" && facts.LaunchID != launchID {
 		return time.Time{}
 	}
 	return time.Unix(0, facts.ParentAt)
