@@ -2971,7 +2971,10 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 			{ID: "c3", Author: "Owner", Body: "Fixed in abc123", CreatedAt: after},
 			{ID: "c4", Author: "bob", Body: "before the session", CreatedAt: before},
 		}}
-		return New(st, msg), st, msg
+		m := New(st, msg)
+		// AO first looks at the PR's discussion as the session starts.
+		m.clock = func() time.Time { return started }
+		return m, st, msg
 	}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewNone}
 	// A terminal session gets its due items joined in one paste; count items.
@@ -2985,7 +2988,7 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(sent(msg)), strings.Join(sent(msg), "\n---\n"))
 	}
 	for i, want := range []string{"A review comment from @owner is on your PR.", "A comment from @bob is on your PR."} {
-		if !strings.HasPrefix(sent(msg)[i], want) || !strings.Contains(sent(msg)[i], "or reply on the PR if you disagree") {
+		if !strings.HasPrefix(sent(msg)[i], want) || !strings.Contains(sent(msg)[i], "otherwise reply on the PR. Do not push only to acknowledge it.") {
 			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, sent(msg)[i], want)
 		}
 	}
@@ -3006,15 +3009,47 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if len(sent(msg)) != 3 || !strings.Contains(sent(msg)[2], "nil and empty") {
 		t.Fatalf("an edited comment was not sent once more: %v", sent(msg))
 	}
-	// Delivered revisions do not use up the retry budget of later ones.
-	for i, body := range []string{"rev 3", "rev 4", "rev 5"} {
-		st.details["pr1"].Conversation[0].Body = body
-		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-			t.Fatal(err)
-		}
-		if len(sent(msg)) != 4+i || !strings.Contains(sent(msg)[3+i], body) {
-			t.Fatalf("revision %q was not sent: %v", body, sent(msg))
-		}
+	// Two revisions of a comment are sent; later edits (a reporter's sticky
+	// comment rewritten after each push, say) are not.
+	st.details["pr1"].Conversation[0].Body = "rev 3"
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 {
+		t.Fatalf("a third revision was sent: %v", sent(msg))
+	}
+
+	// A body that is only a command or a mention is for a tool, not the agent.
+	d := st.details["pr1"]
+	d.Conversation = append(d.Conversation,
+		domain.PullRequestConversationComment{ID: "c7", Author: "carol", Body: "@coderabbitai review", CreatedAt: after},
+		domain.PullRequestConversationComment{ID: "c8", Author: "carol", Body: "/retest", CreatedAt: after})
+	st.details["pr1"] = d
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 {
+		t.Fatalf("a command-only comment was sent: %v", sent(msg))
+	}
+
+	// After an upgrade AO first looks at the discussion now: what was already
+	// there is history, and only what comes after it is sent.
+	m, st, msg = setup(true)
+	m.clock = func() time.Time { return after.Add(time.Hour) }
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("feedback from before AO's first look was sent: %v", sent(msg))
+	}
+	st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+		{ID: "c9", Author: "bob", Body: "one more thing", CreatedAt: after.Add(2 * time.Hour)},
+	}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(msg); len(got) != 1 || !strings.Contains(got[0], "one more thing") {
+		t.Fatalf("a comment after AO's first look was not sent: %v", got)
 	}
 
 	// A review AO's reviewer posted carries its marker before the pass records
@@ -3039,17 +3074,34 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	if !m.HasHeldFeedback("pr1") {
 		t.Fatal("the author's review held for the pass was not reported held")
 	}
-	// The pass records r7 as its review: the author's own review goes out and
-	// AO's does not.
+	// The pass records r7 as its review. The review sweep re-runs the held PR
+	// from stored state, with no new observation: the author's own review goes
+	// out and AO's does not.
 	st.runs[len(st.runs)-1] = domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "r7"}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-		t.Fatal(err)
-	}
+	m.SweepReviewDoneNotices(ctx)
 	if len(sent(msg)) != 3 || !strings.HasPrefix(sent(msg)[2], "A review comment from @owner") || strings.Contains(sent(msg)[2], "findings") {
 		t.Fatalf("after the pass want only the owner's review added: %v", sent(msg))
 	}
 	if m.HasHeldFeedback("pr1") {
 		t.Fatal("feedback still held after the pass recorded its review")
+	}
+
+	// A session that exits while a review is held drops the hold, so nothing
+	// keeps re-running its PR.
+	m, st, _ = setup(true)
+	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if !m.HasHeldFeedback("pr1") {
+		t.Fatal("the owner's review during a pass was not held")
+	}
+	exited := st.sessions["mer-1"]
+	exited.Activity.State = domain.ActivityExited
+	st.sessions["mer-1"] = exited
+	m.SweepReviewDoneNotices(ctx)
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("an exited session's PR is still held")
 	}
 
 	// A session waiting on input gets nothing; its queued feedback goes once
@@ -3096,6 +3148,21 @@ func TestPRObservation_DiscussionFeedback(t *testing.T) {
 	}
 	if len(sent(msg)) != 2 {
 		t.Fatalf("retry sent %v, want both", sent(msg))
+	}
+
+	// On a claimed PR the agent posts as the viewer, not the PR author: the
+	// viewer's own comment is skipped and the author's comment is feedback.
+	m, st, msg = setup(true)
+	st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+		{ID: "c5", Author: "me", Body: "Fixed in abc123", CreatedAt: after},
+		{ID: "c6", Author: "owner", Body: "please keep the old flag", CreatedAt: after},
+	}}
+	if err := m.applyPRObservation(ctx, "mer-1", o, &ports.SCMObservation{Viewer: "Me"}); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(sent(msg), "\n---\n")
+	if strings.Contains(got, "Fixed in abc123") || !strings.Contains(got, "please keep the old flag") {
+		t.Fatalf("want the author's comment and not the viewer's own, got:\n%s", got)
 	}
 
 	// A failed conversation read still sends the rest and reports the error.
@@ -6456,5 +6523,16 @@ func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
 				t.Fatalf("replies = %v, want none", st.replies)
 			}
 		})
+	}
+}
+
+// A cut comment body says so, pointing the agent at the link.
+func TestConversationCommentMessageNotesATruncatedBody(t *testing.T) {
+	msg := formatConversationCommentMessage(domain.PullRequestConversationComment{Author: "bob", Body: "start", BodyTruncated: true, URL: "https://x/1"})
+	if !strings.Contains(msg, "start\n(truncated, see the link)") {
+		t.Fatalf("message lacks the truncation note:\n%s", msg)
+	}
+	if strings.Contains(formatConversationCommentMessage(domain.PullRequestConversationComment{Author: "bob", Body: "whole"}), "truncated") {
+		t.Fatal("a whole body was marked truncated")
 	}
 }

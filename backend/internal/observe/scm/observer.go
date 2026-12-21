@@ -115,13 +115,6 @@ type Lifecycle interface {
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
-// heldFeedbackReporter is an optional Lifecycle extension: it reports a PR
-// whose discussion feedback was held while its session needed input, which
-// only another lifecycle run can send.
-type heldFeedbackReporter interface {
-	HasHeldFeedback(prURL string) bool
-}
-
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
 }
@@ -315,6 +308,10 @@ type Observer struct {
 	branchStates BranchStateReconciler
 	// forceMu guards forcedReviews, pendingLifecycle, runCtx, stopped, refreshInFlight, refreshPending, and refreshWake.
 	forceMu sync.Mutex
+	// viewers is the login each provider key's credentials act as, from the
+	// poll's identity pass; guarded by viewersMu.
+	viewersMu sync.Mutex
+	viewers   map[string]string
 	// forcedReviews holds PR URLs whose metadata and review threads the next
 	// poll fetches regardless of guards and review cadence. Each request is
 	// consumed by exactly one poll, whatever its outcome.
@@ -914,6 +911,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
+	obs.Viewer = o.viewerLogin(obs.Provider, obs.Host)
 	local, err := o.latestLocalPR(writeCtx, subj)
 	if err != nil {
 		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
@@ -951,9 +949,6 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 			}
 		}
 		o.clearPendingLifecycle(local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
-		if relay {
-			o.keepHeldFeedbackPending(firstNonEmpty(local.URL, prepared.PR.URL), prepared.PR.URL, local.URL)
-		}
 		return dispatchUnchanged
 	}
 	finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
@@ -1003,26 +998,26 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		}
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
-	if !prepared.PR.Merged && !prepared.PR.Closed {
-		o.keepHeldFeedbackPending(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL), prepared.PR.URL, finalPR.URL, local.URL)
-	}
 	return dispatchApplied
 }
 
-// keepHeldFeedbackPending keeps the lifecycle pending for a PR whose
-// discussion feedback was held for a session that needed input, so unchanged
-// polls run it again and send the feedback once the session can take it.
-func (o *Observer) keepHeldFeedbackPending(pendingURL string, urls ...string) {
-	reporter, ok := o.lifecycle.(heldFeedbackReporter)
-	if !ok {
-		return
+// rememberViewer records the login provider key ik's credentials act as.
+func (o *Observer) rememberViewer(ik, login string) {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	if o.viewers == nil {
+		o.viewers = map[string]string{}
 	}
-	for _, u := range urls {
-		if u != "" && reporter.HasHeldFeedback(u) {
-			o.markPendingLifecycle(pendingURL)
-			return
-		}
-	}
+	o.viewers[ik] = login
+}
+
+// viewerLogin is the login the SCM credentials act as for provider and host,
+// as the last identity pass resolved it, so the lifecycle can tell the
+// agent's own comments apart; empty if unknown.
+func (o *Observer) viewerLogin(provider, host string) string {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	return o.viewers[identityKey(provider, host)]
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.
@@ -1994,6 +1989,9 @@ func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []session
 			continue
 		}
 		id.Login = strings.TrimSpace(id.Login)
+		if id.Login != "" {
+			o.rememberViewer(ik, id.Login)
+		}
 		if !id.Human || id.Login == "" {
 			continue
 		}

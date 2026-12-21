@@ -1,7 +1,7 @@
 package domain
 
 import (
-	"strings"
+	"regexp"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -362,7 +362,11 @@ func ReviewRunMarker(runID string) string {
 	return reviewRunMarkerPrefix + runID + " -->"
 }
 
+// reviewRunMarkerPattern is a whole marker, so a person's review that quotes
+// only its prefix is not taken for AO's.
+var reviewRunMarkerPattern = regexp.MustCompile(`<!-- ao-review-run:[^\s>]* -->`)
+
 // HasReviewRunMarker reports whether a provider review body is AO's reviewer's.
 func HasReviewRunMarker(body string) bool {
-	return strings.Contains(body, reviewRunMarkerPrefix)
+	return reviewRunMarkerPattern.MatchString(body)
 }

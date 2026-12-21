@@ -1986,6 +1986,10 @@ func TestPoll_StoresDetailsReadForAnOtherwiseUnchangedPR(t *testing.T) {
 	if len(lc.observed) != 1 {
 		t.Fatalf("lifecycle notified %d times for a details-only write, want once", len(lc.observed))
 	}
+	// The lifecycle learns the account the agent posts as.
+	if lc.observed[0].Viewer != "alice" {
+		t.Fatalf("observation viewer = %q, want the SCM identity alice", lc.observed[0].Viewer)
+	}
 }
 
 // A relay of late details that fails stays pending, so a later poll that
@@ -2026,55 +2030,6 @@ func TestPoll_RetriesAFailedRelayOfLateDetails(t *testing.T) {
 	}
 	if len(lc.observed) != 1 {
 		t.Fatalf("lifecycle ran %d times on an unchanged poll, want once", len(lc.observed))
-	}
-}
-
-type heldLifecycle struct {
-	fakeLifecycle
-	held map[string]bool
-}
-
-func (l *heldLifecycle) HasHeldFeedback(prURL string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.held[prURL]
-}
-
-// Discussion feedback held while the session needs input keeps the lifecycle
-// pending, so unchanged polls run it again until the feedback is sent.
-func TestPoll_RunsTheLifecycleWhileFeedbackIsHeld(t *testing.T) {
-	obsValue := testObs(1)
-	obsValue.PR.UpdatedAtProvider = time.Unix(50, 0).UTC()
-	store, provider, local := detailsPollFixture(obsValue)
-	read := obsValue
-	read.PR.Details = &domain.PullRequestDetails{Description: "body"}
-	provider.observations[prKey(testRepo, 1)] = read
-	prURL := local.URL
-	lc := &heldLifecycle{held: map[string]bool{prURL: true}}
-	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
-	if err := obs.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	provider.observations[prKey(testRepo, 1)] = obsValue
-	for want := 2; want <= 3; want++ {
-		if err := obs.Poll(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if len(lc.observed) != want {
-			t.Fatalf("lifecycle ran %d times with feedback held, want %d", len(lc.observed), want)
-		}
-	}
-	lc.mu.Lock()
-	lc.held[prURL] = false
-	lc.mu.Unlock()
-	if err := obs.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := obs.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(lc.observed) != 4 {
-		t.Fatalf("lifecycle ran %d times, want it to stop once the feedback was sent", len(lc.observed))
 	}
 }
 

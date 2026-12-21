@@ -5,10 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
@@ -24,7 +28,16 @@ type reviewRunLister interface {
 	ListReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 }
 
-const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply on the PR if you disagree. You should not need to re-fetch it unless you need additional context beyond what Orchestrator has provided here."
+const discussionFeedbackClosing = "\n\nIf this asks for a code change, make it; otherwise reply on the PR. Do not push only to acknowledge it. You should not need to re-fetch it unless you need additional context beyond what Orchestrator has provided here."
+
+// maxDiscussionRevisions is how many revisions of one comment or review are
+// sent: an edit after that (a reporter's sticky comment, say) is not.
+const maxDiscussionRevisions = 2
+
+// commandOnly matches a body that is only a slash command or a mention with
+// at most one word after it ("/retest", "@coderabbitai review"): a request to
+// a tool, not feedback for the agent.
+var commandOnly = regexp.MustCompile(`^\s*(/\S+|@\S+)(\s+\S+)?\s*$`)
 
 // discussionFeedbackNudges queues the PR feedback that is neither a review
 // thread nor a changes-requested review: comment-only reviews with a body and
@@ -32,17 +45,27 @@ const discussionFeedbackClosing = "\n\nAddress the feedback and push, or reply o
 // gets the delivery-aware relay. Keys carry the body's hash, so each revision
 // is sent once with its own retry budget and an edit that changes the text is
 // sent again. Bots, feedback from before the session
-// started, AO's reviewer's reviews and the session's own writing are skipped. Locally the worker posts
-// as the PR author with no mark of its own, so the author's conversation
-// comments are skipped; the author's comment-only reviews are kept, except
-// that an unmarked one waits while AO's reviewer, which posts as the author,
-// has a pass running on the PR: it may be that pass's review, posted directly
-// before the pass records its id. held reports such a review.
-func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.SessionRecord, prURL, prAuthor string, reviews []domain.PullRequestReview) (out []pendingNudge, held bool, err error) {
+// started, AO's reviewer's reviews and the session's own writing are skipped.
+// self is the account the agent posts as (the SCM viewer, or the PR author
+// when that is unknown), with no mark of its own, so its conversation
+// comments are skipped; its comment-only reviews are kept, except that an
+// unmarked one waits while AO's reviewer, which posts as self too, has a pass
+// running on the PR: it may be that pass's review, posted before the pass
+// records its id. held reports such a review.
+func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.SessionRecord, prURL, self string, reviews []domain.PullRequestReview) (out []pendingNudge, held bool, err error) {
+	// Feedback older than the first time AO looked at this PR's discussion is
+	// history, not news: the cutoff keeps an upgrade or a claim from sending it.
+	since, err := m.discussionSince(ctx, prURL)
+	if err != nil {
+		return nil, false, err
+	}
+	if rec.CreatedAt.After(since) {
+		since = rec.CreatedAt
+	}
 	var commented []domain.PullRequestReview
 	for _, review := range reviews {
-		if review.State == domain.ReviewNone && review.AutoInjectReview && !review.SubmittedAt.Before(rec.CreatedAt) &&
-			contract.IsActionableReview(review.State, review.IsBot, review.Body) {
+		if review.State == domain.ReviewNone && review.AutoInjectReview && !review.SubmittedAt.Before(since) &&
+			contract.IsActionableReview(review.State, review.IsBot, review.Body) && !commandOnly.MatchString(review.Body) {
 			commented = append(commented, review)
 		}
 	}
@@ -51,7 +74,7 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 		if err != nil {
 			return nil, false, err
 		}
-		author := normalizeCommentAuthor(prAuthor)
+		author := normalizeCommentAuthor(self)
 		for _, review := range commented {
 			if domain.HasReviewRunMarker(review.Body) || own.matches(review) {
 				continue
@@ -61,8 +84,15 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 				continue
 			}
 			sig := feedbackBodySignature(review.Body)
+			prefix := "comment:" + prURL + ":review:" + review.ID + ":"
+			if capped, err := m.revisionsCapped(ctx, prURL, prefix, prefix+sig); err != nil || capped {
+				if err != nil {
+					return nil, false, err
+				}
+				continue
+			}
 			out = append(out, pendingNudge{
-				key: "comment:" + prURL + ":review:" + review.ID + ":" + sig, sig: "commented:" + sig,
+				key: prefix + sig, sig: "commented:" + sig,
 				msg: formatCommentedReviewMessage(review), maxAttempts: reviewMaxNudge,
 				fb: feedbackFacts{eventAt: review.SubmittedAt},
 			})
@@ -79,15 +109,26 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 	if !found {
 		return out, held, nil
 	}
-	author := normalizeCommentAuthor(prAuthor)
+	author := normalizeCommentAuthor(self)
 	for _, comment := range details.Conversation {
-		if comment.IsBot || strings.TrimSpace(comment.Body) == "" || comment.CreatedAt.Before(rec.CreatedAt) ||
-			(author != "" && normalizeCommentAuthor(comment.Author) == author) {
+		if comment.IsBot || strings.TrimSpace(comment.Body) == "" || comment.CreatedAt.Before(since) ||
+			commandOnly.MatchString(comment.Body) || (author != "" && normalizeCommentAuthor(comment.Author) == author) {
 			continue
 		}
 		sig := feedbackBodySignature(comment.Body)
+		if comment.BodyHash != "" {
+			sig = comment.BodyHash
+		}
+		prefix := "comment:" + prURL + ":" + comment.ID + ":"
+		capped, err := m.revisionsCapped(ctx, prURL, prefix, prefix+sig)
+		if err != nil {
+			return out, held, err
+		}
+		if capped {
+			continue
+		}
 		out = append(out, pendingNudge{
-			key: "comment:" + prURL + ":" + comment.ID + ":" + sig, sig: "conversation:" + sig,
+			key: prefix + sig, sig: "conversation:" + sig,
 			msg: formatConversationCommentMessage(comment), maxAttempts: reviewMaxNudge,
 			fb: feedbackFacts{eventAt: comment.CreatedAt},
 		})
@@ -95,7 +136,59 @@ func (m *Manager) discussionFeedbackNudges(ctx context.Context, rec domain.Sessi
 	return out, held, nil
 }
 
-func (m *Manager) setHeldFeedback(prURL string, held bool) {
+// discussionSince is when AO first looked at prURL's discussion feedback,
+// stamped now on that first look. It is kept in the PR's dedup state and
+// persisted with that state's next write, so a quiet poll writes nothing.
+func (m *Manager) discussionSince(ctx context.Context, prURL string) (time.Time, error) {
+	key := "discussion-since:" + prURL
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if !m.react.loaded[prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+			return time.Time{}, err
+		}
+		m.react.loaded[prURL] = true
+	}
+	if at, err := time.Parse(time.RFC3339Nano, m.react.seen[key]); err == nil {
+		return at, nil
+	}
+	now := m.clock().UTC()
+	m.react.seen[key] = now.Format(time.RFC3339Nano)
+	return now, nil
+}
+
+// revisionsCapped reports whether maxDiscussionRevisions revisions of one
+// comment (keys starting with prefix) were already sent and key is not one.
+func (m *Manager) revisionsCapped(ctx context.Context, prURL, prefix, key string) (bool, error) {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if !m.react.loaded[prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+			return false, err
+		}
+		m.react.loaded[prURL] = true
+	}
+	if _, sent := m.react.seen[key]; sent {
+		return false, nil
+	}
+	revisions := 0
+	for k := range m.react.seen {
+		if strings.HasPrefix(k, prefix) {
+			revisions++
+		}
+	}
+	return revisions >= maxDiscussionRevisions, nil
+}
+
+// heldObservation is what re-running a held PR's lifecycle needs.
+type heldObservation struct {
+	id  domain.SessionID
+	o   ports.PRObservation
+	scm *ports.SCMObservation
+}
+
+// setHeldFeedback records (held) or forgets prURL's held observation.
+func (m *Manager) setHeldFeedback(prURL string, held bool, h heldObservation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !held {
@@ -103,19 +196,36 @@ func (m *Manager) setHeldFeedback(prURL string, held bool) {
 		return
 	}
 	if m.heldFeedback == nil {
-		m.heldFeedback = map[string]bool{}
+		m.heldFeedback = map[string]heldObservation{}
 	}
-	m.heldFeedback[prURL] = true
+	m.heldFeedback[prURL] = h
 }
 
 // HasHeldFeedback reports whether the last observation of prURL held back a
 // comment-only review because AO's review pass on the PR had not recorded its
-// review yet. Nothing else on the PR has to change for it to be sent later, so the
-// SCM observer keeps running the lifecycle for the PR until this clears.
+// review yet.
 func (m *Manager) HasHeldFeedback(prURL string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.heldFeedback[prURL]
+	_, ok := m.heldFeedback[prURL]
+	return ok
+}
+
+// RelayHeldFeedback re-runs the lifecycle of every PR holding a review for an
+// AO review pass, from its last observation and the stored reviews, without
+// asking the SCM provider for anything. Each run records or drops the hold.
+func (m *Manager) RelayHeldFeedback(ctx context.Context) {
+	m.mu.Lock()
+	held := make([]heldObservation, 0, len(m.heldFeedback))
+	for _, h := range m.heldFeedback {
+		held = append(held, h)
+	}
+	m.mu.Unlock()
+	for _, h := range held {
+		if err := m.applyPRObservation(ctx, h.id, h.o, h.scm); err != nil {
+			slog.Default().WarnContext(ctx, "lifecycle: relay held PR feedback", "session", h.id, "pr", h.o.URL, "err", err)
+		}
+	}
 }
 
 // aoReviewIDs returns the GitHub reviews AO's reviewer recorded posting on
@@ -185,6 +295,9 @@ func formatConversationCommentMessage(comment domain.PullRequestConversationComm
 		fmt.Fprintf(&msg, " Posted at %s.", providerEventTime(comment.CreatedAt))
 	}
 	fmt.Fprintf(&msg, "\n\nComment:\n%s", domain.SanitizeControlChars(comment.Body))
+	if comment.BodyTruncated {
+		msg.WriteString("\n(truncated, see the link)")
+	}
 	if comment.URL != "" {
 		fmt.Fprintf(&msg, "\n\nComment URL: %s", domain.SanitizeControlChars(comment.URL))
 	}

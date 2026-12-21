@@ -222,7 +222,7 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 func TestEverySubmitExampleMarksTheReview(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerOpenCodeV2, domain.ReviewerCursor} {
 		post, _, rules := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
-		if !domain.HasReviewRunMarker(post + rules) {
+		if !strings.Contains(post+rules, reviewMarkerTemplate) {
 			t.Errorf("%s: post example has no review marker:\n%s\n%s", harness, post, rules)
 		}
 	}

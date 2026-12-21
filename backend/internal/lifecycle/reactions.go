@@ -158,6 +158,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// shell — has nowhere to deliver any nudge, merge-conflict included, so
 	// return once the non-delivery re-arm above has run.
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		m.setHeldFeedback(o.URL, false, heldObservation{})
 		return rearmErr
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
@@ -280,7 +281,13 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		// Deferred like the CI policy error, so a failed discussion read cannot
 		// hold back the nudges already queued.
-		feedback, held, err := m.discussionFeedbackNudges(ctx, rec, o.URL, prAuthor, reviews)
+		// The agent posts as the SCM viewer, which is not the PR author on a
+		// claimed PR; the author stands in only when the viewer is unknown.
+		self := prAuthor
+		if scm != nil && strings.TrimSpace(scm.Viewer) != "" {
+			self = scm.Viewer
+		}
+		feedback, held, err := m.discussionFeedbackNudges(ctx, rec, o.URL, self, reviews)
 		discussionErr, discussionHeld = err, held
 		for _, n := range feedback {
 			if ident != "your PR" {
@@ -361,7 +368,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// A review held for AO's running review pass is not queued, so the observer
 	// must run this again once the pass records its review.
-	m.setHeldFeedback(o.URL, discussionHeld)
+	m.setHeldFeedback(o.URL, discussionHeld && !o.Merged && !o.Closed, heldObservation{id: id, o: o, scm: scm})
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
 	// signature; rearmErr is surfaced at the end of this function alongside the
