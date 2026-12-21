@@ -2,7 +2,7 @@
 
 Approved direction · December 12, 2026
 
-This document describes the target experience. The [implementation backlog](task-implementation-backlog.md)
+This document describes the target experience and design. For the implemented desktop behavior and current limitations, start with the [task workspace guide](task-workspace.md). The [implementation backlog](task-implementation-backlog.md)
 tracks individual dependencies and delivery status. The [agent CLI reference](task-cli.md)
 describes what the local queue supports today.
 

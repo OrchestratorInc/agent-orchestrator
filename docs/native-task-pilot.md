@@ -1,4 +1,8 @@
-# PC and the-closet task pilot
+# Native task pilot
+
+This guide documents the enrolled Windows PC and Linux server deployment. The
+server is called `the-closet` in this example. The [task workspace guide](task-workspace.md)
+explains how to operate the desktop after enrollment.
 
 ## Chat with native agents from Windows
 
@@ -29,6 +33,59 @@ The PC pilot selects `gpt-6.2-sol` for Codex at project scope.
 In the live handoff, Claude on the PC created T-10 restricted to the-closet.
 Claude on the-closet claimed and completed it from a Windows desktop chat.
 Codex on both hosts also queried the queue.
+
+## Provision an additional pilot installation
+
+The pilot is currently a manual deployment. Use a connected tailnet, a Linux
+queue server, a Windows desktop, Git checkouts of the same repository, Go and
+Node.js as specified in [Development](development.md), Python 3.11 or later,
+and authenticated Codex or Claude Code on each execution host.
+
+Build the daemon and supervisor from the repository's `backend` directory:
+
+```sh
+go build -o ao ./cmd/ao
+go build -o ao-pilot ./cmd/ao-pilot
+```
+
+Use the corresponding `.exe` output names for Windows. Build the Electron app
+from this fork using the [development guide](development.md), then install the
+artifacts in a private pilot directory. The Windows desktop launcher expects
+`desktop/app/agent-orchestrator.exe`, a local provider environment, the
+worker configuration and `desktop/paired-host.txt` containing the enrolled
+AO remote host ID.
+
+The queue home expects a configuration at `home/home.json`, a public CA at
+`home/ca.pem`, and its server certificate and key at `home/home.pem` and
+`home/home.key`. Issue certificates from a dedicated CA. The server
+certificate must cover the queue endpoint's IP address. Each worker uses an
+individually issued client certificate, key and the public CA.
+Each enrolled worker's entry contains:
+
+| Field | Purpose |
+| --- | --- |
+| `host` | Stable task placement ID, such as `pc` or `the-closet` |
+| `agent`, `session` | Unique identifiers for the enrolled machine's fixed worker |
+| `peer` | Tailnet IP of the enrolled machine |
+| `fingerprint` | Lowercase SHA-256 digest of its client certificate DER |
+| `planner_fingerprint` | Optional separate planner certificate digest |
+
+The home configuration contains `project`, `address` (tailnet IP and port),
+and the array `workers`. Start the home with `ao-pilot home home/home.json`
+and supervise that process using a user service. Each native daemon reads
+`AO_QUEUE_WORKER_CONFIG`, pointing to a local `worker.json` with the original
+project ID, queue address and worker session ID, alongside `ca.pem`,
+`worker.pem` and `worker.key`. Set `AO_TEAM_PYTHON` to the local Python
+executable and run each daemon with a separate data directory.
+
+Pair the AO remote daemon using [the remote-host guide](self-hosted-remote.md#pair-and-revoke-devices).
+Register the same original pilot project ID on both hosts, configure the Windows
+launcher to reference the saved pairing, and enroll the desktop planner as
+described below. Verify a read from each machine before attempting claims.
+
+These steps describe the current deployment contract. The complete enrollment
+flow has been exercised for the preconfigured PC and the-closet pair; a generic
+one-command installer remains future work.
 
 ## Add projects and inspect dependencies
 
@@ -121,7 +178,9 @@ roots. Existing projects and the existing self-hosted service are unchanged.
 
 | Machine | Persistent state and process |
 | --- | --- |
-| the-closet | The user unit `ao-task-pilot.service` hosts one queue in `~/.ao/task-pilot/home/teams/ao-native-pilot/team.sqlite3`. A dedicated HTTPS listener uses the Tailscale address on port 17443. |
+| the-closet | The user unit `ao-task-pilot.service` hosts independent project queues under `~/.ao/task-pilot/home/teams/<project-id>/team.sqlite3`. The original project ID is `ao-native-pilot`. A dedicated HTTPS listener uses the Tailscale address on port 17443. |
+| the-closet | `ao-native-chat.service` runs the native AO daemon and holds remote agent sessions and their history. |
+| PC | The AO Desktop shortcut launches an isolated desktop profile and local AO daemon. The desktop connects to the remote native daemon using saved pairing. |
 | the-closet | The user unit `ao-task-pilot-worker.service` runs the fixed test worker every 20 seconds within a supervised session. Its ID is `closet-worker` and its placement ID is `the-closet`. |
 | PC | `Task Pilot.lnk` starts the [Windows launcher](../scripts/Task%20Pilot.pyw) and its on-demand worker `pc-worker` with placement ID `pc`. The pending check ID survives interrupted runs. |
 
@@ -158,7 +217,7 @@ SHA-256 fingerprint in the home configuration. Issue a new stable host ID for a
 replacement machine. Never repurpose an old ID for another machine.
 
 - Check Linux service status with
-  `systemctl --user status ao-task-pilot.service ao-task-pilot-worker.service`.
+  `systemctl --user status ao-task-pilot.service ao-native-chat.service ao-task-pilot-worker.service`.
   Inspect the respective user journal for connection or certificate errors.
 - To revoke a machine, remove its entry in `home/home.json` and restart
   `ao-task-pilot.service`. Keep the original binding for recovery. A removed
@@ -174,7 +233,14 @@ replacement machine. Never repurpose an old ID for another machine.
   Python 3.11 or later. The Windows shortcut uses the existing Python environment.
   Stop the pilot services before replacing the binaries, then start them again.
 
-## Verification on December 13, 2026
+## Troubleshooting
+
+- If the desktop shows the queue as unavailable, check Tailscale connectivity, the home service status, and certificate validity. Refresh the task pane after the connection recovers. The agent should reuse the same request ID for an uncertain mutation.
+- If a chat is exited following a daemon restart, reopen it in AO and use Resume agent when available. Its existing conversation remains associated with the original host and session.
+- If a project exists on only one machine, register the corresponding checkout on the other host through the project sidebar. A machine without a registered checkout cannot launch the project's native chat.
+- If usage shows a dash, check the provider login and the selected host. Gemini and Muse depend on local PC readings.
+
+## Verification of the initial deployment (December 13, 2026)
 
 The PC and Linux raced to claim T-1. Linux won and Windows got `TASK_TAKEN`.
 After restarting the pilot home the same request replayed generation 1. Two
