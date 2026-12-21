@@ -28,12 +28,14 @@ const project = {
 };
 let catalog = { agents: [agentReadiness("claude-code", "Claude Code"), agentReadiness("codex", "Codex")] };
 
+const goHome = vi.fn();
+
 function RecoveryDialogs({ origin }: { origin?: "create-project" }) {
 	const [open, setOpen] = useState(true);
 	return (
 		<>
 			{origin === "create-project" && <CreateProjectAgentSheet open={open} onOpenChange={setOpen} intakeVisible isCreating={false} kind="single_repo" path="/repo/new-project" onSubmit={async () => undefined} />}
-			<SettingsDialog />
+			<SettingsDialog onHome={goHome} />
 		</>
 	);
 }
@@ -59,6 +61,7 @@ function requireCodexLogin(client?: QueryClient) {
 }
 
 beforeEach(() => {
+	goHome.mockClear();
 	useUiStore.setState({ settingsModal: null });
 	catalog = { agents: [agentReadiness("claude-code", "Claude Code"), agentReadiness("codex", "Codex")] };
 	vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
@@ -105,8 +108,18 @@ describe("Settings recovery modal integration", () => {
 		await userEvent.type(name, "Renamed project");
 
 		if (dismiss === "Home from global settings") {
+			let finishSave!: () => void;
+			const pendingSave = new Promise<void>((resolve) => { finishSave = resolve; });
+			put.mockImplementationOnce(async () => {
+				await pendingSave;
+				return { data: { status: "ok" } } as never;
+			});
 			act(() => useUiStore.getState().openGlobalSettings("general", { preserveProject: true }));
 			await userEvent.click(await screen.findByRole("button", { name: "Go to home" }));
+			await waitFor(() => expect(put).toHaveBeenCalled());
+			expect(goHome).not.toHaveBeenCalled();
+			finishSave();
+			await waitFor(() => expect(goHome).toHaveBeenCalledOnce());
 		} else if (dismiss === "Escape") await userEvent.keyboard("{Escape}");
 		else await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
 
