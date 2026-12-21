@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
@@ -8,6 +9,7 @@ import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
+import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
@@ -62,7 +64,7 @@ function invalidateProject(queryClient: ReturnType<typeof useQueryClient>, proje
 }
 
 /** A project's repos as V2 lists them. */
-export function useProjectRepos(projectId: string, target: OrchestratorTarget = {}) {
+export function useProjectRepos(projectId: string, target: OrchestratorTarget = {}, enabled = true) {
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
 	return useQuery({
 		queryKey: projectReposQueryKey(projectId, target),
@@ -75,7 +77,7 @@ export function useProjectRepos(projectId: string, target: OrchestratorTarget = 
 			if (error) throw error;
 			return data.repos ?? [];
 		},
-		enabled: Boolean(projectId),
+		enabled: enabled && Boolean(projectId),
 	});
 }
 
@@ -132,13 +134,24 @@ const ENSURE_CHAT_POLL_MS = 2_000;
  * that names no orchestrator agent starts one on the agent cloud
  * orchestrators prefer.
  */
-export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true) {
+export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(target.cloudOrgId));
+	const switchProject = useSwitchOpenedCloudProjectToV2();
+	// Once per opening: this query asks again every few seconds while it waits.
+	const switched = useRef("");
 	return useQuery({
 		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
 		queryFn: async (): Promise<EnsureChatResult> => {
 			if (target.cloudOrgId) {
+				// Its creator opening it in V2 is the switch for everyone in it, made
+				// before its orchestrator starts. A failed switch says so and leaves
+				// the chat to open in the project's own mode.
+				const opened = `${target.cloudOrgId}/${projectId}`;
+				if (switchToV2 && switched.current !== opened) {
+					switched.current = opened;
+					await switchProject(target.cloudOrgId, projectId);
+				}
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);

@@ -231,6 +231,9 @@ type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
+	// standaloneAgent is the Settings default agent for a session without a
+	// project whose spawn names none; "" when unset.
+	standaloneAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
 	prMoved           PRMovedNotifier
 	usageLimits       UsageLimitAdvisor
@@ -360,6 +363,12 @@ func (s *Service) SetGitHubRepositoryResolver(r ports.GitHubRepositoryResolver) 
 // then left empty.
 func (s *Service) SetPreferredProjectAgent(pick func(context.Context) domain.AgentHarness) {
 	s.preferredAgent = pick
+}
+
+// SetStandaloneDefaultAgent late-binds the Settings default agent for a
+// session without a project whose spawn names none.
+func (s *Service) SetStandaloneDefaultAgent(pick func(context.Context) domain.AgentHarness) {
+	s.standaloneAgent = pick
 }
 
 // projectRoleAgentFiller fills a project's empty role agents atomically.
@@ -680,6 +689,11 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	} else {
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)
+		}
+		// A session without a project takes the Settings default agent when
+		// its spawn names none.
+		if cfg.Harness == "" && s.standaloneAgent != nil {
+			cfg.Harness = s.standaloneAgent(ctx)
 		}
 		if cfg.Harness == "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)

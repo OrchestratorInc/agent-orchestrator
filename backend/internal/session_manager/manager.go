@@ -1492,6 +1492,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
+	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
@@ -1651,7 +1652,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Resolve the effective agent config (project base + role override + spawn
 	// override) and validate the model before any durable state is created. A
 	// model the harness cannot honor should not leave a seed row behind.
-	explicitModel := cfg.AgentConfig.Model != ""
+	// A model taken from Settings is a default, not one the request named.
+	explicitModel := cfg.AgentConfig.Model != "" && !cfg.ModelFromSettings
 	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
@@ -2168,6 +2170,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			} else {
 				agentConfig.Model = ""
 				adapterConfig.Model = ""
+				// A Settings effort went with the Settings model it replaced.
+				// (The catalog lists no Memcode efforts, so this only matters
+				// when no saved catalog was available to drop it earlier.)
+				if cfg.EffortFromSettings {
+					agentConfig.Effort = ""
+					adapterConfig.Effort = ""
+				}
 			}
 		}
 		if modelErr != nil {
@@ -2445,6 +2454,26 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
+	if err != nil && (cfg.ModelFromSettings || cfg.EffortFromSettings) {
+		// A saved Settings default never blocks a launch: a refused default
+		// effort is dropped, and a refused default model takes a default
+		// effort with it. What the request named is still validated.
+		switch {
+		case errors.Is(err, ports.ErrUnsupportedEffort) && cfg.EffortFromSettings:
+			m.logger.Warn("spawn: default effort from Settings is unsupported; using the model's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
+			cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			return m.resolveAgentConfig(ctx, cfg, project)
+		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
+			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
+				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
+			cfg.AgentConfig.Model, cfg.ModelFromSettings = "", false
+			if cfg.EffortFromSettings {
+				cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			}
+			return m.resolveAgentConfig(ctx, cfg, project)
+		}
+	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {
 		// A fork copies the original's model as it was stored, which can be a
 		// short name only that agent's terminal accepts. The fork still opens,
