@@ -360,3 +360,39 @@ it("restores the saved layout and removes tabs for agents and projects that do n
 	expect(paneTabs()).toEqual([["Notes"]]);
 	expect(JSON.parse(localStorage.getItem(PILOT_LAYOUT_STORAGE_KEY)!).root).toEqual({ type: "pane", id: "a", tabs: [{ kind: "tasks", project: "aoq-notes" }], active: "tasks:aoq-notes" });
 });
+
+it("keeps the focused pane when a view in another pane takes the input focus", async () => {
+	renderPanes();
+	fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+	fireEvent.click(screen.getByRole("button", { name: "Start a new agent" }));
+	const form = await screen.findByTestId("new-chat");
+	fireEvent.pointerDown(await screen.findByText("Task of " + PILOT_PROJECT));
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+	// The composer of the new-agent form focuses itself.
+	fireEvent.focus(form);
+	fireEvent.focusIn(form);
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+	fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+	expect(paneTabs()).toEqual([["Shared tasks", "Docs"], ["New agent"]]);
+	// A key inside a pane focuses it.
+	fireEvent.keyUp(form, { key: "a" });
+	expect(usePilotLayoutStore.getState().layout.focused).not.toBe("p1");
+});
+
+it("does not open a closed tab again when its URL arrives late", async () => {
+	usePilotLayoutStore.setState({ layout: { focused: "p1", root: { type: "split", id: "s1", dir: "row", children: [
+		{ type: "pane", id: "p1", tabs: [{ kind: "tasks", project: PILOT_PROJECT }], active: "tasks:" + PILOT_PROJECT },
+		{ type: "pane", id: "p2", tabs: [{ kind: "new", project: "aoq-notes" }], active: "new" },
+	] } } });
+	const { rerender } = renderPanes();
+	// The press on the close button focuses the pane and asks for its URL. The click closes it.
+	const close = await screen.findByRole("button", { name: "Close New agent" });
+	fireEvent.pointerDown(close);
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
+	fireEvent.click(close);
+	expect(paneTabs()).toEqual([["Shared tasks"]]);
+	navigate.mockClear();
+	rerender({ routeProject: "aoq-notes", composing: true });
+	expect(paneTabs()).toEqual([["Shared tasks"]]);
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
+});

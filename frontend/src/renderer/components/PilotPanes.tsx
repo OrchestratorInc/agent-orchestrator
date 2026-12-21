@@ -84,7 +84,9 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 	const current = activeTab(pane);
 	const currentInfo = current && describe(current);
 	return <section className="pilot-pane" data-focused={focused || undefined}
-		onPointerDownCapture={() => focus(pane.id)} onFocusCapture={() => focus(pane.id)}>
+		// A pointer press or a key inside the pane focuses it. Focus that a view gives
+		// itself (for example the new-agent composer) must not move the pane focus.
+		onPointerDownCapture={() => focus(pane.id)} onKeyUpCapture={() => focus(pane.id)}>
 		<header className="pilot-pane-header">
 			<div role="tablist" aria-label={t("pilot.panes.tabs")} className="pilot-pane-tabs">
 				{pane.tabs.map(tab => {
@@ -160,6 +162,18 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	});
 	const routeKey = [enabled, route.composing, route.project, route.session, route.host].join("\n");
 	const previous = useRef<Route | undefined>(undefined);
+	/** The tab of the last URL that this hook asked for. Its arrival is not a link. */
+	const requested = useRef<string | undefined>(undefined);
+
+	/** Moves the URL to the active tab of the focused pane. */
+	const follow = () => {
+		const tab = activeTab(focusedPane(usePilotLayoutStore.getState().layout));
+		if (routeMatches(route, tab)) return;
+		requested.current = tab && tab.kind !== "tasks" ? tabKey(tab) : undefined;
+		if (!tab || tab.kind === "tasks") void navigate({ to: "/" });
+		else if (tab.kind === "new") void navigate({ to: "/new", search: { project: tab.project, host: tab.host } });
+		else void navigate(sessionNavigateTarget(tab.project, tab.session, tab.host));
+	};
 
 	// The URL first, so that a link at start is not replaced by the saved layout.
 	useEffect(() => {
@@ -169,7 +183,12 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 		previous.current = route;
 		const current = activeTab(focusedPane(store.layout));
 		const tab = routeTab(route, current?.project ?? PILOT_PROJECT);
+		const ours = tab && requested.current === tabKey(tab);
+		requested.current = undefined;
 		if (!tab || routeMatches(route, current)) return;
+		// The panes changed again before this URL arrived, for example a close
+		// right after a focus. Do not open the tab again. Follow the panes.
+		if (ours) return follow();
 		// A started agent takes the place of its new-agent form.
 		if (tab.kind === "chat" && was?.composing && !findTab(store.layout, tabKey(tab))) store.replace("new", tab);
 		else if (tab.kind === "new" && !route.project) store.reveal({ ...tab, project: findTab(store.layout, "new")?.tab.project ?? tab.project });
@@ -178,12 +197,7 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	}, [routeKey]);
 
 	useEffect(() => {
-		if (!enabled) return;
-		const tab = activeTab(focusedPane(usePilotLayoutStore.getState().layout));
-		if (routeMatches(route, tab)) return;
-		if (!tab || tab.kind === "tasks") void navigate({ to: "/" });
-		else if (tab.kind === "new") void navigate({ to: "/new", search: { project: tab.project, host: tab.host } });
-		else void navigate(sessionNavigateTarget(tab.project, tab.session, tab.host));
+		if (enabled) follow();
 		// Runs only when the focused tab changes.
 	}, [enabled, focusedKey]);
 }
