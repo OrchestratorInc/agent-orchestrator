@@ -1620,7 +1620,6 @@ export const SidebarV2 = memo(function SidebarV2({
 								tabIndex={isCollapsed ? -1 : 0}
 								usageActive={selection.isUsage}
 							/>
-							<span className="flex-1" />
 							{footerBell}
 							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
 								<Settings aria-hidden="true" />
@@ -4794,17 +4793,17 @@ function FooterAppMenu({
 	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : canSignIn ? t("shell.signIn") : t("shell.settings");
 
 	return (
-		<span className="inline-flex min-w-0">
+		<span className="inline-flex min-w-0 flex-1">
 		<DropdownMenu>
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
 						<Button
 							aria-label={label}
-							className="relative min-w-0 max-w-full [&_svg]:size-icon-md"
+							className="relative w-full min-w-0 justify-start [&_svg]:size-icon-md"
 							data-active={usageActive ? "true" : undefined}
 							data-testid="footer-app-menu"
-							size={signedIn || canSignIn ? "sm" : "icon-sm"}
+							size="sm"
 							tabIndex={tabIndex}
 							type="button"
 							variant="quiet"
