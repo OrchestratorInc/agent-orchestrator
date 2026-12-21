@@ -5149,6 +5149,60 @@ describe("agent browser runtime", () => {
 		expect(openSessionLink).not.toHaveBeenCalled();
 	});
 
+	it("routes ao:// session links from anchor clicks, redirects, and window.open buttons while keeping HTTP(S) and rejecting invalid custom URLs", async () => {
+		const openSessionLink = vi.fn();
+		const { emit, invoke, sent, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { openSessionLink });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "http://127.0.0.1:4321/" });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 400, height: 300 }, visible: true });
+
+		const view = views.find((candidate) => candidate.listeners.has("will-navigate"))!;
+		const willNavigate = view.listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string) => void;
+		const willRedirect = view.listeners.get("will-redirect") as (event: { preventDefault(): void }, url: string) => void;
+		const navErrors = () => sent.filter(({ channel, payload }) => channel === "browser:navState" && (payload as BrowserNavState).error);
+
+		const anchorPrevent = vi.fn();
+		willNavigate({ preventDefault: anchorPrevent }, "ao://sessions/proj-1/sess-2");
+		expect(anchorPrevent).toHaveBeenCalledOnce();
+		expect(openSessionLink.mock.calls).toEqual([["ao-app://sessions/proj-1/sess-2"]]);
+
+		const redirectPrevent = vi.fn();
+		willRedirect({ preventDefault: redirectPrevent }, "AO://Sessions/proj-1/sess-3/");
+		expect(redirectPrevent).toHaveBeenCalledOnce();
+		expect(openSessionLink.mock.calls).toEqual([
+			["ao-app://sessions/proj-1/sess-2"],
+			["ao-app://sessions/proj-1/sess-3"],
+		]);
+
+		expect(view.webContents.openWindow("ao://sessions/proj-1/sess-4")).toBeNull();
+		expect(openSessionLink.mock.calls).toEqual([
+			["ao-app://sessions/proj-1/sess-2"],
+			["ao-app://sessions/proj-1/sess-3"],
+			["ao-app://sessions/proj-1/sess-4"],
+		]);
+		expect(navErrors()).toEqual([]);
+
+		for (const badURL of [
+			"ao://sessions",
+			"ao://sessions/proj-1",
+			"ao://settings/general",
+			"ao://sessions/proj-1/sess-2?extra=1",
+			"javascript:void(0)",
+		]) {
+			const prevent = vi.fn();
+			willNavigate({ preventDefault: prevent }, badURL);
+			expect(prevent).toHaveBeenCalledOnce();
+			expect(view.webContents.openWindow(badURL)).toBeNull();
+		}
+		expect(openSessionLink).toHaveBeenCalledTimes(3);
+		expect(navErrors().length).toBeGreaterThan(0);
+
+		const httpPrevent = vi.fn();
+		willNavigate({ preventDefault: httpPrevent }, "http://127.0.0.1:4321/next");
+		expect(httpPrevent).not.toHaveBeenCalled();
+		expect(view.webContents.openWindow("https://example.com/docs")).not.toBeNull();
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
