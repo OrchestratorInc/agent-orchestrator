@@ -4,13 +4,20 @@ package grokacp
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
+	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // New launches the executable resolved by the Grok agent plugin. Grok keeps
@@ -22,9 +29,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityHistory: true,
 		},
-		Configure:      configure,
-		SessionOptions: sessionOptions,
-		SessionMeta:    sessionMeta,
+		Configure:       configure,
+		AfterInitialize: authenticate,
+		SessionOptions:  sessionOptions,
+		SessionMeta:     sessionMeta,
 		// Subagents are announced over ACP; see subagents.go.
 		AnnouncedSubagents:   announcedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
@@ -44,7 +52,7 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 	if err := validateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{Approval: cfg.Permissions}); err != nil {
 		return nil, nil, err
 	}
-	args := []string{"agent"}
+	args := []string{"--no-auto-update", "agent"}
 	if ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeBypassPermissions {
 		// Only explicit bypass disables Grok's command review. Auto uses the
 		// native reviewer via session metadata, matching the TUI's auto mode.
@@ -98,4 +106,61 @@ func sessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		meta["rules"] = rules
 	}
 	return meta
+}
+
+func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init acpsdk.InitializeResponse, cfg acpdriver.LaunchConfig) error {
+	key, ok := cfg.Env["XAI_API_KEY"]
+	if !ok {
+		key = os.Getenv("XAI_API_KEY")
+	}
+	method := authMethod(init, strings.TrimSpace(key) != "", func() string {
+		if cfg.ResolvedBinary == "" {
+			return ""
+		}
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		cmd := aoprocess.CommandContext(probe, cfg.ResolvedBinary, "--version")
+		cmd.Env = processenv.Merge(cfg.Env)
+		cmd.WaitDelay = time.Second
+		output, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return grok.BannerVersion(string(output))
+	})
+	if method == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: method, Meta: map[string]any{"headless": true}})
+	return err
+}
+
+func authMethod(init acpsdk.InitializeResponse, hasKey bool, version func() string) string {
+	var cached, apiKey, login bool
+	for _, method := range init.AuthMethods {
+		if method.Agent == nil {
+			continue
+		}
+		switch method.Agent.Id {
+		case "cached_token":
+			cached = true
+		case "xai.api_key":
+			apiKey = true
+		case "grok.com":
+			login = true
+		}
+	}
+	if cached {
+		return "cached_token"
+	}
+	if apiKey {
+		return "xai.api_key"
+	}
+	// Grok 1.0.116 accepts an environment key but advertises only browser login.
+	if login && hasKey && strings.HasPrefix(version(), "1.") {
+		return "xai.api_key"
+	}
+	return ""
 }

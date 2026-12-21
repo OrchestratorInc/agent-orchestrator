@@ -869,6 +869,10 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
 				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
+				if !plan.Unsupported && s.goos == "windows" && target == TargetGrok && plan.Method == "official-installer" && strings.HasPrefix(baseline.version, "2.") {
+					plan.Script = nil
+					plan.Command = []string{baseline.path, "update"}
+				}
 			}
 			if target == TargetKimi {
 				binaryPath := ""

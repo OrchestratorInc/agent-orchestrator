@@ -2328,3 +2328,27 @@ func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T
 		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
 	}
 }
+
+func TestWindowsUnifiedGrokKeepsInstalledChannel(t *testing.T) {
+	s := newTestService("windows", "powershell.exe")
+	t.Cleanup(s.stop)
+	const binary = `D:\tools\grok\grok.exe`
+	version := "2.0.24"
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: binary, Output: "grok " + version + " (d45bc0d81417, public 1.0.116) [unified]"}, nil
+	})
+	var ran []string
+	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
+		ran = argv
+		version = "2.0.25"
+		return nil
+	})
+	if _, err := s.StartAgentOperation(t.Context(), TargetGrok, "official-installer", AgentOperationUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.workers.Wait()
+	waitForStatus(t, s, TargetGrok, StatusSucceeded)
+	if !slices.Equal(ran, []string{binary, "update"}) {
+		t.Fatalf("ran %v", ran)
+	}
+}

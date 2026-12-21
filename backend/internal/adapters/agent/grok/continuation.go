@@ -87,6 +87,24 @@ func (*Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRef)
 
 // ProbeNativeSession reports local backing state without modifying it.
 func (p *Plugin) ProbeNativeSession(ctx context.Context, ref ports.NativeSessionRef) (ports.NativeSessionAvailability, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.NativeSessionAvailabilityUnknown, err
+	}
+	if !importSessionID.MatchString(ref.NativeSessionID) {
+		return ports.NativeSessionAvailabilityUnavailable, nil
+	}
+	root, err := os.OpenRoot(ref.ConfigDir)
+	if err == nil {
+		defer func() { _ = root.Close() }()
+		var info os.FileInfo
+		info, err = root.Lstat(filepath.Join("agent-host", "sessions", ref.NativeSessionID, "session.sqlite"))
+		if err == nil && info.Mode().IsRegular() {
+			return ports.NativeSessionAvailabilityAvailable, nil
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return ports.NativeSessionAvailabilityUnknown, err
+	}
 	_, ok, err := p.LocateTranscript(ctx, ref)
 	if err != nil {
 		return ports.NativeSessionAvailabilityUnknown, err

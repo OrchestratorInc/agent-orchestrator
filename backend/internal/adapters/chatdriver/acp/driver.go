@@ -1424,6 +1424,11 @@ func (d *Driver) initialize(
 	conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
 	conv.handshake = init
 	if d.cfg.AfterInitialize != nil {
+		if proc.initialLaunch != nil {
+			cfg.ResolvedBinary = proc.initialLaunch.Command
+			cfg.Env = proc.initialLaunch.Env
+			proc.initialLaunch = nil
+		}
 		if err := d.cfg.AfterInitialize(ctx, conv.conn, init, cfg); err != nil {
 			conv.discard()
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP after initialize", err)
@@ -1450,6 +1455,7 @@ func (d *Driver) connectProcess(
 	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
 	var preparedBrowserCapability string
+	var initialLaunch *Launch
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
 		Protocol: persistenthost.ProtocolACP, OwnershipFingerprint: identity,
@@ -1471,6 +1477,9 @@ func (d *Driver) connectProcess(
 			}
 			if launch.Command == "" {
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
+			}
+			if d.cfg.AfterInitialize != nil {
+				initialLaunch = &launch
 			}
 			return persistenthost.PreparedProvider{
 				ShareClaude: launch.ShareClaude,
@@ -1507,6 +1516,7 @@ func (d *Driver) connectProcess(
 		stdin: transport.Stdin, stdout: gate, gate: gate,
 		shared: transport.SharedClaude, reconnected: transport.Reconnected,
 		browserCapability: browserCapability,
+		initialLaunch:     initialLaunch,
 		acpState:          transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
