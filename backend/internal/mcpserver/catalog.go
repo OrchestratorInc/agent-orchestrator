@@ -242,7 +242,9 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	harness := domain.AgentHarness(conversation.Harness)
 	mode := conversation.Settings.ApprovalMode
 	// Codex's default is full access, and agy chats run ACP yolo for auto.
-	if string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) != fullAccessMode && !(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto) {
+	fullAccess := string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) == fullAccessMode ||
+		(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto)
+	if !fullAccess {
 		if mode == "" {
 			mode = "not set"
 		}
