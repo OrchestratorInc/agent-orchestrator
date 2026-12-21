@@ -107,6 +107,9 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 	if want := []string{"auggie", "auth", "logout"}; !reflect.DeepEqual(logoutCommand("auggie"), want) {
 		t.Fatalf("logoutCommand(auggie) = %#v, want %#v", logoutCommand("auggie"), want)
 	}
+	if want := []string{"openhands", "logout"}; !reflect.DeepEqual(logoutCommand("openhands"), want) {
+		t.Fatalf("logoutCommand(openhands) = %#v, want %#v", logoutCommand("openhands"), want)
+	}
 }
 func TestUnknownPlanReturnsStableTargetError(t *testing.T) {
 	t.Parallel()
