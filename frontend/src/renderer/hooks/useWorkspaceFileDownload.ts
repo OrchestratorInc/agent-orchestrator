@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 import { useHostConnection } from "./useHostConnection";
@@ -8,7 +9,7 @@ import { useHostConnection } from "./useHostConnection";
 export async function downloadWorkspaceFile(baseUrl: string, sessionId: string, path: string, onSaving?: () => void): Promise<boolean> {
 	const route = `/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true`;
 	const response = await fetch(`${baseUrl.replace(/\/+$/, "")}${route}`);
-	if (!response.ok) throw new Error(`Download failed (${response.status})`);
+	if (!response.ok) throw new AoError("FILE_DOWNLOAD_FAILED", `Download failed (${response.status})`);
 	let id: string | null;
 	try {
 		id = await aoBridge.fileDownload.start(path.slice(path.lastIndexOf("/") + 1));

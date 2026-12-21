@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { Dialog, IpcMain, IpcMainInvokeEvent } from "electron";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { chatImageFileName } from "./chat-image-ipc";
 import { markDownloaded } from "./quarantine";
 
@@ -30,7 +31,7 @@ export function registerFileDownloadIpc(deps: FileDownloadIpcDeps): void {
 	const owned = (sender: Sender, id: unknown): [string, Transfer] => {
 		const key = String(id);
 		const transfer = transfers.get(key);
-		if (!transfer || transfer.owner !== sender.id) throw new Error("Unknown download");
+		if (!transfer || transfer.owner !== sender.id) throw new AoError("FILE_DOWNLOAD_UNKNOWN", "Unknown download");
 		return [key, transfer];
 	};
 	const discard = async (key: string) => {
@@ -77,7 +78,7 @@ export function registerFileDownloadIpc(deps: FileDownloadIpcDeps): void {
 		let offset = 0;
 		while (offset < bytes.byteLength) {
 			const { bytesWritten } = await transfer.file.write(bytes, offset, bytes.byteLength - offset);
-			if (!bytesWritten) throw new Error("Short write");
+			if (!bytesWritten) throw new AoError("FILE_DOWNLOAD_SHORT_WRITE", "Short write");
 			offset += bytesWritten;
 		}
 	});
