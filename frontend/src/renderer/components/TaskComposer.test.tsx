@@ -5403,9 +5403,12 @@ describe("Chat launch with an agent too old for Chat", () => {
 		await screen.findByText("npm exited with code 1", undefined, { timeout: 3000 });
 	});
 
-	it("calls an update the daemon lost interrupted and offers Update again", async () => {
+	it.each([
+		["lost the run", () => ({ data: { jobs: [] } })],
+		["stopped answering", () => ({ error: { message: "daemon unavailable" } })],
+	])("calls an update interrupted when the daemon %s and offers Update again", async (_case, readJobs) => {
 		h.agentCatalog = { agents: [agentReadiness("copilot", "GitHub Copilot")] };
-		const jobReads = vi.fn(() => ({ data: { jobs: [] } }));
+		const jobReads = vi.fn(readJobs);
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["copilot"] } };
 			if (path === "/api/v1/agents/install-jobs") return jobReads();

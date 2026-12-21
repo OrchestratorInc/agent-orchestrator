@@ -14,7 +14,7 @@ import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
-import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel } from "../hooks/useHarnessUpdates";
+import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel, type InstallJob } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -1716,29 +1716,35 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const updateAgentForChat = useUpdateAgentForChat(hostId);
 	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
 	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
+	const endWatchedUpdate = (watch: NonNullable<typeof watchedUpdate>, job?: InstallJob) => {
+		setWatchedUpdate(undefined);
+		if (composerGeneration.current !== watch.generation) return;
+		setStatus(undefined);
+		if (job?.status === "succeeded") {
+			setStatus(t("newTask.agentUpdated", { agent: agentLabel(watch.agent) }));
+			return;
+		}
+		setError(job?.error || (job ? t("settings.harness.updateFailed") : t("newTask.agentUpdateInterrupted", { agent: agentLabel(watch.agent) })));
+		setErrorAction("update-agent");
+		setAgentUpdate({ agent: watch.agent, starting: false });
+	};
 	useEffect(() => {
 		if (!watchedUpdate) return;
-		const { agent } = watchedUpdate;
-		const job = watchedJobs.data?.find((candidate) => candidate.target === agent);
+		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
 		// An earlier run of the same target is not this update's outcome.
-		const current = job && (Date.parse(job.startedAt ?? "") || 0) >= watchedUpdate.startedAt ? job : undefined;
-		if (current && isActiveInstallJob(current)) {
-			watchedUpdateSeenAt.current = Date.now();
-			return;
-		}
-		// A run the daemon lost (a restart) never ends; one missing poll is not that.
-		if (!current && Date.now() - watchedUpdateSeenAt.current < UPDATE_JOB_LOST_MS) return;
-		setWatchedUpdate(undefined);
-		if (composerGeneration.current !== watchedUpdate.generation) return;
-		setStatus(undefined);
-		if (current?.status === "succeeded") {
-			setStatus(t("newTask.agentUpdated", { agent: agentLabel(agent) }));
-			return;
-		}
-		setError(current?.error || (current ? t("settings.harness.updateFailed") : t("newTask.agentUpdateInterrupted", { agent: agentLabel(agent) })));
-		setErrorAction("update-agent");
-		setAgentUpdate({ agent, starting: false });
-	}, [t, watchedJobs.dataUpdatedAt, watchedJobs.data, watchedUpdate]);
+		if (!job || (Date.parse(job.startedAt ?? "") || 0) < watchedUpdate.startedAt) return;
+		// Stamped with the fetch's own time, so cached data after a failed poll is never a fresh sighting.
+		if (isActiveInstallJob(job)) watchedUpdateSeenAt.current = Math.max(watchedUpdateSeenAt.current, watchedJobs.dataUpdatedAt);
+		else endWatchedUpdate(watchedUpdate, job);
+	}, [watchedJobs.dataUpdatedAt, watchedJobs.data, watchedUpdate]);
+	useEffect(() => {
+		if (!watchedUpdate) return;
+		// A run the daemon lost (a restart), or a daemon that stopped answering, never ends on its own.
+		const timer = setInterval(() => {
+			if (Date.now() - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
+		}, 1_000);
+		return () => clearInterval(timer);
+	}, [watchedUpdate]);
 	const startAgentUpdate = async (agent: AgentId) => {
 		if (agentUpdate?.starting) return;
 		const generation = composerGeneration.current;
