@@ -2,7 +2,7 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { readAttachmentNames } from "../../lib/chat-attachment-names";
+import { attachmentNameKey, readAttachmentNames } from "../../lib/chat-attachment-names";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -91,7 +91,7 @@ export function StagedAttachmentItems({
 					<StagedAttachmentItem
 						key={path}
 						path={path}
-						name={originalNames[path] ?? attachmentName(path)}
+						name={originalNames[attachmentNameKey(path, sessionId)] ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}

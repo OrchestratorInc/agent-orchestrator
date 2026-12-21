@@ -4,6 +4,11 @@
 const STORAGE_KEY = "ao.chatAttachmentNames.v1";
 const MAX_FILES = 500;
 
+export function attachmentNameKey(path: string, sessionId: string): string {
+	const opening = /^\.ao\/attachments\/attachment-(\d+)\./.exec(path);
+	return opening ? `${sessionId}\u0000${opening[1]}` : path;
+}
+
 // Every message with attachments reads this on render, so the parse is kept
 // until the stored text changes.
 let cached: { raw: string | null; names: Record<string, string> } | undefined;
