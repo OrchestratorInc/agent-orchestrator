@@ -684,5 +684,6 @@ describe("file cards in the timeline", () => {
 		fireEvent.click(nonRead.container.querySelector(".activity-row-toggle")!);
 		expect(nonRead.container.querySelector("[data-chat-image-read]")).toBeNull();
 		expect(nonRead.container.querySelector("[data-tool-box]")).not.toBeNull();
+		expect(nonRead.container).toHaveTextContent("Output");
 	});
 });

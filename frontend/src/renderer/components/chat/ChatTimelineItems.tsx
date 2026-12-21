@@ -4338,13 +4338,17 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const args = mcpToolArguments(activity);
 	const sessionId = useChatSessionId();
 	const canInspectLocal = useCanInspectLocalFile();
-	const isReadActivity = Boolean(
+	const input = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+	const locations = (detail as { locations?: unknown } | undefined)?.locations;
+	const singleFileRead = Boolean(
 		detail &&
+		!Array.isArray(input.paths) &&
+		!(Array.isArray(locations) && locations.length > 1) &&
 		(detail.providerToolName === "Read" ||
 			detail.providerToolName === "imageView" ||
 			(!detail.providerToolName && detail.toolKind === "read")),
 	);
-	const readImage = sessionId && isReadActivity ? toolReadImage(activity, sessionId) : undefined;
+	const readImage = sessionId && singleFileRead ? toolReadImage(activity, sessionId) : undefined;
 	if (readImage && (readImage.workspacePath || canInspectLocal)) {
 		const label = readImage.workspacePath ?? fileCardPath(readImage.path, { cwd: detail?.cwd, summary: activity.summary });
 		return (
