@@ -240,7 +240,7 @@ func (l *recordingLauncher) RelaySessionChatTurn(_ context.Context, _ domain.Ses
 	return "turn-relay", l.turnErr
 }
 
-func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam
+func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam // implements the launcher interface
 
 	l.stopped = append(l.stopped, id)
 	return nil
