@@ -4772,14 +4772,6 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 	);
 }
 
-/**
- * The bottom row's last button, holding everything about the app rather than
- * the sessions: the account, Settings, Usage, and the Mobile items (Connect
- * mobile, plus Stay Awake on macOS, since keeping the Mac awake is what lets the
- * phone reach it). Signed in to Orchestrator Cloud, the button is the avatar;
- * otherwise a person icon. A paused or failed Stay Awake badges the button so
- * the warning is not hidden inside the menu.
- */
 function FooterAppMenu({
 	onOpenSettings,
 	onOpenUsage,
@@ -4799,34 +4791,48 @@ function FooterAppMenu({
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
 	const signedIn = configured && status === "authenticated";
 	const canSignIn = configured && status === "unauthenticated";
-	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : t("shell.settings");
+	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : canSignIn ? t("shell.signIn") : t("shell.settings");
 
 	return (
-		<span className="inline-flex">
+		<span className="inline-flex min-w-0">
 		<DropdownMenu>
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
 						<Button
 							aria-label={label}
-							className="relative [&_svg]:size-icon-md"
+							className="relative min-w-0 max-w-full [&_svg]:size-icon-md"
 							data-active={usageActive ? "true" : undefined}
 							data-testid="footer-app-menu"
-							size="icon-sm"
+							size={signedIn || canSignIn ? "sm" : "icon-sm"}
 							tabIndex={tabIndex}
 							type="button"
 							variant="quiet"
 						>
-							{signedIn ? <AccountAvatar size="sm" user={session?.user} /> : <User aria-hidden="true" />}
+							{signedIn ? (
+								<>
+									<AccountAvatar size="sm" user={session?.user} />
+									<span className="truncate">{accountName(session?.user)}</span>
+								</>
+							) : canSignIn ? t("shell.signIn") : <User aria-hidden="true" />}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side="top">{signedIn ? accountName(session?.user) : t("shell.settings")}</TooltipContent>
+				<TooltipContent side="top">{signedIn ? accountName(session?.user) : label}</TooltipContent>
 			</Tooltip>
 			<DropdownMenuContent side="top" align="end" sideOffset={8} collisionPadding={8} className="w-56" data-footer-app-menu="">
 				{signedIn ? (
 					<>
 						<CloudAccountMenuHeader />
+						<DropdownMenuSeparator />
+					</>
+				) : null}
+				{canSignIn ? (
+					<>
+						<DropdownMenuItem onSelect={() => (localAuthAvailable ? openLocalSignIn() : signIn())}>
+							<LogIn aria-hidden="true" />
+							{t("shell.signIn")}
+						</DropdownMenuItem>
 						<DropdownMenuSeparator />
 					</>
 				) : null}
@@ -4838,17 +4844,14 @@ function FooterAppMenu({
 					<Gauge aria-hidden="true" />
 					{t("usage.title")}
 				</DropdownMenuItem>
-				{signedIn || canSignIn ? <DropdownMenuSeparator /> : null}
 				{signedIn ? (
-					<DropdownMenuItem onSelect={requestSignOut} variant="destructive">
-						<LogOut aria-hidden="true" />
-						{t("shell.signOut")}
-					</DropdownMenuItem>
-				) : canSignIn ? (
-					<DropdownMenuItem onSelect={() => (localAuthAvailable ? openLocalSignIn() : signIn())}>
-						<LogIn aria-hidden="true" />
-						{t("shell.signIn")}
-					</DropdownMenuItem>
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={requestSignOut} variant="destructive">
+							<LogOut aria-hidden="true" />
+							{t("shell.signOut")}
+						</DropdownMenuItem>
+					</>
 				) : null}
 			</DropdownMenuContent>
 			{signOutDialog}

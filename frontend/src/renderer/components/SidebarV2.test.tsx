@@ -1017,6 +1017,9 @@ describe("Sessions view menu (group by, density)", () => {
 	it("groups destinations with Search and keeps the account, bell and Settings in the footer", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		cloudSessionState.configured = true;
+		cloudSessionState.status = "authenticated";
+		cloudSessionState.session = { user: { displayName: "Alex", email: "alex@example.com" } };
 		renderSidebar({ workspaces: [project] });
 		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
@@ -1027,7 +1030,7 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
 
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
-		expect(within(footer).getByTestId("footer-app-menu")).toBeInTheDocument();
+		expect(within(footer).getByTestId("footer-app-menu")).toHaveTextContent("Alex");
 		expect(within(footer).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
 		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
 		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
