@@ -3,6 +3,7 @@ package prwatch
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ type fakeProvider struct {
 	batches     [][]domain.PRWatchRef
 	threadReads int
 	earlier     ports.WatchedPRThreads
+	// reread, when set, answers every first-page thread read after the first, as if threads changed in between.
+	reread     ports.WatchedPRThreads
+	firstReads int
 }
 
 func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error) {
@@ -66,10 +70,15 @@ func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchR
 
 func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
 	p.threadReads++
+	// Like GitHub, every read answers with a new map.
 	if before != "" {
-		return p.earlier, p.allowance, nil
+		return maps.Clone(p.earlier), p.allowance, nil
 	}
-	return p.threads, p.allowance, nil
+	p.firstReads++
+	if p.reread != nil && p.firstReads > 1 {
+		return maps.Clone(p.reread), p.allowance, nil
+	}
+	return maps.Clone(p.threads), p.allowance, nil
 }
 
 type limitError struct{ error }
@@ -282,5 +291,28 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	f.pass(time.Hour - Interval)
 	if f.matched != 1 || !strings.Contains(f.store.find("w").Outcome, "1 replied to") {
 		t.Fatal(f.store.find("w"))
+	}
+}
+
+func TestPRWatchMultiPageThreadsMustAgreeTwice(t *testing.T) {
+	const key = "acme/web#1"
+	f := newFixture(t)
+	f.watch("w", key, domain.PRWatchAddressed)
+	f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
+	f.provider.earlier = ports.WatchedPRThreads{key: {Read: 1, Total: 101, Mine: 1, Replied: 1}}
+	// By the confirming read, the thread on the newest page was reopened.
+	f.provider.reread = ports.WatchedPRThreads{key: {Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1}}
+	f.pass(0)
+	if f.matched != 0 {
+		t.Fatal("an aggregate the second read disagreed with ended the watch")
+	}
+	if f.store.find("w").Status != domain.FollowUpOpen {
+		t.Fatalf("watch = %+v, want still waiting", f.store.find("w"))
+	}
+	f.provider.reread = f.provider.threads
+	f.pass(Interval)
+	if f.matched != 1 {
+		t.Fatal("two agreeing reads did not end the watch")
 	}
 }

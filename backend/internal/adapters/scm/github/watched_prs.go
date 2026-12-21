@@ -12,10 +12,14 @@ import (
 )
 
 const (
-	watchedPRFields = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { context state } } pageInfo{ hasNextPage } } } } } }`
+	watchedPRFields      = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
+	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
 	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated comments(last:1){ nodes{ viewerDidAuthor replyTo{ viewerDidAuthor } } } } }`
+	// maxWatchedContextPages bounds the extra requests one FetchWatchedPRs makes for PRs with more than 100 checks. A PR
+	// whose checks are not all read keeps its CI unknown and is read again on its next look.
+	maxWatchedContextPages = 4
 )
 
 // FetchWatchedPRs reads what PR watches need of up to ports.MaxWatchedPRBatch PRs, in one request. One PR that cannot be
@@ -26,10 +30,14 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 		return nil, ports.WatchAllowance{}, err
 	}
 	out := make(ports.WatchedPRs, len(refs))
+	allowance, pages := watchAllowance(data), maxWatchedContextPages
 	for i, ref := range refs {
 		pr, ok := watchedPRNode(data, i)
 		switch {
 		case ok:
+			if state, _ := pr["state"].(string); state == "OPEN" {
+				p.readRemainingWatchedContexts(ctx, ref, pr, &pages, &allowance)
+			}
 			out[ref.Key()] = watchedPR(pr)
 		case missing[watchedAlias(i)]:
 			out[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRNotFound}
@@ -37,7 +45,48 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 			out[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRUnreadable}
 		}
 	}
-	return out, watchAllowance(data), nil
+	return out, allowance, nil
+}
+
+// readRemainingWatchedContexts appends the check contexts past the first page to pr, while pages last. It stops, leaving
+// the contexts incomplete so CI stays unknown, when a request fails or the head commit moved between pages.
+func (p *Provider) readRemainingWatchedContexts(ctx context.Context, ref domain.PRWatchRef, pr map[string]any, pages *int, allowance *ports.WatchAllowance) {
+	contexts, head := statusContexts(pr), watchedHeadOID(pr)
+	for contexts != nil && head != "" && pageInfoHasMore(contexts) && *pages > 0 {
+		cursor := pageInfoEndCursor(contexts)
+		if cursor == "" {
+			return
+		}
+		*pages--
+		query := fmt.Sprintf("query{ rateLimit{ cost limit remaining resetAt }\nrepo: repository(owner:%s,name:%s){ pullRequest(number:%d){ commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:100,after:%s){ %s } } } } } } }\n}",
+			graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, graphQLString(cursor), watchedContextFields)
+		data, err := p.client.doGraphQL(ctx, query, nil)
+		if err != nil {
+			return
+		}
+		page := watchAllowance(data)
+		allowance.Cost += page.Cost
+		if page.Limit > 0 {
+			allowance.Limit, allowance.Remaining, allowance.ResetAt = page.Limit, page.Remaining, page.ResetAt
+		}
+		repo, _ := data["repo"].(map[string]any)
+		pagePR, _ := repo["pullRequest"].(map[string]any)
+		pageContexts := statusContexts(pagePR)
+		if pageContexts == nil || watchedHeadOID(pagePR) != head {
+			return
+		}
+		appendStatusContextNodes(contexts, pageContexts)
+	}
+}
+
+// watchedHeadOID is the commit whose checks a watched PR read carries.
+func watchedHeadOID(pr map[string]any) string {
+	commits, _ := pr["commits"].(map[string]any)
+	for _, n := range nodes(commits["nodes"]) {
+		commit, _ := n["commit"].(map[string]any)
+		return str(commit["oid"])
+	}
+	return ""
 }
 
 // FetchWatchedThreads counts the account's own review threads on up to ports.MaxWatchedPRBatch PRs, in one request. A PR

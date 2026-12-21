@@ -276,28 +276,68 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 	w.count(after, now)
 	for _, ref := range refs {
 		t := threads[ref.Key()]
-		for t.Before != "" && t.Read < t.Total && w.allowed(ctx, now, 1) {
-			pages, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, t.Before)
-			if err != nil {
-				w.pause(err, now)
-				return threads, err
-			}
-			w.count(cost, now)
-			page := pages[ref.Key()]
-			if page.Read == 0 || page.Total != t.Total || page.Before == t.Before {
-				break
-			}
-			t.Mine += page.Mine
-			t.Resolved += page.Resolved
-			t.Replied += page.Replied
-			t.Outdated += page.Outdated
-			t.Read += page.Read
-			t.Before = page.Before
-			t.Partial = t.Before != "" || t.Read != t.Total
-			threads[ref.Key()] = t
+		if t.Before == "" {
+			continue
+		}
+		t, err = w.earlierThreads(ctx, ref, t, now)
+		// Pages come from separate requests with no snapshot across them, so a thread answered on one page may reopen
+		// before another is read. An aggregate that would end the watch is read again in full, and kept only if both
+		// reads agree.
+		if err == nil && !t.Partial && t.Mine > 0 && t.Open() == 0 {
+			t, err = w.confirmThreads(ctx, ref, t, now)
+		}
+		threads[ref.Key()] = t
+		if err != nil {
+			return threads, err
 		}
 	}
 	return threads, nil
+}
+
+// earlierThreads adds the pages before first to it while the allowance lasts. It stays Partial when a page is left unread.
+func (w *Watcher) earlierThreads(ctx context.Context, ref domain.PRWatchRef, t ports.WatchedThreads, now time.Time) (ports.WatchedThreads, error) {
+	for t.Before != "" && t.Read < t.Total && w.allowed(ctx, now, 1) {
+		pages, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, t.Before)
+		if err != nil {
+			w.pause(err, now)
+			t.Partial = true
+			return t, err
+		}
+		w.count(cost, now)
+		page := pages[ref.Key()]
+		if page.Read == 0 || page.Total != t.Total || page.Before == t.Before {
+			break
+		}
+		t.Mine += page.Mine
+		t.Resolved += page.Resolved
+		t.Replied += page.Replied
+		t.Outdated += page.Outdated
+		t.Read += page.Read
+		t.Before = page.Before
+		t.Partial = t.Before != "" || t.Read != t.Total
+	}
+	return t, nil
+}
+
+// confirmThreads reads all of a PR's thread pages again and keeps t complete only when the second read matches it.
+func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t ports.WatchedThreads, now time.Time) (ports.WatchedThreads, error) {
+	unconfirmed := t
+	unconfirmed.Partial = true
+	if !w.allowed(ctx, now, 1) {
+		return unconfirmed, nil
+	}
+	pages, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, "")
+	if err != nil {
+		w.pause(err, now)
+		return unconfirmed, err
+	}
+	w.count(cost, now)
+	again, err := w.earlierThreads(ctx, ref, pages[ref.Key()], now)
+	if err != nil || again.Partial || again.Mine != t.Mine || again.Resolved != t.Resolved || again.Replied != t.Replied ||
+		again.Outdated != t.Outdated || again.Read != t.Read || again.Total != t.Total {
+		return unconfirmed, err
+	}
+	return t, nil
 }
 
 func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
