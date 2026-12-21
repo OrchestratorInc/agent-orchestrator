@@ -691,7 +691,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	return s.spawnUnlessAutoPaused(ctx, cfg, s.spawn)
 }
 
 // harnessDefaultedKey marks a start whose request named no harness, so its
