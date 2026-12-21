@@ -2253,9 +2253,12 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it("prefers the latest eligible link when the earlier Cloud response arrives first", async () => {
+	it.each(["accepted", "denied"])("holds an earlier external result until the newer Chat lookup is %s", async (outcome) => {
 		const url = "ao://sessions/proj-cloud/newer";
-		const getSession = vi.fn(async (_org: string, id: string) => ({ session: { id, projectId: "proj-cloud", orgId: "org-1" } }));
+		const getSession = vi.fn(async (_org: string, id: string) => {
+			if (id === "newer" && outcome === "denied") throw new CloudCpError("forbidden", { status: 403 });
+			return { session: { id, projectId: "proj-cloud", orgId: "org-1" } };
+		});
 		const click = await renderCloudChat(getSession, url);
 		await act(async () => {
 			emitSessionDeepLink("ao-app://sessions/proj-cloud/older");
@@ -2263,7 +2266,7 @@ describe("shell session deep links", () => {
 		});
 		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
 			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "newer" },
+			params: { projectId: "proj-cloud", sessionId: outcome === "accepted" ? "newer" : "older" },
 		});
 	});
 
