@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
-import { placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
+import { lexicalEditorText, placeLexicalCaretAtEnd, typeAndPressInLexicalEditor, typeInLexicalEditor } from "../../test/lexical";
 import type { DictationEvent } from "../../../shared/dictation";
 import { useUiStore } from "../../stores/ui-store";
 import { setDictationStreaming } from "../../lib/dictation-preferences";
@@ -43,7 +44,7 @@ const side = {
 
 function renderSideComposer(
 	draft = emptySideChatDraft(),
-	flags: { sending?: boolean; ready?: boolean; deliveryPending?: boolean } = {},
+	flags: { sending?: boolean; ready?: boolean; deliveryPending?: boolean; filePaths?: readonly string[] } = {},
 	canCreate = true,
 	skills = [{ name: "review", displayName: "review", source: "repo" }],
 ) {
@@ -205,6 +206,51 @@ describe("side composer slash menu", () => {
 		fireEvent.keyDown(field, { key:"Enter" });
 		await waitFor(() => expect(field).toHaveTextContent("/btw"));
 		expect(onSend).not.toHaveBeenCalled(); expect(onFocusSide).not.toHaveBeenCalled();
+	});
+
+	it("resets the highlighted row when typing filters the open slash menu before Tab", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), {}, true, [
+			{ name: "build", displayName: "build", source: "repo" },
+			{ name: "review", displayName: "review", source: "repo" },
+		]);
+		await typeInLexicalEditor(field, "/");
+		fireEvent.keyDown(field, { key: "ArrowDown" });
+		expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+
+		await typeAndPressInLexicalEditor(field, "b", "Tab");
+		expect(lexicalEditorText(field)).toBe("/btw ");
+	});
+
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), { filePaths: ["src/alpha.ts", "src/bob.ts"] });
+		await typeInLexicalEditor(field, "@");
+		const bobOption = screen.getByRole("option", { name: /bob\.ts/ });
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "b");
+		});
+		fireEvent.mouseDown(bobOption);
+		fireEvent.click(bobOption);
+		expect(field.querySelector('[data-composer-token="file"]')).toHaveTextContent("bob.ts");
+		expect(lexicalEditorText(field)).toBe("src/bob.ts ");
+	});
+
+	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {
+		const { field } = renderSideComposer(emptySideChatDraft(), { filePaths: ["src/alpha.ts", "src/beta.ts"] });
+		await typeInLexicalEditor(field, "@al");
+		const alphaOption = screen.getByRole("option", { name: /alpha\.ts/ });
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, " @be");
+		});
+		fireEvent.mouseDown(alphaOption);
+		fireEvent.click(alphaOption);
+		expect(field.querySelector("[data-composer-token]")).toBeNull();
+		expect(lexicalEditorText(field)).toBe("@al @be");
 	});
 
 	it("shows ordered references in a removable compact summary", async () => {

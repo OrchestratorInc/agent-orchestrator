@@ -153,6 +153,27 @@ describe("Settings › Notifications on this computer", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save notification settings.");
 	});
 
+	it("in Orchestrator V2 keeps the same choice for Cloud orchestrators", async () => {
+		const save = vi.fn().mockResolvedValue({});
+		settingsMock.mockReturnValue(settings({ orchestratorMode: "v2", orchestratorNotifications: { needsYou: true, routines: false } }));
+		mentionsMock.mockReturnValue({ available: false, preferences: { mentions: true, teamMentions: true, orchestratorNeedsYou: true, orchestratorRoutines: false }, save });
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+		await userEvent.click(screen.getByRole("switch", { name: "Routines" }));
+		expect(save).toHaveBeenCalledWith({ orchestratorNeedsYou: true, orchestratorRoutines: true });
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/settings/orchestrator-notifications", { body: { routines: true } });
+	});
+
+	it("in Orchestrator V2 shows the Cloud's choice and this computer follows it", async () => {
+		settingsMock.mockReturnValue(settings({ orchestratorMode: "v2", orchestratorNotifications: { needsYou: true, routines: false } }));
+		mentionsMock.mockReturnValue({ available: false, preferences: { mentions: true, teamMentions: true, orchestratorNeedsYou: false, orchestratorRoutines: true }, save: vi.fn() });
+		renderPage();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+		expect(screen.getByRole("switch", { name: "When it needs you" })).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Routines" })).toBeChecked();
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/settings/orchestrator-notifications", { body: { needsYou: false, routines: true } });
+	});
+
 	it.each([
 		["in V1", { orchestratorMode: "v1" as const, orchestratorNotifications: { needsYou: true, routines: false } }],
 		["on a daemon without the setting", { orchestratorMode: "v2" as const }],
