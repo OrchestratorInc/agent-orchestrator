@@ -1589,7 +1589,7 @@ const EditorBridge = forwardRef<
 			if (pendingFrameRef.current !== undefined || pendingTimerRef.current !== undefined) return;
 			pendingFrameRef.current = window.requestAnimationFrame(() => {
 				pendingFrameRef.current = undefined;
-				if (!pendingSnapshotRef.current) return;
+				if (!pendingSnapshotRef.current || typeof window === "undefined") return;
 				pendingTimerRef.current = window.setTimeout(() => {
 					pendingTimerRef.current = undefined;
 					flushPendingRef.current();
@@ -1622,8 +1622,8 @@ const EditorBridge = forwardRef<
 			scheduleSnapshotPublish(editorState, false);
 		});
 		return () => {
-			flushPending();
 			unregister();
+			flushPending();
 		};
 	}, [cancelPendingSnapshot, editor, onChange, onEmptyChange]);
 

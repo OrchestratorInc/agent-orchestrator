@@ -445,11 +445,22 @@ describe("a refused send with chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "check this");
-		act(() => {
-			expect(sendTextToChat(sessionId, "quoted line")).toBe(true);
-		});
-		expect(readDraftMentions(scope)).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
-		expect(first.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei");
-		first.view.unmount();
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame");
+		try {
+			act(() => {
+				expect(sendTextToChat(sessionId, "quoted line")).toBe(true);
+			});
+			expect(readDraftMentions(scope)).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+			expect(first.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei");
+			first.view.unmount();
+			expect(rafSpy).toHaveBeenCalled();
+			for (const result of rafSpy.mock.results) {
+				expect(cancelSpy).toHaveBeenCalledWith(result.value);
+			}
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+		}
 	});
 });

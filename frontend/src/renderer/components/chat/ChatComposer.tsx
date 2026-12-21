@@ -282,6 +282,29 @@ export function clearFailedInactiveDraftWritesForTest(): void {
 	setWindowChatDraftRisk("persistence-failed", false);
 }
 
+function scheduleAfterTwoFrames(callback: () => void): () => void {
+	if (typeof window === "undefined") return () => {};
+	let outerFrame: number | undefined;
+	let innerFrame: number | undefined;
+	let cancelled = false;
+	outerFrame = window.requestAnimationFrame(() => {
+		outerFrame = undefined;
+		if (cancelled || typeof window === "undefined") return;
+		innerFrame = window.requestAnimationFrame(() => {
+			innerFrame = undefined;
+			if (cancelled) return;
+			callback();
+		});
+	});
+	return () => {
+		cancelled = true;
+		if (outerFrame !== undefined && typeof window !== "undefined") window.cancelAnimationFrame(outerFrame);
+		if (innerFrame !== undefined && typeof window !== "undefined") window.cancelAnimationFrame(innerFrame);
+		outerFrame = undefined;
+		innerFrame = undefined;
+	};
+}
+
 function isEmptyStoredDraft(draft: ChatSessionDraft): boolean {
 	return (
 		draft.composer.text === "" &&
@@ -1015,7 +1038,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// edit has no draftSessionId and stays out of the way.
  useEffect(() => {
   if (!draftSessionId || !draftScope) return;
-  return subscribeChatComposerReferences(draftSessionId, (reference) => {
+  let cancelFocus: (() => void) | undefined;
+  const unsubscribe = subscribeChatComposerReferences(draftSessionId, (reference) => {
    const draft = readChatSessionDraft(draftScope);
    if (getChatComposerMutation(draftScope).pending || draft.composer.delivery) return false;
    const files = draft.composer.fileReferences ?? [];
@@ -1026,9 +1050,16 @@ export const ChatComposer = memo(function ChatComposer({
    setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
 			if (!result.ok) return false;
 			// The Chat surface may only now be coming forward from behind a file tab.
-			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+			cancelFocus?.();
+			cancelFocus = scheduleAfterTwoFrames(() => {
+				if (mountedRef.current) editor.current?.focus();
+			});
 			return true;
 		});
+		return () => {
+			cancelFocus?.();
+			unsubscribe();
+		};
 	}, [draftSessionId, draftScope]);
 	const restoredSeedKey = useRef<string | undefined>(undefined);
 	const restoredSessionId = useRef<string | undefined>(undefined);
@@ -2445,7 +2476,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// draft below what is already typed, ready for the person's own words.
 	useEffect(() => {
 		if (!draftSessionId || !draftScope) return;
-		return subscribeChatComposerText(draftSessionId, (text) => {
+		let cancelFocus: (() => void) | undefined;
+		const unsubscribe = subscribeChatComposerText(draftSessionId, (text) => {
 			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return false;
 			flushPendingDraftPersist();
 			const current = textRef.current.replace(/\s+$/, "");
@@ -2453,9 +2485,16 @@ export const ChatComposer = memo(function ChatComposer({
 			textRef.current = next;
 			editor.current?.setText(next, "end");
 			persistComposerText(next);
-			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+			cancelFocus?.();
+			cancelFocus = scheduleAfterTwoFrames(() => {
+				if (mountedRef.current) editor.current?.focus();
+			});
 			return true;
 		});
+		return () => {
+			cancelFocus?.();
+			unsubscribe();
+		};
 	}, [draftSessionId, draftScope, flushPendingDraftPersist, persistComposerText]);
 
 	const draftCaretRef = useRef<number | undefined>(undefined);
