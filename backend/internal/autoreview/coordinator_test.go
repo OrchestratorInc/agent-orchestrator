@@ -472,6 +472,38 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	}
 }
 
+func TestEngineSkipKeepsTheTriggerFailureStreak(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	failure := errors.New("reviewer workspace setup failed")
+	trigger := &fakeTrigger{err: failure}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	sweep := func() Result {
+		now = now.Add(DefaultSweepInterval)
+		res, _ := coord.EvaluateSession(context.Background(), "s1")
+		return res
+	}
+	for i := 0; i < triggerFailureLimit-1; i++ {
+		sweep()
+	}
+	trigger.err, trigger.result = nil, reviewcore.TriggerResult{SkipReason: "not_idle"}
+	if res := sweep(); res.Reason != "not_idle" {
+		t.Fatalf("engine skip result = %+v, want not_idle", res)
+	}
+	trigger.err, trigger.result = failure, reviewcore.TriggerResult{}
+	sweep()
+	if res := sweep(); res.Reason != "trigger_paused" {
+		t.Fatalf("after %d failures around an engine skip: result %+v, want trigger_paused", triggerFailureLimit, res)
+	}
+}
+
 type resettingTrigger struct {
 	coord      *Coordinator
 	calls      int
