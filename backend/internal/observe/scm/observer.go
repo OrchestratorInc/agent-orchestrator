@@ -2142,7 +2142,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			last := o.Cache.LastPRFetchAt[key]
 			maxAge := DefaultPRMaxAge
 			if s.repo.Provider == "gitlab" && s.session.Activity.State != domain.ActivityActive &&
-				s.known.CI != "" && s.known.CI != domain.CIPending && s.known.Mergeability != domain.MergeUnknown {
+				s.known.CI != "" && s.known.CI != domain.CIPending && s.known.Mergeability != domain.MergeUnknown && s.known.Mergeability != domain.MergeConflicting {
 				maxAge = 20 * time.Minute
 			}
 			if last.IsZero() || now.Sub(last) > maxAge {

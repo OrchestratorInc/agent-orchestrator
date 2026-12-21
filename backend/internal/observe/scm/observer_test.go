@@ -2900,6 +2900,7 @@ func TestSelectRefreshCandidates_IdleSettledGitLabMRUsesLongerMaxAge(t *testing.
 		{"gitlab pending CI", "gitlab", domain.ActivityIdle, domain.CIPending, domain.MergeMergeable, 6 * time.Minute, true},
 		{"gitlab empty CI", "gitlab", domain.ActivityIdle, "", domain.MergeMergeable, 6 * time.Minute, true},
 		{"gitlab mergeability computing", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeUnknown, 6 * time.Minute, true},
+		{"gitlab conflicting", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeConflicting, 6 * time.Minute, true},
 		{"gitlab settled within 20m", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeMergeable, 19 * time.Minute, false},
 		{"gitlab settled past 20m", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeMergeable, 21 * time.Minute, true},
 	} {
