@@ -88,10 +88,12 @@ export function UnsentMessageStrip(props:
 					<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground">{text}</pre>
 					<div className="flex items-center justify-between px-3 pb-2 text-xs text-muted-foreground">
 						<span>{attachmentCount > 0 ? t("chat.unsent.attachments", { count: attachmentCount }) : null}</span>
-						<Button type="button" variant="quiet" size="sm" onClick={() => void navigator.clipboard?.writeText(text)} className="gap-1.5">
-							<Copy aria-hidden="true" className="size-icon-sm shrink-0" />
-							{t("chat.unsent.copy")}
-						</Button>
+						{text.trim() ? (
+							<Button type="button" variant="quiet" size="sm" onClick={() => void navigator.clipboard?.writeText(text)} className="gap-1.5">
+								<Copy aria-hidden="true" className="size-icon-sm shrink-0" />
+								{t("chat.unsent.copy")}
+							</Button>
+						) : null}
 					</div>
 				</div>
 			) : null}
