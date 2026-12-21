@@ -8,10 +8,15 @@ export function packageOf(source) {
 	return source.split("/", source.startsWith("@") ? 2 : 1).join("/");
 }
 
-/** Whether `manifest` lists the package, or its types, or is the package itself. */
-export function declares(manifest, name) {
+/** Whether `manifest` is the package or lists it. Its `@types` package is enough only for a type-only import. */
+export function declares(manifest, name, typeOnly = false) {
 	const types = `@types/${name.replace(/^@/, "").replace("/", "__")}`;
-	return name === manifest.name || [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies].some((listed) => listed && (name in listed || types in listed));
+	return name === manifest.name || [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies].some((listed) => listed && (name in listed || (typeOnly && types in listed)));
+}
+
+function isTypeOnly({ type, importKind, exportKind, specifiers = [] }) {
+	if (type === "TSImportType" || importKind === "type" || exportKind === "type") return true;
+	return specifiers.length > 0 && specifiers.every((specifier) => specifier.importKind === "type" || specifier.exportKind === "type");
 }
 
 const manifests = new Map();
@@ -33,15 +38,15 @@ export default {
 	},
 	create(context) {
 		const allow = context.options[0]?.allow ?? [];
-		const check = (node) => {
+		const check = (node, typeOnly = false) => {
 			const name = typeof node?.value === "string" ? packageOf(node.value) : null;
 			if (!name || allow.includes(name)) return;
 			const manifest = nearestManifest(dirname(context.filename));
-			if (manifest && !declares(manifest, name)) {
+			if (manifest && !declares(manifest, name, typeOnly)) {
 				context.report({ node, message: `"${name}" is not in the nearest package.json. Add it there with the version the lockfile already resolves.` });
 			}
 		};
-		const fromSource = (node) => check(node.source);
+		const fromSource = (node) => check(node.source, isTypeOnly(node));
 		return {
 			ImportDeclaration: fromSource,
 			ExportNamedDeclaration: fromSource,

@@ -128,9 +128,11 @@ describe("ao/no-undeclared-package", () => {
 	])("reads the package of %j", (source, name) => {
 		expect(packageOf(source)).toBe(name);
 	});
-	it("accepts a listed package, its types and the package itself", () => {
+	it("accepts a listed package and the package itself, and its types only for a type-only import", () => {
 		const manifest = { name: "@ao/app", dependencies: { react: "1" }, devDependencies: { "@types/hast": "1", "@types/scope__name": "1" } };
-		expect(["react", "hast", "@scope/name", "@ao/app", "mdast"].filter((name) => !declares(manifest, name))).toEqual(["mdast"]);
+		const missing = (typeOnly) => ["react", "hast", "@scope/name", "@ao/app", "mdast"].filter((name) => !declares(manifest, name, typeOnly));
+		expect(missing(true)).toEqual(["mdast"]);
+		expect(missing(false)).toEqual(["hast", "@scope/name", "mdast"]);
 	});
 });
 
@@ -159,11 +161,17 @@ describe("the plugin under Oxlint", () => {
 				},
 			}),
 		);
-		writeFileSync(join(dir, "package.json"), "{}");
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { "@types/ws": "1" } }));
 		writeFileSync(
 			join(dir, "fixture.tsx"),
 			[
-				'import { left } from "left-pad";',
+				'import type { Data } from "ws";',
+				'import { type RawData } from "ws";',
+				'export type { WebSocket } from "ws";',
+				'type Options = import("ws").ClientOptions;',
+				'import { WebSocketServer } from "ws";',
+				'export { createWebSocketStream } from "ws";',
+				'const load = () => [import("ws"), require("ws")];',
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
@@ -203,6 +211,9 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-raw-button)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
 			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
