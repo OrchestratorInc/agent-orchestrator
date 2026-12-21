@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // moveFixture is a session here and another computer's daemon.
@@ -27,6 +29,10 @@ type moveFixture struct {
 	calls    []string
 	activity domain.ActivityState
 	archive  string
+
+	pending    *domain.SessionMovedTo // an earlier attempt of this move
+	prepareErr error
+	liveThere  bool // the other computer already runs the moved session
 
 	hostID   string // what the other computer answers as
 	signedIn bool
@@ -102,6 +108,11 @@ func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/transfer/") && strings.HasSuffix(r.URL.Path, "/cancel"):
+		if f.liveThere {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"TRANSFER_UNCONFIRMED","message":"the session runs there"}`)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/api/v1/sessions/transfer/receive":
 		var in struct {
@@ -150,7 +161,17 @@ func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, tr
 	} else {
 		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
 	}
+	if f.prepareErr != nil {
+		return domain.SessionTransfer{}, f.prepareErr
+	}
 	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+}
+
+func (f *moveFixture) SessionMovedTo(context.Context, domain.SessionID) (domain.SessionMovedTo, bool, error) {
+	if f.pending == nil {
+		return domain.SessionMovedTo{}, false, nil
+	}
+	return *f.pending, true, nil
 }
 
 func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
@@ -291,6 +312,29 @@ func TestHostMoveAsksAgainBeforeLeavingTheMovePending(t *testing.T) {
 	// The session may run there already, so nothing here is cancelled or resumed.
 	if st.State != "failed" || st.Code != "RECEIVE_UNCONFIRMED" || strings.Join(f.calls, "|") != "prepare host-b web-b" {
 		t.Fatalf("status = %+v, calls = %q", st, f.calls)
+	}
+}
+
+func TestHostMoveAsksTheOtherComputerBeforeResumingARepeatedMove(t *testing.T) {
+	unconfirmed := transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, errors.New("bundle failed")))
+	for _, tc := range []struct {
+		name, heldBy, code, calls string
+		prepareErr                error
+		liveThere                 bool
+	}{
+		{"running there", "host-b", "RECEIVE_UNCONFIRMED", "prepare host-b web-b", unconfirmed, true},
+		{"not running there", "host-b", "TRANSFER_UNCONFIRMED", "prepare host-b web-b|cancel|resume", unconfirmed, false},
+		{"held by a third computer", "host-c", "TRANSFER_PENDING", "prepare host-b web-b", transferError(sessionmanager.ErrTransferPending), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			f.pending = &domain.SessionMovedTo{TransferID: "tr0123456789", HostID: tc.heldBy, ProjectID: "web-b"}
+			f.prepareErr, f.liveThere = tc.prepareErr, tc.liveThere
+			st := f.run(HostMoveRequest{})
+			if st.State != "failed" || st.Code != tc.code || strings.Join(f.calls, "|") != tc.calls {
+				t.Fatalf("status = %+v, calls = %q, want %s after %q", st, f.calls, tc.code, tc.calls)
+			}
+		})
 	}
 }
 

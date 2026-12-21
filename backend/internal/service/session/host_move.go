@@ -221,6 +221,7 @@ type moveSource interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
+	SessionMovedTo(ctx context.Context, id domain.SessionID) (domain.SessionMovedTo, bool, error)
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
 	ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
 	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
@@ -275,6 +276,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
+		if held := m.heldByEarlierAttempt(ctx, err); held != nil {
+			return held
+		}
 		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
@@ -345,6 +349,22 @@ func (m *hostMover) blockReceive(ctx context.Context, transferID string) error {
 		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
 	}
 	return nil
+}
+
+// heldByEarlierAttempt returns why the agent must stay stopped after a failed
+// prepare: an earlier attempt with this ID still holds the session, so it may run elsewhere.
+func (m *hostMover) heldByEarlierAttempt(ctx context.Context, cause error) error {
+	moved, found, err := m.s.SessionMovedTo(ctx, m.id)
+	if err != nil {
+		return apierr.Unavailable("RECEIVE_UNCONFIRMED", err.Error())
+	}
+	if !found || !moved.Pending() || moved.TransferID != m.in.TransferID {
+		return nil
+	}
+	if moved.HostID != m.in.Destination.HostID {
+		return cause
+	}
+	return m.blockReceive(ctx, moved.TransferID)
 }
 
 // cancelAndResume forgets the move here and resumes the agent, so nothing is lost.
