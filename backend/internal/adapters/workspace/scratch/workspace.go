@@ -175,13 +175,13 @@ func readBotFile(path string) (managedFile, bool) {
 	if err != nil || !entry.Mode().IsRegular() {
 		return managedFile{}, false
 	}
-	f, err := os.Open(path) //nolint:gosec // only fixed names in the validated workspace are read
+	f, err := os.OpenFile(path, os.O_RDONLY|botFileOpenFlags, 0) //nolint:gosec // only fixed names in the validated workspace are read
 	if err != nil {
 		return managedFile{}, false
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !os.SameFile(entry, info) {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(entry, info) {
 		return managedFile{}, false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
