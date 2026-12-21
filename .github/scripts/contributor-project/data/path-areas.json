@@ -478,7 +478,6 @@
   {"glob": "frontend/src/api/*", "area": "api-data-contracts"},
   {"glob": "frontend/makers/*", "area": "release-distribution"},
   {"glob": "frontend/forge.config*", "area": "release-distribution"},
-  {"glob": "frontend/release-workflows*", "area": "release-distribution"},
   {"glob": "frontend/scripts/*", "area": "release-distribution"},
   {"glob": "packages/ao-darwin-*/*", "area": "release-distribution"},
   {"glob": "packages/ao-linux-*/*", "area": "release-distribution"},

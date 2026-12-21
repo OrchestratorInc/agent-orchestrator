@@ -21,7 +21,40 @@ export const LANES = {
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'docs', 'boundary', 'cloud', 'product-ui', 'mac-native'];
 
-const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-(lanes|go-affected)\.mjs$)/;
+const EVERY_LANE = /^scripts\/ci-(lanes|go-affected)\.mjs$/;
+
+// The lanes that use each workflow or composite action. ci.yml, and any file missing here, runs every lane.
+export const CI_FILE_LANES = {
+  'workflows/go.yml': ['go'],
+  'workflows/cli-e2e.yml': ['cli-e2e'],
+  'workflows/frontend.yml': ['frontend', 'docs', 'boundary', 'cloud', 'product-ui'],
+  'workflows/mobile.yml': ['mobile'],
+  'actions/setup-go-cached': ['go', 'docs'],
+  // ci.yml never uses these, so only the config lane runs.
+  'actions/macos-signing-setup': [],
+  'workflows/build-artifacts.yml': [],
+  'workflows/ci-retarget.yml': [],
+  'workflows/cloud-contract-compat.yml': [],
+  'workflows/contributor-project.yml': [],
+  'workflows/deploy-docs.yml': [],
+  'workflows/e2e-gate-tests.yml': [],
+  'workflows/gitleaks.yml': [],
+  'workflows/harness-proof-build.yml': [],
+  'workflows/harness-release-feeds.yml': [],
+  'workflows/host-packages.yml': [],
+  'workflows/launch-benchmark.yml': [],
+  'workflows/linux-arm64-host.yml': [],
+  'workflows/mac-update-e2e.yml': [],
+  'workflows/open-interpreter-conformance.yml': [],
+  'workflows/optional-private-submodule.yml': [],
+  'workflows/pr-review-leaderboard.yml': [],
+  'workflows/pricing-catalog-validate.yml': [],
+  'workflows/public-boundary.yml': [],
+  'workflows/release-latest-guard.yml': [],
+  'workflows/tau-conformance.yml': [],
+  'workflows/version-floor-guard.yml': [],
+};
+const CI_FILE = /^\.github\/(workflows\/.+|actions\/[^/]+)/;
 const ALL_VITEST = /^(frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
 const FILE_LIMIT = 3000;
 
@@ -39,16 +72,18 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
   // Nothing re-tests stable after a merge, so its release and hotfix PRs get what a push to main gets.
   const full = event !== 'pull_request' || base === 'stable' || labels.includes('ci:full');
   const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
-  const every = full || files.length >= FILE_LIMIT || paths.some(path => EVERY_LANE.test(path));
+  const ciFiles = paths.map(path => path.match(CI_FILE)).filter(Boolean).map(([, file]) => CI_FILE_LANES[file]);
+  const every = full || files.length >= FILE_LIMIT || paths.some(path => EVERY_LANE.test(path)) || ciFiles.includes(undefined);
+  const wholeLane = lane => every || ciFiles.some(lanes => lanes.includes(lane));
   const hit = lane => paths.some(path => LANES[lane].some(rule => rule.test(path)));
   const macos = full || labels.includes('ci:macos') || hit('mac-native');
-  const lanes = Object.keys(LANES).filter(lane => (lane === 'mac-native' ? macos : every || hit(lane)));
-  const go = pickGoTargets({ full: every, lanes, files, graph: goGraph, goLaneRules: LANES.go });
+  const lanes = Object.keys(LANES).filter(lane => (lane === 'mac-native' ? macos : wholeLane(lane) || hit(lane)));
+  const go = pickGoTargets({ full: wholeLane('go'), lanes, files, graph: goGraph, goLaneRules: LANES.go });
   return {
     lanes,
     full,
     macos,
-    vitest: vitestTarget(lanes, every || paths.some(path => ALL_VITEST.test(path)), files),
+    vitest: vitestTarget(lanes, wholeLane('frontend') || paths.some(path => ALL_VITEST.test(path)), files),
     goCore: go.corePackages,
     goCoreShards: go.coreShards,
     goStorage: go.storagePackages,

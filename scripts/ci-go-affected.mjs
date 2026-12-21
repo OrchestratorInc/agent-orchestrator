@@ -23,7 +23,7 @@ const DEDICATED_IMPORT_PATHS = new Set(
 
 const SINGLE_SHARD_THRESHOLD = 35;
 const FULL_CORE_THRESHOLD = 100;
-const FULL_GO_TRIGGERS = /^(backend\/(go\.mod|go\.sum)|go\.work(\.sum)?|\.github\/(workflows|actions|scripts)\/|scripts\/ci-(lanes|go-affected)\.mjs$)/;
+const FULL_GO_TRIGGERS = /^(backend\/(go\.mod|go\.sum)|go\.work(\.sum)?|\.github\/scripts\/|scripts\/ci-(lanes|go-affected)\.mjs$)/;
 
 export function extractModuleImports(src, mod = GO_MODULE) {
   const out = new Set();

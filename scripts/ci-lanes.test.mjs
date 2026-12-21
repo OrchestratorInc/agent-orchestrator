@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { matchesGlob } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import path, { matchesGlob } from 'node:path';
 import test from 'node:test';
 
-import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
-import { LANES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
+import { DEDICATED_STORAGE_PACKAGES, GO_MODULE } from './ci-go-affected.mjs';
+import { CI_FILE_LANES, LANES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -122,11 +123,49 @@ test('the renderer typechecks against cloud-client types', () => {
   assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, ['cloud']);
 });
 
-test('a workflow edit runs every lane except native macOS', () => {
-  const pick = pickLanes(pr(['.github/workflows/ci.yml']));
-  assert.deepEqual(pick.lanes, everyLane);
-  assert.equal(pick.vitest, 'all');
-  assert.equal(pick.macos, false);
+test('ci.yml, the lane rules and unmapped CI files run every lane except native macOS', () => {
+  for (const path of ['.github/workflows/ci.yml', 'scripts/ci-lanes.mjs', 'scripts/ci-go-affected.mjs', '.github/workflows/new.yml', '.github/actions/new/action.yml']) {
+    const pick = pickLanes(pr([path]));
+    assert.deepEqual(pick.lanes, everyLane, path);
+    assert.equal(pick.vitest, 'all');
+    assert.equal(pick.goCore, 'all');
+    assert.equal(pick.macos, false);
+  }
+});
+
+test('a reusable workflow or action runs its own lanes in full, whatever else changed', () => {
+  const goGraph = { packages: new Set([`${GO_MODULE}/internal/a`]), revProd: new Map(), revTest: new Map() };
+  const pick = path => pickLanes(pr([path, 'backend/internal/a/a.go', 'frontend/src/renderer/a.ts'], { goGraph }));
+  assert.equal(pick('.github/workflows/cli-e2e.yml').goCore, './internal/a');
+  assert.equal(pick('.github/workflows/cli-e2e.yml').vitest, 'src/renderer/a.ts');
+  assert.equal(pick('.github/workflows/go.yml').goCore, 'all');
+  assert.equal(pick('.github/actions/setup-go-cached/action.yml').goCore, 'all');
+  assert.equal(pick('.github/workflows/frontend.yml').vitest, 'all');
+  assert.deepEqual(pickLanes(pr(['.github/workflows/go.yml'])).lanes, ['go', 'config']);
+  assert.deepEqual(pickLanes(pr(['.github/workflows/mobile.yml'])).lanes, ['mobile', 'config']);
+  assert.deepEqual(pickLanes(pr(['.github/workflows/deploy-docs.yml'])).lanes, ['config']);
+});
+
+test('every workflow and action is mapped to exactly the lanes whose ci.yml jobs use it', () => {
+  const github = new URL('../.github/', import.meta.url);
+  const read = file => readFileSync(new URL(file.startsWith('actions/') ? `${file}/action.yml` : file, github), 'utf8');
+  const files = ['workflows', 'actions'].flatMap(dir => readdirSync(new URL(dir, github)).map(name => `${dir}/${name}`)).filter(file => file !== 'workflows/ci.yml');
+  const expected = Object.fromEntries(files.map(file => [file, new Set()]));
+  const visit = (file, inherited) => {
+    for (const job of read(file).split(/\n(?=  [\w-]+:\n)/)) {
+      const own = [...job.matchAll(/contains\(fromJSON\((?:inputs|needs\.changes\.outputs)\.lanes\), '([\w-]+)'\)/g)].map(match => match[1]);
+      const lanes = own.length > 0 ? own : inherited;
+      if (file !== 'workflows/ci.yml') for (const lane of lanes) expected[file].add(lane);
+      for (const [, used] of job.matchAll(/uses: +\.\/\.github\/((?:workflows|actions)\/[^\s/]+)/g)) visit(used, lanes);
+    }
+  };
+  visit('workflows/ci.yml', []);
+  // The mac-native lane needs its label or a native path, so no workflow edit starts it.
+  const lanes = file => [...expected[file]].filter(lane => lane !== 'mac-native').sort();
+  assert.ok(expected['workflows/frontend.yml'].has('mac-native'));
+  assert.deepEqual(lanes('actions/setup-go-cached'), ['docs', 'go']);
+  assert.deepEqual(files.filter(file => !CI_FILE_LANES[file]), [], 'add these to CI_FILE_LANES in scripts/ci-lanes.mjs');
+  for (const file of files) assert.deepEqual([...CI_FILE_LANES[file]].sort(), lanes(file), file);
 });
 
 test('labels select native coverage', () => {
@@ -195,4 +234,250 @@ test('every always-run vitest file exists', () => {
   for (const path of list) {
     assert.doesNotThrow(() => readFileSync(new URL(`../frontend/${path}`, import.meta.url)), `missing ${path}`);
   }
+});
+
+const releaseMutationPatterns = [
+  /gh release (?:create|delete|edit|publish|upload)\b/,
+  /gh api(?=[^\n]*(?:releases|git\/refs\/tags))(?=[^\n]*(?:(?:--method|-X)\s+(?:DELETE|PATCH|POST|PUT)))[^\n]*/,
+  /curl(?=[^\n]*(?:releases|git\/refs\/tags))(?=[^\n]*(?:(?:--request|-X)\s*(?:DELETE|PATCH|POST|PUT)))[^\n]*/,
+  /github\.rest\.repos\.(?:createRelease|deleteRelease|updateRelease|uploadReleaseAsset)\b/,
+  /uses:\s*(?:actions\/create-release|ncipollo\/release-action|softprops\/action-gh-release)@/,
+  /git tag\b(?![^\n]*(?:--list\b|-l\b|--contains\b|--no-contains\b|--points-at\b|--merged\b|--no-merged\b|--sort\b|--column\b|--ignore-case\b|--verify\b|-v\b|-n\d*\b))[^\n]*\S/,
+  /git push\b[^\n]*(?:--tags\b|--follow-tags\b|refs\/tags\/|\btag\s+\S+|\bv?\d+\.\d+\.\d+(?:[-+][^\s]+)?\b)/,
+  /electron-forge publish/,
+  /npm run publish/,
+];
+
+function findReleaseMutationViolations(workflows) {
+  return workflows.flatMap(({ name, contents }) => {
+    const logicalCommands = contents.replace(/\\\r?\n[ \t]*/g, " ");
+    const violations = releaseMutationPatterns
+      .filter((pattern) => pattern.test(logicalCommands))
+      .map((pattern) => `${name}: ${pattern.source}`);
+
+    if (
+      /contents:\s*write/.test(contents) &&
+      /(?:\brelease\b|git\/refs\/tags)/i.test(contents)
+    ) {
+      violations.push(`${name}: write-enabled release workflow`);
+    }
+
+    return violations;
+  });
+}
+
+// A release built from an older ref must not skip the check because that ref lacks the script.
+function assertAbiCheckFromWorkflowCommit(workflow) {
+  assert.match(
+    workflow,
+    /ref: \$\{\{ github\.workflow_sha \}\}\n\s+path: abi-tools\n\s+sparse-checkout: frontend\/scripts\/check-linux-abi\.mjs/,
+  );
+  has(workflow, "node ../abi-tools/frontend/scripts/check-linux-abi.mjs");
+  assert.doesNotMatch(workflow, /-f (?:\.\/)?scripts\/check-linux-abi\.mjs/);
+}
+
+const has = (text, part) => assert.ok(text.includes(part), `missing: ${part}`);
+const lacks = (text, part) => assert.ok(!text.includes(part), `unexpected: ${part}`);
+const workflowsDirectory = path.join(import.meta.dirname, "..", ".github", "workflows");
+const artifactBuilder = path.join(workflowsDirectory, "build-artifacts.yml");
+
+async function readWorkflows() {
+  const names = (await readdir(workflowsDirectory)).filter((name) =>
+    /\.ya?ml$/.test(name),
+  );
+  return Promise.all(
+    names.map(async (name) => ({
+      name,
+      contents: await readFile(path.join(workflowsDirectory, name), "utf8"),
+    })),
+  );
+}
+
+test("release workflows: removes obsolete public release mutation workflows", async () => {
+  for (const name of [
+    "frontend-release.yml",
+    "feature-release-cleanup.yml",
+  ]) {
+    await assert.rejects(stat(path.join(workflowsDirectory, name)), { code: "ENOENT" });
+  }
+});
+
+test("release workflows: prevents a public desktop tag publisher from returning", async () => {
+  const workflows = await readWorkflows();
+
+  lacks(workflows.map(({ contents }) => contents).join("\n"), "desktop-v*");
+});
+
+test("release workflows: prevents public workflows from mutating releases or release tags", async () => {
+  const workflows = await readWorkflows();
+
+  assert.deepEqual(findReleaseMutationViolations(workflows), []);
+});
+
+test("release workflows: recognizes multiline mutations without rejecting allowed workflows", () => {
+  const forbidden = [
+    {
+      name: "multiline-gh-api.yml",
+      contents: String.raw`gh api \
+          --method DELETE \
+          repos/o/r/releases/123`,
+    },
+    {
+      name: "multiline-curl.yml",
+      contents: String.raw`curl \
+          -X POST \
+          https://api.github.com/repos/o/r/releases`,
+    },
+    {
+      name: "write-enabled-release.yml",
+      contents: "name: Release publisher\npermissions:\n  contents: write\n",
+    },
+    {
+      name: "direct-tag-publisher.yml",
+      contents:
+        "permissions: { contents: write }\nrun: git tag v1.2.3 && git push origin v1.2.3\n",
+    },
+    {
+      name: "tag-ref-publisher.yml",
+      contents:
+        "permissions: { contents: write }\nrun: git push origin HEAD:refs/tags/v1.2.3\n",
+    },
+    {
+      name: "annotated-tag-publisher.yml",
+      contents:
+        'permissions: { contents: write }\nrun: git tag -m "release" v1.2.3 && git push origin --follow-tags\n',
+    },
+    {
+      name: "combined-annotated-tag-publisher.yml",
+      contents:
+        'permissions: { contents: write }\nrun: git tag -am "release" v1.2.3 && git push origin --follow-tags\n',
+    },
+    {
+      name: "flow-write-release.yml",
+      contents: "name: Release publisher\npermissions: { contents: write }\n",
+    },
+  ];
+  const allowed = [
+    {
+      name: "release-monitor.yml",
+      contents: String.raw`permissions:
+  contents: read
+run: |
+  gh api \
+    repos/o/r/releases/latest
+  curl \
+    -X GET \
+    https://api.github.com/repos/o/r/releases/latest
+  gh release view v1.2.3`,
+    },
+    {
+      name: "unrelated-write.yml",
+      contents:
+        "name: Label issue\npermissions:\n  contents: write\nrun: gh api -X POST repos/o/r/issues/1/labels\n",
+    },
+    {
+      name: "unrelated-git-push.yml",
+      contents:
+        "permissions: { contents: write }\nrun: |\n  git tag --list\n  git push origin HEAD:automation-results\n",
+    },
+  ];
+
+  for (const workflow of forbidden) {
+    assert.notDeepEqual(findReleaseMutationViolations([workflow]), []);
+  }
+  assert.deepEqual(findReleaseMutationViolations(allowed), []);
+});
+
+test("release workflows: keeps the conductor artifact builder dispatchable and read-only", async () => {
+  const contents = await readFile(artifactBuilder, "utf8");
+
+  has(contents, "workflow_dispatch:");
+  assert.match(contents, /permissions:\s*\n\s*contents:\s*read/);
+  lacks(contents, "contents: write");
+  lacks(contents, "${{ secrets.");
+  assert.doesNotMatch(contents, /(?:gh release|electron-forge publish|npm run publish)/);
+});
+
+test("release workflows: requires the WorkOS client ID for unsigned artifacts", async () => {
+  const contents = await readFile(artifactBuilder, "utf8");
+
+  has(contents, "VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}");
+  has(contents, "Repository variable VITE_WORKOS_CLIENT_ID is required");
+});
+
+test("release workflows: marks artifacts as published builds and hands Sentry source maps to the conductor", async () => {
+  const contents = await readFile(artifactBuilder, "utf8");
+
+  has(contents, 'AO_PUBLISHED_BUILD: "1"');
+  has(contents, "name: sentry-sourcemaps-${{ matrix.platform }}");
+  has(contents, "frontend/.vite/renderer/main_window/assets/*.js.map");
+});
+
+test("release workflows: builds the Linux arm64 host package natively in every release build", async () => {
+  const builder = await readFile(artifactBuilder, "utf8");
+  const host = await readFile(path.join(workflowsDirectory, "linux-arm64-host.yml"), "utf8");
+
+  has(builder, "uses: ./.github/workflows/linux-arm64-host.yml");
+  has(builder, "needs: [build, host-linux-arm64, host-packages]");
+  has(host, "workflow_call:");
+  has(host, "runs-on: ubuntu-24.04-arm");
+  has(host, "FROM ubuntu:22.04@sha256:");
+  assertAbiCheckFromWorkflowCommit(host);
+  assert.match(host, /permissions:\s*\n\s*contents:\s*read/);
+  lacks(host, "${{ secrets.");
+  // setup-self-hosted.sh downloads this exact asset name.
+  has(host, "name: linux-arm64-host\n          path: frontend/dist-artifact/ao-host-linux-arm64.tar.gz");
+  has(host, "name: digest-linux-arm64-host");
+  has(host, "github.event.pull_request.number || github.run_id");
+});
+
+test("release workflows: builds the macOS and Linux x64 host packages install.sh downloads in every release build", async () => {
+  const builder = await readFile(artifactBuilder, "utf8");
+  const host = await readFile(path.join(workflowsDirectory, "host-packages.yml"), "utf8");
+  const arm64 = await readFile(path.join(workflowsDirectory, "linux-arm64-host.yml"), "utf8");
+
+  has(builder, "uses: ./.github/workflows/host-packages.yml");
+  has(host, "workflow_call:");
+  assert.match(host, /permissions:\s*\n\s*contents:\s*read/);
+  // Unsigned here, like the app: the release conductor signs the macOS ones.
+  lacks(host, "${{ secrets.");
+  for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-24.04", "linux-x64"]]) {
+    has(host, `- os: ${os}\n            target: ${target}`);
+  }
+  has(host, "FROM ubuntu:22.04@sha256:");
+  assertAbiCheckFromWorkflowCommit(host);
+  // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
+  has(host, "name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
+  has(host, "name: digest-${{ matrix.target }}-host");
+  // Every host package, linux-arm64 included, is installed with scripts/install.sh in CI.
+  has(host, 'bash scripts/install.test.sh "frontend/dist-host/ao-host-$TARGET.tar.gz"');
+  has(arm64, "bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz");
+  has(host, "github.event.pull_request.number || github.run_id");
+});
+
+test("release workflows: takes Teams for stable builds only from the VITE_AO_TEAMS repository variable", async () => {
+  const contents = await readFile(artifactBuilder, "utf8");
+
+  has(contents, "VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}");
+  // Never forced on in the workflow itself: stable gets Teams only when
+  // someone sets the variable.
+  assert.doesNotMatch(contents, /VITE_AO_TEAMS:\s*["']?on\b/);
+});
+
+test("release workflows: only runs maker-zip on macOS in the unsigned artifact builder", async () => {
+  const contents = await readFile(artifactBuilder, "utf8");
+
+  has(contents, "npm run make -- --targets @electron-forge/maker-zip");
+});
+
+test("release workflows: keeps Linux release and benchmark runners off retired ubuntu-22.04 while holding the 22.04 build container and ABI check", async () => {
+  const workflows = await readWorkflows();
+  for (const { name, contents } of workflows) {
+    assert.doesNotMatch(contents, /(?<![\w-])ubuntu-22\.04(?:-arm)?(?![\w-])/, `${name} names the retired ubuntu-22.04 runner (comments count too)`);
+  }
+
+  const builder = await readFile(artifactBuilder, "utf8");
+  has(builder, '{"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}');
+  has(builder, "FROM ubuntu:22.04@sha256:");
+  assertAbiCheckFromWorkflowCommit(builder);
 });
