@@ -3572,8 +3572,10 @@ func TestTransitionClaimResumeAdmission(t *testing.T) {
 			if err := m.beginAgentResume(t.Context(), id); err != nil {
 				t.Fatal(err)
 			}
+			store.beforeCreate = func(domain.SessionInterfaceTransition) {
+				m.endAgentResume(id)
+			}
 			tr, err := start(t.Context(), m)
-			m.endAgentResume(id)
 			if err != nil {
 				t.Fatal(err)
 			}
