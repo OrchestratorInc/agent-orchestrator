@@ -66,12 +66,6 @@ export const EXPERIMENTS: readonly ExperimentDefinition[] = [
 		devOnly: true,
 		addedIn: "2.5.0",
 	},
-	{
-		id: "model-picker",
-		title: "Model picker",
-		description: "Picks the agent and model from a sliding picker in chat and New task, with every model each agent offers.",
-		addedIn: "2.5.0",
-	},
 ];
 
 export const EXPERIMENT_IDS: readonly string[] = EXPERIMENTS.map((experiment) => experiment.id);

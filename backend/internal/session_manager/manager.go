@@ -446,6 +446,7 @@ type Store interface {
 	SetTaskPreparationBase(ctx context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error)
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
+	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -524,9 +525,16 @@ type Manager struct {
 	defaultBranchFetchedAt      map[string]time.Time
 	defaultBranchFreshAt        map[string]time.Time // last successful fetch, per repository and base ref
 	taskPreparationsMu          sync.Mutex
-	taskPreparations            map[domain.TaskPreparationToken]*taskPreparation
-	taskNamingSlots             chan struct{}
-	taskPreparationTTL          time.Duration
+	// taskAgentTail closes when the last queued early-agent change finishes;
+	// each change waits for the one before it. Guarded by taskPreparationsMu.
+	taskAgentTail          chan struct{}
+	taskPreparations       map[domain.TaskPreparationToken]*taskPreparation
+	taskNamingSlots        chan struct{}
+	taskNamingDelay        time.Duration
+	taskNamingQuietWindow  time.Duration
+	taskNamingMaxQuietWait time.Duration
+	lastTaskSpawnAt        atomic.Int64
+	taskPreparationTTL     time.Duration
 	// Snapshot before the listener binds; background cleanup must never reclaim
 	// a preparation opened in this daemon after the listener is live.
 	startupTaskPreparations []domain.SessionRecord
@@ -1377,6 +1385,9 @@ func New(d Deps) *Manager {
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
 		taskPreparations:               make(map[domain.TaskPreparationToken]*taskPreparation),
 		taskNamingSlots:                make(chan struct{}, 4),
+		taskNamingDelay:                defaultTaskNamingDelay,
+		taskNamingQuietWindow:          defaultTaskNamingQuietWindow,
+		taskNamingMaxQuietWait:         defaultTaskNamingMaxQuietWait,
 		asyncChatSpawns:                make(map[domain.SessionID]*asyncChatSpawnRun),
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
@@ -1448,6 +1459,7 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	m.noteTaskSpawnActivity()
 	// The Setup-extended budget is a child of ctx that expires just before it,
 	// so a stage killed by that deadline returns while ctx itself is still live.
 	requestCtx := ctx
@@ -1773,6 +1785,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	var prep *taskPreparation
 	if cfg.AutomationRunID == nil && cfg.Branch == "" {
 		prep = m.claimTaskPreparation(cfg.TaskPreparation, cfg.ProjectID)
+		if prep != nil {
+			if err := m.settleTaskAgent(ctx, prep); err != nil {
+				m.returnTaskPreparation(prep)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
+		}
 	}
 	var rec domain.SessionRecord
 	if prep != nil {
@@ -1824,7 +1842,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
-	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
+	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
+	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
 			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
@@ -1892,17 +1911,38 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
-	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
-	if err != nil {
-		m.cleanupArtifactDir(id)
-		if prep != nil {
-			cleanupCtx, cancel := spawnRollbackContext(ctx)
-			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			cancel()
-		} else {
-			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+	earlyAgent := false
+	var systemPromptFile string
+	if prep != nil {
+		// Decided while the session is still hidden.
+		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat, earlyAccountMatched)
+		if err != nil {
+			m.returnTaskPreparation(prep)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
 		}
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		if earlyAgent {
+			prep.agentMu.Lock()
+			systemPromptFile = prep.systemPromptFile
+			prep.agentMu.Unlock()
+		}
+	}
+	if !earlyAgent || systemPromptFile == "" {
+		systemPromptFile, err = m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		}
+	}
+	queuedPrompt := ""
+	if asyncChat {
+		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -1925,6 +1965,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if asyncChat {
 			seed.ProvisionState = domain.SessionProvisionProvisioning
+			if earlyAgent {
+				seed.Metadata.Prompt = queuedPrompt
+			}
+			if taskNamingApplies(cfg) {
+				seed.BranchNaming = true
+			}
 		}
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
 		if err != nil {
@@ -1940,13 +1986,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
-		}
-		// PromoteTaskPreparation does not write the artifact columns and the
-		// full-row UpdateSession leaves them alone, so persist the directory
-		// through the dedicated write.
-		rec.Metadata.ArtifactDir = artifactDir
-		if _, err := m.store.UpdateSessionArtifactOutput(ctx, id, artifactDir, rec.OutputType); err != nil {
-			m.logger.Warn("persist artifact dir for prepared session", "session", id, "err", err)
 		}
 	}
 	// A speculative worktree may still be being created under this gate. Wait
@@ -1989,12 +2028,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			projectKind:       projectKind,
 			record:            rec,
 			branch:            branch,
-			prompt:            appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments)),
+			prompt:            queuedPrompt,
 			systemPrompt:      systemPrompt,
 			systemPromptFile:  systemPromptFile,
 			promptBytes:       promptBytes,
 			systemPromptBytes: systemPromptBytes,
 			preparation:       prep,
+			earlyAgent:        earlyAgent,
 			releaseHarness:    releaseHarness,
 		})
 		if err == nil {
