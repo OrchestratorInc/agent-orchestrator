@@ -48,7 +48,6 @@ import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
-import { useExperiment } from "../experiments/store";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
@@ -943,7 +942,6 @@ function Composer({
 	useEffect(() => {
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
-	const modelPickerOn = useExperiment("model-picker");
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
 	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
@@ -1400,7 +1398,7 @@ function Composer({
 					<View style={styles.settingsSlot}>
 						{/* With no agent or model to roll, the wheels have nothing to show:
 						    the capsule keeps its menu, so the provider's settings stay reachable. */}
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelPickerOn && modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1422,9 +1420,10 @@ function Composer({
 			{requestCard ? null : <>
 				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} fast={effortFast} ultracode={effortUltracode} overKeyboard />
 				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} note={permissions.note} />
-				{modelPickerOn ? <ModelWheelHost
+				<ModelWheelHost
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
+					active={chatFocused}
 					settingsLocked={settingsLocked}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}
@@ -1435,7 +1434,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
-				/> : null}
+				/>
 			</>}
 		</Animated.View>
 	);
