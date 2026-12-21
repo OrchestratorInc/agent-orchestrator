@@ -1783,6 +1783,7 @@ type DelegateTaskResponse struct {
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
+// Session reads fold AO's current-head review verdicts into review; GET /sessions/{sessionId}/pr does not.
 type SessionPRFacts struct {
 	URL            string                `json:"url"`
 	Number         int                   `json:"number"`

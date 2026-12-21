@@ -30,6 +30,32 @@ func deriveSCMStatus(prs []domain.PRFacts) domain.SessionStatus {
 	return domain.SessionStatus(contract.DeriveSCMStatus(toContractPRFacts(prs)))
 }
 
+// An approval fills only an empty decision, so it never hides one the provider still requires.
+func withReviewRunVerdicts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []domain.PRFacts {
+	approved := make(map[string]bool, len(runs))
+	changesRequested := make(map[string]bool, len(runs))
+	for _, run := range runs {
+		switch {
+		// A pending same-head pass keeps an earlier changes request, as clearStaleChangesRequested does.
+		case run.Verdict == domain.VerdictChangesRequested || run.LastVerdictChangesRequested:
+			changesRequested[run.PRURL] = true
+		case run.Verdict == domain.VerdictApproved:
+			approved[run.PRURL] = true
+		}
+	}
+	out := make([]domain.PRFacts, len(prs))
+	for i, pr := range prs {
+		switch {
+		case changesRequested[pr.URL]:
+			pr.Review = domain.ReviewChangesRequest
+		case approved[pr.URL] && (pr.Review == "" || pr.Review == domain.ReviewNone):
+			pr.Review = domain.ReviewApproved
+		}
+		out[i] = pr
+	}
+	return out
+}
+
 func toContractSessionFacts(rec domain.SessionRecord, signalCapable bool) contract.SessionFacts {
 	return contract.SessionFacts{
 		Activity:       contract.ActivityState(rec.Activity.State),

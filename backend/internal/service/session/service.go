@@ -2392,7 +2392,8 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		DisplayStatus:    presentation.DisplayStatus,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
-		PRs:              prs,
+		// Status and SCMStatus stay on the provider's decision; only PRs carry AO's verdicts.
+		PRs: withReviewRunVerdicts(prs, runs),
 	}, nil
 }
 
