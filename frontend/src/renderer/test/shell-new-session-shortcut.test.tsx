@@ -17,6 +17,7 @@ const shellMocks = vi.hoisted(() => {
 	const state = {
 		orchestratorMode: "v1" as "v1" | "v2",
 		chatLinks: [] as string[],
+		chatSource: undefined as "cloud" | undefined,
 		newSessionListener: undefined as (() => void) | undefined,
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
@@ -521,7 +522,7 @@ function useShellMockState() {
 }
 
 function CloudChatLinks() {
-	const open = useSessionLinkNavigation(undefined, "cloud");
+	const open = useSessionLinkNavigation(undefined, shellMocks.state.chatSource);
 	return shellMocks.state.chatLinks.map((url) => (
 		<a key={url} href={url} onClick={(event) => {
 			event.preventDefault();
@@ -625,6 +626,7 @@ beforeEach(() => {
 	shellMocks.state.nextSessionListener = undefined;
 	shellMocks.state.openFolderPathListener = undefined;
 	shellMocks.state.chatLinks = [];
+	shellMocks.state.chatSource = undefined;
 	shellMocks.state.sessionDeepLinkListener = undefined;
 	shellMocks.onOpenSessionDeepLink.mockClear();
 	shellMocks.state.routeParams = {};
@@ -2175,7 +2177,8 @@ describe("shell session deep links", () => {
 		shellMocks.state.cloudClient = { getSession };
 		shellMocks.state.cloudReady = true;
 		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
-		shellMocks.state.chatLinks = links;
+		shellMocks.state.chatSource = "cloud";
+	shellMocks.state.chatLinks = links;
 		await renderShellWithReadyDaemon();
 		return (name: string) => fireEvent.click(screen.getByRole("link", { name }));
 	}
@@ -2234,20 +2237,26 @@ describe("shell session deep links", () => {
 		expect(getSession).not.toHaveBeenCalled();
 	});
 
-	it("holds only a Cloud lookup while the Cloud org loads, then opens a Cloud session the lists do not have", async () => {
+	it.each(["external", "local Chat"])("keeps a queued %s link through Cloud discovery", async (source) => {
 		const getSession = vi.fn(async (_orgId: string, sessionId: string) => ({ session: { id: sessionId, projectId: "proj-cloud", orgId: "org-1", isTerminated: false } }));
 		shellMocks.state.cloudClient = { getSession };
 		shellMocks.state.cloudReady = true;
 		shellMocks.state.cloudOrg = { org: undefined, isLoading: true };
+		const valid = "ao://sessions/proj-cloud/sess-cloud";
+		const malformed = "ao://sessions/proj-cloud/sess-cloud/kill";
+		shellMocks.state.chatLinks = [valid, malformed];
 		const view = await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
 		});
-		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+		if (source === "external") emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+		else fireEvent.click(screen.getByRole("link", { name: valid }));
 		expect(getSession).not.toHaveBeenCalled();
 		expect(useUiStore.getState().globalToast).toBeNull();
+		fireEvent.click(screen.getByRole("link", { name: malformed }));
+		expect(useUiStore.getState().globalToast?.title).toContain("malformed");
 
 		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
 		await act(async () => {

@@ -1711,10 +1711,18 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		sessionDeepLinkRequestRef.current += 1;
 		pendingSessionDeepLinkRef.current = null;
 	}, []);
-	useLayoutEffect(() => () => {
-		sessionDeepLinkRequestRef.current += 1;
-		if (pendingSessionDeepLinkRef.current?.fromChat) pendingSessionDeepLinkRef.current = null;
-	}, [cloudScopeKey]);
+	const linkScope = useRef({ cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady });
+	useLayoutEffect(() => {
+		const previous = linkScope.current;
+		linkScope.current = { cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady };
+		if (pendingSessionDeepLinkRef.current?.fromChat && (
+			(previous.cloudBaseUrl && previous.cloudBaseUrl !== cloudBaseUrl)
+			|| (previous.cloudUserId && previous.cloudUserId !== cloudUserId)
+			|| (previous.orgId && previous.orgId !== cloudOrg?.id)
+			|| (previous.cloudReady && !cloudReady)
+		)) pendingSessionDeepLinkRef.current = null;
+		return () => { sessionDeepLinkRequestRef.current += 1; };
+	}, [cloudBaseUrl, cloudUserId, cloudOrg?.id, cloudReady]);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string, fromChat = false) => {
 			const request = ++sessionDeepLinkRequestRef.current;
