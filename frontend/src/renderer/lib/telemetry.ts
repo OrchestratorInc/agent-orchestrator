@@ -18,8 +18,6 @@ import {
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
-import { CHAT_FIRST_KILL_SWITCH_FLAG, onboardingVariant } from "./onboarding-experiment";
-import { APP_HIGHLIGHT_TARGETS } from "../../shared/app-highlight";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
@@ -392,37 +390,6 @@ async function readUpdateSettingsForTelemetry(): Promise<{ channel?: unknown; fe
 	} catch {
 		return null;
 	}
-}
-
-/**
- * `onboarding_variant` on every onboarding event and on ao.projects.added once
- * the install was exposed to the chat-first test, so each insight splits by
- * variant with no join. Read from local storage, never from the caller.
- */
-export function withOnboardingVariant(event: string, properties: TelemetryProperties): TelemetryProperties {
-	if (!event.startsWith("ao.onboarding.") && event !== "ao.projects.added") return properties;
-	const variant = onboardingVariant();
-	return variant ? { ...properties, onboarding_variant: variant } : properties;
-}
-
-/**
- * The chat-first test's off switch: true only when PostHog has loaded the
- * `onboarding-chat-first` flag and it is off. A missing flag, flags not loaded
- * yet, or no client at all leave the choice to the cohort.
- */
-export function onboardingChatKillSwitchOff(): boolean {
-	if (!posthogReady || analyticsOptedOut) return false;
-	try {
-		return posthog.getFeatureFlag(CHAT_FIRST_KILL_SWITCH_FLAG) === false;
-	} catch {
-		return false;
-	}
-}
-
-/** The install's 0-99 experiment bucket, once telemetry has started. */
-export function experimentCohort(): number | undefined {
-	const cohort = telemetryContext.experiment_cohort;
-	return typeof cohort === "number" ? cohort : undefined;
 }
 
 export function withTelemetryContext(properties: TelemetryProperties): TelemetryProperties {
@@ -1317,7 +1284,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval", "orchestrator_message"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1450,11 +1417,6 @@ export async function sanitizeRendererProperties(
 			if (source) safe.source = source;
 			break;
 		}
-		case "ao.app.highlight_shown":
-			if (typeof properties?.target === "string" && (APP_HIGHLIGHT_TARGETS as readonly string[]).includes(properties.target)) safe.target = properties.target;
-			if (properties?.source === "onboarding_chat" || properties?.source === "session") safe.source = properties.source;
-			if (properties?.outcome === "clicked" || properties?.outcome === "timed_out" || properties?.outcome === "not_visible") safe.outcome = properties.outcome;
-			break;
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
 		case "ao.exit_feedback.dismissed":
@@ -2086,7 +2048,7 @@ export function captureRendererEventOnUnload(event: string, properties?: Record<
 	const sanitizedProperties = isPerformanceEvent ? sanitizePerformanceProperties(event, properties) : sanitizeOnboardingProperties(event, properties);
 	if (!reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) return false;
 	try {
-		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(withOnboardingVariant(event, sanitizedProperties)), { send_instantly: true, transport: "sendBeacon" }));
+		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(sanitizedProperties), { send_instantly: true, transport: "sendBeacon" }));
 	} catch {
 		return false;
 	}
@@ -2150,7 +2112,7 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		}
 	}
 	if (storage && event === "ao.updates.downloaded") clearUpdateFailures(storage, sanitizedProperties.to_version);
-	const safeProperties = withTelemetryContext(withOnboardingVariant(event, sanitizedProperties));
+	const safeProperties = withTelemetryContext(sanitizedProperties);
 	let captured = false;
 	try {
 		exitFeedbackHandedOff = false;
@@ -2182,6 +2144,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

@@ -188,6 +188,8 @@ vi.mock("../lib/bridge", () => ({
 			onNewSessionShortcut: shellMocks.onNewSessionShortcut,
 			onKeyboardShortcutsHelp: shellMocks.onKeyboardShortcutsHelp,
 			onQuitConfirmRequest: shellMocks.onQuitConfirmRequest,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onExitFeedbackRequest: () => () => undefined,
 			onExitFeedbackSecondClose: () => () => undefined,
 			reportExitFeedback: () => undefined,
@@ -285,6 +287,7 @@ vi.mock("../lib/cloud-session", () => ({
 	},
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "" } }), useSettingsPolling: () => undefined }));
+vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useSyncPersonalSkillsToCloud", () => ({ useSyncPersonalSkillsToCloud: () => undefined }));
 
 vi.mock("../hooks/useDaemonStatus", () => ({
@@ -473,7 +476,9 @@ vi.mock("../components/Sidebar", async () => {
 });
 
 import { Route } from "../routes/_shell";
-import { apiClient } from "../lib/api-client";
+import { apiClient, setApiDaemonStatus } from "../lib/api-client";
+import { refreshDaemonStatus } from "../lib/daemon-status";
+import { setEventsConnectionState } from "../lib/events-connection";
 const ShellRouteComponent = Route.options.component as ComponentType;
 
 /**
@@ -1140,7 +1145,15 @@ describe("shell workspace startup", () => {
 });
 
 describe("shell route loader", () => {
-	const loader = Route.options.loader as (args: { context: { queryClient: Pick<QueryClient, "fetchQuery"> } }) => Promise<unknown>;
+	const loader = Route.options.loader as (args: {
+		context: { queryClient: Pick<QueryClient, "fetchQuery" | "getQueryData" | "getQueryState"> };
+	}) => Promise<unknown>;
+
+	beforeEach(() => {
+		setApiDaemonStatus({ state: "stopped" });
+		setEventsConnectionState("idle");
+		vi.mocked(refreshDaemonStatus).mockClear();
+	});
 
 	it("treats a workspace fetch cancelled by a newer refetch as warmed, not a shell error", async () => {
 		const fetchQuery = vi.fn(() => Promise.reject(new CancelledError()));
@@ -1152,6 +1165,43 @@ describe("shell route loader", () => {
 		const failure = new Error("daemon down");
 		const fetchQuery = vi.fn(() => Promise.reject(failure));
 		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).rejects.toBe(failure);
+	});
+
+	it("skips daemon IPC and workspace fetch when daemon is ready, SSE is connected, and workspaces are cached", async () => {
+		setApiDaemonStatus({ state: "ready", port: 4777 });
+		setEventsConnectionState("connected");
+		const fetchQuery = vi.fn();
+		const getQueryData = vi.fn(() => workspaces);
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData } as unknown as QueryClient } })).resolves.toBe(workspaces);
+		expect(refreshDaemonStatus).not.toHaveBeenCalled();
+		expect(fetchQuery).not.toHaveBeenCalled();
+
+		setEventsConnectionState("disconnected");
+		fetchQuery.mockResolvedValueOnce(workspaces);
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData } as unknown as QueryClient } })).resolves.toBe(workspaces);
+		expect(refreshDaemonStatus).toHaveBeenCalledTimes(1);
+		expect(fetchQuery).toHaveBeenCalledTimes(1);
+	});
+
+	it("bypasses the cached fast path and fetches with staleTime 0 when the workspace query is errored", async () => {
+		setApiDaemonStatus({ state: "ready", port: 4777 });
+		setEventsConnectionState("connected");
+		const freshWorkspaces = [...workspaces];
+		const fetchQuery = vi.fn().mockResolvedValueOnce(freshWorkspaces);
+		const getQueryData = vi.fn(() => workspaces);
+		const getQueryState = vi.fn(() => ({ status: "error" as const }));
+
+		await expect(
+			loader({
+				context: {
+					queryClient: { fetchQuery, getQueryData, getQueryState } as unknown as QueryClient,
+				},
+			}),
+		).resolves.toBe(freshWorkspaces);
+		expect(refreshDaemonStatus).not.toHaveBeenCalled();
+		expect(getQueryData).not.toHaveBeenCalled();
+		expect(fetchQuery).toHaveBeenCalledTimes(1);
+		expect(fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 	});
 });
 
@@ -1335,31 +1385,44 @@ describe("shell quit confirm subscription", () => {
 });
 
 describe("shell new-session shortcut subscription", () => {
-	it("opens the new-task flow for the route project", async () => {
+	it("opens the new-task page directly for the route project", async () => {
 		shellMocks.state.routeParams = { projectId: "proj-1" };
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+		expect(screen.queryByTestId("new-task-flow")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
-	it("opens the new-task flow for the project owning the current session", async () => {
+	it("opens the new-task page directly for the project owning the current session", async () => {
 		shellMocks.state.routeParams = { sessionId: "sess-1" };
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
-	it("opens the standalone new-task flow when no project is in scope", async () => {
+	it("opens the standalone new-task page directly when no project is in scope", async () => {
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "__standalone__");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
@@ -1368,10 +1431,16 @@ describe("shell new-session shortcut subscription", () => {
 		shellMocks.state.matchRouteTarget = path;
 		shellMocks.state.routeSearch = { project: "proj-2" };
 		await renderShell();
+		const resetBefore = useUiStore.getState().newChatResetNonce;
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-2");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-2", host: undefined, report: undefined },
+			replace: true,
+		});
+		expect(useUiStore.getState().newChatResetNonce).toBe(resetBefore + 1);
 	});
 
 	it("stays with the project and host a remote new chat page shows", async () => {
@@ -1384,6 +1453,16 @@ describe("shell new-session shortcut subscription", () => {
 		const flow = screen.getByTestId("new-task-flow");
 		expect(flow).toHaveAttribute("data-project", "remote-proj");
 		expect(flow).toHaveAttribute("data-host", "host-a");
+	});
+
+	it("routes cloud or provisioning projects through requestNewTask instead of bypassing NewTaskNavigator", async () => {
+		shellMocks.state.routeParams = { projectId: "cloud-1" };
+		await renderShell();
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "cloud-1");
 	});
 });
 

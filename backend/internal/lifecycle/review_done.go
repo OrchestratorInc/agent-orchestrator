@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -273,32 +272,45 @@ func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
 // interval (DefaultReviewNoticeSweepInterval when not positive) until ctx is
 // cancelled. The returned channel closes on exit.
 func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Duration) <-chan struct{} {
+	return m.StartReviewDoneSweepStaggered(ctx, interval, 0)
+}
+
+// StartReviewDoneSweepStaggered is StartReviewDoneSweep with startDelay added before the first periodic tick.
+func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, startDelay time.Duration) <-chan struct{} {
 	if interval <= 0 {
 		interval = DefaultReviewNoticeSweepInterval
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		firstWait := interval
+		if startDelay > 0 {
+			firstWait += startDelay
+		}
+		timer := time.NewTimer(firstWait)
+		defer timer.Stop()
 		for {
 			m.SweepReviewDoneNotices(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+				timer.Reset(interval)
 			}
 		}
 	}()
 	return done
 }
 
-func reviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf(domain.ReviewFeedbackClientIDPrefix+"%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
-}
-
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
+	if err == nil && !found {
+		// An attempt an older daemon made was recorded under the legacy id.
+		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
+	}
+	// A cancelled message counts as delivered: either the user withdrew it or
+	// Chat dropped it because the feedback no longer applied, and in neither
+	// case should the same feedback be sent again.
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }

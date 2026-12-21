@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" data-testid="notification-bell" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -181,6 +182,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return {
 		...actual,
 		useNavigate: () => navigateMock,
+		useRouter: () => ({
+			state: {
+				get location() {
+					return { pathname: mockLocation.pathname };
+				},
+			},
+		}),
 		useParams: () => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
@@ -223,6 +231,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
@@ -685,6 +694,19 @@ describe("Sidebar", () => {
 		}
 	});
 
+	it("reads a session's Quick Details on press, before the click opens it", () => {
+		trustedApi.current = true;
+		const developerMode = useUiStore.getState().developerMode;
+		useUiStore.setState({ developerMode: true });
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat" }] }] });
+			fireEvent.pointerDown(screen.getByLabelText("Open fix login"));
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/connectors", { params: { path: { sessionId: session.id } } });
+		} finally {
+			useUiStore.setState({ developerMode });
+		}
+	});
+
 	it("creates local or remote projects from the header button", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
@@ -741,6 +763,16 @@ describe("Sidebar", () => {
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
+
+	it("offers Move to cloud for a running worker on a remote host", async () => {
+		renderSidebar({
+			workspaces: [],
+			remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" }],
+			remoteWorkspaces: [{ ...workspace, hostId: "box-a", sessions: [{ ...session, hostId: "box-a", title: "Task on A" }] }],
+		});
+		fireEvent.contextMenu(within(screen.getByTestId("sidebar-projects-scroller")).getByTestId("remote-session-row"));
+		expect(await screen.findByRole("menuitem", { name: "Move to cloud…" })).toBeInTheDocument();
 	});
 
 	it("shows the cloud sign-in entry point while signed out", () => {
@@ -1263,14 +1295,30 @@ describe("Sidebar", () => {
 				},
 			],
 		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-
 		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it("replaces /new and bumps newChatResetNonce when opening a new task while already on /new", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+		mockLocation.pathname = "/new";
+		const resetBefore = useUiStore.getState().newChatResetNonce;
+
+		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
+
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: true,
+		});
+		expect(useUiStore.getState().newChatResetNonce).toBe(resetBefore + 1);
 	});
 
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
@@ -1544,7 +1592,11 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {
@@ -2973,6 +3025,29 @@ describe("Sidebar", () => {
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
 	});
 
+	it("has no bell without the Notifications revamp", () => {
+		renderSidebar();
+		expect(screen.queryByTestId("notification-bell")).not.toBeInTheDocument();
+	});
+
+	it("keeps one bell in the footer, in Settings and in the collapsed rail with the Notifications revamp", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		const user = userEvent.setup();
+		renderSidebar({ withSettingsProvider: true });
+		const bell = () => screen.getByTestId("notification-bell");
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await screen.findByRole("button", { name: "Back" });
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+		cleanup();
+		useUiStore.setState({ settingsModal: null });
+
+		renderSidebar({ initialOpen: false });
+		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+	});
+
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
@@ -3093,6 +3168,22 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "Remove project" })).toHaveTextContent(
 			"2 open pull requests belong to this project. Removing it will hide those pull requests from Orchestrator, but will not close them.",
 		);
+	});
+
+	it("nests a stacked session under the session whose PR it is based on", () => {
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-top", title: "settings page", prs: [sidebarPR({ number: 8, stackParent: 7 })] },
+					{ ...session, id: "proj-1-base", title: "fix login", prs: [sidebarPR({ number: 7 })] },
+				],
+			}],
+		});
+		const rows = within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / });
+		expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Open fix login · Bottom of a PR stack", "Open settings page · Stacked on #7"]);
+		expect(screen.getByRole("button", { name: "Open settings page · Stacked on #7" })).toBeInTheDocument();
+		expect(screen.getAllByTestId("sidebar-stack-elbow")).toHaveLength(1);
 	});
 
 	it("renames a session inline by double-clicking its name", async () => {

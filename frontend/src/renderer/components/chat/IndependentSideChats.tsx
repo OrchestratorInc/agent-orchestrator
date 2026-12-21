@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUp, Loader2, MessageSquare, Pencil, Plus, Square, X } from "@/components/app-icons";
+import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
@@ -18,9 +18,12 @@ import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
+import { useDictation } from "./useDictation";
+import { useDictationHold } from "./useDictationHold";
+import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
-import { PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
+import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -123,6 +126,17 @@ export function SideComposer({
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
+	const dictationEnabled = useUiStore((state) => state.dictation);
+	const dictationUpgrade = useDictationUpgrade(side.id);
+	const dictation = useDictation({
+		// The composer is reused when the active side changes: end the run with its side.
+		ownerKey: side.id,
+		onText: (text) => editor.current?.dictate(text),
+		onEnd: (keep) => editor.current?.endDictation(keep),
+	});
+	const dictating = dictation.phase !== "idle";
+	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
 		if (!sending) {
@@ -135,6 +149,8 @@ export function SideComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const compactHandled = useRef(false);
 	const [highlighted, setHighlighted] = useState(0);
+	const highlightedRef = useRef(0);
+	const previousTriggerRef = useRef<ComposerTrigger | undefined>(undefined);
 	const [dismissed, setDismissed] = useState<string>();
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	const commands = useMemo(
@@ -154,13 +170,23 @@ export function SideComposer({
 		: next?.kind === "file" && filePaths ? rankFiles(filePaths, next.query) : [];
 	const suggestions = trigger && trigger.key !== dismissed ? rank(trigger) : [];
 	const choose = (value: string) => {
-		if (trigger) editor.current?.insertToken(trigger, value);
+		const previous = previousTriggerRef.current;
+		editor.current?.flushPendingSnapshot();
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		if (!liveTrigger || liveTrigger.key === dismissed) return;
+		const liveMatch = rank(liveTrigger).find((item) => item.value === value);
+		const staleMatch = !liveMatch && previous && previous.key === liveTrigger.key && previous.kind === liveTrigger.kind
+			? rank(previous).find((item) => item.value === value)
+			: undefined;
+		if (!liveMatch && !staleMatch) return;
+		editor.current?.insertToken(liveTrigger, value);
 	};
 	useEffect(() => {
 		if (editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
 		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
-	}, [draft.text]);
+		// The composer is reused across sides: two equal drafts still need the destination's text.
+	}, [draft.text, side.id]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
@@ -168,6 +194,7 @@ export function SideComposer({
 		ready &&
 		!sending &&
 		!deliveryPending &&
+		!dictating &&
 		Boolean(draft.text.trim() || files.length || draft.attachments.length || draft.references.length);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
@@ -257,6 +284,9 @@ export function SideComposer({
 					<ComposerEditor
 						ref={editor}
 						enterSends={enterSends}
+						disabled={dictating}
+						dictating={dictating}
+						finishing={dictation.phase === "finishing"}
 						concealed={sending && !concealExpired}
 						label="Side chat question"
 						placeholder={
@@ -271,14 +301,22 @@ export function SideComposer({
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
 							onChange(next.text);
+							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
 							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
 							setDismissed(undefined);
+							highlightedRef.current = 0;
 							setHighlighted(0);
 						}}
 						onComplete={(next, key) => {
-							const matches = rank(next.trigger);
-							const chosen = matches[Math.min(highlighted, matches.length - 1)];
+							const liveTrigger = next.trigger;
+							const matches = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
+							const same =
+								previousTriggerRef.current?.key === liveTrigger?.key &&
+								previousTriggerRef.current?.end === liveTrigger?.end &&
+								previousTriggerRef.current?.query === liveTrigger?.query &&
+								previousTriggerRef.current?.kind === liveTrigger?.kind;
+							const chosen = matches[same ? Math.min(highlightedRef.current, matches.length - 1) : 0];
 							if (onCompact && chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
 								compactHandled.current = true;
 								onCompact();
@@ -287,6 +325,8 @@ export function SideComposer({
 							return chosen?.value;
 						}}
 						onEnter={(next, event) => {
+							// The final wording is not in yet; the send waits for it.
+							if (dictating) return true;
 							if (event.shiftKey) return false;
 							if (compactHandled.current) {
 								compactHandled.current = false;
@@ -313,22 +353,35 @@ export function SideComposer({
 						onCompositionChange={() => {}}
 						onKeyDown={(event) => {
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+								const liveTrigger = editor.current?.getSnapshot().trigger;
+								const liveSuggestions = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
 								event.preventDefault();
-								setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
+								const next = moveHighlight(
+									Math.min(highlightedRef.current, Math.max(0, liveSuggestions.length - 1)),
+									event.key === "ArrowDown" ? 1 : -1,
+									liveSuggestions.length,
+								);
+								highlightedRef.current = next;
+								setHighlighted(next);
 							}
 						}}
 						onPaste={(event) => {
-							if (!pasteAsFiles || !ready || sending) return;
+							if (!ready || sending) return;
 							const clipboard = event.clipboardData;
-							const pasted = Array.from(clipboard?.files ?? []);
+							const pasted = clipboardFiles(clipboard).filter((file) => pasteAsFiles || file.type.startsWith("image/"));
 							const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
-							const textAsFile = text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
+							const textAsFile = pasteAsFiles && text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
 							if (textAsFile) pasted.push(new globalThis.File([text], pastedTextFileName(text, [...draft.attachments.map((file) => file.name), ...files.map((file) => file.name), ...pasted.map((file) => file.name)]), { type: "text/plain" }));
 							else if (pasted.length === 0) return;
 							if (text === "" || textAsFile) event.preventDefault();
 							onAttach(pasted);
 						}}
 					/>
+					{dictation.error ? (
+						<p role="status" className="px-1.5 text-xs leading-snug text-warning">
+							{dictation.error}
+						</p>
+					) : null}
 					<div className="flex h-7 items-center gap-1.5">
 						<div
 							role="group"
@@ -365,6 +418,55 @@ export function SideComposer({
 								disabled={!ready || sending}
 							/>
 						</div>
+						{dictationEnabled ? (
+							<Button
+								type="button"
+								variant={dictating ? "primary" : "quiet"}
+								size="icon-sm"
+								shape="pill"
+								disabled={!dictating && (!ready || sending)}
+								// Keep focus in the editor, where the words appear.
+								onMouseDown={(event) => event.preventDefault()}
+								onPointerDown={
+									hold.enabled && !dictating
+										? (event) => {
+												event.preventDefault();
+												event.currentTarget.setPointerCapture(event.pointerId);
+												holdStartedHere.current = hold.press();
+												if (!holdStartedHere.current) return;
+												editor.current?.focus();
+												void dictationUpgrade.requestStart(dictation.toggle);
+											}
+										: undefined
+								}
+								onPointerUp={hold.enabled ? () => hold.release() : undefined}
+								onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+								onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
+								onClick={(event) => {
+									// Only a pointer press that started the run is handled above; a click that
+									// stops a keyboard-started recording still falls through.
+									if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+										holdStartedHere.current = false;
+										return;
+									}
+									hold.reset();
+									editor.current?.focus();
+									if (dictating) dictation.toggle();
+									else void dictationUpgrade.requestStart(dictation.toggle);
+								}}
+								aria-label={dictating ? t("sideChat.stopDictation") : t("sideChat.dictate")}
+								aria-pressed={dictating}
+								className="shrink-0"
+							>
+								{dictating ? (
+									<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+										<span className="size-2 rounded-(--radius-swatch) bg-current" />
+									</span>
+								) : (
+									<Mic aria-hidden="true" className="size-icon-sm" />
+								)}
+							</Button>
+						) : null}
 						<Button
 							type={running && !canSend ? "button" : "submit"}
 							variant="primary"
@@ -372,12 +474,11 @@ export function SideComposer({
 							shape="pill"
 							aria-label={running && !canSend ? t("sideChat.stopTurn") : t("sideChat.sendMessage")}
 							onClick={running && !canSend ? onInterrupt : undefined}
-							disabled={running && !canSend ? false : !canSend}
+							loading={sending && !running && !canSend}
+							disabled={!running && !canSend}
 						>
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
-							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
 								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}
@@ -385,6 +486,7 @@ export function SideComposer({
 					</div>
 				</form>
 			</div>
+			{dictationUpgrade.dialog}
 		</div>
 	);
 }

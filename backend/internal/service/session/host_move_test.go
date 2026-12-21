@@ -162,7 +162,7 @@ func (f *moveFixture) CancelTransfer(context.Context, domain.SessionID, string) 
 	return nil
 }
 
-func (f *moveFixture) ResumeAgent(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
+func (f *moveFixture) ResumeAgentQuietly(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
 	f.note("resume")
 	return ResumeAgentOutcome{}, nil
 }
