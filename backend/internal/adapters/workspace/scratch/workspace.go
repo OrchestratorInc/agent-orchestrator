@@ -348,8 +348,8 @@ func (c scratchContents) remove(root string) error {
 	ordered := make([]managedFile, 0, len(c.files))
 	var markers []managedFile
 	for _, file := range c.files {
-		switch filepath.Base(file.path) {
-		case ".gitignore", botRecord:
+		isBotRecord := file.verified != "" && file.path == filepath.Join(root, botRecord)
+		if filepath.Base(file.path) == ".gitignore" || isBotRecord {
 			markers = append(markers, file)
 			continue
 		}

@@ -25,8 +25,9 @@ func writeFile(t *testing.T, path, content string) {
 // kept and reported dirty, and the marker that claimed it stays too.
 func TestRemovePreservesEntryReplacedAfterScan(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, ".gitignore"), hookutil.GitignoreSentinel+"\n/.gitignore\n/hooks.json\n")
-	writeFile(t, filepath.Join(root, "hooks.json"), "{}\n")
+	writeFile(t, filepath.Join(root, ".gitignore"), hookutil.GitignoreSentinel+"\n/.gitignore\n/node_modules/\n")
+	nested := filepath.Join(root, "node_modules", botRecord)
+	writeFile(t, nested, `{"repos":[],"files":[]}`)
 
 	contents, err := scanScratchContents(root, false, false)
 	if err != nil {
@@ -35,16 +36,16 @@ func TestRemovePreservesEntryReplacedAfterScan(t *testing.T) {
 	if contents.userWork {
 		t.Fatal("scan saw user work in an AO-only folder")
 	}
-	if err := os.Remove(filepath.Join(root, "hooks.json")); err != nil {
+	if err := os.Remove(nested); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(root, "hooks.json", "notes.md"), "mine\n")
+	writeFile(t, filepath.Join(nested, "notes.md"), "mine\n")
 
 	if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
 	}
-	for _, kept := range []string{filepath.Join("hooks.json", "notes.md"), ".gitignore"} {
-		if _, err := os.Stat(filepath.Join(root, kept)); err != nil {
+	for _, kept := range []string{filepath.Join(nested, "notes.md"), filepath.Join(root, ".gitignore")} {
+		if _, err := os.Stat(kept); err != nil {
 			t.Fatalf("%s was not preserved: %v", kept, err)
 		}
 	}
