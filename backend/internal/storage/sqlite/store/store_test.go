@@ -449,6 +449,59 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	}
 }
 
+func TestClearTaskPreparationChatOnlyTouchesAnUnclaimedRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	for _, hidden := range []bool{true, false} {
+		seed := sampleRecord("mer")
+		seed.IsTaskPreparation, seed.Mode = hidden, domain.SessionModeChat
+		rec, err := s.CreateSession(ctx, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "thread-1", "gen-1"
+		if err := s.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		conversationID := "conversation-" + string(rec.ID)
+		if _, err := s.CreateConversation(ctx, conversationID, domain.ConversationScopeSession, "mer", rec.ID, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClearTaskPreparationChat(ctx, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.GetSession(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = s.ConversationFindSource(ctx, conversationID)
+		kept := err == nil
+		if cleared := got.Metadata.ControllerGeneration == "" && got.Metadata.ProviderConversationID == ""; cleared != hidden || kept == hidden {
+			t.Fatalf("hidden=%v: cleared=%v conversation kept=%v", hidden, cleared, kept)
+		}
+	}
+}
+
+func TestDeleteTaskPreparationAfterAnEarlyAgent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	seed := sampleRecord("mer")
+	seed.IsTaskPreparation, seed.Mode = true, domain.SessionModeChat
+	rec, err := s.CreateSession(ctx, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.AgentSessionID, rec.Metadata.ControllerGeneration = "claude-session-1", "gen-1"
+	if err := s.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTaskPreparation(ctx, rec.ID); err != nil || !deleted {
+		t.Fatalf("delete preparation = %v, %v", deleted, err)
+	}
+}
+
 func TestSessionPersistsReviewerHarness(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -3044,7 +3097,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config

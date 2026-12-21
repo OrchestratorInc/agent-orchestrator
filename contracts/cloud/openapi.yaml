@@ -2782,6 +2782,85 @@ paths:
                 $ref: "#/components/schemas/ProjectResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: setOrchestratorMode
+      tags: [Projects]
+      description: >-
+        Switch the project's orchestrator between Orchestrator V1 and V2, for
+        everyone in the project. Only the person who made the project
+        (createdByUserId) may, or an organization owner or admin when that is
+        not known (403 project_creator_required). Offered when the project has
+        an orchestratorMode. A running orchestrator is told with its next
+        message. Not offered for a standalone agent (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOrchestratorModeInput"
+      responses:
+        "200":
+          description: The project in its new mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRoutines
+      tags: [Projects]
+      description: >-
+        What the project's Orchestrator V2 orchestrator does on a schedule,
+        oldest first. The orchestrator adds and removes them itself when asked.
+      responses:
+        "200":
+          description: The project's routines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: routineId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: pauseProjectRoutine
+      tags: [Projects]
+      description: >-
+        Pause or resume one routine. A resumed one skips the runs it missed and
+        runs at its next time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseProjectRoutineInput"
+      responses:
+        "200":
+          description: The project's routines after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRoutineList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -5230,6 +5309,7 @@ paths:
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/UserTimezone"
       requestBody:
         required: true
         content:
@@ -10470,6 +10550,19 @@ components:
         items:
           type: string
           maxLength: 64
+    UserTimezone:
+      name: X-AO-Timezone
+      in: header
+      required: false
+      description: >-
+        The sender's time zone, such as Asia/Kolkata, from their computer. On a
+        message to an orchestrator the control plane keeps it for the person,
+        and a routine the orchestrator adds for them runs in it unless it names
+        another zone. A missing or unknown zone is ignored; a control plane that
+        predates it ignores the header.
+      schema:
+        type: string
+        maxLength: 64
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -11459,7 +11552,9 @@ components:
             or steer, or in a reply in an aside; its metadata is a
             MentionNotificationMetadata. `aside_reply`: someone replied in an
             aside the recipient is in; its metadata is an
-            AsideReplyNotificationMetadata. An automation run
+            AsideReplyNotificationMetadata. `orchestrator_message`: the
+            orchestrator of a project in Orchestrator V2 told the user something
+            they asked to be notified of, titled with the orchestrator's name. An automation run
             that finished is automation_run_completed, one that failed or
             timed out automation_run_failed, and a skipped occurrence
             automation_run_skipped; each goes to the automation's subscribers,
@@ -11741,6 +11836,18 @@ components:
         asideReplies:
           type: boolean
           description: New replies to comments I'm in (aside_reply). On by default.
+        orchestratorNeedsYou:
+          type: boolean
+          description: >-
+            An orchestrator in Orchestrator V2 needs the person
+            (orchestrator_message). On by default; off sends no notification.
+            Absent from a control plane that does not know it.
+        orchestratorRoutines:
+          type: boolean
+          description: >-
+            What an orchestrator's routine told the person
+            (orchestrator_message). Off by default; off sends no notification.
+            Absent from a control plane that does not know it.
     NotificationPreferencesInput:
       type: object
       additionalProperties: false
@@ -11752,6 +11859,10 @@ components:
         teamMentions:
           type: boolean
         asideReplies:
+          type: boolean
+        orchestratorNeedsYou:
+          type: boolean
+        orchestratorRoutines:
           type: boolean
     AuthProvider:
       type: string
@@ -13334,6 +13445,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -13791,6 +13910,14 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
+        paused:
+          $ref: "#/components/schemas/ProjectOrchestratorPaused"
+        digest:
+          $ref: "#/components/schemas/ProjectOrchestratorDigest"
+        doneReports:
+          $ref: "#/components/schemas/ProjectDoneReports"
+        silentWorkers:
+          $ref: "#/components/schemas/ProjectSilentWorkers"
         orchestratorSandboxProvider:
           $ref: "#/components/schemas/ProjectOrchestratorSandboxProvider"
         sandboxDocker:
@@ -13839,6 +13966,32 @@ components:
       description: >-
         Workers request AO's review of their own pull request once it is pushed
         and ready, instead of waiting to be asked. Defaults to off.
+    ProjectOrchestratorPaused:
+      type: boolean
+      description: >-
+        Orchestrator V2: the orchestrator is paused, so only the user's own
+        messages start it. Defaults to false.
+    ProjectOrchestratorDigest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+          description: Show a summary in the chat of what happened while the user was away. Defaults to false.
+      description: "Orchestrator V2: the \"While you were away\" summary."
+    ProjectDoneReports:
+      type: string
+      enum: [wake, log]
+      description: >-
+        Orchestrator V2: whether a worker's done report starts the orchestrator
+        (wake, the default) or waits for the next thing that does (log).
+    ProjectSilentWorkers:
+      type: string
+      enum: [log, wake, "off"]
+      description: >-
+        Orchestrator V2: what happens when a worker stops without reporting.
+        log, the default, tells the orchestrator with the next thing that
+        starts it; wake starts it; off does nothing.
     ProjectCoAuthorCommits:
       type: boolean
       description: >-
@@ -14724,6 +14877,62 @@ components:
                       coder:
                         required: [extraRepos]
                     required: [coder]
+    OrchestratorMode:
+      type: string
+      enum: [v1, v2]
+      description: Which orchestrator a project runs, the same for everyone in it.
+    ProjectRoutine:
+      type: object
+      required: [id, name, instruction, schedule, scheduleText, timezone, paused, nextRunAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        instruction:
+          type: string
+          description: What the orchestrator does at each run.
+        schedule:
+          type: string
+          description: A 5-field cron expression, in timezone.
+        scheduleText:
+          type: string
+          description: The schedule in words, such as "Weekdays at 9:00 am", or the expression itself.
+        timezone:
+          type: string
+          description: An IANA time zone name.
+        paused:
+          type: boolean
+        nextRunAt:
+          type: string
+          format: date-time
+          description: When it runs next; past while a due run waits for the orchestrator to be free.
+        lastRunAt:
+          type: string
+          format: date-time
+    ProjectRoutineList:
+      type: object
+      required: [routines]
+      properties:
+        routines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectRoutine"
+    PauseProjectRoutineInput:
+      type: object
+      additionalProperties: false
+      required: [paused]
+      properties:
+        paused:
+          type: boolean
+    SetOrchestratorModeInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          $ref: "#/components/schemas/OrchestratorMode"
     SetOrchestratorIdentityInput:
       type: object
       additionalProperties: false
@@ -14862,6 +15071,21 @@ components:
             owner's own, listed and worked in only by them. Absent otherwise.
         identity:
           $ref: "#/components/schemas/OrchestratorIdentityView"
+        orchestratorMode:
+          allOf:
+            - $ref: "#/components/schemas/OrchestratorMode"
+          description: >-
+            The mode the project's orchestrator runs: the one its creator
+            chose, else v2 for a private orchestrator and v1 for any other
+            project. Absent for a standalone agent and from older servers.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: >-
+            Who made the project: the person who may switch its
+            orchestratorMode. Absent when that is not known, for someone the
+            project is shared with from outside its organization, and from
+            older servers.
         canEditSandbox:
           type: boolean
           description: >-

@@ -226,6 +226,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"PortsChatFileReferenceLine":                           "ChatFileReferenceLine",
 	"DomainHarnessDefault":                                 "HarnessDefault",
 	"ControllersUpdateHarnessDefaultRequest":               "UpdateHarnessDefaultRequest",
+	"ControllersUpdateStandaloneDefaultRequest":            "UpdateStandaloneDefaultRequest",
+	"DomainStandaloneDefault":                              "StandaloneDefault",
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
@@ -629,6 +631,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDelegateTaskRequest":                      "DelegateTaskRequest",
 	"ControllersDelegateTaskResponse":                     "DelegateTaskResponse",
 	"ControllersPrepareTaskResponse":                      "PrepareTaskResponse",
+	"ControllersSetTaskAgentRequest":                      "SetTaskAgentRequest",
 	"ControllersClaimPRResponse":                          "ClaimPRResponse",
 	"ControllersClaimPRRequest":                           "ClaimPRRequest",
 	"ControllersSessionPRFacts":                           "SessionPRFacts",
@@ -2176,13 +2179,24 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/settings/harness-defaults/{agent}", id: "updateHarnessDefault", tag: "settings",
-			summary:    "Choose which models one harness's pickers offer",
+			summary:    "Choose one harness's offered models and default model",
 			pathParams: []any{controllers.AgentIDParam{}},
 			reqBody:    controllers.UpdateHarnessDefaultRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/settings/standalone-default", id: "updateStandaloneDefault", tag: "settings",
+			summary: "Choose the default agent and model for sessions without a project",
+			reqBody: controllers.UpdateStandaloneDefaultRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -4501,7 +4515,8 @@ func reviewOperations() []operation {
 }
 
 type eventsQuery struct {
-	After *string `query:"after,omitempty" description:"Replay events after a non-negative sequence, or use latest to start at the current head. Last-Event-ID overrides latest on reconnect."`
+	After  *string `query:"after,omitempty" description:"Replay events after a non-negative sequence, or use latest to start at the current head. Last-Event-ID overrides latest on reconnect."`
+	Deltas *string `query:"deltas,omitempty" description:"Set to 1 to also stream live assistant chat_delta frames without advancing the CDC cursor."`
 }
 
 func eventOperations() []operation {
@@ -6344,6 +6359,26 @@ func sessionOperations() []operation {
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/task-preparations/{token}/agent", id: "setTaskAgent", tag: "projects",
+			summary:    "Start the selected agent in a prepared task's worktree before it is sent",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			reqBody:    controllers.SetTaskAgentRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/task-preparations/{token}/agent", id: "stopTaskAgent", tag: "projects",
+			summary:    "Stop the agent started for an unsent task and keep its worktree",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},

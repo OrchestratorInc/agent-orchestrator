@@ -117,13 +117,14 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 	User           bool   `json:"user,omitempty" description:"A follow-up with the user rather than a worker."`
 	Unless         string `json:"unless,omitempty" enum:"user_replied,question_answered,user_returned" description:"With user and a delay: fire only if this user event has not happened by then (a nudge)."`
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
+	PR             string `json:"pr,omitempty" maxLength:"300" description:"Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -131,11 +132,12 @@ type FollowUpResponse struct {
 	ID              string     `json:"id"`
 	Kind            string     `json:"kind" enum:"timer,event_watch,worker_reminder"`
 	Status          string     `json:"status" enum:"open,fired,canceled,timed_out,satisfied"`
-	TargetKind      string     `json:"targetKind" enum:"worker,user"`
+	TargetKind      string     `json:"targetKind" enum:"worker,user,pr"`
 	TargetSessionID string     `json:"targetSessionId,omitempty"`
-	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned"`
+	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed"`
 	FireMode        string     `json:"fireMode" enum:"on_event,at_time,unless_event_by"`
-	RelatedRef      string     `json:"relatedRef,omitempty"`
+	RelatedRef      string     `json:"relatedRef,omitempty" description:"What a user follow-up is about, or the watched PR as owner/repo#12."`
+	Outcome         string     `json:"outcome,omitempty" description:"What happened on the PR when its watch fired."`
 	Attempts        int        `json:"attempts"`
 	MaxAttempts     int        `json:"maxAttempts"`
 	DueAt           *time.Time `json:"dueAt,omitempty"`
@@ -1750,6 +1752,20 @@ type DelegateTaskRequest struct {
 	// TaskPreparation is the opaque worktree token returned while the New Task
 	// dialog is open. Missing or expired tokens fall back to normal creation.
 	TaskPreparation string `json:"taskPreparation,omitempty"`
+}
+
+// SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:
+// the new-chat page's current selection, with the same meaning as in
+// DelegateTaskRequest.
+type SetTaskAgentRequest struct {
+	Agent             domain.AgentHarness   `json:"agent,omitempty"`
+	Model             string                `json:"model,omitempty" maxLength:"256"`
+	Effort            *string               `json:"effort,omitempty" maxLength:"64"`
+	ApprovalMode      domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Mode              domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
+	AccountID         string                `json:"accountId,omitempty" maxLength:"128"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 }
 
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
@@ -5120,8 +5136,13 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
-	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
+	// HarnessDefaults are per-harness preferences, keyed by harness id: the
+	// models pickers leave out, and the model and effort a session on that
+	// harness starts with when neither the spawn nor the project role names one.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
+	// StandaloneDefault is the agent, model, and effort a session without a
+	// project starts with when the spawn names none.
+	StandaloneDefault domain.StandaloneDefault `json:"standaloneDefault" description:"The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place."`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
 	// never alters an existing session; only an explicit interface transition can.
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
@@ -5188,6 +5209,20 @@ type UpdateHarnessDefaultRequest struct {
 	// Permissions is the mode new sessions start in when neither the session nor
 	// its project sets one; empty clears it. Claude Code only.
 	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
+	// DefaultModel is the model a session on this harness starts with when the
+	// spawn and the project role name none. Empty clears it.
+	DefaultModel *string `json:"defaultModel,omitempty" maxLength:"256"`
+	// DefaultEffort goes with DefaultModel where the harness takes an effort.
+	// Empty clears it.
+	DefaultEffort *string `json:"defaultEffort,omitempty" maxLength:"64"`
+}
+
+// UpdateStandaloneDefaultRequest replaces the default for sessions without a
+// project. An empty agent clears it; a model or effort needs an agent.
+type UpdateStandaloneDefaultRequest struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty" maxLength:"256"`
+	Effort string `json:"effort,omitempty" maxLength:"64"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.

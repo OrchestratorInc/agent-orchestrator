@@ -765,6 +765,16 @@ describe("Sidebar", () => {
 		});
 	});
 
+	it("offers Move to cloud for a running worker on a remote host", async () => {
+		renderSidebar({
+			workspaces: [],
+			remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" }],
+			remoteWorkspaces: [{ ...workspace, hostId: "box-a", sessions: [{ ...session, hostId: "box-a", title: "Task on A" }] }],
+		});
+		fireEvent.contextMenu(within(screen.getByTestId("sidebar-projects-scroller")).getByTestId("remote-session-row"));
+		expect(await screen.findByRole("menuitem", { name: "Move to cloud…" })).toBeInTheDocument();
+	});
+
 	it("shows the cloud sign-in entry point while signed out", () => {
 		cloudSessionState.configured = true;
 		renderSidebar();

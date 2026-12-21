@@ -95,11 +95,11 @@ const NO_ANSWER = "This computer's Orchestrator did not answer, so the outcome i
  * Makes a daemon call that may throw (no answer, a dropped connection) into
  * one whose failure is a MoveError that claims nothing was undone.
  */
-async function unanswered<T>(call: () => Promise<T>, step: MoveStep, pushed?: MovePushed): Promise<T> {
+async function unanswered<T>(call: () => Promise<T>, step: MoveStep, noAnswer: string, pushed?: MovePushed): Promise<T> {
 	try {
 		return await call();
 	} catch {
-		throw new MoveError(NO_ANSWER, step, undefined, false, pushed, "unknown");
+		throw new MoveError(noAnswer, step, undefined, false, pushed, "unknown");
 	}
 }
 
@@ -216,6 +216,10 @@ export interface MoveDeps {
 	uploadTranscript?: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => Promise<void>;
 	/** Uploads the conversation's sidecar folder (subagents, saved tool output) to the same import. */
 	uploadTranscriptSidecar?: (importId: string, gzip: Uint8Array) => Promise<void>;
+	/** Rewords the source daemon's refusal by its code; any recovery guidance is appended after it. */
+	sourceErrorText?: (code: string | undefined, message: string) => string;
+	/** The message when the source's Orchestrator does not answer; this computer's by default. */
+	noAnswerText?: string;
 }
 
 /**
@@ -230,6 +234,7 @@ export async function moveSession(
 ): Promise<MoveResult> {
 	const { sessionId, target } = input;
 	const moveId = input.moveId ?? crypto.randomUUID();
+	const noAnswer = deps.noAnswerText ?? NO_ANSWER;
 	const path = { params: { path: { sessionId } } };
 
 	let projectId = target.projectId;
@@ -271,9 +276,12 @@ export async function moveSession(
 	// While a create of this move may have made the Cloud session, the agent here
 	// must not resume: both could then work on the branch.
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
+		const message = apiErrorMessage(error, fallback);
+		// Only the export's refusal comes from the source daemon; Cloud's are left as they are.
+		const refusal = step === "export" && deps.sourceErrorText ? deps.sourceErrorText(apiErrorCode(error), message) : message;
 		if (state.createUnsettled) {
 			throw new MoveError(
-				`${apiErrorMessage(error, fallback)} An earlier attempt may already have started the session in the cloud. ${settle}`,
+				`${refusal} An earlier attempt may already have started the session in the cloud. ${settle}`,
 				step,
 				apiErrorCode(error),
 				false,
@@ -289,7 +297,7 @@ export async function moveSession(
 			await deps.source
 				.POST("/api/v1/sessions/{sessionId}/move/abandon", { ...path, body: { moveId } })
 				.catch(() => undefined);
-			throw new MoveError(apiErrorMessage(error, fallback), step, apiErrorCode(error), true, pushed);
+			throw new MoveError(refusal, step, apiErrorCode(error), true, pushed);
 		}
 		let resumed: boolean | undefined;
 		try {
@@ -298,7 +306,7 @@ export async function moveSession(
 			// No answer: the agent may or may not be running again.
 		}
 		throw new MoveError(
-			resumed === undefined ? `${apiErrorMessage(error, fallback)} ${NO_ANSWER}` : apiErrorMessage(error, fallback),
+			resumed === undefined ? `${refusal} ${noAnswer}` : refusal,
 			step,
 			apiErrorCode(error),
 			resumed === true,
@@ -375,7 +383,7 @@ export async function moveSession(
 	}
 
 	deps.onStep?.("stop");
-	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop");
+	const stopped = await unanswered(() => deps.source.POST("/api/v1/sessions/{sessionId}/exit-agent", path), "stop", noAnswer);
 	if (stopped.error && apiErrorCode(stopped.error) !== "AGENT_EXITED") {
 		throw new MoveError(apiErrorMessage(stopped.error, "Could not stop the agent"), "stop", apiErrorCode(stopped.error), false);
 	}
@@ -392,6 +400,7 @@ export async function moveSession(
 				body: { moveId, ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}) },
 			}),
 		"export",
+		noAnswer,
 	);
 	if (exported.error || !exported.data) return rollback("export", exported.error, "Could not push the session");
 
