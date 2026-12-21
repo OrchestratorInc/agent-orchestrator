@@ -1710,13 +1710,16 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		chatLink.current.request += 1;
 		chatLink.current.pending = null;
 	}, []);
-	const cancelSessionLink = useCallback(() => {
-		cancelChatLink();
+	const cancelExternalLink = useCallback(() => {
 		externalLink.current.request += 1;
 		externalLink.current.pending = null;
-	}, [cancelChatLink]);
-	useEffect(() => router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
-		if (pathChanged) cancelChatLink();
+	}, []);
+	const cancelSessionLink = useCallback(() => {
+		cancelChatLink();
+		cancelExternalLink();
+	}, [cancelChatLink, cancelExternalLink]);
+	useEffect(() => router.subscribe("onBeforeNavigate", ({ hrefChanged }) => {
+		if (hrefChanged) cancelChatLink();
 	}), [cancelChatLink, router]);
 	const linkScope = useRef({ cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady });
 	useLayoutEffect(() => {
@@ -1779,6 +1782,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				// "could not load", not "does not exist" (CodeRabbit round 4).
 				const missOnFailedHost = remoteFailedHostIds.some((hostId) =>
 					remoteWorkspacesRef.current.some((entry) => entry.hostId === hostId && entry.id === target.projectId));
+				if (fromChat && (cloudLookupPending || (cloudReady && cloudOrg))) cancelExternalLink();
 				if (cloudLookupPending) {
 					delivery.pending = rawUrl;
 					return;
@@ -1806,7 +1810,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
-		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
+		[cancelExternalLink, cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
 	);
 	const openSessionLinkFallback = useLatestCallback((url: string) => handleSessionDeepLink(url, true));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);

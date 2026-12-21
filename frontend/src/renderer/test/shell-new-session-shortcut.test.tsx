@@ -121,7 +121,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		router: {
 			history: { canGoBack: vi.fn(() => true), back: vi.fn(), forward: vi.fn() },
-			subscribe: vi.fn((_event: string, _listener: (event: { pathChanged: boolean; toLocation: { pathname: string; href: string } }) => void) => () => {}),
+			subscribe: vi.fn((_event: string, _listener: (event: { pathChanged: boolean; hrefChanged: boolean; toLocation: { pathname: string; href: string } }) => void) => () => {}),
 		},
 		getPathForFile: vi.fn((file: File) => `/dropped/${file.name}`),
 		onOpenFolderPath: vi.fn((listener: (path: string) => void) => {
@@ -2253,16 +2253,30 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it("drops a pending Chat lookup when the user switches sessions", async () => {
+	it("prefers the latest eligible link when the earlier Cloud response arrives first", async () => {
+		const url = "ao://sessions/proj-cloud/newer";
+		const getSession = vi.fn(async (_org: string, id: string) => ({ session: { id, projectId: "proj-cloud", orgId: "org-1" } }));
+		const click = await renderCloudChat(getSession, url);
+		await act(async () => {
+			emitSessionDeepLink("ao-app://sessions/proj-cloud/older");
+			click(url);
+		});
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-cloud", sessionId: "newer" },
+		});
+	});
+
+	it("drops a pending Chat lookup when the user selects a different New Chat project", async () => {
 		const url = "ao://sessions/proj-cloud/slow";
 		const getSession = vi.fn(async () => ({ session: { id: "slow", projectId: "proj-cloud", orgId: "org-1" } }));
 		shellMocks.router.subscribe.mockClear();
 		const click = await renderCloudChat(getSession, url);
 		await act(async () => {
 			click(url);
-			const pathname = "/projects/proj-2/sessions/sess-cross";
+			const pathname = "/new";
 			for (const [event, listener] of shellMocks.router.subscribe.mock.calls) {
-				if (event === "onBeforeNavigate") listener({ pathChanged: true, toLocation: { pathname, href: pathname } });
+				if (event === "onBeforeNavigate") listener({ pathChanged: false, hrefChanged: true, toLocation: { pathname, href: "/new?project=proj-2" } });
 			}
 		});
 		expect(getSession).toHaveBeenCalled();
