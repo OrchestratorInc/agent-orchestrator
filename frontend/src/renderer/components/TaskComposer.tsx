@@ -1608,7 +1608,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 				const preference = rememberedPreference("launch");
 				setAgentDrafts((current) => {
 					const prev = current[selectedAgent];
-					if (prev && prev.model === preference.model && prev.mode === preference.mode && prev.effort === preference.effort) return current;
+					if (
+						prev &&
+						prev.model === preference.model &&
+						prev.mode === preference.mode &&
+						prev.effort === preference.effort &&
+						prev.effortChosen === preference.effortChosen
+					) return current;
 					return { ...current, [selectedAgent]: preference };
 				});
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
