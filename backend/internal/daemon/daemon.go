@@ -1412,6 +1412,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			wired.SetBackgroundTaskUsage(usageCollector)
 		}
 		if wired, ok := sessMgr.(interface {
+			SetChatUsageRouteRecorder(sessionmanager.ChatUsageRouteRecorder)
+		}); ok {
+			wired.SetChatUsageRouteRecorder(usageCollector)
+		}
+		if wired, ok := sessMgr.(interface {
 			SetUsageFlusher(sessionmanager.UsageFlusher)
 		}); ok {
 			wired.SetUsageFlusher(usagePipeline)
