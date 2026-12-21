@@ -74,6 +74,9 @@ func TestCursorEditorChatImportsAndContinuesInClaudeCode(t *testing.T) {
 
 	st := &importStore{projects: []domain.ProjectRecord{{ID: "fin", Path: project}}}
 	svc := New(st, "", chatSupported)
+	// The imported chat keeps the fixture's June 2026 times, so the scan's
+	// recentDays window is measured from a week after them.
+	svc.now = func() time.Time { return time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC) }
 	svc.roots = map[domain.AgentHarness]string{cursorTranscriptSource: cursor, domain.HarnessClaudeCode: claude}
 	preview, err := svc.Scan(ctx)
 	if err != nil {
