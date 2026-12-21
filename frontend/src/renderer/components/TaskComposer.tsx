@@ -1,5 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import {
 	TaskComposerView,
 	type TaskComposerAgentControl,
@@ -257,12 +258,19 @@ function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		usageRequest?: number;
+	}
+}
+
 export function useTaskLaunch({ projectId, hostId }: {
 	projectId?: string;
 	hostId?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [model, setModel] = useState("");
@@ -1735,9 +1743,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			label: t("compute.openSettings"),
 			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
 		} : errorAction === "top-up" ? {
-			// Not enough credits: Settings > Billing has the balance and Top up.
 			label: t("settings.credits.topUp"),
-			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
+			onClick: () => void router.navigate({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: Date.now() } }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {

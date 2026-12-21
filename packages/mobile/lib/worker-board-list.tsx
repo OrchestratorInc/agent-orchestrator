@@ -30,6 +30,8 @@ import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
 import { filterWorkerSessions } from "./worker-search";
+import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
+import { beginRestore, endRestore, useRestoreInFlight } from "./archive/restoreGate";
 import { iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
@@ -534,6 +536,7 @@ function WorkerBoard({
 	const restoreArchived = useCallback(async (session: DashboardSession) => {
 		if (restoringRef.current || machineOffline(session)) return;
 		const key = hostedSessionKey(session);
+		if (!beginRestore(key)) return;
 		const generation = restoreGeneration.current;
 		const current = () => generation === restoreGeneration.current;
 		const focus = focusEpoch.current;
@@ -555,12 +558,21 @@ function WorkerBoard({
 			haptics.error();
 			setRestoreErrors((errors) => ({ ...errors, [key]: userFacingError(cause, "Couldn't restore this session.") }));
 		} finally {
+			endRestore(key);
 			if (current()) {
 				restoringRef.current = undefined;
 				setRestoringKey(undefined);
 			}
 		}
 	}, [restore, router, currentHostId, machineOffline]);
+	// Also held by an archived conversation's own Restore.
+	const restoreInFlight = useRestoreInFlight();
+	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
+	const openArchived = useCallback((session: DashboardSession) => {
+		const href = archivedSessionHref(session, currentHostId);
+		rememberArchivedRow(session, href.params.hostId);
+		router.push(href);
+	}, [router, currentHostId]);
 
 	// Recycled list cells must never carry animated offsets across reordering.
 	const toggleArchive = useCallback(() => {
@@ -583,15 +595,15 @@ function WorkerBoard({
 			onToggle={item.collapsible ? () => toggleSection(item.key.replace("header:", "")) : undefined} />;
 		if (item.kind === "archived") return <ArchivedWorkerRow session={item.session} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined}
-			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} showMachine={showMachine} />;
+			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined || restoreInFlight}
+			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
 		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
 	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
