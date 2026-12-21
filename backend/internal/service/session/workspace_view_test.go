@@ -139,6 +139,75 @@ func TestBranchViewOnDefaultBranchListsLatestFirstParentCommits(t *testing.T) {
 	}
 }
 
+func TestBranchViewOnRemoteDefaultBranchListsRecentCommits(t *testing.T) {
+	t.Run("origin default remote ref", func(t *testing.T) {
+		repo := newWorkspaceRepo(t)
+		runGit(t, repo, "branch", "-M", "main")
+		commitWorkspaceFile(t, repo, "main.txt", "one\n", "advance main")
+		tip := gitHead(t, repo)
+		runGit(t, repo, "update-ref", "refs/remotes/origin/main", tip)
+		runGit(t, repo, "switch", "-c", "session")
+
+		history, err := branchViewService(repo).GetWorkspaceHistory(context.Background(), "ao-1", WorkspaceView{Branch: "refs/remotes/origin/main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "refs/remotes/origin/main", TipSHA: tip, RangeMode: WorkspaceRangeRecent}
+		if history.View != want {
+			t.Fatalf("view = %+v, want %+v", history.View, want)
+		}
+		if len(history.Commits) != 2 || history.Commits[0].SHA != tip {
+			t.Fatalf("commits = %+v, want the two recent commits", history.Commits)
+		}
+	})
+
+	t.Run("non-origin cached default remote ref", func(t *testing.T) {
+		repo := newWorkspaceRepo(t)
+		runGit(t, repo, "branch", "-M", "main")
+		commitWorkspaceFile(t, repo, "main.txt", "one\n", "advance main")
+		tip := gitHead(t, repo)
+		runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/repo.git")
+		runGit(t, repo, "update-ref", "refs/remotes/upstream/main", tip)
+		runGit(t, repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+		runGit(t, repo, "switch", "-c", "session")
+
+		history, err := workspaceReviewService(t, repo).GetWorkspaceHistory(context.Background(), "ao-1", WorkspaceView{Branch: "refs/remotes/upstream/main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "refs/remotes/upstream/main", TipSHA: tip, RangeMode: WorkspaceRangeRecent}
+		if history.View != want {
+			t.Fatalf("view = %+v, want %+v", history.View, want)
+		}
+		if len(history.Commits) != 2 || history.Commits[0].SHA != tip {
+			t.Fatalf("commits = %+v, want the two recent commits", history.Commits)
+		}
+	})
+
+	t.Run("non-default fork remote keeps since_base", func(t *testing.T) {
+		repo := newWorkspaceRepo(t)
+		runGit(t, repo, "branch", "-M", "main")
+		base := gitHead(t, repo)
+		runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+		runGit(t, repo, "switch", "-c", "fork-main")
+		forkTip := commitWorkspaceFile(t, repo, "fork.txt", "fork\n", "fork commit")
+		runGit(t, repo, "update-ref", "refs/remotes/fork/main", forkTip)
+		runGit(t, repo, "switch", "-c", "session", "main")
+
+		history, err := branchViewService(repo).GetWorkspaceHistory(context.Background(), "ao-1", WorkspaceView{Branch: "refs/remotes/fork/main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: "refs/remotes/fork/main", TipSHA: forkTip, BaseSHA: base, BaseRef: "origin/main", RangeMode: WorkspaceRangeSinceBase}
+		if history.View != want {
+			t.Fatalf("view = %+v, want %+v", history.View, want)
+		}
+		if len(history.Commits) != 1 || history.Commits[0].SHA != forkTip {
+			t.Fatalf("commits = %+v, want only the fork commit", history.Commits)
+		}
+	})
+}
+
 func TestBranchViewWithoutDefaultBranchStartsAtTheRootCommit(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "branch", "-M", "main")
