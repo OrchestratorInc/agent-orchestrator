@@ -76,7 +76,7 @@ Do not copy those imports into new code.
 **An HTTP route**
 
 1. Put the behavior in a `service/*` package.
-2. Add the controller method in `internal/httpd/controllers/`, with its shapes in `dto.go`, and mount it in the controller's `Register` method. Wire a new controller into `internal/httpd/api.go`.
+2. Add the controller method in `internal/httpd/controllers/`, with its shapes in `dto.go`, and mount it in the controller's `Register` method. Wire a new controller into `internal/httpd/api.go`. `Register` runs under the REST request timeout, so mount a long-lived stream (SSE) from a separate method outside that group, as `NotificationsController.RegisterStream` does.
 3. Add the operation to `internal/httpd/apispec/specgen/build.go`.
 4. From the repo root, run `npm run api`, then `cd backend && go test ./internal/httpd/...`.
 
