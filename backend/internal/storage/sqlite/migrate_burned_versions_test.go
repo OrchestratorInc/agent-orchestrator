@@ -370,6 +370,7 @@ var shippedMigrations = map[int64]string{
 	20261220140754261: "20261220140754261_orchestrator_pr_watches.sql",
 	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
 	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
+	20261221090000000: "20261221090000000_standalone_default.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
