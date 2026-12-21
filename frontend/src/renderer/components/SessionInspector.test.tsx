@@ -27,6 +27,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { CloudCpPullRequestSummary } from "../lib/cloud-cp/types";
 import { settingsQueryKey } from "../hooks/useSettings";
+import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { sessionWorkspaceFilesQueryKey } from "../hooks/useSessionWorkspaceFiles";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -6477,6 +6478,643 @@ describe("SessionInspector summary reviews", () => {
     expect(await screen.findByText("Custom backend reason")).toBeInTheDocument();
   });
 
+  it("refetches reviews once when PR headSha or remoteHead changes without idle polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const evaluatedAt = new Date(Date.now() - 10_000).toISOString();
+    let currentHeadSha = "sha-1";
+    let reviewFetchCount = 0;
+    const prUrl = "https://example.com/pr/3";
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: currentHeadSha })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [
+              {
+                ...reviewState(3, currentHeadSha === "sha-1" ? "up_to_date" : "needs_review", currentHeadSha),
+                prUrl,
+              },
+            ],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision:
+              currentHeadSha === "sha-1"
+                ? { code: "already_approved", reason: "Current commit is already approved", isError: false, evaluatedAt }
+                : { code: "eligible_pending_sweep", reason: "Waiting for next auto-review check", isError: false, evaluatedAt },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const baseSession: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+    };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={baseSession} />);
+    try {
+      await user.click(screen.getByRole("tab", { name: "Reviews" }));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.getQueryData(sessionScmSummaryQueryKey("sess-1"))).toBeDefined());
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      currentHeadSha = "sha-2";
+      await queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      expect(await screen.findByText("Waiting for next auto-review check")).toBeInTheDocument();
+
+      currentHeadSha = "sha-3";
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                branchState: { branch: "feat/ns", commits: 2, unpushed: 0, behind: 0, remoteHead: "sha-3" },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(reviewFetchCount).toBe(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("performs a bounded follow-up for idle_threshold_not_met and stops polling once settled or capped", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const prUrl = "https://example.com/pr/3";
+    let reviewFetchCount = 0;
+    let activityState: "active" | "idle" = "active";
+    let idleLastActivityMs = 0;
+    let daemonClockOffsetMs = 0;
+    let stickyThreshold = false;
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-1" })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        const daemonNowMs = Date.now() + daemonClockOffsetMs;
+        const evaluatedAt = new Date(daemonNowMs).toISOString();
+        const autoReviewDecision = stickyThreshold
+          ? { code: "idle_threshold_not_met", reason: "Waiting for idle threshold before starting review", isError: false, evaluatedAt }
+          : activityState !== "idle"
+            ? { code: "not_idle", reason: "Waiting for worker to become idle", isError: false, evaluatedAt }
+            : daemonNowMs - idleLastActivityMs < 60_000
+              ? { code: "idle_threshold_not_met", reason: "Waiting for idle threshold before starting review", isError: false, evaluatedAt }
+              : { code: "already_approved", reason: "Current commit is already approved", isError: false, evaluatedAt };
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision,
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const baseSession: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+      activity: { state: "active", lastActivityAt: new Date(Date.now()).toISOString() },
+    };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={baseSession} />);
+    try {
+      await user.click(screen.getByRole("tab", { name: "Reviews" }));
+      expect(await screen.findByText("Waiting for worker to become idle")).toBeInTheDocument();
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      activityState = "idle";
+      idleLastActivityMs = Date.now() - 55_000;
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                activity: { state: "idle", lastActivityAt: new Date(idleLastActivityMs).toISOString() },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      expect(await screen.findByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(reviewFetchCount).toBe(2);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      await waitFor(() => expect(reviewFetchCount).toBe(3));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(3);
+
+      stickyThreshold = true;
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                id: "sess-2",
+                activity: { state: "idle", lastActivityAt: "" },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(reviewFetchCount).toBe(4));
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      const cappedCount = reviewFetchCount;
+      expect(cappedCount).toBe(6);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(reviewFetchCount).toBe(cappedCount);
+
+      stickyThreshold = false;
+      daemonClockOffsetMs = -40_000;
+      idleLastActivityMs = Date.now() + daemonClockOffsetMs - 15_000;
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <SessionInspector
+              session={{
+                ...baseSession,
+                id: "sess-3",
+                activity: { state: "idle", lastActivityAt: new Date(idleLastActivityMs).toISOString() },
+              }}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(reviewFetchCount).toBe(7));
+      expect(await screen.findByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(reviewFetchCount).toBe(7);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
+      await waitFor(() => expect(reviewFetchCount).toBe(8));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not extend the idle_threshold_not_met follow-up deadline when a refetch returns the same evaluatedAt", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const prUrl = "https://example.com/pr/3";
+    const daemonClockOffsetMs = -40_000;
+    const idleLastActivityMs = Date.now() + daemonClockOffsetMs - 15_000;
+    const cachedEvaluatedAt = new Date(idleLastActivityMs + 15_000).toISOString();
+    let reviewFetchCount = 0;
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-1" })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        const daemonNowMs = Date.now() + daemonClockOffsetMs;
+        const autoReviewDecision =
+          daemonNowMs - idleLastActivityMs < 60_000
+            ? {
+                code: "idle_threshold_not_met",
+                reason: "Waiting for idle threshold before starting review",
+                isError: false,
+                evaluatedAt: cachedEvaluatedAt,
+              }
+            : {
+                code: "already_approved",
+                reason: "Current commit is already approved",
+                isError: false,
+                evaluatedAt: new Date(daemonNowMs).toISOString(),
+              };
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+            runs: [],
+            activeReviewers: [],
+            autoReviewDecision,
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const baseSession: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+      activity: { state: "idle", lastActivityAt: new Date(idleLastActivityMs).toISOString() },
+    };
+    const { queryClient } = renderWithQuery(<SessionInspector session={baseSession} />);
+    try {
+      await user.click(screen.getByRole("tab", { name: "Reviews" }));
+      expect(await screen.findByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      await queryClient.invalidateQueries({ queryKey: sessionReviewsQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      expect(screen.getByText("Waiting for idle threshold before starting review")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+      expect(reviewFetchCount).toBe(2);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      await waitFor(() => expect(reviewFetchCount).toBe(3));
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reconciles fresh cached reviews once against initial or delayed SCM heads without looping", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const prUrl = "https://example.com/pr/3";
+    const evaluatedAt = new Date(Date.now()).toISOString();
+    const cachedCompletedForA = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "up_to_date", "sha-A"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "already_approved",
+        reason: "Current commit is already approved",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const unreviewedForB = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "needs_review", "sha-B"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "not_idle",
+        reason: "Waiting for worker to become idle",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const scmForB = {
+      prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-B" })],
+      linkedPrs: [],
+    };
+    let resolveDelayedScm!: (value: { data: typeof scmForB }) => void;
+    const delayedScmPromise = new Promise<{ data: typeof scmForB }>((resolve) => {
+      resolveDelayedScm = resolve;
+    });
+    const fetchCounts = { "sess-1": 0, "sess-2": 0 };
+
+    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { sessionId?: string } } }) => {
+      const sessionId = options?.params?.path?.sessionId as "sess-1" | "sess-2" | undefined;
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        if (sessionId === "sess-2") return delayedScmPromise;
+        return { data: scmForB };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        if (sessionId === "sess-1") {
+          fetchCounts["sess-1"] += 1;
+          return { data: unreviewedForB };
+        }
+        if (sessionId === "sess-2") {
+          fetchCounts["sess-2"] += 1;
+          return { data: cachedCompletedForA };
+        }
+      }
+      return { data: {} };
+    });
+
+    const freshClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 10_000 }, mutations: { retry: false } },
+    });
+    freshClient.setQueryData(sessionReviewsQueryKey("sess-1"), cachedCompletedForA);
+    freshClient.setQueryData(sessionScmSummaryQueryKey("sess-1"), scmForB);
+
+    const activeWorker = (id: string): WorkspaceSession => ({
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      id,
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-A" },
+      activity: { state: "active", lastActivityAt: evaluatedAt },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={freshClient}>
+        <TooltipProvider>
+          <SessionInspector session={activeWorker("sess-1")} view="reviews" />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() => expect(fetchCounts["sess-1"]).toBe(1));
+      expect(await screen.findByText("Waiting for worker to become idle")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-1"]).toBe(1);
+
+      freshClient.setQueryData(sessionReviewsQueryKey("sess-2"), cachedCompletedForA);
+      rerender(
+        <QueryClientProvider client={freshClient}>
+          <TooltipProvider>
+            <SessionInspector session={activeWorker("sess-2")} view="reviews" />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText("Current commit is already approved")).toBeInTheDocument();
+      expect(fetchCounts["sess-2"]).toBe(0);
+
+      await act(async () => {
+        resolveDelayedScm({ data: scmForB });
+        await delayedScmPromise;
+      });
+      await waitFor(() => expect(fetchCounts["sess-2"]).toBe(1));
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-2"]).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("queues a fresh reviews fetch after an in-flight initial GET when SCM heads advance", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const prUrl = "https://example.com/pr/3";
+    const evaluatedAt = new Date(Date.now()).toISOString();
+    const completedForA = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "up_to_date", "sha-A"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "already_approved",
+        reason: "Current commit is already approved",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const unreviewedForB = {
+      reviewerHandleId: "",
+      reviews: [{ ...reviewState(3, "needs_review", "sha-B"), prUrl }],
+      runs: [],
+      activeReviewers: [],
+      autoReviewDecision: {
+        code: "not_idle",
+        reason: "Waiting for worker to become idle",
+        isError: false,
+        evaluatedAt,
+      },
+    };
+    const scmFor = (headSha: string) => ({
+      prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha })],
+      linkedPrs: [],
+    });
+
+    let resolveInitialSess1!: (value: { data: typeof completedForA }) => void;
+    const initialSess1Promise = new Promise<{ data: typeof completedForA }>((resolve) => {
+      resolveInitialSess1 = resolve;
+    });
+    let resolveInitialSess2!: (value: { data: typeof completedForA }) => void;
+    const initialSess2Promise = new Promise<{ data: typeof completedForA }>((resolve) => {
+      resolveInitialSess2 = resolve;
+    });
+    const fetchCounts = { "sess-1": 0, "sess-2": 0 };
+
+    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { sessionId?: string } } }) => {
+      const sessionId = options?.params?.path?.sessionId as "sess-1" | "sess-2" | undefined;
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return { data: scmFor("sha-A") };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        if (sessionId === "sess-1") {
+          fetchCounts["sess-1"] += 1;
+          return fetchCounts["sess-1"] === 1 ? initialSess1Promise : { data: unreviewedForB };
+        }
+        if (sessionId === "sess-2") {
+          fetchCounts["sess-2"] += 1;
+          return fetchCounts["sess-2"] === 1 ? initialSess2Promise : { data: completedForA };
+        }
+      }
+      return { data: {} };
+    });
+
+    const freshClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 10_000 }, mutations: { retry: false } },
+    });
+    freshClient.setQueryData(sessionScmSummaryQueryKey("sess-1"), scmFor("sha-A"));
+
+    const activeWorker = (id: string): WorkspaceSession => ({
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      id,
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-A" },
+      activity: { state: "active", lastActivityAt: evaluatedAt },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={freshClient}>
+        <TooltipProvider>
+          <SessionInspector session={activeWorker("sess-1")} view="reviews" />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() => expect(fetchCounts["sess-1"]).toBe(1));
+
+      await act(async () => {
+        freshClient.setQueryData(sessionScmSummaryQueryKey("sess-1"), scmFor("sha-B"));
+      });
+      expect(fetchCounts["sess-1"]).toBe(1);
+
+      await act(async () => {
+        resolveInitialSess1({ data: completedForA });
+        await initialSess1Promise;
+      });
+      await waitFor(() => expect(fetchCounts["sess-1"]).toBe(2));
+      expect(await screen.findByText("Waiting for worker to become idle")).toBeInTheDocument();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-1"]).toBe(2);
+
+      freshClient.setQueryData(sessionScmSummaryQueryKey("sess-2"), scmFor("sha-A"));
+      rerender(
+        <QueryClientProvider client={freshClient}>
+          <TooltipProvider>
+            <SessionInspector session={activeWorker("sess-2")} view="reviews" />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => expect(fetchCounts["sess-2"]).toBe(1));
+      await act(async () => {
+        freshClient.setQueryData(sessionScmSummaryQueryKey("sess-2"), scmFor("sha-B"));
+      });
+      await act(async () => {
+        resolveInitialSess2({ data: completedForA });
+        await initialSess2Promise;
+      });
+      await waitFor(() => expect(fetchCounts["sess-2"]).toBe(2));
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchCounts["sess-2"]).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a stale idle reviewer handle immediately on session-reviews invalidation without steady-state polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const prUrl = "https://example.com/pr/3";
+    const evaluatedAt = new Date(Date.now()).toISOString();
+    let switchedExternally = false;
+    let reviewFetchCount = 0;
+
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        return { data: { agents: [] } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/pr") {
+        return {
+          data: {
+            prs: [prSummary(3, "open", { url: prUrl, htmlUrl: prUrl, headSha: "sha-1" })],
+            linkedPrs: [],
+          },
+        };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        reviewFetchCount += 1;
+        return {
+          data: switchedExternally
+            ? {
+                reviewerHandleId: "",
+                reviewerHarness: "claude-code",
+                reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+                runs: [],
+                activeReviewers: [],
+                autoReviewDecision: {
+                  code: "already_approved",
+                  reason: "Current commit is already approved",
+                  isError: false,
+                  evaluatedAt,
+                },
+              }
+            : {
+                reviewerHandleId: "codex-pane",
+                reviewerHarness: "codex",
+                reviewerActivityState: "idle",
+                reviewerSurface: { mode: "tui", reviewId: "rev-codex", harness: "codex", handleId: "codex-pane" },
+                reviews: [{ ...reviewState(3, "up_to_date", "sha-1"), prUrl }],
+                runs: [],
+                activeReviewers: [{ mode: "tui", reviewId: "rev-codex", harness: "codex", handleId: "codex-pane" }],
+                autoReviewDecision: {
+                  code: "already_approved",
+                  reason: "Current commit is already approved",
+                  isError: false,
+                  evaluatedAt,
+                },
+              },
+        };
+      }
+      return { data: {} };
+    });
+
+    const idleWorker: WorkspaceSession = {
+      ...sessionWithProvider([pr(3, "open")], "codex"),
+      autoReviewEnabled: true,
+      branchState: { branch: "feat/ns", commits: 1, unpushed: 0, behind: 0, remoteHead: "sha-1" },
+      activity: { state: "idle", lastActivityAt: evaluatedAt },
+    };
+
+    const { queryClient } = renderWithQuery(<SessionInspector session={idleWorker} view="reviews" />);
+    try {
+      await user.click(await screen.findByRole("button", { name: "More review actions" }));
+      expect(await screen.findByRole("menuitem", { name: "Open Codex reviewer" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(reviewFetchCount).toBe(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(1);
+
+      switchedExternally = true;
+      await queryClient.invalidateQueries({ queryKey: sessionReviewsQueryKey("sess-1") });
+      await waitFor(() => expect(reviewFetchCount).toBe(2));
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "More review actions" })).not.toBeInTheDocument();
+      });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(reviewFetchCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
     mockCommonGets([], "reviewer-pane", [
       reviewState(3, "needs_review", "sha-1"),
@@ -7914,7 +8552,7 @@ describe("SessionInspector branch summary", () => {
 
     const tree = within(screen.getByTestId("changed-files-list"));
     // One flat line per file: repository-qualified path, counts and change.
-    expect(tree.getByRole("button", { name: /src\/app\/page\.tsx.*\+4.*−2/ })).toBeInTheDocument();
+    expect(tree.getByRole("button", { name: /src\/app\/page\.tsx\s*4 lines added, 2 lines deleted/ })).toBeInTheDocument();
     await userEvent.click(tree.getByRole("button", { name: /page\.tsx/ }));
     expect(onOpenReviewFile).toHaveBeenCalledWith({ path: "src/app/page.tsx" });
 
@@ -9014,8 +9652,8 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
   });
 
-  it("leaves Archive out of a standalone bot's Summary, where it would end the bot", () => {
-    const home = session([], { kind: undefined, botHome: true, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
+  it("leaves Archive out of the Summary on an orchestrator's page, where it would end the orchestrator", () => {
+    const home = session([], { kind: undefined, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
     renderWithQuery(
       <SessionInspector orchestrator session={home} summaryTab={{ label: "Juno", icon: <span />, lead: <div data-testid="bot-details" /> }} />,
     );

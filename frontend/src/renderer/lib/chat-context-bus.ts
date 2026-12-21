@@ -29,6 +29,7 @@ const composers = new Map<string, Set<ReferenceListener>>();
 const textComposers = new Map<string, Set<TextListener>>();
 const desktopAnnotationComposers = new Map<string, Set<DesktopAnnotationListener>>();
 const revealers = new Map<string, Set<RevealListener>>();
+const chatSurfaces = new Map<string, Set<symbol>>();
 const availabilityListeners = new Set<() => void>();
 
 function add<T>(registry: Map<string, Set<T>>, sessionId: string, listener: T): () => void {
@@ -188,6 +189,21 @@ function subscribeAvailability(listener: () => void): () => void {
 /** True while the session has a Chat composer that can take a reference. */
 export function useHasChatComposer(sessionId: string): boolean {
 	const getSnapshot = useCallback(() => hasChatComposer(sessionId), [sessionId]);
+	return useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);
+}
+
+/** Registers a session's own chat while mounted, even while its box takes no draft (a queued edit). */
+export function registerChatSurface(sessionId: string): () => void {
+	return addComposer(chatSurfaces, sessionId, Symbol(sessionId));
+}
+
+/** True while the session's own chat is mounted, which a session run in a terminal has none of. */
+export function hasChatSurface(sessionId: string): boolean {
+	return (chatSurfaces.get(sessionId)?.size ?? 0) > 0;
+}
+
+export function useHasChatSurface(sessionId: string): boolean {
+	const getSnapshot = useCallback(() => hasChatSurface(sessionId), [sessionId]);
 	return useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);
 }
 

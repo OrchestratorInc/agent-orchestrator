@@ -42,7 +42,15 @@ type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean }
  * would sit still and only play once the reader is back, gliding them down
  * through content that arrived while they were away.
  */
-export function useScrollFollow(getNode: () => HTMLElement | null) {
+export function useScrollFollow(
+	getNode: () => HTMLElement | null,
+	/**
+	 * Follow growth of any size with an instant write. A chat of bubbles keeps the
+	 * newest one where it is while text streams in above it (a reply written over a
+	 * message sent mid-way); a glide there would let the text push it down first.
+	 */
+	instantGrowth = false,
+) {
 	const reducedMotion = useReducedMotion();
 	const snap = useRef(false);
 	snap.current = cannotAnimate() || Boolean(reducedMotion);
@@ -160,9 +168,9 @@ export function useScrollFollow(getNode: () => HTMLElement | null) {
 		}
 		const gap = end - node.scrollTop;
 		if (gap <= SETTLE_PX) return;
-		if (gap <= FOLLOW_INSTANT_PX) write(node, end);
+		if (gap <= FOLLOW_INSTANT_PX || instantGrowth) write(node, end);
 		else smoothTo(node, end);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 	const followEndRef = useRef(followEnd);
 	followEndRef.current = followEnd;
 

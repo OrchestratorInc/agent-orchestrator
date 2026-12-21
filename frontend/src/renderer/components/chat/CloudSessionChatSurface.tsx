@@ -19,6 +19,7 @@ import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWo
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
+import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
@@ -51,7 +52,7 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
-import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
+import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -764,7 +765,7 @@ function cloudTurnDiff(patch: string): (DiffFile & { patch: string })[] {
 			else if (line.startsWith("deleted file mode")) current.status = "deleted";
 			else if (line.startsWith("rename from ")) { current.status = "renamed"; current.oldPath = line.slice(12); }
 			else if (line.startsWith("rename to ")) { current.status = "renamed"; current.path = line.slice(10); }
-			else if (line.startsWith("+++ b/")) current.path = line.slice(6);
+			else if (!inHunk && line.startsWith("+++ b/")) current.path = line.slice(6);
 			else if (line.startsWith("@@")) inHunk = true;
 			else if (inHunk && line.startsWith("+")) current.additions++;
 			else if (inHunk && line.startsWith("-")) current.deletions++;
@@ -3264,8 +3265,9 @@ export function CloudSessionChatSurface({
 		// Switching is refused while the agent is working or a switch runs.
 		disabled: !agentSwitchAllowed || Boolean(activeTurn) || cloudSwitch.switching,
 		harnessView: "cloud",
+		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
@@ -3839,17 +3841,22 @@ export function CloudSessionChatSurface({
 				const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
 				// The session this send targets: a retry after it must not follow a later switch.
 				const retryTarget = { orgId: cloud?.orgId ?? "", sessionId: session.id };
-				const sendMessage = (afterSwitch?: boolean) => send.mutateAsync({
-					sessionId: session.id,
-					orgId: cloud?.orgId,
-					// A message of only files and captures or quotes starts with them.
-					text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
-					attachmentIds: message.attachmentIds,
-					clientMessageId,
-					...(content.length ? { display: { text: message.displayText, content } } : {}),
-					...(mentions?.length ? { mentions } : {}),
-					...(afterSwitch ? { afterSwitch } : {}),
-				});
+				const sendMessage = (afterSwitch?: boolean) => {
+					if (isOrchestratorSession(session)) {
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId));
+					}
+					return send.mutateAsync({
+						sessionId: session.id,
+						orgId: cloud?.orgId,
+						// A message of only files and captures or quotes starts with them.
+						text: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
+						attachmentIds: message.attachmentIds,
+						clientMessageId,
+						...(content.length ? { display: { text: message.displayText, content } } : {}),
+						...(mentions?.length ? { mentions } : {}),
+						...(afterSwitch ? { afterSwitch } : {}),
+					});
+				};
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
 				const deliver = () => {

@@ -667,7 +667,7 @@ export function InspectorSection({
 					type="button"
 				>
 					<NavRowHighlight />
-					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm">
+					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm" data-inspector-section-label="">
 						<span className="min-w-0 flex-1">{title}</span>
 						{meta ? <span className="shrink-0 pr-1.5 text-xs text-passive">{meta}</span> : null}
 						<ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" direction={open ? "down" : "right"} />

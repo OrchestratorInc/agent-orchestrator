@@ -41,6 +41,22 @@ it("leaves the Orchestrators list unset until it is edited, and keeps an emptied
 	expect((await import("./sidebar-view-store")).useSidebarViewStore.getState().orchestratorProjectIds).toEqual([]);
 });
 
+it("persists a manual orchestrator order across restarts and drops removed projects from it", async () => {
+	const { useSidebarViewStore } = await import("./sidebar-view-store");
+	useSidebarViewStore.getState().setOrchestratorOrder(["proj-2", "proj-1", "proj-2"]);
+	expect(useSidebarViewStore.getState()).toMatchObject({
+		orchestratorOrder: ["proj-2", "proj-1"],
+		orchestratorSort: "manual",
+	});
+
+	useSidebarViewStore.getState().removeOrchestrator("proj-2", ["proj-2", "proj-1"]);
+
+	vi.resetModules();
+	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
+	expect(restarted.orchestratorOrder).toEqual(["proj-1"]);
+	expect(restarted.orchestratorSort).toBe("manual");
+});
+
 it("counts orchestrators messaged within four weeks of the latest one, skipping shared projects", async () => {
 	const { recentOrchestratorProjectIds } = await import("./sidebar-view-store");
 	const project = (id: string, session: Record<string, unknown>, extra: Record<string, unknown> = {}) =>

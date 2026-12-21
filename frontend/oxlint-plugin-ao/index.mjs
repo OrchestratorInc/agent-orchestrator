@@ -5,6 +5,7 @@
 import motionTokens from "./rules/motion-tokens.mjs";
 import noDecorativeGradient from "./rules/no-decorative-gradient.mjs";
 import noHoverMotion from "./rules/no-hover-motion.mjs";
+import noMisalignedInlineChip from "./rules/no-misaligned-inline-chip.mjs";
 import noRawButton from "./rules/no-raw-button.mjs";
 import noUnscopedHas from "./rules/no-unscoped-has.mjs";
 import noUppercaseLabels from "./rules/no-uppercase-labels.mjs";
@@ -16,6 +17,7 @@ export default {
 		"motion-tokens": motionTokens,
 		"no-decorative-gradient": noDecorativeGradient,
 		"no-hover-motion": noHoverMotion,
+		"no-misaligned-inline-chip": noMisalignedInlineChip,
 		"no-raw-button": noRawButton,
 		"no-unscoped-has": noUnscopedHas,
 		"no-uppercase-labels": noUppercaseLabels,
