@@ -6332,12 +6332,17 @@ paths:
         of additional repositories is refused with 422 validation_error. A
         project with no repository gains it as its main repository; otherwise
         it becomes an additional repository, listed with the others in the
-        project's settings, and every new session checks it out. The session
-        that asked, while it runs, gains it too without restarting: it is
-        checked out beside the session's other repositories and the agent is
-        told it may continue. Other running sessions keep their checkouts. A
-        repository added to the project another way since the request was
-        made still approves it. A request already decided is refused with 409
+        project's settings, and every new session checks it out. A session
+        that is already running is not changed: the session that asked may
+        push and open pull requests there at once, and its agent checks the
+        repository out beside the session's other repositories by running
+        `ao repo-request`. If that session is a running Chat session, its
+        agent is also sent a message with the decision; other sessions learn
+        it when the agent runs `ao repo-request`. Other running sessions keep
+        their checkouts. The decision and the change to the project are made
+        together: a request declined meanwhile adds nothing. A repository
+        added to the project another way since the request was made still
+        approves it. A request already decided is refused with 409
         repository_request_decided. Pending requests of other sessions for
         the same repository are approved with it.
       responses:
@@ -6373,10 +6378,16 @@ paths:
       operationId: declineRepositoryRequest
       tags: [Projects]
       description: >-
-        Decline a pending repository request and tell the session's agent,
-        which then works without the repository. The same people who may
-        approve it may decline it (403 admin_required otherwise). A request
-        already decided is refused with 409 repository_request_decided.
+        Decline a pending repository request. The session's agent works
+        without the repository: a running Chat session's agent is sent a
+        message with the decision, and any session's agent learns it when it
+        runs `ao repo-request`. A declined request stands for the rest of
+        that session: asking again, or another refused write to the
+        repository, returns the declined request rather than asking again.
+        Only this request is decided; other sessions' pending requests for
+        the same repository stay pending. The same people who may approve it
+        may decline it (403 admin_required otherwise). A request already
+        decided is refused with 409 repository_request_decided.
       responses:
         "200":
           description: The declined request.
@@ -20876,7 +20887,7 @@ components:
           description: Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none.
         repositoryRequestsVersion:
           type: string
-          description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. Absent while the project has none.
+          description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
         you:
           type: string
           format: uuid
@@ -20982,9 +20993,12 @@ components:
         action:
           type: string
           description: >-
-            What the session was doing when it was refused: push,
-            pull_request (opening one), review, label, edit, or other. Clients
-            show a value they do not know as other.
+            What the session was doing when it was refused: push (pushing
+            commits), pull_request (opening a pull request), review (reviewing
+            a pull request or commenting on its code), label (adding or
+            removing labels), edit (changing, closing, reopening or deleting
+            an issue, pull request or comment), or other. Clients show a value
+            they do not know as other.
         requestedBy:
           $ref: "#/components/schemas/MergeRequestPerson"
           description: The person the session works for, on whose behalf it asked.

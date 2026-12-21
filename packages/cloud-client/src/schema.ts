@@ -3152,7 +3152,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Add the requested repository to the project, as addProjectRepository does and with its rules: only the owner of a private orchestrator or an organization owner or admin decides (403 admin_required), the repository must be one the organization's GitHub App grants (404 until the App is installed on it), and a project already at its limit of additional repositories is refused with 422 validation_error. A project with no repository gains it as its main repository; otherwise it becomes an additional repository, listed with the others in the project's settings, and every new session checks it out. The session that asked, while it runs, gains it too without restarting: it is checked out beside the session's other repositories and the agent is told it may continue. Other running sessions keep their checkouts. A repository added to the project another way since the request was made still approves it. A request already decided is refused with 409 repository_request_decided. Pending requests of other sessions for the same repository are approved with it. */
+        /** @description Add the requested repository to the project, as addProjectRepository does and with its rules: only the owner of a private orchestrator or an organization owner or admin decides (403 admin_required), the repository must be one the organization's GitHub App grants (404 until the App is installed on it), and a project already at its limit of additional repositories is refused with 422 validation_error. A project with no repository gains it as its main repository; otherwise it becomes an additional repository, listed with the others in the project's settings, and every new session checks it out. A session that is already running is not changed: the session that asked may push and open pull requests there at once, and its agent checks the repository out beside the session's other repositories by running `ao repo-request`. If that session is a running Chat session, its agent is also sent a message with the decision; other sessions learn it when the agent runs `ao repo-request`. Other running sessions keep their checkouts. The decision and the change to the project are made together: a request declined meanwhile adds nothing. A repository added to the project another way since the request was made still approves it. A request already decided is refused with 409 repository_request_decided. Pending requests of other sessions for the same repository are approved with it. */
         post: operations["approveRepositoryRequest"];
         delete?: never;
         options?: never;
@@ -3172,7 +3172,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Decline a pending repository request and tell the session's agent, which then works without the repository. The same people who may approve it may decline it (403 admin_required otherwise). A request already decided is refused with 409 repository_request_decided. */
+        /** @description Decline a pending repository request. The session's agent works without the repository: a running Chat session's agent is sent a message with the decision, and any session's agent learns it when it runs `ao repo-request`. A declined request stands for the rest of that session: asking again, or another refused write to the repository, returns the declined request rather than asking again. Only this request is decided; other sessions' pending requests for the same repository stay pending. The same people who may approve it may decline it (403 admin_required otherwise). A request already decided is refused with 409 repository_request_decided. */
         post: operations["declineRepositoryRequest"];
         delete?: never;
         options?: never;
@@ -9912,7 +9912,7 @@ export interface components {
             canConfigure: boolean;
             /** @description Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none. */
             mergeRequestsVersion?: string;
-            /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. Absent while the project has none. */
+            /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */
             repositoryRequestsVersion?: string;
             /**
              * Format: uuid
@@ -9970,7 +9970,7 @@ export interface components {
                 /** @description Present when the organization's GitHub App grants the repository, so approving can add it. Absent otherwise: approving is refused until the App is installed on it. */
                 githubRepositoryId?: string;
             };
-            /** @description What the session was doing when it was refused: push, pull_request (opening one), review, label, edit, or other. Clients show a value they do not know as other. */
+            /** @description What the session was doing when it was refused: push (pushing commits), pull_request (opening a pull request), review (reviewing a pull request or commenting on its code), label (adding or removing labels), edit (changing, closing, reopening or deleting an issue, pull request or comment), or other. Clients show a value they do not know as other. */
             action: string;
             /** @description The person the session works for, on whose behalf it asked. */
             requestedBy: components["schemas"]["MergeRequestPerson"];
