@@ -42,6 +42,8 @@ type SessionTransfer struct {
 	IssueID         IssueID         `json:"issueId,omitempty"`
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty"`
 	PullRequests    []string        `json:"pullRequests,omitempty"`
+	// Artifacts counts the artifact files the move leaves on the source.
+	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
 }
 
 // SessionTransferSource names the session a transfer came from.

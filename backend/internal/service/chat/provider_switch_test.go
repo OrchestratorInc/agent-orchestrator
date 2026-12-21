@@ -3565,3 +3565,71 @@ func TestSwitchProviderTakesTheModeV2Replaced(t *testing.T) {
 		t.Fatalf("target permissions = %q, want the user's accept-edits", got)
 	}
 }
+
+type switchReadinessSpy struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (s *switchReadinessSpy) record(call string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, call)
+}
+
+func (s *switchReadinessSpy) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+	return domain.AgentReadinessSnapshot{}, nil
+}
+func (s *switchReadinessSpy) InvalidateAgentInstallation(id string) { s.record("installation " + id) }
+func (s *switchReadinessSpy) InvalidateAgentAuthentication(id string) {
+	s.record("authentication " + id)
+}
+func (s *switchReadinessSpy) RecheckAgent(id string) { s.record("recheck " + id) }
+
+type switchFailureSpy struct {
+	mu    sync.Mutex
+	codes []string
+}
+
+func (s *switchFailureSpy) UsageLimited(domain.SessionID, chatsvc.UsageLimitedFact)             {}
+func (s *switchFailureSpy) UsageLimitResolved(domain.SessionID, chatsvc.UsageLimitResolvedFact) {}
+func (s *switchFailureSpy) AgentSwitched(_ domain.SessionID, fact chatsvc.AgentSwitchFact) {
+	if fact.Step != chatsvc.AgentSwitchFailed {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.codes = append(s.codes, fact.ErrorCode)
+}
+
+func TestProviderSwitchTargetThatCannotStartIsRecheckedAndNamed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		code  string
+		calls []string
+	}{
+		{"signed out", ports.ErrChatAuthRequired, "auth_required", []string{"authentication claude-code", "recheck claude-code"}},
+		{"not installed", ports.ErrAgentBinaryNotFound, "not_installed", []string{"installation claude-code", "recheck claude-code"}},
+		{"driver missing", ports.ErrChatDriverUnavailable, "driver_unavailable", []string{"recheck claude-code"}},
+		{"other failure", errors.New("target crashed"), "error", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false)
+			readiness, failures := &switchReadinessSpy{}, &switchFailureSpy{}
+			h.svc.SetAgentReadiness(readiness)
+			h.svc.SetTelemetryObserver(failures)
+			driver.startErr = fmt.Errorf("start: %w", tc.cause)
+			err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "cannot-start"})
+			if err == nil {
+				t.Fatal("SwitchProvider succeeded, want target-start failure")
+			}
+			if !slices.Equal(readiness.calls, tc.calls) {
+				t.Fatalf("readiness calls = %v, want %v", readiness.calls, tc.calls)
+			}
+			if !slices.Equal(failures.codes, []string{tc.code}) {
+				t.Fatalf("failure codes = %v, want [%s]", failures.codes, tc.code)
+			}
+		})
+	}
+}

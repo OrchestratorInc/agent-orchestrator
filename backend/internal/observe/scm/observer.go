@@ -188,7 +188,8 @@ func defaultRateLimitCooldown(now time.Time) time.Duration {
 // Config holds optional observer knobs. Zero values use production defaults.
 type Config struct {
 	// Tick is the fast PR/CI polling interval. Zero uses DefaultTickInterval.
-	Tick time.Duration
+	Tick       time.Duration
+	StartDelay time.Duration
 	// ReviewInterval is the slower review-thread refresh interval.
 	ReviewInterval time.Duration
 	// Clock supplies timestamps for observations and tests. Nil uses time.Now.
@@ -204,6 +205,8 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// AfterPoll is called after every poll of the loop and must not block. Nil skips it.
+	AfterPoll func()
 	// Telemetry receives aggregated poll and provider request durations and
 	// rate-limit cooldowns. Nil reports nothing.
 	Telemetry ports.EventSink
@@ -272,7 +275,8 @@ type Observer struct {
 	// lifecycle is notified after successful persistence of meaningful changes.
 	lifecycle Lifecycle
 	// tick is the active PR/CI polling cadence.
-	tick time.Duration
+	tick       time.Duration
+	startDelay time.Duration
 	// reviewInterval is the minimum duration between review-thread fetches per PR.
 	reviewInterval time.Duration
 	// unresolvedThreadRecheck is the longest an open PR with a stored unresolved
@@ -328,6 +332,7 @@ type Observer struct {
 	// telemetry.go). Nil reports nothing.
 	telemetry ports.EventSink
 	stats     scmStats
+	afterPoll func()
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -338,6 +343,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		store:                    store,
 		lifecycle:                lifecycle,
 		tick:                     cfg.Tick,
+		startDelay:               cfg.StartDelay,
 		reviewInterval:           cfg.ReviewInterval,
 		clock:                    cfg.Clock,
 		logger:                   cfg.Logger,
@@ -346,6 +352,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
 		telemetry:                cfg.Telemetry,
+		afterPoll:                cfg.AfterPoll,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -395,9 +402,13 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 				o.logger.Error("scm observer: initial credential check failed", "err", err)
 			}
 		})
-		return o.Poll(ctx)
+		err := o.Poll(ctx)
+		if o.afterPoll != nil {
+			o.afterPoll()
+		}
+		return err
 	}
-	pollDone := observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
+	pollDone := observe.StartStaggeredTriggeredPollLoop(ctx, o.tick, o.startDelay, o.trigger, poll, o.logger, "scm observer")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -2975,6 +2986,11 @@ func (o *Observer) inRateLimitCooldown(now time.Time, providerKey string) bool {
 	}
 	delete(o.rateLimitUntil, providerKey)
 	return false
+}
+
+// RateLimited reports whether polling of a provider is held back by its rate limit now.
+func (o *Observer) RateLimited(providerKey string) bool {
+	return o.inRateLimitCooldown(o.clock().UTC(), providerKey)
 }
 
 func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d time.Duration) {

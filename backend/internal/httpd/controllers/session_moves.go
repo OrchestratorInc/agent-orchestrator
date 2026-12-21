@@ -74,6 +74,7 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Withheld: out.Withheld,
 		Transcript: MoveTranscriptInfo{ImagesOmitted: out.Transcript.ImagesOmitted, Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
+		Artifacts:  out.Artifacts,
 	})
 }
 
@@ -136,7 +137,7 @@ func (c *SessionMovesController) export(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MoveExportResponse{
-		Manifest: out.Manifest, HandoffNote: out.HandoffNote, Changes: out.Changes, Submodules: out.Submodules,
+		Manifest: out.Manifest, HandoffNote: out.HandoffNote, Changes: out.Changes, Submodules: out.Submodules, Artifacts: out.Artifacts,
 	})
 }
 

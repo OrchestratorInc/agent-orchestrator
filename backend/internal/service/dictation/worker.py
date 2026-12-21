@@ -25,6 +25,9 @@ try:
         command = json.loads(line)
         kind = command["type"]
         if kind == "start":
+            if command.get("language"):
+                emit("error", message="Phonon recognizes its languages automatically and cannot be forced to one.")
+                continue
             session = LiveSession(
                 speech,
                 on_partial=lambda text: emit("text", text=" ".join(filter(None, [session.transcript, text]))),

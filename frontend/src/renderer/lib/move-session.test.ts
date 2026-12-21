@@ -59,6 +59,21 @@ describe("moveSession", () => {
 		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
 	});
 
+	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {
+		const moveNamed = async (displayName: string) => {
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, displayName } }),
+				"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			}, []);
+			const cp = cloud();
+			await moveSession({ sessionId: "app-1", moveId: "m-name", target }, { source, cloud: cp });
+			return cp.createSession.mock.calls[0][1].displayName;
+		};
+		expect(await moveNamed(`${"a".repeat(99)}😀 done`)).toBe("a".repeat(99));
+		expect(await moveNamed(`${"a".repeat(98)}😀 done`)).toBe(`${"a".repeat(98)}😀`);
+	});
+
 	it("keeps a session in Chat in Chat, with its approval mode, when Cloud runs its agent in Chat; otherwise in the terminal, and says so", async () => {
 		const chatExport = { ...exported, manifest: { ...exported.manifest, mode: "chat", permissions: "accept-edits" } };
 		const run = async (chat: boolean) => {
@@ -508,6 +523,25 @@ describe("moveSession", () => {
 				uploadTranscriptSidecar: vi.fn(async () => { throw new Error("The body is over 32 MiB."); }),
 			});
 			expect(sidecarFailed).toMatchObject({ conversation: "transcript", warnings: [{ kind: "sidecar", reason: "The body is over 32 MiB." }] });
+		});
+
+		it("says which artifact files stayed, as the export or else the preview counted them", async () => {
+			const counted = { ...replies, "/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, artifacts: { files: 4, bytes: 40 } }) };
+			const moved = await moveSession({ sessionId: "app-1", moveId: "m-30", target, artifacts: { files: 3, bytes: 30 } }, { source: fakeDaemon(counted, []), cloud: cloud() });
+			expect(moved.warnings).toEqual([{ kind: "artifacts", files: 4, bytes: 40 }]);
+
+			const cloudRequest = { current: { projectId: "cloud-proj" } as never, createUnsettled: true };
+			const settled = await moveSession({ sessionId: "app-1", moveId: "m-31", target, artifacts: { files: 3, bytes: 30 } }, { source: fakeDaemon(counted, []), cloud: cloud(), cloudRequest });
+			expect(settled.warnings).toEqual([{ kind: "artifacts", files: 3, bytes: 30 }]);
+
+			// Try again after a create that got no answer does not export again, so it keeps that export's count.
+			const lost = cloud();
+			lost.createSession.mockRejectedValue(new Error("offline"));
+			const retried = {};
+			const deps = { source: fakeDaemon(counted, []), cloudRequest: retried };
+			const input = { sessionId: "app-1", moveId: "m-32", target, artifacts: { files: 0, bytes: 0 } };
+			await expect(moveSession(input, { ...deps, cloud: lost })).rejects.toMatchObject({ followUp: "settle" });
+			expect((await moveSession(input, { ...deps, cloud: cloud() })).warnings).toEqual([{ kind: "artifacts", files: 4, bytes: 40 }]);
 		});
 
 		it("moves the handoff note alone when the upload fails", async () => {
