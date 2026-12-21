@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // ReportInterruptWindow is the durable per-worker urgent interruption limit.
@@ -1102,7 +1103,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 }
 
 // userStartedLead heads the reports of tasks the user started themselves: context for the orchestrator only.
-const userStartedLead = "Context only: tasks the user started themselves. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
+const userStartedLead = orchestratorv2.UserStartedLead
 
 // Render formats compact attributed report context for an orchestrator. Reports of tasks the user started
 // themselves come last, under their own lead, so the orchestrator reads them as context and not as news to pass on.

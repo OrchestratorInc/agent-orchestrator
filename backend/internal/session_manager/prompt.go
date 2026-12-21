@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 type sessionPromptRole string
@@ -125,9 +126,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
-			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), identityPrompt(cfg.Identity, cfg.IdentityFile))
-			if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
-				sections = append(sections, "## Your Rules\n"+rules)
+			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), orchestratorv2.IdentitySection(cfg.Identity, cfg.IdentityFile))
+			if rules := orchestratorv2.RulesSection(cfg.OrchestratorRules); rules != "" {
+				sections = append(sections, rules)
 			}
 			if objective := strings.TrimSpace(cfg.Objective); objective != "" {
 				sections = append(sections, objectiveV2Prompt(cfg))
