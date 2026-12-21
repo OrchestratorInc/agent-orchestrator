@@ -71,13 +71,13 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 
 type fakeStore struct {
 	cleanupMu                          sync.Mutex
-	renames                            []domain.RepositoryRename
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
 	createdRows                        []domain.SessionRecord
 	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
+	renames                            []domain.RepositoryRename
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error

@@ -837,7 +837,8 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
 	}
 	renames, _ := m.store.ListRepositoryRenames(ctx)
-	if key := domain.RenamedRepoKey(domain.TransferRepoKey(project.RepoOriginURL), renames); key == "" || key != domain.RenamedRepoKey(t.RepoKey, renames) {
+	key := domain.RenamedRepoKey(domain.TransferRepoKey(project.RepoOriginURL), renames)
+	if key == "" || key != domain.RenamedRepoKey(t.RepoKey, renames) {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {

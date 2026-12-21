@@ -88,6 +88,7 @@ type SessionMovedTo struct {
 // Pending reports a move that was prepared but not yet finished.
 func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
 
+// RenamedRepoKey returns key under its repository's current name when renames records one.
 func RenamedRepoKey(key string, renames []RepositoryRename) string {
 	for _, r := range renames {
 		if key == r.Host+"/"+r.OldName {
