@@ -265,6 +265,7 @@ describe("composer chips", () => {
 		expect(composer).toContain('chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT,');
 		// The wrapper is the capsule plus a slop above and below, and it must reach
 		// 44 points, the platforms' minimum, whatever the tokens become.
+		expect(styleRule("chip")).toContain("height: CHIP_HEIGHT,");
 		expect(composer).toContain("const CHIP_HEIGHT = space.xxxl;");
 		expect(composer).toContain("const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;");
 		const chipSlop = (touchTarget - space.xxxl) / 2;
