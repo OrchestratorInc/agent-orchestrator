@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import {
 	Activity,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -123,7 +124,6 @@ import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTa
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
 import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
 import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
-import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
@@ -137,6 +137,8 @@ import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
 import { useBrowserView } from "../hooks/useBrowserView";
+import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
+import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
@@ -194,6 +196,8 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	getWindowChatDraftRisks,
+	setWindowChatDraftRisk,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -338,7 +342,6 @@ function SessionInspectorRailHost({
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
 	renderQuickDetails,
-	restoreMinWidth,
 	sizing,
 	splitRef,
 	stopTerminalLiveResize,
@@ -349,7 +352,6 @@ function SessionInspectorRailHost({
 	onRestoreSessionLayout: () => void;
 	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
-	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
 	stopTerminalLiveResize: () => void;
@@ -394,7 +396,6 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
-			restoreMinWidth={restoreMinWidth}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
@@ -505,7 +506,7 @@ function cloudStartupStage(observedState: string | undefined, workerConnected: b
 /** How often the startup screen reads the session's events while their stream is down or still opening. */
 const STARTUP_EVENTS_POLL_MS = 2_000;
 
-const CHAT_VIEW_LEASE_MS = 30_000;
+const CHAT_VIEW_RENEW_MS = 25_000;
 
 /**
  * The furthest startup step a session's events confirm, with when it was
@@ -828,8 +829,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	});
 	useEffect(
-		() => () => aoBridge.app.setChatDraftRisk?.([]),
-		[sessionId],
+		() => () => {
+			const remaining = getWindowChatDraftRisks(uiSessionId);
+			if (remaining.length > 0) aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+			else aoBridge.app.setChatDraftRisk?.([]);
+		},
+		[sessionId, uiSessionId],
 	);
 	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
 	// The session's own organization decides whether it can be shared (feature=share).
@@ -847,12 +852,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
+	const [floatingDetailsSession, setFloatingDetailsSession] = useState<string>();
+	const floatingDetailsOpen = floatingDetailsSession === uiSessionId;
 	const quickDetailsShown = useUiStore((state) =>
-		modularSidebarEnabled(state) && state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
+		(state.isQuickDetailsOpen || floatingDetailsOpen) && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
 	);
 	// Wanted even while the inspector covers it, so its room can hand over to
 	// the rail's column.
-	const quickDetailsWanted = useUiStore((state) => modularSidebarEnabled(state) && state.isQuickDetailsOpen);
+	const quickDetailsWanted = useUiStore((state) => state.isQuickDetailsOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
@@ -987,19 +994,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
-	// PRs open as tabs beside the chat and file tabs. The classic layout opens
-	// them here from the inspector's card; the modular sidebar opens them in
-	// its own PR tab, and one comes here when its tab is dragged across.
-	const modularSidebarOn = useModularSidebarEnabled();
-	const prTabState = usePRTabs(uiSessionId);
-	// A sidebar panel docked here belongs to the modular sidebar: with it off
-	// the panel is back in the sidebar, and its tab here is not drawn.
-	const prTabs = useMemo(
-		() => modularSidebarOn || !prTabState.open.some((id) => panelTabView(id))
-			? prTabState
-			: { ...prTabState, open: prTabState.open.filter((id) => !panelTabView(id)), active: panelTabView(prTabState.active) ? null : prTabState.active },
-		[modularSidebarOn, prTabState],
-	);
+	const prTabs = usePRTabs(uiSessionId);
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
@@ -1766,7 +1761,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[chatDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
-		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
+		setWindowChatDraftRisk("unsaved-files", cloudDirtyPaths.length > 0);
+		return () => setWindowChatDraftRisk("unsaved-files", false);
+	}, [cloudDirtyPaths.length]);
+	useEffect(() => {
+		const windowRisks = getWindowChatDraftRisks();
+		const published = windowRisks.length > 0 ? windowRisks : draftRisks;
+		aoBridge.app.setChatDraftRisk?.(published, chatDraftDialogCopy(published));
 	}, [draftRisks, t]);
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
@@ -1950,8 +1951,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [cloudReviewIsRunning, cloudReviewerHandleId, cloudReviewerHarness, cloudReviewerTrigger, session?.cloud, sessionId]);
 	const isOrchestrator = session ? isOrchestratorSession(session) : false;
 	const hasInspector = Boolean(session);
-	const sizing = useMemo(() => inspectorSizing(inspectorView, modularSidebarOn), [inspectorView, modularSidebarOn]);
-	const browserEntryWidthFloorRef = useRef<number | null>(null);
+	const sizing = useMemo(() => inspectorSizing(inspectorView), [inspectorView]);
 
 	// Arm the shared width transition before the selected inspector surface
 	// changes its CSS variable. Browser becomes a co-work canvas; utility views
@@ -1993,21 +1993,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const transitionInspectorView = useCallback(
 		(next: InspectorView) => {
 			if (next === inspectorView) return;
-			if (isBrowserInspectorView(next) && !modularSidebarOn) {
-				if (!isBrowserInspectorView(inspectorView)) {
-					const currentWidth = Number(window.localStorage.getItem(sizing.storageKey));
-					browserEntryWidthFloorRef.current = Number.isFinite(currentWidth) ? currentWidth : null;
-				}
-			} else {
-				browserEntryWidthFloorRef.current = null;
-			}
-			const nextSizing = inspectorSizing(next, modularSidebarOn);
+			const nextSizing = inspectorSizing(next);
 			if (!sizingGeometryEqual(sizing, nextSizing)) prepareWorkspaceProfile(nextSizing);
 			setInspectorViewForSession(uiSessionId, next);
 		},
 		[
 			inspectorView,
-			modularSidebarOn,
 			prepareWorkspaceProfile,
 			uiSessionId,
 			setInspectorViewForSession,
@@ -2174,6 +2165,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		previewUrl,
 		previewRevision,
 	});
+	const shellBrowserLink = useContext(AppBrowserLinkContext);
+	const cloudBrowserLink = useSessionBrowserLink(session, browserView.openLink);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: session?.id,
 		hostId,
@@ -2310,7 +2303,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}),
 		[splitPanes],
 	);
-	// The tab dock: with the modular sidebar, a PR's tab drags between this
+	// The tab dock: a PR's tab drags between this
 	// strip and the sidebar's. Each kind of tab that can cross registers a
 	// mover; the dock's drop target asks them, so it knows nothing about PRs.
 	const dockStateRef = useRef<TabDockState | null>(null);
@@ -2321,7 +2314,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		labels: { toSidebar: t("tabDock.toSidebar"), toCenter: t("tabDock.toCenter") },
 	};
 	useEffect(() => {
-		if (!modularSidebarOn) return undefined;
 		const removeTarget = registerPaneDropTarget(createDockDropTarget({
 			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
 			labels: () => dockStateRef.current!.labels,
@@ -2363,7 +2355,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			removeTarget();
 			removeMover();
 		};
-	}, [modularSidebarOn, uiSessionId]);
+	}, [uiSessionId]);
 	const shownGroupId = shownGroup?.id;
 	const resizeSplit = useCallback(
 		(path: string, ratio: number) => {
@@ -2764,9 +2756,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!chatViewActive) return;
 		const viewId = crypto.randomUUID();
 		let left = false;
+		let activated = false;
 		let refreshed = false;
-		let renewedAt = Date.now();
+		let renewedAt = 0;
 		let pending = Promise.resolve();
+		let renewal: number | undefined;
 		const setViewActive = async (active: boolean) => {
 			try {
 				const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/chat-view", {
@@ -2791,6 +2785,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		};
 		const renewView = () => {
+			activated = true;
 			pending = pending.catch(() => {}).then(() => {
 				return left ? undefined : setViewActive(true);
 			});
@@ -2800,21 +2795,42 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (left || hostId) return;
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 		};
-		const leaseLapsed = () => Date.now() - renewedAt > CHAT_VIEW_LEASE_MS;
-		void renewView().catch(refreshAfterWakeError);
-		const renewal = window.setInterval(() => {
-			if (document.hidden && leaseLapsed()) return;
-			void renewView().catch(refreshAfterWakeError);
-		}, 10_000);
-		const renewOnReturn = () => {
-			if (!document.hidden && leaseLapsed()) void renewView().catch(refreshAfterWakeError);
+		const stopRenewal = () => {
+			if (renewal !== undefined) {
+				window.clearInterval(renewal);
+				renewal = undefined;
+			}
 		};
-		document.addEventListener("visibilitychange", renewOnReturn);
+		const startRenewal = () => {
+			if (left || document.hidden || renewal !== undefined) return;
+			renewal = window.setInterval(() => {
+				if (document.hidden) {
+					stopRenewal();
+					return;
+				}
+				void renewView().catch(refreshAfterWakeError);
+			}, CHAT_VIEW_RENEW_MS);
+		};
+		const syncVisibility = () => {
+			if (document.hidden) {
+				stopRenewal();
+				return;
+			}
+			if (renewedAt === 0 || Date.now() - renewedAt >= CHAT_VIEW_RENEW_MS) {
+				void renewView().catch(refreshAfterWakeError);
+			}
+			startRenewal();
+		};
+		if (!document.hidden) {
+			void renewView().catch(refreshAfterWakeError);
+			startRenewal();
+		}
+		document.addEventListener("visibilitychange", syncVisibility);
 		return () => {
 			left = true;
-			window.clearInterval(renewal);
-			document.removeEventListener("visibilitychange", renewOnReturn);
-			void setViewActive(false).catch(() => {});
+			stopRenewal();
+			document.removeEventListener("visibilitychange", syncVisibility);
+			if (activated) void setViewActive(false).catch(() => {});
 		};
 	}, [chatViewActive, hostId, queryClient, sessionId]);
 	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
@@ -3297,8 +3313,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		terminated,
 	]);
 
-	// A subagent row opens its tab like any tab switch, so leaving the Browser canvas
-	// resizes the inspector to the utility width instead of snapping to it.
 	const revealSubagentsPanel = useCallback(() => {
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
@@ -3429,13 +3443,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
 	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
 	// is actually visible (not covered by Settings or a starting chat).
+	const hasSession = Boolean(session);
 	useLayoutEffect(() => {
 		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
 		if (!surface || !mainViewVisible) return;
 		surface.setAttribute("data-native-rounded-body", "");
 		return () => surface.removeAttribute("data-native-rounded-body");
-	}, [mainViewVisible]);
-	const modularSidebar = useModularSidebarEnabled();
+	}, [mainViewVisible, hasSession]);
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
 	// once. For a session the new chat page marked, or one whose record arrives
@@ -3472,15 +3486,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		};
 	}, [quickDetailsEntry]);
 	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
-	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
+	useEffect(() => {
+		if (floatingDetailsSession && (canDockQuickDetails || !quickDetailsShown || !floatingDetailsOpen)) setFloatingDetailsSession(undefined);
+	}, [canDockQuickDetails, floatingDetailsOpen, floatingDetailsSession, quickDetailsShown]);
+	const isQuickDetailsVisible = quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
-		toggleQuickDetails(uiSessionId, { closeInspector: true });
-	}, [toggleQuickDetails, uiSessionId]);
+		if (canDockQuickDetails) toggleQuickDetails(uiSessionId, { closeInspector: true });
+		else setFloatingDetailsSession((current) => current === uiSessionId ? undefined : uiSessionId);
+	}, [canDockQuickDetails, toggleQuickDetails, uiSessionId]);
 
 	const handleCloseQuickDetails = useCallback(() => {
-		setQuickDetailsOpen(false);
-	}, [setQuickDetailsOpen]);
+		if (canDockQuickDetails) setQuickDetailsOpen(false);
+		else setFloatingDetailsSession(undefined);
+	}, [canDockQuickDetails, setQuickDetailsOpen]);
 
 	const handleOpenQuickDetailsInspectorView = useCallback(
 		(view: InspectorView) => {
@@ -3674,13 +3693,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut("model-picker", () => { openComposerModelPicker(); }, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
-	// Leaving a session drops its in-flight width transition and Browser floor;
+	// Leaving a session drops its in-flight width transition;
 	// the rail's host calls this when it restores another session's layout.
 	const resetInspectorWorkspaceResize = useCallback(() => {
 		if (workspaceResizeTimerRef.current !== null) window.clearTimeout(workspaceResizeTimerRef.current);
 		workspaceResizeTimerRef.current = null;
 		sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
-		browserEntryWidthFloorRef.current = null;
 	}, []);
 	const chatSession = useStableSessionForChat(session);
 	const handleOpenReviewerChat = useLatestCallback((target: { reviewId: string }) => selectReviewerChat(target.reviewId));
@@ -4187,7 +4205,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={
-							modularSidebar && session ? (inspectorOpen: boolean) => (
+							session ? (inspectorOpen: boolean) => (
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
@@ -4216,9 +4234,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									/>
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
-						}
-						restoreMinWidth={
-							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
 						}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
@@ -4268,7 +4283,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
-							browserView={hostId || modularSidebar || isBrowserInspectorView(inspectorView) ? browserView : undefined}
+							browserView={browserView}
 							session={session}
 							standaloneAgent={sessionWorkspace?.standaloneAgent === true}
 						/>
@@ -4276,7 +4291,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				) : null}
 			</div>
 			<PageTopbarTrailingAction>
-				{modularSidebar && hasInspector && session ? (
+				{hasInspector && session ? (
 					<QuickDetailsTriggerSlot
 						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}
@@ -4338,7 +4353,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					for (const path of request.paths) setCenterFileDirty(path, false);
 					// The main process must not ask again about files the person chose to drop.
 					cloudDirtyPathsRef.current = [];
-					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					setWindowChatDraftRisk("unsaved-files", false);
+					if (request.kind === "quit") {
+						const remaining = getWindowChatDraftRisks();
+						aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+					}
 					request.resolve(true);
 				}}
 				onSave={async () => {
@@ -4358,7 +4377,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						finishCloseCenterFile(request.path);
 					} else {
 						cloudDirtyPathsRef.current = [];
-						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						setWindowChatDraftRisk("unsaved-files", false);
+						if (request.kind === "quit") {
+							const remaining = getWindowChatDraftRisks();
+							aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+						}
 						request.resolve(true);
 					}
 					return true;
@@ -4429,11 +4452,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				: null}
 		</div>
 	);
+	const browserLink = !session?.cloud ? shellBrowserLink : session.kind === "worker" && !terminated ? cloudBrowserLink : undefined;
 	// The maximized Browser covers the whole app without hiding it, so videos
 	// under it learn to pause from the main-view flag. File panes keep their
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
-	return <MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>{view}</MainViewVisibleContext.Provider>;
+	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+			<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+		</MainViewVisibleContext.Provider>
+	);
 }
 
 /** The key a terminal target's tab has in the strips and the split layout. */

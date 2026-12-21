@@ -141,6 +141,12 @@ const (
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
 
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
 	// ID is the artifact's identity, kept across renames. It is empty for a
@@ -470,8 +476,11 @@ type SessionRecord struct {
 	AutomationLaunchCompleted bool `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool   `json:"-"`
+	OwnerID       string `json:"-"`
+	OwnerName     string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.

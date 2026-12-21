@@ -186,6 +186,10 @@ type Store interface {
 	LoadSessionImportMessages(ctx context.Context, id domain.SessionID, before, limit int64) ([]domain.ConversationMessage, bool, error)
 }
 
+type assistantDeltaObserverStore interface {
+	AppendAssistantDeltaResult(ctx context.Context, conversationID, providerItemID, providerTurnID, delta, messageID string, now time.Time) (domain.AssistantDeltaResult, error)
+}
+
 // ActivityRecorder feeds derived session status.
 //
 // Chat reports activity through the SAME lifecycle reduction terminal sessions
@@ -271,14 +275,19 @@ type Controller struct {
 	// queuedSwitch asks for the switch the message at the head of the queue waits
 	// for. It returns at once; the switch drains the queue again when it is done.
 	queuedSwitch             func(domain.SessionID)
+	canRefreshEndpoint       func() bool
+	endpointRefresh          func(domain.SessionID, *Controller)
 	onUsageLimitResetMissing func(context.Context, string, string)
 	// onTurnFinished is told each primary turn that completed, to raise the
 	// bell's "replied" notification when the user's own message started it.
-	onTurnFinished func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
-	bgCtx          context.Context
-	bgCancel       context.CancelFunc
-	bgClosed       bool
-	bgWG           sync.WaitGroup
+	onTurnFinished   func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
+	onChatDelta      func(domain.ChatDeltaEvent)
+	onUrgentWrite    func()
+	pendingLiveDelta *domain.ChatDeltaEvent
+	bgCtx            context.Context
+	bgCancel         context.CancelFunc
+	bgClosed         bool
+	bgWG             sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -307,6 +316,7 @@ type Controller struct {
 	// until this controller sends a turn.
 	dispatchedApproval    ports.PermissionMode
 	hasDispatchedApproval bool
+	approvalRev           uint64
 	// dispatchingTurnID is AO's durable turn row while SendTurn is in flight.
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
@@ -320,7 +330,10 @@ type Controller struct {
 	// A compact request can be accepted before its provider turn starts.
 	compactionPending bool
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
-	operations int
+	operations              int
+	opsIdle                 chan struct{}
+	endpointRefreshInFlight bool
+	endpointRefreshDrain    bool
 	// ackedTurnID is the turn the PROVIDER has confirmed it started, which lags
 	// pendingTurnID by the round trip between turn/start returning and the
 	// turn-started notification arriving. Interrupt needs the distinction: a
@@ -341,10 +354,12 @@ type Controller struct {
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
-	artifactBaseline map[string]artifactStamp
-	snapshotDone     chan struct{}
-	snapshotCancel   context.CancelFunc
-	state            ports.ChatControllerState
+	artifactBaseline    map[string]artifactStamp
+	freshEmptyArtifacts bool
+	snapshotReady       chan struct{}
+	snapshotDone        chan struct{}
+	snapshotCancel      context.CancelFunc
+	state               ports.ChatControllerState
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
@@ -375,7 +390,6 @@ type Controller struct {
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
 	preserveProviderOnStop bool
-	transportInterrupted   bool
 	explicitClose          bool
 	terminating            bool
 	quitStop               bool
@@ -425,10 +439,114 @@ type Controller struct {
 func (c *Controller) beginOperation() func() {
 	c.mu.Lock()
 	c.operations++
+	if c.operations == 1 {
+		c.opsIdle = make(chan struct{})
+	}
 	c.mu.Unlock()
 	return func() {
 		c.mu.Lock()
 		c.operations--
+		if c.operations == 0 && c.opsIdle != nil {
+			close(c.opsIdle)
+			c.opsIdle = nil
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *Controller) waitOperationsIdle(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		ch := c.opsIdle
+		c.mu.Unlock()
+		if ch == nil {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (c *Controller) needsEndpointRefresh() bool {
+	if c.reviewID != "" || c.endpointRefresh == nil {
+		return false
+	}
+	if c.canRefreshEndpoint != nil && !c.canRefreshEndpoint() {
+		return false
+	}
+	refresher, ok := c.conv.(ports.ChatEndpointRefresher)
+	return ok && refresher.NeedsEndpointRefresh()
+}
+
+func (c *Controller) endpointRefreshActive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.endpointRefreshInFlight
+}
+
+func (c *Controller) requestEndpointRefreshLocked(allowDrain bool) bool {
+	if !c.needsEndpointRefresh() {
+		return false
+	}
+	c.mu.Lock()
+	if c.handoff != controllerHandoffNone ||
+		c.state != ports.ChatControllerReady ||
+		c.pendingTurnID != "" ||
+		c.dispatchingTurnID != "" ||
+		c.compactionPending {
+		c.mu.Unlock()
+		return false
+	}
+	if c.endpointRefreshInFlight {
+		if allowDrain {
+			c.endpointRefreshDrain = true
+		}
+		c.mu.Unlock()
+		return true
+	}
+	c.endpointRefreshInFlight = true
+	c.endpointRefreshDrain = c.endpointRefreshDrain || allowDrain
+	fn := c.endpointRefresh
+	c.mu.Unlock()
+	fn(c.sessionID, c)
+	return true
+}
+
+func (c *Controller) tryTriggerEndpointRefresh() {
+	if !c.sendMu.TryLock() {
+		return
+	}
+	defer c.sendMu.Unlock()
+	c.requestEndpointRefreshLocked(false)
+}
+
+func (c *Controller) clearEndpointRefreshInFlight() bool {
+	c.mu.Lock()
+	drain := c.endpointRefreshDrain
+	c.endpointRefreshInFlight = false
+	c.endpointRefreshDrain = false
+	c.mu.Unlock()
+	return drain
+}
+
+func (c *Controller) finishEndpointRefresh(ctx context.Context) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	c.mu.Lock()
+	drain := c.endpointRefreshDrain
+	c.endpointRefreshInFlight = false
+	c.endpointRefreshDrain = false
+	ready := c.state == ports.ChatControllerReady && c.handoff == controllerHandoffNone
+	c.mu.Unlock()
+	if !drain || !ready {
+		return
+	}
+	if err := c.drainLockedWithOptions(ctx, true, 0, false); err != nil {
+		c.mu.Lock()
+		c.endpointRefreshDrain = true
 		c.mu.Unlock()
 	}
 }
@@ -1833,7 +1951,8 @@ func (c *Controller) sendLocked(
 	// A message sent to another agent waits in the queue even with nothing running:
 	// drain runs its switch first.
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && c.reviewID == ""
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked)
+	needsRefresh := queueWhenBusy && c.needsEndpointRefresh()
+	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead || waitsForSwitch || msg.Parked || needsRefresh)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1912,7 +2031,7 @@ func (c *Controller) sendLocked(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if (queuedAhead || waitsForSwitch) && !c.busy() && !msg.Parked {
+		if (queuedAhead || waitsForSwitch || needsRefresh) && !c.busy() && !msg.Parked {
 			if err := c.drainLocked(ctx, true); err != nil {
 				return queuedTurn, err
 			}
@@ -1920,9 +2039,11 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	providerMessage := msg
+	var providerMessage ports.ChatUserMessage
 	if providerOverride != nil {
 		providerMessage = *providerOverride
+	} else {
+		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
@@ -1991,7 +2112,7 @@ func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool
 }
 
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool, resolution string) (domain.ConversationTurn, error) {
-	if c.handoffActive() {
+	if c.handoffActive() || c.endpointRefreshActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
 
@@ -2066,6 +2187,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	}
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
+	}
+	if err := c.restoreOverflow(ctx, prompt.Text+"\n"+prompt.DeliveryContentJSON); err != nil {
+		return domain.ConversationTurn{}, err
 	}
 
 	now := c.now()
@@ -2194,7 +2318,17 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previousApproval := c.settings.ApprovalMode
 	c.settings = settings
+	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+		if c.approvalRev == 0 {
+			c.approvalRev = 1
+		}
+		c.approvalRev++
+		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
+			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -2326,20 +2460,23 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	fastEmptyArtifacts := c.tryFastEmptyArtifactBaseline()
 	if hasDeferredStart {
-		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	} else {
-		c.snapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.snapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	}
 	var baselineDone chan struct{}
-	if hasDeferredStart && c.artifactDir != "" {
-		baselineDone = make(chan struct{})
-		go func() {
-			defer close(baselineDone)
-			c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
-		}()
-	} else {
-		c.captureArtifactBaseline(ctx, true)
+	if !fastEmptyArtifacts {
+		if hasDeferredStart && c.artifactDir != "" {
+			baselineDone = make(chan struct{})
+			go func() {
+				defer close(baselineDone)
+				c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
+			}()
+		} else {
+			c.captureArtifactBaseline(ctx, true)
+		}
 	}
 	waitBaseline := func() {
 		if baselineDone != nil {
@@ -2349,6 +2486,21 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	if c.approvalRev == 0 {
+		c.approvalRev = 1
+	}
+	if c.settings != (domain.ConversationSettings{}) {
+		msg.Settings = ports.ChatTurnSettings{
+			Model:            c.settings.Model,
+			Effort:           c.settings.ReasoningEffort,
+			Approval:         c.settings.ApprovalMode,
+			Fast:             c.settings.FastMode,
+			Plan:             c.settings.PlanMode,
+			ApprovalRevision: c.approvalRev,
+		}
+	} else {
+		msg.Settings.ApprovalRevision = c.approvalRev
+	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -2428,7 +2580,7 @@ func (c *Controller) dispatch(
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
 		waitBaseline()
-		c.waitSnapshot(context.WithoutCancel(ctx))
+		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
@@ -2442,6 +2594,7 @@ func (c *Controller) dispatch(
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
+		c.keepRunningSnapshot()
 		// ACP reports no separate acceptance, so its pickup ends at this start.
 		c.reportDispatched(clientIDs...)
 	}
@@ -2666,6 +2819,10 @@ func (c *Controller) drainLocked(ctx context.Context, allowDispatch bool) error 
 }
 
 func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch bool, limit int) error {
+	return c.drainLockedWithOptions(ctx, allowDispatch, limit, true)
+}
+
+func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch bool, limit int, checkEndpointRefresh bool) error {
 	c.mu.Lock()
 	cutoff := c.cancelQueuedAt
 	c.cancelQueuedAt = time.Time{}
@@ -2689,6 +2846,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		allowDispatch = true
 	}
 	if handoff != controllerHandoffNone && handoff != controllerHandoffInterfaceDrain {
+		return nil
+	}
+	if checkEndpointRefresh && handoff == controllerHandoffNone && c.requestEndpointRefreshLocked(allowDispatch) {
 		return nil
 	}
 	if !allowDispatch || c.waitingForResume(ctx) {
@@ -3318,18 +3478,30 @@ func (c *Controller) ResolveInput(
 	if !ok {
 		return errors.Errorf("%w: structured input", ports.ErrChatUnsupported)
 	}
-	if err := responder.ResolveInput(ctx, requestID, response); err != nil {
+	err := responder.ResolveInput(ctx, requestID, response)
+	committed := errors.Is(err, ports.ErrChatReplyUndelivered) || errors.Is(err, ports.ErrChatReplyUnconfirmed)
+	if err != nil && !committed {
 		return errors.Errorf("resolve input %s: %w", requestID, err)
+	}
+	deliveryErr := err
+	persistCtx := ctx
+	if deliveryErr != nil {
+		// The provider already committed the answer; a cancelled caller must not
+		// keep it out of history.
+		persistCtx = context.WithoutCancel(ctx)
 	}
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
+	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
+	}
 	return nil
 }
 
@@ -4022,8 +4194,6 @@ func (c *Controller) projectUnit(
 		// A lost attachment is not proof the persistent provider stopped. Keep
 		// its turn/request correlation and queued intake for a replacement.
 		c.mu.Lock()
-		preserver, persistentProvider := c.conv.(ports.ChatProviderPreserver)
-		c.transportInterrupted = !c.explicitClose && persistentProvider && preserver.PreservesProviderOnClose()
 		c.preserveProviderOnStop = true
 		c.state = ports.ChatControllerStopped
 		suppressStoppedActivity := c.suppressStoppedActivity
@@ -4047,6 +4217,7 @@ func (c *Controller) projectUnit(
 		c.sendMu.Lock()
 	}
 	project := func() (bool, bool, error) {
+		c.pendingLiveDelta = nil
 		if coalescible(event) {
 			projected, err := c.projectDeltas(ctx, unit)
 			return projected, false, err
@@ -4064,6 +4235,11 @@ func (c *Controller) projectUnit(
 	for attempt := 0; err != nil && persistent && attempt < 3; attempt++ {
 		time.Sleep(20 * time.Millisecond)
 		projected, primaryTurn, err = project()
+	}
+	if err == nil && projected {
+		c.emitPendingLiveDelta()
+	} else {
+		c.pendingLiveDelta = nil
 	}
 	for _, committed := range unit {
 		if err == nil && persistent && committed.ProviderEventID != "" {
@@ -4404,6 +4580,28 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return nil
 
 	case ports.ChatEventMessageDelta:
+		if obs, ok := c.store.(assistantDeltaObserverStore); ok {
+			res, err := obs.AppendAssistantDeltaResult(ctx, c.conversation.ID,
+				event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
+			if err != nil {
+				return err
+			}
+			if c.reviewID == "" {
+				c.pendingLiveDelta = &domain.ChatDeltaEvent{
+					SessionID:      c.sessionID,
+					ConversationID: c.conversation.ID,
+					BranchID:       c.conversation.ActiveBranchID,
+					TurnID:         res.TurnID,
+					MessageID:      res.MessageID,
+					Sequence:       res.Sequence,
+					Revision:       res.Revision,
+					Delta:          event.Delta,
+					Streaming:      res.Streaming,
+					CreatedAt:      res.CreatedAt,
+				}
+			}
+			return nil
+		}
 		return c.store.AppendAssistantDelta(ctx, c.conversation.ID,
 			event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
 
@@ -4782,6 +4980,20 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	}
 }
 
+func (c *Controller) emitPendingLiveDelta() {
+	delta := c.pendingLiveDelta
+	c.pendingLiveDelta = nil
+	if delta == nil {
+		return
+	}
+	if c.onChatDelta != nil {
+		c.onChatDelta(*delta)
+	}
+	if delta.Revision == 0 && c.onUrgentWrite != nil {
+		c.onUrgentWrite()
+	}
+}
+
 // afterProject performs effects that intentionally live outside the SQLite
 // archive/projection transaction. Lifecycle writes touch the sessions table and
 // draining may call the provider, so either one inside the store transaction
@@ -4789,6 +5001,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, primaryTurn bool) {
 	now := c.now()
 	switch event.Kind {
+	case ports.ChatEventMessageCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 	case ports.ChatEventTurnStarted:
 		if primaryTurn {
 			c.reportActivity(ctx, domain.ActivityActive, "chat.turn.started", now)
@@ -4802,6 +5018,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			}
 		}
 	case ports.ChatEventTurnCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 		reauthRequired := errors.Is(event.Err, ports.ErrChatAuthRequired)
 		if reauthRequired && c.onAccountChanged != nil {
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)
@@ -4814,6 +5033,8 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.mu.Unlock()
 			if asked {
 				_ = c.drainLocked(ctx, true) // drain logs failures.
+			} else if !c.busy() {
+				c.requestEndpointRefreshLocked(false)
 			}
 			return
 		}
@@ -4948,10 +5169,19 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 			return
 		}
 		c.reportActivity(ctx, domain.ActivityIdle, "chat.provider.idle", now)
+		if c.needsEndpointRefresh() {
+			c.tryTriggerEndpointRefresh()
+		}
 	}
 }
 
 func (c *Controller) reportInteractionResolved(ctx context.Context, event string, now time.Time) {
+	c.mu.Lock()
+	stopped := c.state == ports.ChatControllerStopped
+	c.mu.Unlock()
+	if stopped {
+		return
+	}
 	pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID)
 	if err != nil {
 		c.log.Debug("chat pending-interaction check failed",

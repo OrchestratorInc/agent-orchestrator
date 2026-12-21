@@ -74,7 +74,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
-	const dictation = useUiStore((state) => state.developerMode && state.dictation);
+
 	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
@@ -118,7 +118,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -161,8 +161,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// take their title from the mode the app already loaded.
 	const { settings: modeSettings } = useSettings(undefined, isProjectSettings && (knownLocal || Boolean(remoteHostId)));
 	const orchestratorMode = modeSettings?.orchestratorMode;
-	// Orchestrator V2 shows a local or self-hosted project as its orchestrator.
-	const asOrchestrator = isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2";
+	// Orchestrator V2 shows a project as its orchestrator. A Cloud project says itself
+	// which it runs, the same for everyone in it.
+	const cloudSettingsProject = cloudProjectRecord.data ?? cloudProject;
+	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
+		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
+		: orchestratorMode === "v2");
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -231,7 +235,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
 
 	const closeSettingsDialog = () => {
 		if (!settingsModal) return;
@@ -279,7 +283,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
@@ -394,7 +398,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		/** The project these settings are for is a Cloud one. */
 		isCloudProject: isCloudProjectSettings,
 		/** Orchestrator V2 names every project's settings, Cloud ones too, as an orchestrator's. */
-		orchestratorTitle: isProjectSettings && orchestratorMode === "v2",
+		orchestratorTitle: isProjectSettings && (asOrchestrator || orchestratorMode === "v2"),
 		navigation,
 		navItems,
 		search,

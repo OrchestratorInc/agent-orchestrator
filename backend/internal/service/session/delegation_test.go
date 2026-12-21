@@ -454,6 +454,15 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 	if svc.titleRefinementDelay != defaultDelegatedTaskTitleDelay {
 		t.Fatalf("default delay = %s, want %s", svc.titleRefinementDelay, defaultDelegatedTaskTitleDelay)
 	}
+	waiting := make(chan struct{}, 2)
+	svc.onTitleRefinementDelay = func() { waiting <- struct{}{} }
+	workerDone := make(chan struct{}, 2)
+	svc.runBackground = func(work func()) {
+		go func() {
+			defer func() { workerDone <- struct{}{} }()
+			work()
+		}()
+	}
 	svc.titleRefinementDelay = 60 * time.Millisecond
 
 	started := time.Now()
@@ -461,12 +470,9 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 		t.Fatalf("DelegateTask: %v", err)
 	}
 	select {
-	case at := <-called:
-		t.Fatalf("title refinement ran after %s, want >= %s", at.Sub(started), svc.titleRefinementDelay)
-	case <-time.After(20 * time.Millisecond):
-	}
-	if occupied := len(svc.titleRefinementSlots); occupied != 0 {
-		t.Fatalf("titleRefinementSlots occupied = %d while sleeping, want 0", occupied)
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first deferred title refinement did not enter delay")
 	}
 	select {
 	case at := <-called:
@@ -476,18 +482,36 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 	case <-time.After(2 * time.Second):
 		t.Fatal("deferred title refinement did not run")
 	}
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first deferred title refinement did not finish")
+	}
 
 	svc.titleRefinementDelay = time.Hour
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Cancel me"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)
 	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second deferred title refinement did not enter delay")
+	}
+	if occupied := len(svc.titleRefinementSlots); occupied != 0 {
+		t.Fatalf("titleRefinementSlots occupied = %d while sleeping, want 0", occupied)
+	}
 	if _, err := svc.Kill(context.Background(), "mer-9"); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled deferred title refinement worker did not exit")
+	}
+	select {
 	case <-called:
 		t.Fatal("cancelled deferred title refinement invoked RunBackgroundTask")
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 
 	svc.titleRefinementDelay = 40 * time.Millisecond

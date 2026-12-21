@@ -135,8 +135,7 @@ function macHelpersPresent(arch: string): boolean {
 		"wake-helper/ao-wake",
 		"dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
 	];
-	const required = [...binaries, "wake-helper/THIRD_PARTY_NOTICES.md"];
-	if (!required.every((rel) => existsSync(path.resolve(rel)))) return false;
+	if (!binaries.every((rel) => existsSync(path.resolve(rel)))) return false;
 	for (const rel of binaries) {
 		const check = spawnSync("lipo", ["-archs", path.resolve(rel)], { encoding: "utf8" });
 		if (check.status !== 0 || !check.stdout.trim().split(/\s+/).includes(cpu)) return false;
@@ -445,9 +444,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),

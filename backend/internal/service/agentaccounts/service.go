@@ -26,6 +26,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
@@ -1121,32 +1123,41 @@ func (s *Service) RunsOnComputerLogin(ctx context.Context, harness domain.AgentH
 // shows which.
 // Only a bad default costs CLI calls; a good one is answered from the cache.
 func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
+	account, _, err := s.newSessionAccountChecked(ctx, p)
+	return account, err
+}
+
+// newSessionAccountChecked is newSessionAccount that also returns the reading of
+// a default it passed over as unusable (nil when the default was used), so only
+// a session start reports it.
+func (s *Service) newSessionAccountChecked(ctx context.Context, p domain.AgentAccountProvider) (domain.AgentAccount, *reading, error) {
 	def, err := s.defaultID(ctx, p)
 	if err != nil {
-		return domain.AgentAccount{}, err
+		return domain.AgentAccount{}, nil, err
 	}
 	account, err := s.find(ctx, def)
 	if err != nil {
-		return domain.AgentAccount{}, err
+		return domain.AgentAccount{}, nil, err
 	}
 	// A custom Codex model provider, or a custom endpoint set for the
 	// provider's harness, does not use the account's sign-in.
 	if active, _ := s.observeEndpointPolicy(p); active {
-		return account, nil
+		return account, nil, nil
 	}
 	r := s.cachedReading(account.ID)
 	if !r.knownUnusable() {
-		return account, nil
+		return account, nil, nil
 	}
 	// The user may have signed it in outside AO since an old reading.
 	if s.now().Sub(r.at) > freshFor {
 		if r = s.read(ctx, account); !r.knownUnusable() {
-			return account, nil
+			return account, nil, nil
 		}
 	}
+	unusable := r
 	accounts, err := s.accounts(ctx)
 	if err != nil {
-		return domain.AgentAccount{}, err
+		return domain.AgentAccount{}, nil, err
 	}
 	for _, other := range accounts {
 		// An API key account bills per token, so it is used only when chosen.
@@ -1158,10 +1169,26 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 			r = s.read(ctx, other)
 		}
 		if r != nil && r.identity.SignedIn {
-			return other, nil
+			return other, unusable, nil
 		}
 	}
-	return domain.AgentAccount{}, ports.ErrAgentAccountDefaultUnusable
+	return domain.AgentAccount{}, unusable, ports.ErrAgentAccountDefaultUnusable
+}
+
+// reportDefaultUnusable counts a default account a session start could not use,
+// and sends it to Sentry at the same deduplicated rate: a default that stops
+// working for many people may be AO losing their sign-in, not each of them
+// signing out.
+func (s *Service) reportDefaultUnusable(ctx context.Context, p domain.AgentAccountProvider, r *reading, fallback bool) {
+	reason := "signed_out"
+	if r != nil && r.mismatch {
+		reason = "another_login"
+	}
+	harness, _ := domain.AgentHarnessFor(p)
+	if failuretelemetry.DefaultAccount(harness, reason, fallback) {
+		sentryobs.CaptureBackground(ctx, ports.ErrAgentAccountDefaultUnusable, "agent_accounts", "default_account",
+			map[string]string{"agent": string(harness), "reason": reason})
+	}
 }
 
 func (s *Service) cachedReading(id string) *reading {
@@ -1628,7 +1655,10 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		// A default known to be signed out would start the task signed out, or as
 		// someone else: it starts on another signed-in account instead, and is
 		// refused only when there is none.
-		account, err := s.newSessionAccount(ctx, p)
+		account, unusable, err := s.newSessionAccountChecked(ctx, p)
+		if unusable != nil {
+			s.reportDefaultUnusable(ctx, p, unusable, err == nil)
+		}
 		if err != nil {
 			return err
 		}
@@ -1643,6 +1673,9 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 	account, err := s.pick(ctx, harness, accountID)
 	if err != nil {
 		return err
+	}
+	if existing, bound, getErr := s.store.GetSessionAgentAccount(ctx, id, p); getErr == nil && bound && existing == account.ID {
+		return nil
 	}
 	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 }

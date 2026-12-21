@@ -322,6 +322,8 @@ export type WorkspaceSession = {
 		sharedVia?: string;
 		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
 		sharedOnItsOwn?: boolean;
+		/** Set on the orchestrator of a Cloud project in Orchestrator V2: its chat shows a wake's message to the user, not the wake itself. */
+		orchestratorV2?: true;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
@@ -693,6 +695,8 @@ export type WorkspaceSummary = {
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
 	/** How Orchestrator V2 shows the project; absent from daemons that predate V2. */
 	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
+	/** A Cloud project's own mode, the same for everyone in it; absent from control planes without one. */
+	cloudOrchestratorMode?: "v1" | "v2";
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];

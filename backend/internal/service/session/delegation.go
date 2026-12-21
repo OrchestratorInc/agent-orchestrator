@@ -281,6 +281,9 @@ func (s *Service) refineSessionTitleInBackground(workerID domain.SessionID, expe
 		}()
 		if delay > 0 {
 			timer := time.NewTimer(delay)
+			if s.onTitleRefinementDelay != nil {
+				s.onTitleRefinementDelay()
+			}
 			select {
 			case <-timer.C:
 			case <-ctx.Done():

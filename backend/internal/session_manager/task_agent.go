@@ -348,7 +348,7 @@ func (m *Manager) agentDefaultRevision(harness domain.AgentHarness) uint64 {
 }
 
 func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string, projectEnv map[string]string) bool {
-	if prep == nil || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
+	if prep == nil || accountID != "" || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
 		return false
 	}
 	endpointEnv, err := m.earlyAgentEndpointEnv(harness, projectEnv)
@@ -360,13 +360,9 @@ func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.Sessi
 	if prep.agent == nil || prep.agent.harness != harness || !reflect.DeepEqual(prep.agent.endpointEnv, endpointEnv) {
 		return false
 	}
-	if accountID != "" {
-		return prep.agent.accountID == accountID
-	}
 	rev := m.agentDefaultRevision(harness)
 	return prep.agentBoundDefault && rev != 0 && prep.agentDefaultRevision == rev
 }
-
 func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
 	if err := m.chat.StopChat(ctx, id); err != nil {
 		return errors.Errorf("stop prepared task's agent: %w", err)
