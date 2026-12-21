@@ -3362,24 +3362,21 @@ export function CloudSessionChatSurface({
 	const sideBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend(sideBackendOptions), [sideBackendOptions]);
 	const [subagentInventory, setSubagentInventory] = useState<ReadonlyMap<string, CloudCpSubagent[]>>(() => new Map());
 	const cloudSubagents = subagentInventory.get(`${cloud?.orgId}/${session.id}`);
-	const subagentBackend = useMemo(() => {
-		if (!sideBackendOptions) return undefined;
-		let requests = 0;
-		const applied = new Map<string, number>();
-		return cloudSideChatBackend({
-			...sideBackendOptions,
-			listSides: async (sessionId) => {
-				const request = ++requests;
-				const { subagents } = await client.listSubagents(sideBackendOptions.orgId, sessionId);
-				const scope = `${sideBackendOptions.orgId}/${sessionId}`;
-				if (request > (applied.get(scope) ?? 0)) {
-					applied.set(scope, request);
-					setSubagentInventory((current) => JSON.stringify(current.get(scope)) === JSON.stringify(subagents) ? current : new Map(current).set(scope, subagents));
-				}
-				return subagents.map(cloudSubagentSide);
-			},
-		});
-	}, [client, sideBackendOptions]);
+	const subagentReads = useRef({ requests: 0, newest: new Map<string, { request: number; subagents: CloudCpSubagent[] }>() });
+	const subagentBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend({
+		...sideBackendOptions,
+		listSides: async (sessionId) => {
+			const reads = subagentReads.current;
+			const request = ++reads.requests;
+			const { subagents } = await client.listSubagents(sideBackendOptions.orgId, sessionId);
+			const scope = `${sideBackendOptions.orgId}/${sessionId}`;
+			const newest = reads.newest.get(scope);
+			if (newest && newest.request > request) return newest.subagents.map(cloudSubagentSide);
+			reads.newest.set(scope, { request, subagents });
+			setSubagentInventory((current) => JSON.stringify(current.get(scope)) === JSON.stringify(subagents) ? current : new Map(current).set(scope, subagents));
+			return subagents.map(cloudSubagentSide);
+		},
+	}), [client, sideBackendOptions]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
 		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
