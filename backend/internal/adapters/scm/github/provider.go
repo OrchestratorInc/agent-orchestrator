@@ -57,8 +57,9 @@ type Provider struct {
 	randomSuffix func() string
 	// owners caches each repository's current owner login for head-filtered
 	// branch lookups, keyed by the configured lowercase owner/name.
-	ownersMu sync.Mutex
-	owners   map[string]cachedOwner
+	ownersMu     sync.Mutex
+	owners       map[string]cachedOwner
+	reviewBodies reviewBodyCache
 }
 
 type cachedOwner struct {
@@ -261,7 +262,7 @@ const graphQLCheckContextLimit = 100
 // checkRunFields is the CheckRun selection every rollup query uses. The
 // workflow database ID and run number/attempt identify reruns of the same job
 // (see latestCheckRuns). Suite IDs keep cancellation evidence within one run.
-const checkRunFields = `name status conclusion detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
+const checkRunFields = `name status conclusion completedAt detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
 
 // prObservationQuery is the GraphQL query (derived from PR #28, credited
 // to @whoisasx) that pulls everything we need in one round trip:

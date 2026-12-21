@@ -59,8 +59,28 @@ describe("useCloudAgentAccountLimits", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
 		await result.current.refreshLimits();
-		expect(mocks.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true });
+		expect(mocks.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
 		expect(client.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user"))).toEqual([reading]);
+	});
+
+	it("still reloads the accounts when fresh readings fail, keeps the last reading, and reports the failure", async () => {
+		mocks.listAgentAccountLimits.mockRejectedValueOnce(new CloudCpError("broken", { status: 500 }));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = cloudAgentAccountLimitsQueryKey("https://cloud.test", "user");
+		client.setQueryData(key, [reading]);
+		const accountsKey = ["cloud-agent-accounts"];
+		const sessionKey = ["cloud-agent-accounts", "session", "s-1"];
+		client.setQueryData(accountsKey, { agentAccounts: [] });
+		client.setQueryData(sessionKey, null);
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
+		await expect(result.current.refreshLimits()).rejects.toThrow("broken");
+		expect(client.getQueryData(key)).toEqual([reading]);
+		// The accounts and each session's account reload; the limits reading is left as it is.
+		expect(client.getQueryState(accountsKey)?.isInvalidated).toBe(true);
+		expect(client.getQueryState(sessionKey)?.isInvalidated).toBe(true);
+		expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-provider-connections"] });
 	});
 
 	it("keeps each person's readings to them, even when a refresh answers after another signs in", async () => {

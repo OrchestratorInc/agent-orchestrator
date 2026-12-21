@@ -25,7 +25,20 @@ export type ActivityKind =
 	| "ao_action";
 
 export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
-export type TurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: ApprovalMode };
+export type TurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	approvalMode?: ApprovalMode;
+	/** The agent runs the model in its fast mode, where the model offers one (`ChatModel.supportsFast`). */
+	fastMode?: boolean;
+	/**
+	 * Settings the phone does not show but must carry: the daemon replaces the
+	 * whole set on each save, so leaving them out of a save turned desktop's
+	 * Plan mode off and reset its auto-compact window.
+	 */
+	planMode?: boolean;
+	autoCompactWindow?: string;
+};
 
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 export type ConversationPlan = {
@@ -67,6 +80,8 @@ export type ConversationTurn = {
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
 	hasRetryAttempt?: boolean;
+	/** A queued message being steered into the running turn, until the agent answers. */
+	steering?: boolean;
 	/** The turn answers a person's prompt, not an automation's. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
@@ -168,6 +183,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -205,6 +226,9 @@ export type ActivityDetail = {
 	targetModel?: string;
 	targetEffort?: string;
 	targetAutoCompactWindow?: string;
+	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
+	permissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -320,12 +344,15 @@ export type ConversationSnapshot = {
 };
 
 export type ChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
 	default: boolean;
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model has a fast mode the chat can turn on (`TurnSettings.fastMode`). */
+	supportsFast?: boolean;
 };
 export type ChatConfigChoice = {
 	value: string;

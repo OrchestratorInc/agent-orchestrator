@@ -37,7 +37,7 @@ func TestSideConversationsPreserveProviderToolDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			config := params["config"].(map[string]any)
-			if len(config) != 2 || config["model_reasoning_effort"] != "high" || params["developerInstructions"] != cfg.SystemPrompt || params["sandbox"] == "read-only" {
+			if len(config) != 3 || config["model_reasoning_effort"] != "high" || params["developerInstructions"] != cfg.SystemPrompt || params["sandbox"] == "read-only" {
 				t.Fatalf("inherited configuration changed: %+v", params)
 			}
 			// Every open path, including the fork, carries AO's tool server so a
@@ -48,8 +48,8 @@ func TestSideConversationsPreserveProviderToolDefaults(t *testing.T) {
 			if operation == "fork" && params["lastTurnId"] != "completed-A" {
 				t.Fatal(params)
 			}
-			if srv.sentMethod("config/read") || srv.sentMethod("turn/start") {
-				t.Fatal("opening side queried restriction config or dispatched work")
+			if srv.sentMethod("turn/start") {
+				t.Fatal("opening side dispatched work")
 			}
 		})
 	}
