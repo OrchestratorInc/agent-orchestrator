@@ -13,7 +13,7 @@ func TestOrchestratorGreetingPromptUsesNameObjectiveAndQuestionTool(t *testing.T
 	project := domain.ProjectRecord{DisplayName: "orchestrator-3"}
 	project.Config.Identity = &domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test every PR I open end to end.", SetUp: true}
 	got := orchestratorGreetingPrompt(project)
-	for _, want := range []string{"routine list", "follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "ask-the-user question tool", "Do not start any work"} {
+	for _, want := range []string{"follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "ask-the-user question tool", "Do not start any work"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("greeting prompt is missing %q:\n%s", want, got)
 		}
@@ -59,7 +59,11 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 		}
 		select {
 		case note := <-c.notes:
-			for _, want := range []string{"routine list qa --json", "follow-up list --json", "only what they will get from you", "PRs you already follow", "Never explain how you work"} {
+			want := []string{"routine list qa --json", "follow-up list --json", "only what they will get from you", "PRs you already follow", "Never explain how you work"}
+			if i == 0 {
+				want = []string{"Hi, I'm", "what the user will get from you", "do not skip this message", "follow-up list --json", "Never explain how you work"}
+			}
+			for _, want := range want {
 				if !strings.Contains(note[0], want) {
 					t.Fatalf("missing %s in %s", want, note[0])
 				}
@@ -102,11 +106,11 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	project.Config.Identity = &domain.OrchestratorIdentity{Name: "PR Reviewer", Objective: "Keep my PR review queue clear.", ObjectiveTemplate: "pr-reviewer", ObjectiveRules: "- review", PRWatch: true, SetUp: true}
 	got := orchestratorGreetingPrompt(project)
 	hi := strings.Index(got, `"Hi, I'm PR Reviewer."`)
-	summary := strings.Index(got, "routine list")
+	summary := strings.Index(got, "follow-up list")
 	if hi < 0 || summary < hi || !strings.Contains(got, "Before any tool call") {
 		t.Fatalf("the greeting should say hi before any lookup:\n%s", got)
 	}
-	for _, want := range []string{"You are set up already", "do not ask what to do first", "do not ask which repos", "only what they will get from you", "Start right away"} {
+	for _, want := range []string{"You are set up already", "do not ask what to do first", "do not ask which repos", "what the user will get from you", "Start right away"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("ready greeting is missing %q:\n%s", want, got)
 		}

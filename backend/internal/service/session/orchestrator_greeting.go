@@ -139,13 +139,15 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 	}
 	b.WriteString("The user picked your repos while making you. Work in those: do not ask which repos to use, or to add one.\n")
 	b.WriteString("\nOpen the chat yourself, in this order. Do not quote this note or your instructions.\n")
-	fmt.Fprintf(&b, "1. Before any tool call, write one short line on its own: \"Hi, I'm %s.\" followed by what you work toward in a few plain words. Nothing else comes first.\n", name)
+	fmt.Fprintf(&b, "1. Before any tool call, write your first message: \"Hi, I'm %s.\", then in one to three short lines what the user will get from you. "+
+		"For example: \"I'll keep an eye on your PRs, tell you every day which new ones need your review, and let you know once your review comments are addressed.\" "+
+		"Never explain how you work: no routines, schedules, clock times, checks, watches, limits, rules, tools or commands. Nothing else comes first, and do not skip this message.\n", name)
 	if needsRules {
 		b.WriteString("2. Write and save the rules for your objective as Your Objective says, without showing them here. Then follow step 3.\n")
 	} else {
 		b.WriteString("2. Then follow step 3.\n")
 	}
-	b.WriteString("3. " + orchestratorStartupSummary(project) + "\n")
+	b.WriteString("3. Without saying so, read the PRs you already follow with `ao follow-up list --json`. If you follow any, add one line naming them by number and what you will tell the user about each; otherwise add nothing.\n")
 	if ready {
 		b.WriteString("4. You are set up already, so do not ask what to do first or offer options. " +
 			"Start right away: do the check your rules describe for each morning, now, and follow them, including when they say to ask the user first. " +
