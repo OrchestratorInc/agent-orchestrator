@@ -31,6 +31,7 @@ import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
+import { SidebarToastProvider } from "../components/SidebarToastSlot";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
@@ -1795,6 +1796,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
@@ -1953,6 +1955,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}
+			</SidebarToastProvider>
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

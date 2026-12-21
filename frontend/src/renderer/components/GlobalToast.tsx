@@ -9,7 +9,6 @@ import { useMoveStepText } from "./MoveBanner";
 import { type ToastItem, ToastStack } from "./ui/toast-stack";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { LegacyGlobalToast } from "./LegacyGlobalToast";
-import { useNotificationBellAnchor } from "../lib/notification-bell-anchor";
 
 const TOAST_DISMISS_MS = 3_500;
 const ERROR_TOAST_DISMISS_MS = 8_000;
@@ -19,15 +18,9 @@ export function GlobalToast() {
 	return useNotificationsRevampEnabled() ? <ToastDeck /> : <LegacyGlobalToast />;
 }
 
-/**
- * Every app toast, in one deck that comes out of the notification bell where
- * it is (the sidebar's footer or rail, or the top bar), or sits in the center
- * panel's bottom-right corner while no bell is on screen.
- */
 function ToastDeck() {
 	const { t } = useTranslation();
 	const toasts = useUiStore((state) => state.globalToasts);
-	const anchor = useNotificationBellAnchor();
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
 	// A deck being read (pointed at or open) does not time out meanwhile.
 	const [paused, setPaused] = useState(false);
@@ -93,7 +86,7 @@ function ToastDeck() {
 	return (
 		<>
 			{toasts.map((toast) => <ToastTimer key={toast.nonce} toast={toast} paused={paused} />)}
-			<ToastStack items={items} anchor={anchor} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
+			<ToastStack items={items} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
 				onDismissAll={() => {
 					uiUsage.dismissed("toast");
 					for (const toast of toasts) {
