@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toKanbanColumn } from "@aoagents/product-ui";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import type { SessionMemoryReading } from "../hooks/useSessionMemory";
-import { AppMemoryIndicator } from "./SessionMemoryPanel";
+import { AppMemoryIndicator, linePath } from "./SessionMemoryPanel";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { appMemoryMock, clipboardMock, memoryQueryMock, postMock, usageQueryMock, workspaceQueryMock } = vi.hoisted(() => ({
@@ -720,5 +720,16 @@ describe("GPU column and section", () => {
 		const report = clipboardMock.mock.calls[0][0] as string;
 		expect(report).toContain("GPU      44%");
 		expect(report).toContain("GPU 30%");
+	});
+});
+
+describe("graph gaps", () => {
+	it("breaks the line at missing samples and dots lone samples", () => {
+		const dotted = linePath([20, undefined, 30], 100);
+		expect(dotted.match(/M/g)).toHaveLength(2);
+		expect(dotted).toContain(" L");
+		expect(linePath([50, 50, undefined, 50, 50], 100).match(/M/g)).toHaveLength(2);
+		expect(linePath([undefined, undefined], 100)).toBe("");
+		expect(linePath([10, 20, 30], 100).match(/M/g)).toHaveLength(1);
 	});
 });

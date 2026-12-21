@@ -151,6 +151,11 @@ func (r *MemoryReader) gpuSample(ctx context.Context) procmem.GPUSample {
 	}
 	r.mu.Unlock()
 	sample := r.deps.ReadGPU(ctx)
+	if !sample.Supported {
+		// A failed or timed-out collection must not be cached as a fresh
+		// reading: the next poll retries instead of dropping the section.
+		return sample
+	}
 	r.mu.Lock()
 	r.cachedGPU, r.cachedGPUAt = sample, r.deps.Now()
 	r.mu.Unlock()

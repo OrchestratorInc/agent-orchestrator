@@ -1233,26 +1233,27 @@ function graphPoints(values: readonly (number | undefined)[], ceiling: number): 
 	);
 }
 
-/** An SVG path along the samples, newest on the right, breaking at missing samples. */
+/** An SVG path along the samples, newest on the right, breaking at missing samples. A lone sample is a dot (with round caps). */
 export function linePath(values: readonly (number | undefined)[], ceiling = 100): string {
 	if (values.length === 0) return "";
 	const runs: string[] = [];
 	let run: string[] = [];
+	const flush = () => {
+		if (run.length === 1) runs.push(`M${run[0]} L${run[0]}`);
+		else if (run.length > 1) runs.push(`M${run.join(" L")}`);
+		run = [];
+	};
 	for (const point of graphPoints(values, ceiling)) {
-		if (point === null) {
-			if (run.length > 0) runs.push(`M${run.join(" L")}`);
-			run = [];
-		} else {
-			run.push(point);
-		}
+		if (point === null) flush();
+		else run.push(point);
 	}
-	if (run.length > 0) runs.push(`M${run.join(" L")}`);
+	flush();
 	return runs.join(" ");
 }
 
-/** The same samples closed down to the baseline: the area under a line, per uninterrupted run. */
-function areaPoints(values: readonly (number | undefined)[], ceiling: number): string {
-	if (values.length < 2) return "";
+/** The same samples closed down to the baseline: one polygon per uninterrupted run. */
+function areaRuns(values: readonly (number | undefined)[], ceiling: number): string[] {
+	if (values.length < 2) return [];
 	const step = graphWidth / (sampleHistoryLength - 1);
 	const x0 = graphX0(values.length);
 	const points = graphPoints(values, ceiling);
@@ -1274,7 +1275,7 @@ function areaPoints(values: readonly (number | undefined)[], ceiling: number): s
 		run.push(point);
 	});
 	flush(points.length - 1);
-	return polys.join(" ");
+	return polys;
 }
 
 /**
@@ -1370,8 +1371,10 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 					{[0, graphHeight / 2].map((y) => (
 						<line className="stroke-foreground/[0.06]" key={y} strokeWidth={1} vectorEffect="non-scaling-stroke" x1={0} x2={graphWidth} y1={y} y2={y} />
 					))}
-					<polygon className={fill} points={areaPoints(values, ceiling)} />
-					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+					{areaRuns(values, ceiling).map((points, i) => (
+						<polygon className={fill} key={i} points={points} />
+					))}
+					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeLinecap="round" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 				</svg>
 				{/* The top line's value, so a graph that fills its card at 10% never reads as a pegged CPU. */}
 				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-caption leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">

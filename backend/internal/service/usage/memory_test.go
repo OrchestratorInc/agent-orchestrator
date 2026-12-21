@@ -550,3 +550,32 @@ func TestListMemoryAttachesGPUReadings(t *testing.T) {
 		t.Fatalf("system gpu = %+v", system)
 	}
 }
+
+func TestGPUFailureIsNotCachedAsFreshSample(t *testing.T) {
+	calls := 0
+	reader := NewMemoryReader(MemoryReaderDeps{
+		Store:    memStore{},
+		Runtime:  memRuntime{},
+		Now:      func() time.Time { return time.Unix(1000, 0) },
+		CacheTTL: 2 * time.Second,
+		ReadGPU: func(context.Context) procmem.GPUSample {
+			calls++
+			if calls == 1 {
+				return procmem.GPUSample{}
+			}
+			return procmem.GPUSample{Supported: true, UtilPercent: 17}
+		},
+	})
+	first := reader.gpuSample(context.Background())
+	if first.Supported {
+		t.Fatal("first sample supported")
+	}
+	second := reader.gpuSample(context.Background())
+	if !second.Supported || second.UtilPercent != 17 {
+		t.Fatalf("second sample = %+v, want collected after the failure", second)
+	}
+	third := reader.gpuSample(context.Background())
+	if !third.Supported || calls != 2 {
+		t.Fatalf("third sample = %+v calls=%d, want the cached success", third, calls)
+	}
+}
