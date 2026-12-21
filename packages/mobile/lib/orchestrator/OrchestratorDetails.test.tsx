@@ -1,0 +1,75 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ getProject: vi.fn(), setOrchestratorIdentity: vi.fn() }));
+vi.mock("../api", () => api);
+vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View", TextInput: "TextInput", ScrollView: "ScrollView", ActivityIndicator: "ActivityIndicator", StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, flatten: (style: unknown) => style }, Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios } }));
+vi.mock("react-native-svg", () => ({ default: "Svg", G: "G", Path: "Path", Rect: "Rect", Ellipse: "Ellipse", Circle: "Circle" }));
+vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), tap: vi.fn() } }));
+vi.mock("../ui", async () => {
+	const { createElement } = await import("react");
+	return { Button: ({ title, onPress }: { title: string; onPress(): void }) => createElement("Button", { title, onPress }) };
+});
+vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
+vi.mock("../connectionError", () => ({ userFacingError: (cause: unknown) => (cause instanceof Error ? cause.message : "failed") }));
+vi.mock("../ThemeProvider", () => {
+	const theme = new Proxy({}, { get: () => "#888888" });
+	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (make: (t: unknown) => unknown) => make(theme) };
+});
+vi.mock("../theme", () => ({ statusVisual: () => ({ label: "Working", color: "#0f0" }) }));
+
+import { OrchestratorDetails } from "./OrchestratorDetails";
+
+async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
+	let renderer!: ReactTestRenderer;
+	await act(async () => { renderer = create(element); });
+	return renderer;
+}
+
+const presentation = { kind: "orchestrator" as const, name: "Release Captain", look: "orange.drummer", character: "drummer" as const, objective: "Ship it." };
+const props = (extra = {}) => ({
+	config: {} as never, projectId: "release", presentation, machineName: "Mac", workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
+	onSaved: vi.fn(), onOpenChat: vi.fn(), onOpenWorker: vi.fn(), ...extra,
+});
+const texts = (tree: ReactTestRenderer) => tree.root.findAll((node) => node.type === ("Text" as never)).flatMap((node) => node.children).filter((child) => typeof child === "string");
+
+describe("OrchestratorDetails", () => {
+	beforeEach(() => { api.getProject.mockReset(); api.setOrchestratorIdentity.mockReset(); });
+
+	it("lists its workers, and a single-repo project's folder as its repo", async () => {
+		api.getProject.mockResolvedValue({ id: "release", name: "release-app", path: "/repos/release-app" });
+		const p = props();
+		const tree = await render(<OrchestratorDetails {...p} />);
+		expect(texts(tree)).toEqual(expect.arrayContaining(["Fix flaky test", "release-app", "/repos/release-app", "Workers · 1"]));
+		act(() => tree.root.findByProps({ testID: "details-worker-w-1" }).props.onPress());
+		expect(p.onOpenWorker).toHaveBeenCalledWith(expect.objectContaining({ id: "w-1" }));
+	});
+
+	it("saves a new look at once, and puts the old one back when the save fails", async () => {
+		api.getProject.mockResolvedValue({ id: "release", name: "release-app" });
+		api.setOrchestratorIdentity.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Offline"));
+		const p = props();
+		const tree = await render(<OrchestratorDetails {...p} />);
+		await act(async () => tree.root.findByProps({ testID: "details-face" }).props.onPress());
+		await act(async () => tree.root.findByProps({ testID: "look-color-teal" }).props.onPress());
+		expect(api.setOrchestratorIdentity).toHaveBeenLastCalledWith({}, "release", { color: "teal.drummer" });
+		expect(p.onSaved).toHaveBeenCalledOnce();
+		await act(async () => tree.root.findByProps({ testID: "look-color-pink" }).props.onPress());
+		expect(tree.root.findByProps({ testID: "look-color-teal" }).props.accessibilityState.checked).toBe(true);
+		expect(texts(tree)).toContain("Offline");
+	});
+
+	it("renames on submit, and keeps the name when the field is cleared", async () => {
+		api.getProject.mockResolvedValue({ id: "release", name: "release-app" });
+		api.setOrchestratorIdentity.mockResolvedValue(undefined);
+		const tree = await render(<OrchestratorDetails {...props()} />);
+		const field = () => tree.root.findByProps({ testID: "details-name" });
+		act(() => field().props.onChangeText("  "));
+		await act(async () => field().props.onSubmitEditing());
+		expect(api.setOrchestratorIdentity).not.toHaveBeenCalled();
+		expect(field().props.value).toBe("Release Captain");
+		act(() => field().props.onChangeText("Ship Captain"));
+		await act(async () => field().props.onSubmitEditing());
+		expect(api.setOrchestratorIdentity).toHaveBeenCalledWith({}, "release", { name: "Ship Captain" });
+	});
+});

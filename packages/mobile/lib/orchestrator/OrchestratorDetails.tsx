@@ -83,7 +83,8 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		if (await save({ objective: objective.trim() }, () => {})) setSavedObjective(objective.trim());
 	};
 	const token = botLookToken(look.color, look.character);
-	const repos = detail?.workspaceRepos ?? [];
+	// A workspace lists its repos; any other project's own folder is its repo.
+	const repos = detail?.workspaceRepos?.length ? detail.workspaceRepos : detail?.path && !detail.rootManaged ? [{ name: detail.name, sourcePath: detail.path }] : [];
 	const objectiveChanged = objective.trim() !== savedObjective.trim();
 	const tooLong = objectiveTooLong(objective);
 
