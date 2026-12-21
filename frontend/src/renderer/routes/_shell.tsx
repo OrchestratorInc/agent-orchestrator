@@ -592,7 +592,7 @@ function ShellLayout() {
 		.flatMap((workspace) => workspace.sessions)
 		.find((session) => session.id === routeParams.sessionId && session.hostId === routeParams.hostId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
-	const canOpenBrowserLink = linkSession?.kind === "worker" && sessionIsActive(linkSession);
+	const canOpenBrowserLink = linkSession?.kind === "worker" && !linkSession.cloud && sessionIsActive(linkSession);
 	useEffect(() => {
 		document.addEventListener("click", handleModifierLinkClick);
 		return () => document.removeEventListener("click", handleModifierLinkClick);

@@ -63,6 +63,12 @@ func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	return func() { forcedHandoffInterruptLimit = previous }
 }
 
+func SetEndpointRefreshTimeout(timeout time.Duration) (restore func()) {
+	previous := endpointRefreshTimeout
+	endpointRefreshTimeout = timeout
+	return func() { endpointRefreshTimeout = previous }
+}
+
 // ContinuedRequest and HasAttachments expose what a resumed request is read from.
 var (
 	ContinuedRequest = continuedRequest

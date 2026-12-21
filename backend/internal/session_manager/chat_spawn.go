@@ -420,6 +420,27 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	return m.getRecord(ctx, id)
 }
 
+// SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.
+func (m *Manager) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
+	m.aoMCPMu.Lock()
+	defer m.aoMCPMu.Unlock()
+	m.aoMCP = server
+}
+
+func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+	m.aoMCPMu.Lock()
+	server := m.aoMCP
+	m.aoMCPMu.Unlock()
+	if server == nil || sessionID == "" {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return server(sessionID, computerUseTarget)
+}
+
+func supportsHTTPMCP(harness domain.AgentHarness) bool {
+	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
+}
+
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the
 // daemon's own binary, which gives the agent the html_preview and html_render
 // tools, and the computer-use tools while "Let agents use this computer" is
@@ -464,9 +485,16 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envCanvas] = "1"
 	}
 	command, args := mcpServerCommand(executable)
-	return []ports.ChatMCPServerConfig{{
+	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
-	}}
+	}
+	if supportsHTTPMCP(harness) {
+		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {
+			httpCfg.Relay = &stdio
+			return []ports.ChatMCPServerConfig{httpCfg}
+		}
+	}
+	return []ports.ChatMCPServerConfig{stdio}
 }
 
 // mcpServerCommand runs the ao-mcp executable next to ao when there is one: it
@@ -607,10 +635,9 @@ func (m *Manager) resumeChatController(
 	requireNativeHistory bool,
 	reconnectOnly bool,
 	controllerGeneration string,
-	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
 	return m.resumeChatControllerWithWorkspace(
-		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, domain.SessionInterfaceTransitionHistoryStrict, awakeTargets...,
+		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, domain.SessionInterfaceTransitionHistoryStrict,
 	)
 }
 
@@ -625,7 +652,6 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	prepareRestoredWorkspace bool,
 	controllerGeneration string,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
-	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
 	if m.chat == nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
@@ -730,14 +756,6 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		}
 	}
 	freshIfMissing := !requireNativeHistory && !reconnectOnly && providerHandoff == nil && m.providerNeverPersisted(ctx, rec)
-	var awakeTarget *domain.AwakeAgentTarget
-	if len(awakeTargets) > 0 {
-		if len(awakeTargets) != 1 || !reconnectOnly || awakeTargets[0].SessionID != rec.ID || awakeTargets[0].Owner != rec.ControllerOwner() {
-			return RestoreResult{}, errors.Errorf("awake reconnect ownership changed")
-		}
-		target := awakeTargets[0]
-		awakeTarget = &target
-	}
 	var completionErr error
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
@@ -747,7 +765,6 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		routeTracker.update(ctx, rec.Harness, env)
 	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
-		AwakeReconnectTarget:    awakeTarget,
 		ReconnectOnly:           reconnectOnly,
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,

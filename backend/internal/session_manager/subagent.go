@@ -436,7 +436,7 @@ func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agen
 	return nil
 }
 
-func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string, awake ...domain.AwakeAgentTarget) (RestoreResult, error) {
+func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string) (RestoreResult, error) {
 	if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
@@ -452,7 +452,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 		ws.Branch = ""
 	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
-		generation, awake...)
+		generation)
 }
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {
@@ -665,6 +665,10 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 }
 
 func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
+	words := func(text string, _ ...string) string { return text }
+	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
+		words = v2Wording
+	}
 	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
@@ -674,14 +678,14 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		return "", err
 	}
 	if rules = strings.TrimSpace(rules); rules != "" {
-		sections = append(sections, "## Project Rules\n"+rules)
+		sections = append(sections, words("## Project Rules")+"\n"+rules)
 	}
 	if projectID != "" {
-		workspace, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
 		if err != nil {
 			return "", err
 		}
-		sections = append(sections, workspace)
+		sections = append(sections, words(workspace, repoNames...))
 	}
 	sections = append(sections, m.skillIndexPrompt(ctx, id, true), timeZonePrompt(userTimeZone(ctx, m.dataDir)))
 	sections = slices.DeleteFunc(sections, func(section string) bool { return strings.TrimSpace(section) == "" })
