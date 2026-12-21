@@ -113,19 +113,25 @@ func (h *PilotHome) input() map[string]any {
 // Authenticate both the tailnet peer address and its enrolled certificate.
 // The caller receives a queue capability only, never a general team operation.
 func (h *PilotHome) Worker(peer, fingerprint string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
-	return h.worker(peer, fingerprint, "", "")
+	return h.worker(peer, fingerprint, "", "", "")
 }
 
 var nativeSession = regexp.MustCompile("^[a-f0-9]{32}$")
 
-func (h *PilotHome) NativeWorker(peer, fingerprint, provider, id string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+// NativeWorker serves one native chat. The label is the chat's AO session ID
+// from the enrolled daemon. It is a display key only, so an invalid label is
+// dropped instead of failing the request.
+func (h *PilotHome) NativeWorker(peer, fingerprint, provider, id, label string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
 	if !queueHarness(domain.AgentHarness(provider)) || !nativeSession.MatchString(id) {
 		return nil
 	}
-	return h.worker(peer, fingerprint, provider, id)
+	if len(label) > 200 || !safeID.MatchString(label) {
+		label = ""
+	}
+	return h.worker(peer, fingerprint, provider, id, label)
 }
 
-func (h *PilotHome) worker(peer, fingerprint, provider, id string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
+func (h *PilotHome) worker(peer, fingerprint, provider, id, label string) func(context.Context, json.RawMessage) (json.RawMessage, error) {
 	for _, w := range h.workers {
 		// Only a separately enrolled certificate can plan on behalf of the
 		// human. Never accept it as a worker or for a provider session.
@@ -143,6 +149,9 @@ func (h *PilotHome) worker(peer, fingerprint, provider, id string) func(context.
 				if id != "" {
 					input["desktop_session"] = id
 					input["desktop_provider"] = provider
+					if label != "" {
+						input["desktop_label"] = label
+					}
 				}
 				input["execution_host"] = w.Host
 				input["enrolled_hosts"] = h.hosts

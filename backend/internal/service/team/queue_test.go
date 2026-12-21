@@ -171,3 +171,22 @@ func TestTeamTaskQueueEmbedded(t *testing.T) {
 		t.Fatalf("project mismatch: %v", err)
 	}
 }
+
+func TestTeamLinkedQueueSendsSessionLabel(t *testing.T) {
+	urls := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		urls <- r.URL.Path + "|" + r.URL.Query().Get("label")
+		_, _ = w.Write([]byte(`{"result":{"actor":"test"}}`))
+	}))
+	defer server.Close()
+	f := &linkedSessionFixture{}
+	f.record.ProjectID, f.record.Mode, f.record.Harness = "demo", domain.SessionModeChat, domain.HarnessCodex
+	s := Service{sessions: f, linked: &linkedQueue{project: "demo", base: server.URL + "/", client: server.Client()}}
+	if _, err := s.forwardQueue(t.Context(), "demo", Request{SessionID: "ao-7", Arguments: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	path, label, _ := strings.Cut(<-urls, "|")
+	if label != "ao-7" || strings.Contains(path, "ao-7") {
+		t.Fatalf("label %q path %q", label, path)
+	}
+}

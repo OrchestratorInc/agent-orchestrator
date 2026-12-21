@@ -203,11 +203,11 @@ func (s *Service) invokeRuntime(ctx context.Context, input map[string]any) (json
 	}
 	if response.Error != "" {
 		switch response.Code {
-		case "TASK_NOT_FOUND":
+		case "TASK_NOT_FOUND", "ROLE_REQUEST_NOT_FOUND":
 			return nil, apierr.NotFound(response.Code, response.Error)
 		case "TASK_FORBIDDEN":
 			return nil, apierr.Forbidden(response.Code, response.Error)
-		case "TASK_TAKEN", "TASK_STALE", "TASK_BLOCKED", "TASK_CYCLE", "TASK_BUSY", "TASK_REQUEST_CONFLICT", "TASK_STATE":
+		case "TASK_TAKEN", "TASK_STALE", "TASK_BLOCKED", "TASK_CYCLE", "TASK_BUSY", "TASK_REQUEST_CONFLICT", "TASK_STATE", "ROLE_PENDING", "ROLE_DECIDED":
 			return nil, apierr.Conflict(response.Code, response.Error, response.Details)
 		}
 		return nil, apierr.Invalid("TEAM_OPERATION_FAILED", response.Error, nil)

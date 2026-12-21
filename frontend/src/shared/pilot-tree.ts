@@ -67,3 +67,22 @@ export type PlanChange = { requestId: string } & (
 	| ({ kind: "add" | "remove"; prerequisite: string } & Target)
 );
 export type PlanResult = { task: PilotTask } | { error: string; code: string };
+
+// Queue roles of pilot agents. A role is also the agent's authority tier.
+export const QUEUE_ROLES = ["worker", "planner", "orchestrator"] as const;
+export type QueueRole = typeof QUEUE_ROLES[number];
+// host is the enrolled host ID ("pc" or "the-closet"). session is the chat's AO
+// session ID, or null until the chat uses the queue after this change.
+export type QueueAgent = { id: string; tier: string; role: string; provider: string; revision: number; host: string | null; session: string | null };
+export type RoleRequest = { id: string; agent: string; role: QueueRole; requester: string; reason: string; created_at: string;
+	state: "pending" | "approved" | "denied" | "superseded"; decided_by: string | null; decided_at: string | null; note: string | null };
+// A role that the Principal chose for a chat before it used the queue.
+export type RolePreset = { host: string; session: string; role: QueueRole; created_at: string };
+export type QueueRoles = { actor: string; agents: QueueAgent[]; requests: RoleRequest[]; presets: RolePreset[] };
+export type RoleChange = { requestId: string } & (
+	| { kind: "set"; role: QueueRole; agent: string }
+	| { kind: "preset"; role: QueueRole; host: string; session: string }
+	| { kind: "approve"; request: string }
+	| { kind: "deny"; request: string }
+);
+export type RoleResult = { ok: true } | { error: string; code: string };

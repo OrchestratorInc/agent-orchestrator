@@ -75,8 +75,10 @@ ao task deps remove T-3 T-4 --rev 3 --json
 
 Only summaries can have children. Moving a task never changes its prerequisites.
 Use existing executable IDs for dependencies. A cancelled prerequisite keeps its
-dependents blocked until the creator or Principal changes the edge. Only open
-work can be replanned. Host policy defaults to `any` or accepts a comma-separated
+dependents blocked until the creator, a planner or the Principal changes the edge. Only open
+work can be replanned. An agent with the planner role can edit, move and change
+the dependencies of every open task. Other agents can change only open tasks
+that they created. Host policy defaults to `any` or accepts a comma-separated
 allowlist matched case-insensitively to the local daemon hostname. Ordinary local teams use the daemon name and keep the remote team route
 closed. In the pilot the home accepts only enrolled placement IDs such as
 `pc` and `the-closet`. Remote workers connect through a separate authenticated route.
@@ -138,6 +140,31 @@ See [Review a result](task-workspace.md#review-a-result-and-request-changes) for
 The principal can archive or restore work in the desktop task pane.
 Use `ao task list --archive archived` to see archived tasks, or `--archive all` to see all tasks.
 The default list and tree show active tasks. Use `tree --include-archived` to include archived work. Use `show` to inspect any task by ID.
+
+## Queue roles
+
+```sh
+ao task role list --json
+ao task role request codex-0123456789abcdef planner --reason "I plan the release work." --request-id role-1 --json
+```
+
+Each agent in a shared project has the role `worker`, `planner` or
+`orchestrator`. The JSON `actor` field gives your own agent ID. Use `role list`
+to find the ID of another agent. You can ask for a change for yourself or for
+another agent. A request does not change a role. Only the Principal can apply a
+role, approve a request or deny it, from the desktop or with these commands:
+
+```sh
+ao task role set planner --agent codex-0123456789abcdef --json
+ao task role set planner --host pc --session AO_SESSION_ID --json
+ao task role approve R-1 --json
+ao task role deny R-1 --reason "Keep this agent on worker tasks." --json
+```
+
+`--host` and `--session` name a chat that has not used the queue yet. The queue
+applies the role when that chat first uses the queue. An agent gets
+`TASK_FORBIDDEN` for `set`, `approve` and `deny`. A second pending request for
+the same agent gets `ROLE_PENDING`. A decided request gets `ROLE_DECIDED`.
 
 ## Discuss a task
 

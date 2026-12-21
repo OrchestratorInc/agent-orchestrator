@@ -989,6 +989,9 @@ const api = {
 		taskDetails: (id: string, project?: string) => ipcRenderer.invoke("pilot:details", id, project) as Promise<import("./shared/pilot-tree").TaskDetails>,
 		changePlan: (change: import("./shared/pilot-tree").PlanChange, project?: string) =>
 			ipcRenderer.invoke("pilot:plan", change, project) as Promise<import("./shared/pilot-tree").PlanResult>,
+		queueRoles: (project?: string) => ipcRenderer.invoke("pilot:roles", project) as Promise<import("./shared/pilot-tree").QueueRoles>,
+		changeRole: (change: import("./shared/pilot-tree").RoleChange, project?: string) =>
+			ipcRenderer.invoke("pilot:role", change, project) as Promise<import("./shared/pilot-tree").RoleResult>,
 		list: () => ipcRenderer.invoke("remotes:list") as Promise<RemoteHostView[]>,
 		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,

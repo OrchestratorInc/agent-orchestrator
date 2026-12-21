@@ -64,7 +64,7 @@ def rule(summary, *grants):
 RULES = {
     "queue.read": rule("inspect the project task queue", PRINCIPAL, *TIERS),
     "queue.create": rule("create tasks in the project queue", PRINCIPAL, *TIERS),
-    "queue.plan": rule("edit open queue tasks and dependencies", PRINCIPAL, "queue.creator"),
+    "queue.plan": rule("edit, move, and change dependencies of open queue tasks", PRINCIPAL, "planner", "queue.creator"),
     "queue.claim": rule("claim eligible work from the project queue", *TIERS),
     "queue.submit": rule("submit results for claimed work", "queue.owner"),
     "queue.release": rule("release a queue task", PRINCIPAL, "queue.owner"),
@@ -74,6 +74,9 @@ RULES = {
     "queue.cancel": rule("cancel open queue tasks", PRINCIPAL),
     "queue.message": rule("post and reply in task discussions", *TIERS),
     "queue.inbox": rule("retrieve your own task messages", *TIERS),
+    "queue.role_request": rule("request a queue role change for yourself or another agent", *TIERS),
+    # An agent request never changes a role. Only the Principal applies one.
+    "queue.role_set": rule("set an agent's queue role, or approve or deny a role request", PRINCIPAL),
     "principal.update": rule("change the Principal's display name", PRINCIPAL),
     "role.create": rule("define a custom role", PRINCIPAL, "orchestrator"),
     "agent.create": rule("add a team agent within your own hierarchy", PRINCIPAL, "orchestrator", "chief"),

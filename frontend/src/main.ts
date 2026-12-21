@@ -87,8 +87,8 @@ import {
 	type UiSettings,
 } from "./main/ui-settings";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { isSharedProject, PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type TaskDetails } from "./shared/pilot-tree";
-import { buildTree, planArgs, taskId } from "./main/pilot-plan";
+import { isSharedProject, PILOT_PROJECT, type PilotTree, type PlanChange, type PlanResult, type QueueRoles, type RoleChange, type RoleResult, type TaskDetails } from "./shared/pilot-tree";
+import { buildTree, planArgs, roleArgs, taskId } from "./main/pilot-plan";
 import { readLocalUsage } from "./main/subscription-usage";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -3228,6 +3228,24 @@ ipcMain.handle("pilot:plan", async (event, change: PlanChange, project = PILOT_P
 			if (error?.code && error.message) return { code: error.code, error: error.message };
 		} catch { /* No structured response. Do not expose process arguments. */ }
 		return { code: "UNKNOWN", error: "Save not confirmed. Check your connection and retry the same change." };
+	}
+});
+ipcMain.handle("pilot:roles", (event, project = PILOT_PROJECT) => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	return pilotCommand<QueueRoles>(["role", "list"], project);
+});
+ipcMain.handle("pilot:role", async (event, change: RoleChange, project = PILOT_PROJECT): Promise<RoleResult> => {
+	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
+	const args = roleArgs(change);
+	try {
+		await pilotCommand<unknown>(args, project);
+		return { ok: true };
+	} catch (err) {
+		try {
+			const { error } = JSON.parse((err as {stdout: string}).stdout);
+			if (error?.code && error.message) return { code: error.code, error: error.message };
+		} catch { /* No structured response. Do not expose process arguments. */ }
+		return { code: "UNKNOWN", error: "Role change not confirmed. Check your connection and retry." };
 	}
 });
 ipcMain.handle("daemon:getStatus", () => refreshDaemonStatus());

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession } from "../types/workspace";
 import { ChevronDown, ChevronRight, FolderPlus, Pencil, Trash2 } from "./app-icons";
+import { chatRoleLabel, PilotRoleMenu, queueRoleOf, ROLE_LABELS, useQueueRoles } from "./PilotRoles";
 
 type Entry = { session: WorkspaceSession; host?: string };
 type Group = { id: string; name: string; collapsed: boolean };
@@ -37,6 +38,7 @@ export function PilotAgentGroups({ project, entries, activeId, activeHost, selec
 	const [editing, setEditing] = useState<string>();
 	const [name, setName] = useState("");
 	const [error, setError] = useState("");
+	const roles = useQueueRoles(project).data;
 
 	function save(next: Layout) {
 		setLayout(next);
@@ -89,11 +91,14 @@ export function PilotAgentGroups({ project, entries, activeId, activeHost, selec
 	function row(entry: Entry) {
 		const { session, host } = entry;
 		const title = session.title || session.id;
+		const role = queueRoleOf(roles, session.id, host);
 		return <div key={agentKey(entry)} className="pilot-agent-row">
 			<button aria-current={session.id === activeId && host === activeHost} onClick={() => select(entry)}>
 				<span>{title}</span>
-				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}{isOrchestratorSession(session) ? " · Orchestrator" : ""}</small>
+				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider} · {chatRoleLabel(role, session)}
+					{role.pending && " · Requested " + ROLE_LABELS[role.pending.role]}</small>
 			</button>
+			<PilotRoleMenu project={project} entry={entry} title={title} />
 			{layout.groups.length > 0 && <select aria-label={"Move " + title + " to group"} title="Move agent to group"
 				value={groupFor(entry)} onChange={event => move(entry, event.target.value)}>
 				<option value="">Ungrouped</option>
