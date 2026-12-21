@@ -326,7 +326,9 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 			continue
 		}
 
-		if hasRec && rec.fingerprint == eval.fingerprint && (triggerFailureCode(rec.decision.Code) || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
+		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" ||
+			rec.decision.Code == "trigger_paused" && c.pausedTriggerLocked(id, eval.triggerKey) != nil ||
+			(eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered") {
 			c.mu.Unlock()
 			return rec.decision, true, nil
 		}
@@ -406,7 +408,6 @@ func (c *Coordinator) publishPausedTrigger(id domain.SessionID, key, fp string) 
 
 // pausedTriggerLocked returns the pause in force for id and key, or nil when a
 // start may be attempted. After the cooldown it admits one probe.
-
 func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *triggerStreak {
 	streak := c.failures[id]
 	if streak == nil || streak.key != key || streak.pausedAt.IsZero() {
