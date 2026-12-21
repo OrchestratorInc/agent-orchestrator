@@ -2045,7 +2045,9 @@ function isWorkerOperationFailed(error: unknown): boolean {
 // or the worker refreshes the owner's skills, every five minutes.
 const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
 // A worker that is busy (its request queue full, a slow answer) or between
-// states is asked again for about two minutes before the `/` menu says so.
+// states is asked again over about two minutes of backoff before the `/` menu
+// says so; a timeout also waits out the control plane's request timeout each
+// time, so a worker that never answers shows "Loading skills…" for 3 to 4 minutes.
 const SKILLS_BUSY_RETRIES = 8;
 const WORKER_BUSY_CODES: ReadonlySet<string> = new Set([
 	"WORKER_TIMEOUT", "TRANSPORT_TIMEOUT", "TOO_MANY_WORKER_REQUESTS", "INTERFACE_TRANSITION_IN_PROGRESS",
@@ -2056,8 +2058,7 @@ function isWorkerBusy(error: unknown): boolean {
 }
 function cloudSkillsFailureReason(error: unknown): string {
 	if (isWorkerBusy(error)) return appI18n.t("chat.composer.skillsWorkerBusy");
-	if (error instanceof CloudCpError && error.message.trim()) return error.message.trim();
-	return appI18n.t("chat.composer.skillsUnreachable");
+	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
 }
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter

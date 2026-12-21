@@ -115,14 +115,13 @@ export function ComposerSuggestMenu({
 
 			{failedNote && !loadingNote ? (
 				<div
-					role="status"
 					className={cn(
 						"flex min-h-8 items-center gap-2 py-1 pl-2 text-xs text-muted-foreground",
 						items.length > 0 && "mt-1 border-t border-border",
 					)}
 				>
 					<CircleAlert aria-hidden="true" className="size-icon-xs shrink-0 text-destructive" />
-					<span className="min-w-0 flex-1">{failedNote.text}</span>
+					<span role="status" className="min-w-0 flex-1">{failedNote.text}</span>
 					{failedNote.onRetry ? (
 						<Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={failedNote.onRetry}>
 							{failedNote.retryLabel}
