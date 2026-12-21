@@ -1638,6 +1638,7 @@ export function createBrowserViewHost(
       try {
         await entry.ready;
         if (normalizedURL) {
+          if (entry.pendingNavigation !== initialPending) return entry;
           const navigation = navigateEntry(entry, normalizedURL);
           // A failed load still yields a real, usable tab, exactly like
           // navigating an *existing* tab to a dead URL — navigateEntry sets
@@ -2838,6 +2839,9 @@ export function createBrowserViewHost(
     announce(readNavState(entry));
     try {
       if (owner?.hostId) await options.routeBrowserPartition?.(owner.profilePartition, owner.hostId);
+      if (entry.pendingNavigation !== pendingNavigation) {
+        return readNavState(entry);
+      }
       if (loadOptions) await entry.view.webContents.loadURL(href, loadOptions);
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
@@ -3461,7 +3465,7 @@ export function createBrowserViewHost(
     }
     if (command === "stop") {
       entry.navigatingUrl = undefined;
-      if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
+      entry.pendingNavigation = undefined;
     }
     entry.driver().nav(command);
     if (command === "stop") pushTabsState(options, session);

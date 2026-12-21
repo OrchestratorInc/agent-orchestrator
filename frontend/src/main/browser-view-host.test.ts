@@ -8980,4 +8980,33 @@ describe("browser link loading state", () => {
 		);
 		expect(sent.filter((entry) => entry.channel === "browser:navState")).toHaveLength(0);
 	});
+
+	it("cancels a pending navigation awaiting routeBrowserPartition when Stop is invoked", async () => {
+		let finishRoute!: () => void;
+		const routeBrowserPartition = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishRoute = resolve;
+				}),
+		);
+		const { invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, {
+			routeBrowserPartition,
+		});
+		const { viewId } = (await invoke("browser:ensure", "remote:h_box:s1")) as BrowserNavState;
+		const tab = views[0]!;
+		tab.webContents.loadURL.mockClear();
+
+		const navPromise = invoke("browser:navigate", { viewId, url: "https://slow.remote.test/page" });
+		await vi.waitFor(() => expect(routeBrowserPartition).toHaveBeenCalledOnce());
+
+		const stopped = (await invoke("browser:stop", viewId)) as BrowserNavState;
+		expect(stopped.isLoading).toBe(false);
+		expect(stopped.pendingUrl).toBeUndefined();
+
+		finishRoute();
+		const settled = (await navPromise) as BrowserNavState;
+		expect(settled.isLoading).toBe(false);
+		expect(settled.pendingUrl).toBeUndefined();
+		expect(tab.webContents.loadURL).not.toHaveBeenCalled();
+	});
 });

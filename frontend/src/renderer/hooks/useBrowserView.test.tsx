@@ -3259,4 +3259,43 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		await nextFrame();
 		expect(bridge.setBounds).toHaveBeenCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: false }));
 	});
+
+	it("cancels optimistic openLink state and prevents navigation when stop is called while awaiting getTabs", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		let resolveTabs!: (value: BrowserTabsState) => void;
+		bridge.getTabs.mockImplementationOnce(
+			() =>
+				new Promise<BrowserTabsState>((resolve) => {
+					resolveTabs = resolve;
+				}),
+		);
+
+		let opening!: Promise<void>;
+		act(() => {
+			opening = result.current.openLink("https://slow.example.test/docs");
+		});
+		expect(result.current.navState.isLoading).toBe(true);
+		expect(result.current.navState.pendingUrl).toBe("https://slow.example.test/docs");
+
+		await act(async () => {
+			await result.current.stop();
+		});
+		expect(result.current.navState.isLoading).toBe(false);
+		expect(result.current.navState.pendingUrl).toBeUndefined();
+
+		await act(async () => {
+			resolveTabs({
+				viewId: "42:sess-1",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "", title: "", active: true }],
+			});
+			await opening;
+		});
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+		expect(bridge.selectTab).not.toHaveBeenCalled();
+	});
 });
