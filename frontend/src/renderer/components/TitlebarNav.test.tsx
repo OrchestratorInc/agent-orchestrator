@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -52,14 +52,13 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("keeps V2 Home beside the toggle in the traffic-light row and restores history when collapsed", () => {
+	it("puts V2 Home before the toggle in the traffic-light row and restores history when collapsed", () => {
 		const onHome = vi.fn();
 		const { container } = render(<TitlebarNav onHome={onHome} />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
 		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
-		expect(nav).toContainElement(screen.getByRole("button", { name: "Collapse sidebar" }));
 		const home = screen.getByRole("button", { name: "Go to home" });
-		expect(nav).toContainElement(home);
+		expect(within(nav).getAllByRole("button")).toEqual([home, screen.getByRole("button", { name: "Collapse sidebar" })]);
 		expect(home).toHaveTextContent("Orchestrator");
 		fireEvent.click(home);
 		expect(onHome).toHaveBeenCalledOnce();

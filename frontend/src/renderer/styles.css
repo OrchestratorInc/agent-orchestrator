@@ -5701,6 +5701,29 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	user-select: none;
 }
 
+[data-sidebar-controls] {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	width: var(--ao-sidebar-w, var(--size-sidebar-default));
+	padding-inline: calc(var(--space-3) + 1px);
+	left: 0;
+}
+
+[data-sidebar-controls="traffic-lights"] {
+	padding-left: calc(81px / var(--ao-window-zoom, 1) + var(--space-3) + 1px);
+}
+
+[data-sidebar-controls] > :last-child {
+	flex-shrink: 0;
+}
+
+.window-titlebar:has(> [data-sidebar-controls]) {
+	padding-left: 0;
+}
+
 .window-titlebar__toggle {
 	display: grid;
 	place-items: center;
@@ -9181,7 +9204,7 @@ html[data-new-desktop-ui] .native-fullscreen {
 }
 
 /* The utility inlines the theme's 8px, so the cluster's left is set here. */
-html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen {
+html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen:not([data-sidebar-controls]) {
 	left: var(--spacing-titlebar-cluster-left-fullscreen);
 }
 

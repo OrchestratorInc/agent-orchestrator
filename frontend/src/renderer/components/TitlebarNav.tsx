@@ -54,7 +54,7 @@ export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brand
   );
   return (
     <span
-      className="flex w-max min-w-0 select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
+      className="flex w-max max-w-full min-w-0 select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
       data-sidebar-brand=""
       ref={brandRef}
     >
@@ -95,6 +95,7 @@ export function TitlebarNav({
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
   const showBrand = isSidebarOpen;
+  const splitControls = Boolean(onHome && showBrand);
   // The sidebar's minimum width is measured from the brand label. Nudge the
   // sidebar's resize re-clamp so a stored or default width narrower than the
   // label grows to fit it. The label stays mounted while the sidebar is shut,
@@ -110,7 +111,7 @@ export function TitlebarNav({
     reclampPending.current = false;
     window.dispatchEvent(new Event("resize"));
   }, [showBrand]);
-  const chromeKey = `${isFullScreen}:${zoomFactor}`;
+  const chromeKey = `${isFullScreen}:${zoomFactor}:${Boolean(onHome)}`;
   const lastChromeKey = useRef(chromeKey);
   useEffect(() => {
     if (lastChromeKey.current === chromeKey) return;
@@ -143,7 +144,7 @@ export function TitlebarNav({
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!showBrand) return;
+    if (!showBrand || splitControls) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
     if (!sidebar || !brand) return;
@@ -164,28 +165,35 @@ export function TitlebarNav({
     observer.observe(sidebar);
     return () => {
       observer.disconnect();
+      brand.style.removeProperty("max-width");
     };
-  }, [isFullScreen, showBrand, zoomFactor]);
+  }, [isFullScreen, showBrand, splitControls, zoomFactor]);
+
+  const toggle = (
+    <TitlebarButton
+      label={
+        isSidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")
+      }
+      onClick={toggleSidebar}
+      shortcut="toggle-sidebar"
+    >
+      <PanelLeft className="size-icon-md" aria-hidden="true" />
+    </TitlebarButton>
+  );
 
   return (
     <nav
       aria-label={t("shell.titlebarNavLabel")}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
+      data-sidebar-titlebar={onHome ? "" : undefined}
+      data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
       data-slot="titlebar-nav"
     >
-      <TitlebarButton
-        label={
-          isSidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")
-        }
-        onClick={toggleSidebar}
-        shortcut="toggle-sidebar"
-      >
-        <PanelLeft className="size-icon-md" aria-hidden="true" />
-      </TitlebarButton>
+      {!splitControls && toggle}
       {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
           invisible no-drag hole in the window-drag region. */}
-      <div className="flex items-center">
+      <div className="flex min-w-0 items-center">
         <div
           aria-hidden={showBrand ? undefined : true}
           className="overflow-hidden"
@@ -222,6 +230,7 @@ export function TitlebarNav({
           </div>
         </div>
       </div>
+      {splitControls && toggle}
     </nav>
   );
 }

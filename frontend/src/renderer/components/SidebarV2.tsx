@@ -407,7 +407,6 @@ const SIDEBAR_DEFAULT_WIDTH = 240;
 /** Floor/ceiling for sidebar resize — pass the same values to useResizable. */
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_BRAND_TRAILING_GAP = 12;
 /** Narrowest the sidebar may get: SIDEBAR_MIN_WIDTH, widened to show the whole
  *  brand label. Measured, because the label's left edge moves with window zoom
  *  (the traffic-light reserve is divided by the zoom factor) and native
@@ -422,11 +421,18 @@ function sidebarMinWidth(): number {
 	// the titlebar clips the label to the sidebar, so the painted width would
 	// shrink the floor to whatever the sidebar already is.
 	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
+	const controls = brand.closest<HTMLElement>("[data-sidebar-controls]");
+	let trailing = 12;
+	if (controls) {
+		const style = getComputedStyle(controls);
+		trailing = (Number.parseFloat(style.columnGap) || 0) + (Number.parseFloat(style.paddingRight) || 0)
+			+ (controls.lastElementChild?.getBoundingClientRect().width ?? 0);
+	}
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
 	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
+		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + trailing + 1)
+		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + trailing);
 	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit, toolbar));
 }
 
@@ -900,6 +906,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			scope?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]') ?? null,
 			scope?.querySelector<HTMLElement>('[data-slot="sidebar-container"]') ?? null,
 			resizeAuxiliaryTargetRef?.current ?? null,
+			document.querySelector<HTMLElement>("[data-sidebar-titlebar]"),
 		];
 	}, [resizeAuxiliaryTargetRef]);
 	const {

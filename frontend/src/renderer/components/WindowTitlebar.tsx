@@ -115,33 +115,41 @@ export function WindowTitlebar({ onBack, onHome }: { onBack?: () => void; onHome
 
   if (!isWindows) return null;
 
+  const toggle = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Pressable
+          aria-label={
+            isSidebarOpen
+              ? t("shell.collapseSidebar")
+              : t("shell.expandSidebar")
+          }
+          className="window-titlebar__toggle"
+          onClick={toggleSidebar}
+          type="button"
+        >
+          <PanelLeft
+            aria-hidden="true"
+            className="window-titlebar__toggle-icon"
+          />
+        </Pressable>
+      </TooltipTrigger>
+      <TooltipContent shortcut="toggle-sidebar" side="bottom">
+        {isSidebarOpen
+          ? t("shell.collapseSidebar")
+          : t("shell.expandSidebar")}
+      </TooltipContent>
+    </Tooltip>
+  );
+
   return (
-    <header className="window-titlebar">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Pressable
-            aria-label={
-              isSidebarOpen
-                ? t("shell.collapseSidebar")
-                : t("shell.expandSidebar")
-            }
-            className="window-titlebar__toggle"
-            onClick={toggleSidebar}
-            type="button"
-          >
-            <PanelLeft
-              aria-hidden="true"
-              className="window-titlebar__toggle-icon"
-            />
-          </Pressable>
-        </TooltipTrigger>
-        <TooltipContent shortcut="toggle-sidebar" side="bottom">
-          {isSidebarOpen
-            ? t("shell.collapseSidebar")
-            : t("shell.expandSidebar")}
-        </TooltipContent>
-      </Tooltip>
-      {isSidebarOpen && onHome ? <TitlebarBrand onHome={onHome} /> : null}
+    <header className="window-titlebar" data-sidebar-titlebar={onHome ? "" : undefined}>
+      {isSidebarOpen && onHome ? (
+        <div data-sidebar-controls="plain">
+          <TitlebarBrand onHome={onHome} />
+          {toggle}
+        </div>
+      ) : toggle}
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex">
