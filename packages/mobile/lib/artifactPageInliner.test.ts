@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { CARD_PAGE_LIMITS, FULL_PAGE_LIMITS, inlineArtifactPage as inline, resolveArtifactReference, type ArtifactAssetLoader } from "./artifactPageInliner";
+import { CARD_PAGE_LIMITS, inlineArtifactPage as inline, LOCAL_PAGE_LIMITS, resolveArtifactReference, type ArtifactAssetLoader, type InlineLimits } from "./artifactPageInliner";
 
-const inlineArtifactPage = (html: string, pagePath: string, load: ArtifactAssetLoader) => inline(html, pagePath, load, "ao-1");
+/** `ao render`'s limits, as the viewer used before its pages kept their files on the phone. */
+const FULL_PAGE_LIMITS: InlineLimits = { name: "full", imageBytes: 10 << 20, pageBytes: 25 << 20 };
 
-function loader(files: Record<string, string>, images: Record<string, number> = {}): ArtifactAssetLoader & { dataUri: ReturnType<typeof vi.fn> } {
+const inlineArtifactPage = (html: string, pagePath: string, load: ArtifactAssetLoader) => inline(html, pagePath, load, "ao-1", FULL_PAGE_LIMITS);
+
+function loader(files: Record<string, string>, images: Record<string, number> = {}): ArtifactAssetLoader & { asset: ReturnType<typeof vi.fn> } {
 	return {
 		text: async (path) => files[path],
-		dataUri: vi.fn(async (path: string) => path in images ? { uri: `data:image/png;base64,${path}`, bytes: images[path]! } : undefined),
+		asset: vi.fn(async (path: string) => path in images ? { uri: `data:image/png;base64,${path}`, bytes: images[path]! } : undefined),
 	};
 }
 
@@ -15,7 +18,7 @@ describe("inlineArtifactPage", () => {
 		const load = loader({}, { "deck/thumbs/a.png": 10 });
 		const page = await inlineArtifactPage('<img src="thumbs/a.png" srcset="thumbs/a@2x.png 2x"><img src=\'./thumbs/a.png\'>', "deck/index.html", load);
 		expect(page.html).toBe('<img src="data:image/png;base64,deck/thumbs/a.png"><img src=\'data:image/png;base64,deck/thumbs/a.png\'>');
-		expect(load.dataUri).toHaveBeenCalledTimes(1);
+		expect(load.asset).toHaveBeenCalledTimes(1);
 		expect(page.skipped).toEqual([]);
 	});
 
@@ -51,7 +54,7 @@ describe("inlineArtifactPage", () => {
 		const page = await inline('<img src="logo.png"><img src="screenshot.png">', "index.html", load, "ao-1", CARD_PAGE_LIMITS);
 		expect(page.html).toBe('<img src="data:image/png;base64,logo.png"><img src="screenshot.png">');
 		expect(page.skipped).toEqual(["screenshot.png"]);
-		expect(load.dataUri).toHaveBeenCalledWith("screenshot.png", CARD_PAGE_LIMITS.imageBytes);
+		expect(load.asset).toHaveBeenCalledWith("screenshot.png", CARD_PAGE_LIMITS.imageBytes);
 	});
 
 	it("never rewrites code: inline and linked scripts keep their src and srcset text", async () => {
@@ -59,7 +62,7 @@ describe("inlineArtifactPage", () => {
 		const load = loader({ "app.js": 'document.body.innerHTML = \'<img src="logo.png" srcset="logo@2x.png 2x">\';' }, { "logo.png": 10 });
 		const page = await inlineArtifactPage(`${inlineScript}<script src="app.js"></script><img src="logo.png">`, "index.html", load);
 		expect(page.html).toBe(`${inlineScript}<script >document.body.innerHTML = '<img src="logo.png" srcset="logo@2x.png 2x">';</script><img src="data:image/png;base64,logo.png">`);
-		expect(load.dataUri).toHaveBeenCalledTimes(1);
+		expect(load.asset).toHaveBeenCalledTimes(1);
 	});
 
 	it("loads linked files side by side, and one file once while it loads", async () => {
@@ -67,12 +70,12 @@ describe("inlineArtifactPage", () => {
 		const finish: Array<() => void> = [];
 		const load: ArtifactAssetLoader = {
 			text: async () => undefined,
-			dataUri: (path) => new Promise((resolve) => {
+			asset: (path) => new Promise((resolve) => {
 				started.push(path);
 				finish.push(() => resolve({ uri: `data:${path}`, bytes: 1 }));
 			}),
 		};
-		const pending = inline('<img src="a.png"><img src="b.png"><img src="a.png"><img src="c.png">', "index.html", load, "ao-1");
+		const pending = inline('<img src="a.png"><img src="b.png"><img src="a.png"><img src="c.png">', "index.html", load, "ao-1", FULL_PAGE_LIMITS);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		// All three files started before any finished.
 		expect(started).toEqual(["a.png", "b.png", "c.png"]);
@@ -81,9 +84,51 @@ describe("inlineArtifactPage", () => {
 	});
 
 	it("leaves an image the loader declined to read as written", async () => {
-		const load: ArtifactAssetLoader = { text: async () => undefined, dataUri: async () => ({ uri: "", bytes: 5 << 20 }) };
+		const load: ArtifactAssetLoader = { text: async () => undefined, asset: async () => ({ uri: "", bytes: 5 << 20 }) };
 		const page = await inline('<img src="big.png">', "index.html", load, "ao-1", CARD_PAGE_LIMITS);
 		expect(page.html).toBe('<img src="big.png">');
+	});
+
+	it("counts a data: URI at every place it is written, so repeats can't take a page past its budget", async () => {
+		// One file, linked three times: each place holds the whole URI.
+		const uri = `data:image/png;base64,${"A".repeat(400)}`;
+		const load: ArtifactAssetLoader = { text: async () => undefined, asset: vi.fn(async () => ({ uri, bytes: 300 })) };
+		const limits: InlineLimits = { name: "t", imageBytes: 1000, pageBytes: 1000 };
+		const html = '<img src="logo.png"><img src="logo.png"><img src="logo.png">';
+		const page = await inline(html, "index.html", load, "ao-1", limits);
+		expect(page.html).toBe(`<img src="${uri}"><img src="${uri}"><img src="logo.png">`);
+		expect(page.html.length).toBeLessThanOrEqual(limits.pageBytes);
+		expect(page.skipped).toEqual(["logo.png"]);
+		expect(load.asset).toHaveBeenCalledTimes(1);
+	});
+
+	it("links a local copy by name wherever the page links the file, counting its size once", async () => {
+		const asset = vi.fn(async (path: string) => ({ uri: `f-${path}`, bytes: 60, local: true }));
+		const load: ArtifactAssetLoader = { text: async () => undefined, asset };
+		const html = '<img src="logo.png"><p style="background:url(logo.png)"></p><img src="logo.png"><video src="demo.mp4"></video><img src="extra.png">';
+		const limits: InlineLimits = { name: "t", imageBytes: 100, pageBytes: html.length + 150 };
+		const page = await inline(html, "index.html", load, "ao-1", limits);
+		// logo.png counts once (60), demo.mp4 60 more; extra.png would pass the budget.
+		expect(page.html).toBe('<img src="f-logo.png"><p style="background:url(f-logo.png)"></p><img src="f-logo.png"><video src="f-demo.mp4"></video><img src="extra.png">');
+		expect(page.skipped).toEqual(["extra.png"]);
+		expect(asset).toHaveBeenCalledWith("logo.png", 100);
+	});
+
+	it("keeps no local copy that finished past the page's budget", async () => {
+		// Both start side by side, each asked for up to what was left then.
+		const asset = vi.fn(async (path: string) => ({ uri: `f-${path}`, bytes: 90, local: true }));
+		const html = '<img src="a.png"><video src="big.mp4"></video>';
+		const limits: InlineLimits = { name: "t", imageBytes: 100, pageBytes: html.length + 150 };
+		const page = await inline(html, "index.html", { text: async () => undefined, asset }, "ao-1", limits);
+		expect(page.html).toBe('<img src="f-a.png"><video src="big.mp4"></video>');
+		expect(page.skipped).toEqual(["big.mp4"]);
+	});
+
+	it("lets the viewer's page take in a page of screenshots and a video, which the old limits cut", () => {
+		const screenshots = 4 * 8.2 * (1 << 20);
+		const video = 9 * (1 << 20);
+		expect(screenshots + video).toBeLessThan(LOCAL_PAGE_LIMITS.pageBytes);
+		expect(screenshots + video).toBeGreaterThan(FULL_PAGE_LIMITS.pageBytes);
 	});
 });
 

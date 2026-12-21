@@ -25,6 +25,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	header,
 	footer,
 	pickable,
+	leads,
 	onBrowseStep,
 	className,
 	children,
@@ -57,6 +58,8 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	footer?: ReactNode;
 	/** Whether a match can be picked. Search highlights, and Enter picks, the first one that can. */
 	pickable?: (model: T) => boolean;
+	/** Whether a match goes above the rest, as where the query names it outright. */
+	leads?: (model: T, query: string) => boolean;
 	/**
 	 * Called on ArrowLeft (-1) / ArrowRight (1) while browsing the list (not searching), e.g. to
 	 * switch agents without leaving the model list. Return false when nothing changes.
@@ -75,8 +78,10 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	const lowered = useMemo(() => models.map((model) => model.label.toLocaleLowerCase()), [models]);
 	const allMatches = useMemo(() => {
 		if (!normalizedQuery) return browse ?? models;
-		return models.filter((_, index) => lowered[index].includes(normalizedQuery));
-	}, [browse, models, lowered, normalizedQuery]);
+		const found = models.filter((_, index) => lowered[index].includes(normalizedQuery));
+		if (!leads) return found;
+		return [...found.filter((model) => leads(model, normalizedQuery)), ...found.filter((model) => !leads(model, normalizedQuery))];
+	}, [browse, models, lowered, normalizedQuery, leads]);
 
 	const initialLimit = useMemo(() => {
 		if (normalizedQuery) return MAX_SEARCH_RESULTS;

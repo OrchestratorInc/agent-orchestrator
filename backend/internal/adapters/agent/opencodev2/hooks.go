@@ -3,14 +3,13 @@ package opencodev2
 import (
 	"context"
 	_ "embed"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -37,28 +36,28 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	path := v2PluginPath(cfg.WorkspacePath)
 	managed, exists, err := managedV2Plugin(path, v2PluginSentinel)
 	if err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: inspect plugin: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: inspect plugin: %w", err)
 	}
 	if exists && !managed {
-		return fmt.Errorf("opencodev2.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
+		return errors.Errorf("opencodev2.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
 	}
 	if err := removeV2ManagedPlugin(filepath.Join(filepath.Dir(path), v1PluginFileName), v1PluginSentinel); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: remove managed OpenCode 1 plugin: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: remove managed OpenCode 1 plugin: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: create plugin dir: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: create plugin dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, []byte(v2PluginSource), 0o600); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: write plugin: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: write plugin: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(path), v2PluginFileName); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: gitignore: %w", err)
 	}
 	if err := opencode.InstallUsingAOSkill(cfg.WorkspacePath); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.InstallBugTriageSkill(opencode.SkillsDir(cfg.WorkspacePath)); err != nil {
-		return fmt.Errorf("opencodev2.GetAgentHooks: %w", err)
+		return errors.Errorf("opencodev2.GetAgentHooks: %w", err)
 	}
 	return nil
 }
@@ -73,13 +72,13 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		return errors.New("opencodev2.UninstallHooks: workspacePath is required")
 	}
 	if err := removeV2ManagedPlugin(v2PluginPath(workspacePath), v2PluginSentinel); err != nil {
-		return fmt.Errorf("opencodev2.UninstallHooks: remove plugin: %w", err)
+		return errors.Errorf("opencodev2.UninstallHooks: remove plugin: %w", err)
 	}
 	if err := opencode.UninstallUsingAOSkill(workspacePath); err != nil {
-		return fmt.Errorf("opencodev2.UninstallHooks: %w", err)
+		return errors.Errorf("opencodev2.UninstallHooks: %w", err)
 	}
 	if err := hookutil.UninstallBugTriageSkill(opencode.SkillsDir(workspacePath)); err != nil {
-		return fmt.Errorf("opencodev2.UninstallHooks: %w", err)
+		return errors.Errorf("opencodev2.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -94,7 +93,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	managed, _, err := managedV2Plugin(v2PluginPath(workspacePath), v2PluginSentinel)
 	if err != nil {
-		return false, fmt.Errorf("opencodev2.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("opencodev2.AreHooksInstalled: %w", err)
 	}
 	return managed, nil
 }

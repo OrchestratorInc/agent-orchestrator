@@ -46,6 +46,18 @@ WHERE session_id = ? AND provider = ?
 ORDER BY bound_at DESC
 LIMIT 1;
 
+-- name: RunningAgentAccounts :many
+SELECT DISTINCT CAST(COALESCE(
+    (SELECT a.account_id FROM session_agent_accounts a
+     WHERE a.session_id = s.id AND a.provider = sqlc.arg(provider)
+     ORDER BY a.bound_at DESC LIMIT 1),
+    (SELECT account_id FROM agent_account_defaults WHERE provider = sqlc.arg(provider)),
+    sqlc.arg(device_id)
+) AS TEXT) AS account_id
+FROM sessions s
+WHERE s.harness = sqlc.arg(harness) AND s.is_terminated = 0 AND s.is_task_preparation = 0
+  AND s.hibernated_at IS NULL AND s.activity_state <> 'exited';
+
 -- Only a known source-time binding can prove that a turn used another account.
 -- harness and provider are one account provider and the harness it signs in;
 -- the store asks once per provider, so the mapping lives only in Go.

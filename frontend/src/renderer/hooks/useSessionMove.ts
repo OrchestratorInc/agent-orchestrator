@@ -9,6 +9,7 @@ import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
@@ -26,6 +27,9 @@ import type { WorkspaceSession } from "../types/workspace";
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
 
 export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
+
+/** The daemon's refusal when origin turns down the Git credentials of the machine it runs on. */
+const MOVE_ORIGIN_AUTH = "MOVE_ORIGIN_AUTH";
 
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
@@ -71,6 +75,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
+	// A remote host's refusals and silence name the host, not "this computer".
+	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
+	const sourceErrorText = (code: string | undefined, message: string): string =>
+		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -110,7 +118,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -129,7 +137,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		queryKey: ["move-source-repo", sourceHost, session.workspaceId],
 		queryFn: async () => {
 			const project = (await clientForSessionHost(sourceHost).GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } })).data?.project;
-			return { key: repoKey(projectRepo(project)), name: projectField(project, "name"), defaultBranch: projectField(project, "defaultBranch") };
+			return { key: repoKey(projectRepo(project)), ...canonicalGitHubRepo(project), name: projectField(project, "name"), defaultBranch: projectField(project, "defaultBranch") };
 		},
 	});
 	// What the move would push now, or why it cannot move.
@@ -152,17 +160,26 @@ export function useSessionMove(session: WorkspaceSession) {
 	const authenticated = userId !== "";
 	const orgPending = authenticated && !org && Boolean(orgLoading);
 	const connections = useProviderConnections(signedIn);
-	const repo = sourceRepo.data?.key ?? "";
+	// The repository as GitHub names it now. An origin still written with an
+	// old owner or name (the repository was renamed or transferred) reaches the
+	// same repository, which Cloud and its GitHub App know by the current name.
+	const originKey = sourceRepo.data?.key ?? "";
+	const repo = sourceRepo.data?.canonicalKey || originKey;
+	const repoKeys = new Set([originKey, repo].filter(Boolean));
 	const repoName = repo.split("/").slice(1).join("/");
-	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKey(candidate.repositoryUrl) === repo) : undefined;
+	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKeys.has(repoKey(candidate.repositoryUrl))) : undefined;
 	// Cloud has no project for this GitHub repository: the move connects the
 	// repository to Cloud first, through the organization's GitHub App.
 	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && repo.startsWith("github.com/");
 	// Checked before anything is pushed, so the dialog can offer to connect
 	// GitHub instead of failing after the push.
 	const githubRepos = useCloudGitHubAppRepositories(org?.id, needsProject && !finishing, { retry: false });
+	// By GitHub's repository id first, which survives a rename the App's list
+	// has not caught up with, then by name.
+	const canonicalId = sourceRepo.data?.canonicalId;
 	const grant = needsProject
-		? githubRepos.data?.find((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === repo)
+		? (canonicalId ? githubRepos.data?.find((candidate) => candidate.githubRepositoryId === canonicalId) : undefined) ??
+			githubRepos.data?.find((candidate) => repoKeys.has(repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`)))
 		: undefined;
 	const githubPending = needsProject && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
 	// The plan is read before anything moves: without one Cloud refuses the
@@ -180,9 +197,9 @@ export function useSessionMove(session: WorkspaceSession) {
 	// who still has a GitHub token saved in Cloud from before the App.
 	const newProject: MoveNewProject | undefined = !loading && !githubPending && needsProject
 		? grant
-			? { kind: "github", repositoryKey: repo, request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
+			? { kind: "github", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
 			: hasSavedGitHubToken(connections.data)
-				? { kind: "token", repositoryKey: repo, request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
+				? { kind: "token", repositoryKey: repo, repositoryKeys: [...repoKeys], request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
 				: undefined
 		: undefined;
 	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
@@ -225,7 +242,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: preview.error
-									? preview.error.message
+									? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message)
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
 										: newProject?.kind === "token" && !defaultBranch
@@ -242,6 +259,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Secret environment files the move leaves on this computer.
 	const withheld = preview.data?.withheld ?? [];
 	const transcript = preview.data?.transcript;
+	// Artifact files live outside the worktree, so they stay behind too.
+	const artifacts = preview.data?.artifacts;
 	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
@@ -264,8 +283,9 @@ export function useSessionMove(session: WorkspaceSession) {
 					sessionId: session.id,
 					moveId,
 					target: { ...target, projectId },
+					...(artifacts ? { artifacts } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
-					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
+					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
 				{
 					source: clientForSessionHost(sourceHost),
@@ -275,9 +295,11 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
-					onCreate: ({ request, key, pushed }) => {
+					sourceErrorText,
+					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
+					onCreate: ({ request, key, pushed, artifacts }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, projectId: createdProject.current, accountId: userId,
 						});
 					},
 					...(carriesTranscript
@@ -303,7 +325,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
@@ -317,11 +339,24 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
-		target, changes, withheld, transcript, carriesTranscript, start,
+		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
+		target, changes, withheld, transcript, artifacts, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};
+}
+
+/**
+ * GitHub's current key and repository id for a project whose github.com
+ * origin was renamed or transferred, as the daemon resolves it
+ * (canonicalRepo, canonicalRepoId); empty while it has not.
+ */
+export function canonicalGitHubRepo(project: object | undefined): { canonicalKey: string; canonicalId?: string } {
+	const fields = (project ?? {}) as Record<string, unknown>;
+	const fullName = typeof fields.canonicalRepo === "string" ? fields.canonicalRepo : "";
+	const key = fullName && repoKey(projectRepo(project)).startsWith("github.com/") ? repoKey(`https://github.com/${fullName}`) : "";
+	const id = typeof fields.canonicalRepoId === "number" && fields.canonicalRepoId > 0 ? String(fields.canonicalRepoId) : undefined;
+	return { canonicalKey: key, ...(key && id ? { canonicalId: id } : {}) };
 }
 
 /** A project's origin URL; a project the daemon could not resolve has none. */

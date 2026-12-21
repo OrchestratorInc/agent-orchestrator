@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { PRIVACY_PANES, type PrivacyGuideAppearance, type PrivacyGuideTarget, type PrivacyPane } from "../../../main/privacy-guide";
+import { computerUseRunsElsewhereQueryKey, computerUseStatusQueryKey } from "../../hooks/useComputerUseRunsElsewhere";
 import { useSettings, useUpdateComputerUse } from "../../hooks/useSettings";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -13,14 +14,14 @@ import { useResolvedTheme } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import type { InstallJob } from "./installState";
-import { RemoteComputerUseSection } from "./RemoteComputerUseSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 type ComputerUseStatus = components["schemas"]["ComputerUseStatus"];
 type PermissionState = components["schemas"]["ComputerUsePermissions"]["accessibility"];
 
-export const computerUseStatusQueryKey = ["computer-use", "status"] as const;
+export { computerUseStatusQueryKey };
 const appPrivacyQueryKey = ["computer-use", "app-privacy"] as const;
 const installJobQueryKey = ["system-install", "cua-driver"] as const;
 const JOB_POLL_MS = 1_500;
@@ -61,6 +62,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 	// it never sits beside System Settings with grants nobody updates.
 	const mounted = useRef(true);
 	const guideOpened = useRef(false);
+	const lendGen = useRef(0);
 	// The grants each app's guide was last given. A failed read sends these
 	// instead, so a guide closed from its own side still ends the polling.
 	const lastGranted = useRef<Partial<Record<PrivacyGuideTarget, Record<PrivacyPane, boolean>>>>({});
@@ -72,9 +74,38 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 			guideOpened.current = false;
 		};
 	}, []);
+	useEffect(
+		() => aoBridge.remotes.onLendChanged(() => {
+			lendGen.current += 1;
+			void queryClient.invalidateQueries({ queryKey: computerUseStatusQueryKey });
+			void queryClient.invalidateQueries({ queryKey: computerUseRunsElsewhereQueryKey, refetchType: "none" });
+		}),
+		[queryClient],
+	);
+	const captureRunsElsewhereGuard = () => ({
+		lendGen: lendGen.current,
+		summaryUpdateCount: queryClient.getQueryState(computerUseRunsElsewhereQueryKey)?.dataUpdateCount ?? 0,
+	});
+	const syncRunsElsewhere = (data: ComputerUseStatus, guard: { lendGen: number; summaryUpdateCount: number }) => {
+		if (!mounted.current || lendGen.current !== guard.lendGen) return;
+		const summaryUpdateCount = queryClient.getQueryState(computerUseRunsElsewhereQueryKey)?.dataUpdateCount ?? 0;
+		if (summaryUpdateCount === guard.summaryUpdateCount) {
+			queryClient.setQueryData(computerUseRunsElsewhereQueryKey, data);
+		}
+	};
 	const status = useQuery({
 		queryKey: computerUseStatusQueryKey,
-		queryFn: fetchStatus,
+		queryFn: async () => {
+			const guard = captureRunsElsewhereGuard();
+			const data = await fetchStatus();
+			syncRunsElsewhere(data, guard);
+			if (mounted.current && lendGen.current !== guard.lendGen) {
+				window.setTimeout(() => {
+					if (mounted.current) void queryClient.invalidateQueries({ queryKey: computerUseStatusQueryKey });
+				}, 0);
+			}
+			return data;
+		},
 		// A permission request waits on the user in System Settings; follow it.
 		refetchInterval: (query) => (query.state.data?.permissions?.granting || guiding === "cuaDriver" ? GRANT_POLL_MS : false),
 	});
@@ -132,10 +163,18 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 		if (error || !data) throw apiErrorException(error);
 		queryClient.setQueryData(installJobQueryKey, data);
 	});
+	const setStatus = (data: ComputerUseStatus, guard: { lendGen: number; summaryUpdateCount: number }) => {
+		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		syncRunsElsewhere(data, guard);
+		if (mounted.current && lendGen.current !== guard.lendGen) {
+			void queryClient.invalidateQueries({ queryKey: computerUseStatusQueryKey });
+		}
+	};
 	const startService = () => run("start", async () => {
+		const guard = captureRunsElsewhereGuard();
 		const { data, error } = await apiClient.POST("/api/v1/computer-use/daemon/start");
 		if (error || !data) throw apiErrorException(error);
-		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		setStatus(data, guard);
 	});
 	const showGuide = async (target: PrivacyGuideTarget, granted: Record<PrivacyPane, boolean>) => {
 		guideOpened.current = true;
@@ -166,9 +205,10 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 		setGuiding(target);
 	};
 	const grant = () => run("grant", async () => {
+		const guard = captureRunsElsewhereGuard();
 		const { data, error } = await apiClient.POST("/api/v1/computer-use/permissions/grant");
 		if (error || !data) throw apiErrorException(error);
-		queryClient.setQueryData(computerUseStatusQueryKey, data);
+		setStatus(data, guard);
 		// The request lists CuaDriver in System Settings; point the user at it.
 		if (data.permissions) await showGuide("cuaDriver", grantedMap(data.permissions));
 	});
@@ -236,7 +276,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 
 	const driverAction = installing ? (
 		<span role="status" className="inline-flex items-center gap-1.5 text-xs text-settings-muted">
-			<LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 			{t(installed ? "settings.computerUse.updating" : "settings.computerUse.installing")}
 		</span>
 	) : manualCommand ? (
@@ -278,8 +318,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 						{/* A running service needs no row; only its absence is worth reporting. */}
 						{current.daemon !== "running" ? (
 							<SettingsRow label={t("settings.computerUse.service")} description={<span className="text-error">{t("settings.computerUse.serviceNotRunning")}</span>}>
-								<Button type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
-									{action === "start" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+								<Button loading={action === "start"} loadingLabel={t("remote.starting")} type="button" size="sm" variant="ghost" disabled={action !== null} onClick={() => void startService()}>
 									{t("settings.computerUse.start")}
 								</Button>
 							</SettingsRow>
@@ -323,7 +362,10 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 				</div>
 			) : null}
 
-			<RemoteComputerUseSection installed={installed} titleHidden={titleHidden} />
+			{current?.runsOn ? (
+				<p className="px-(--settings-row-inset) text-xs text-settings-muted">{t("settings.computerUse.runsOnElsewhere", { name: current.runsOn })}</p>
+			) : null}
+			<OtherComputersSection kind="screen" titleHidden={titleHidden} />
 
 			{/* Agents' own computer use (Claude Code's, Codex's) runs as Orchestrator,
 			    so macOS checks Orchestrator's grants, not Cua Driver's. */}
@@ -383,14 +425,13 @@ function isMac(): boolean {
 	return document.documentElement.dataset.aoPlatform === "darwin";
 }
 
-/** The macOS permissions row's only control: a gear, spinning while state loads or System Settings is waited on. */
+/** The macOS permissions row's only control: a gear, replaced by a spinner while state loads or System Settings is waited on. */
 function PermissionsGear({ label: labelOverride, busy, disabled, onClick }: { label?: string; busy: boolean; disabled: boolean; onClick: () => void }) {
 	const { t } = useTranslation();
 	const label = labelOverride ?? t("settings.computerUse.openPermissions");
 	return (
-		<Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled || busy} onClick={onClick} className="relative">
+		<Button loading={busy} type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
 			<Settings aria-hidden="true" />
-			{busy ? <LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-settings-muted" aria-hidden="true" /> : null}
 		</Button>
 	);
 }

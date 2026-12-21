@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import { boardSearchText, filterBoardSessions } from "./board-search";

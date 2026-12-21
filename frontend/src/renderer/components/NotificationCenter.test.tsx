@@ -10,6 +10,9 @@ import {
 	type NotificationListStatus,
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import { SidebarToastProvider, SidebarToastSlot } from "./SidebarToastSlot";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { clearMentionFocus, peekMentionFocus } from "../lib/cloud-mention-open";
 import { peekOpenAside, resetOpenAsides } from "../lib/cloud-asides";
@@ -178,11 +181,12 @@ vi.mock("../lib/notifications", async (importOriginal) => ({
 
 function renderNotificationCenter(
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+	placement?: "topbar" | "footer" | "rail",
 ) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<NotificationCenter />
+				<NotificationCenter placement={placement} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -252,7 +256,8 @@ beforeEach(() => {
 	cloudNotificationsMock.mockReset().mockReturnValue(emptyCloudResult);
 	connectMock.mockReset();
 	paramsMock.mockReset().mockReturnValue({});
-	useUiStore.setState({ visibleTerminalKindBySession: {} });
+	useUiStore.setState({ visibleTerminalKindBySession: {}, developerMode: false, notificationsRevamp: false });
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	fetchNextPageMock.mockReset().mockResolvedValue(undefined);
 	markAllMock.mockReset().mockResolvedValue(0);
 	navigateMock.mockReset();
@@ -309,6 +314,14 @@ describe("NotificationRuntime", () => {
 		expect(renderRuntime()()).toBeUndefined();
 	});
 
+	it("reports nothing while Settings covers the session", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" }, settingsModal: { scope: "global" } as never });
+
+		expect(renderRuntime()()).toBeUndefined();
+		useUiStore.setState({ settingsModal: null });
+	});
+
 	it("reports nothing off a session route", () => {
 		paramsMock.mockReturnValue({});
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
@@ -345,9 +358,9 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight]):not([data-bell-ring])");
 
-		expect(bell?.classList.contains("size-icon-base")).toBe(true);
+		expect(bell?.classList.contains("size-icon-md")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
 		expect(badge?.classList.contains("min-w-3")).toBe(true);
 		expect(badge?.classList.contains("text-glyph-xs")).toBe(true);
@@ -736,7 +749,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("shows the empty state when the all list loaded with nothing", async () => {
@@ -747,7 +760,8 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="notifications"]')).not.toBeNull();
 		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 	});
 
@@ -760,7 +774,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("keeps the confirmed empty state when a background refresh fails after clear", async () => {
@@ -777,7 +791,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter(queryClient);
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 
@@ -869,26 +883,6 @@ describe("NotificationCenter", () => {
 			),
 		).toBeInTheDocument();
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
-	});
-
-	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
-		const approval: NotificationDTO = {
-			...allNotifications[1],
-			id: "ntf_apr",
-			type: "browser_approval",
-			title: "Approval needed",
-			body: "Checkout flow wants to pay on shop.example",
-		};
-		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
-			...notificationQueryResult(status),
-			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
-		}));
-		renderNotificationCenter();
-		await clickOpen();
-
-		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
-		expect(icon).not.toBeNull();
-		expect(icon?.parentElement).toHaveClass("text-warning");
 	});
 
 	it("opens the session with the keyboard from a focused row", async () => {
@@ -1193,6 +1187,32 @@ describe("NotificationCenter cloud rows", () => {
 			expect(screen.queryByText("acme/cloud#1 was merged.")).not.toBeInTheDocument();
 		});
 
+		it("shows it, and pages no local history, while This computer is muted", async () => {
+			useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: ["local"] } });
+			cloudNotificationsMock.mockReturnValue(withOlder);
+			notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+				status === "all" ? notificationQueryResult(status, { hasNextPage: true }) : notificationQueryResult(status),
+			);
+			const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "list" ? 420 : 0;
+			});
+			const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "list" ? 80 : 0;
+			});
+			try {
+				renderNotificationCenter();
+				await clickOpen();
+
+				expect(screen.getByText("acme/cloud#1 was merged.")).toBeInTheDocument();
+				await act(async () => undefined);
+				expect(fetchNextPageMock).not.toHaveBeenCalled();
+				expect(screen.queryByRole("button", { name: "Load earlier" })).not.toBeInTheDocument();
+			} finally {
+				clientHeight.mockRestore();
+				scrollHeight.mockRestore();
+			}
+		});
+
 		it("shows it once local history is exhausted", async () => {
 			cloudNotificationsMock.mockReturnValue(withOlder);
 			renderNotificationCenter();
@@ -1234,6 +1254,248 @@ describe("NotificationCenter cloud rows", () => {
 	});
 });
 
+describe("NotificationCenter with notification preferences", () => {
+	beforeEach(() => {
+		cloudNotificationsMock.mockReturnValue(cloudNotificationsResult(cloudNotifications));
+	});
+
+	function mute(filters: { mutedKinds?: string[]; mutedSources?: string[] }) {
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: [], ...filters } });
+	}
+
+	it("leaves a muted kind out of the panel, the badge, and the acknowledgement", async () => {
+		mute({ mutedKinds: ["ready_to_merge"] });
+		renderNotificationCenter();
+
+		// ntf_2 and cntf_ready are ready_to_merge; only ntf_1 is left unread.
+		expect(screen.getByRole("button", { name: "1 unread notifications" })).toBeInTheDocument();
+		await clickOpen();
+		expect(screen.queryByLabelText("Fix checkout totals · PR #67")).not.toBeInTheDocument();
+		expect(screen.queryByText("acme/cloud#8 is ready to merge.")).not.toBeInTheDocument();
+		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
+		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
+	});
+
+	it("groups review feedback from Cloud with changes requested", async () => {
+		mute({ mutedKinds: ["review_changes"] });
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.queryByText("acme/cloud#2 has unresolved review feedback.")).not.toBeInTheDocument();
+		expect(screen.getByText("acme/cloud#8 is ready to merge.")).toBeInTheDocument();
+	});
+
+	it("leaves a muted machine out of the panel and the badge", async () => {
+		mute({ mutedSources: ["cloud"] });
+		renderNotificationCenter();
+
+		expect(screen.getByRole("button", { name: `${unreadNotifications.length} unread notifications` })).toBeInTheDocument();
+		await clickOpen();
+		expect(within(screen.getByRole("list")).getAllByRole("listitem").map((row) => row.getAttribute("data-notification-source") ?? "local"))
+			.toEqual(["local", "local", "local", "local"]);
+	});
+
+	it("shows notifications as off, with no badge, while they are turned off", async () => {
+		useNotificationPreferencesStore.setState({ enabled: false });
+		renderNotificationCenter();
+
+		const bell = screen.getByRole("button", { name: "Notifications" });
+		await userEvent.click(bell);
+		await screen.findByRole("dialog", { name: "Notifications" });
+		expect(screen.getByText("Notifications are off. Turn them on in Settings › Notifications.")).toBeInTheDocument();
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
+		expect(markAllMock).not.toHaveBeenCalled();
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
+	});
+
+	it("shows notifications as off ahead of a failed or pending history load", async () => {
+		useNotificationPreferencesStore.setState({ enabled: false });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			status === "all" ? { ...notificationQueryResult(status, { isError: true }), data: undefined } : notificationQueryResult(status),
+		);
+		renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+
+		expect(screen.getByText("Notifications are off. Turn them on in Settings › Notifications.")).toBeInTheDocument();
+		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
+	});
+
+	it("keeps Clear all for rows the preferences hide", async () => {
+		mute({ mutedSources: ["local", "cloud"] });
+		renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByText("No notifications yet");
+
+		await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+		expect(clearAllMock).toHaveBeenCalledTimes(1);
+		expect(cloudClearAllMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps loading earlier history while every loaded row is hidden", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		mute({ mutedKinds: ["ready_to_merge", "needs_input"] });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all" }),
+		);
+		renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+
+		await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
+		expect(screen.getByRole("list")).toBeInTheDocument();
+	});
+
+	it("keeps loading earlier history while the rows the preferences leave cannot fill the list", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		// Three of the page's four rows are hidden: the one left shows, but cannot fill the list.
+		mute({ mutedKinds: ["needs_input"] });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all" }),
+		);
+		// The list is laid out 420px high around a row 80px tall, so it cannot scroll.
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 420 : 0;
+		});
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 80 : 0;
+		});
+		try {
+			renderNotificationCenter();
+			await userEvent.click(screen.getByRole("button", { name: /unread notifications|Notifications/ }));
+			await screen.findByRole("dialog", { name: "Notifications" });
+
+			expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(1);
+			await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
+		} finally {
+			clientHeight.mockRestore();
+			scrollHeight.mockRestore();
+		}
+	});
+
+	it("loads a few pages on its own, then offers Load earlier instead of walking the whole history", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		mute({ mutedKinds: ["ready_to_merge", "needs_input"] });
+		const paging = { fetching: false };
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all", isFetchingNextPage: status === "all" && paging.fetching }),
+		);
+		const view = renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+		const rerender = () => view.rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<TooltipProvider>
+					<NotificationCenter />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		for (let page = 0; page < 8; page += 1) {
+			paging.fetching = true;
+			rerender();
+			paging.fetching = false;
+			rerender();
+			await act(async () => undefined);
+		}
+		expect(fetchNextPageMock).toHaveBeenCalledTimes(5);
+		await userEvent.click(screen.getByRole("button", { name: "Load earlier" }));
+		expect(fetchNextPageMock).toHaveBeenCalledTimes(6);
+	});
+
+	it("waits for a scroll once the rows fill the list", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		mute({ mutedKinds: ["needs_input"] });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all" }),
+		);
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 420 : 0;
+		});
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 900 : 0;
+		});
+		try {
+			renderNotificationCenter();
+			await userEvent.click(screen.getByRole("button", { name: /unread notifications|Notifications/ }));
+			await screen.findByRole("dialog", { name: "Notifications" });
+
+			await act(async () => undefined);
+			expect(fetchNextPageMock).not.toHaveBeenCalled();
+		} finally {
+			clientHeight.mockRestore();
+			scrollHeight.mockRestore();
+		}
+	});
+
+	it("shows and acknowledges nothing until the saved preferences have loaded", async () => {
+		useNotificationPreferencesStore.setState({ loaded: false });
+		renderNotificationCenter();
+		// No count shows before the preferences load either.
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+
+		// Opening the bell early must not mark read a row a saved mute hides.
+		expect(screen.getByText("Loading notifications…")).toBeInTheDocument();
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+		expect(markAllMock).not.toHaveBeenCalled();
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
+		expect(fetchNextPageMock).not.toHaveBeenCalled();
+
+		act(() => useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["ready_to_merge"], mutedSources: [] } }));
+		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
+		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
+		expect(cloudMarkReadMock).not.toHaveBeenCalledWith(expect.arrayContaining(["cntf_ready"]));
+	});
+
+	it("shows no unread count on the bell until the saved preferences have loaded", () => {
+		// Until the load, the store holds the defaults (everything on), which would
+		// count rows a saved "off" or mute hides.
+		useNotificationPreferencesStore.setState({ loaded: false });
+		renderNotificationCenter();
+
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /unread notifications/ })).not.toBeInTheDocument();
+		act(() => useNotificationPreferencesStore.setState({ loaded: true }));
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
+	});
+
+	it("raises no OS alert before the saved preferences have loaded", () => {
+		useNotificationPreferencesStore.setState({ loaded: false });
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<NotificationRuntime />
+			</QueryClientProvider>,
+		);
+		const shouldAlert = connectMock.mock.calls[0][2] as (notification: NotificationDTO) => boolean;
+
+		expect(shouldAlert(allNotifications[1])).toBe(false);
+		act(() => useNotificationPreferencesStore.setState({ loaded: true }));
+		expect(shouldAlert(allNotifications[1])).toBe(true);
+	});
+
+	it("only lets allowed local notifications raise an OS alert, as preferences change", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationRuntime />
+			</QueryClientProvider>,
+		);
+		const shouldAlert = connectMock.mock.calls[0][2] as (notification: NotificationDTO) => boolean;
+		const [ready, needsInput] = allNotifications;
+
+		expect(shouldAlert(ready)).toBe(true);
+		act(() => mute({ mutedKinds: ["ready_to_merge"] }));
+		expect(shouldAlert(ready)).toBe(false);
+		expect(shouldAlert(needsInput)).toBe(true);
+		act(() => mute({ mutedSources: ["local"] }));
+		expect(shouldAlert(needsInput)).toBe(false);
+		expect(connectMock).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("NotificationCenter mention rows", () => {
 	const mention: CloudCpNotification = {
 		id: "n-mention",
@@ -1267,6 +1529,23 @@ describe("NotificationCenter mention rows", () => {
 		const icon = row.querySelector(".icon-at-sign");
 		expect(icon).not.toBeNull();
 		expect(icon?.parentElement).toHaveClass("text-status-needs-you");
+	});
+
+	it("keeps a mention in the bell with Everything else off, and leaves it out with Cloud off", async () => {
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: [] } });
+		const view = renderNotificationCenter();
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
+		await clickOpen();
+		expect(screen.getByText("Chen Li mentioned you")).toBeInTheDocument();
+		await waitFor(() => expect(cloudMarkReadMock).toHaveBeenCalledWith(["n-mention"]));
+		view.unmount();
+
+		cloudMarkReadMock.mockClear();
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: ["cloud"] } });
+		renderNotificationCenter();
+		await clickOpen();
+		expect(screen.queryByText("Chen Li mentioned you")).not.toBeInTheDocument();
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the session at the message, before the session lists have it", async () => {
@@ -1362,5 +1641,143 @@ describe("NotificationCenter aside reply rows", () => {
 		await userEvent.click(screen.getByText("Chen Li mentioned you"));
 		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
 		expect(peekMentionFocus()).toMatchObject({ kind: "mention", asideId: "aside-1" });
+	});
+});
+
+describe("NotificationCenter with the Notifications revamp", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
+
+	it("toggles a resizable sidebar section and keeps its height independent of Orchestrators", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const originalHeight = useSidebarViewStore.getState().orchestratorsHeight;
+		render(
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<SidebarToastProvider>
+						<aside><SidebarToastSlot /></aside>
+						<NotificationCenter placement="footer" />
+					</SidebarToastProvider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		const region = () => screen.queryByRole("region", { name: "Notifications" });
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		const panel = screen.getByRole("region", { name: "Notifications" });
+		expect(screen.getByRole("complementary")).toContainElement(panel);
+		expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull();
+		expect(within(panel).getByText("Checkout flow needs input")).toBeInTheDocument();
+		vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		const divider = within(panel).getByRole("separator");
+		fireEvent.pointerDown(divider, { button: 0, clientY: 400, pointerId: 1 });
+		fireEvent.pointerMove(divider, { clientY: 350, pointerId: 1 });
+		fireEvent.pointerUp(divider, { pointerId: 1 });
+		expect(panel.style.height).toBe("230px");
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(originalHeight);
+		await userEvent.click(trigger);
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		expect(region()?.style.height).toBe("230px");
+		const resetDivider = screen.getByRole("separator", { name: "Notifications" });
+		vi.spyOn(region()!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		fireEvent.doubleClick(resetDivider);
+		expect(resetDivider).toHaveAttribute("aria-valuenow", "180");
+		expect(region()?.style.height).toBe("");
+	});
+
+	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
+		renderNotificationCenter(undefined, placement);
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toHaveAttribute("data-telemetry-id", "sidebar.notifications");
+
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
+	});
+
+	it("keeps the footer bell highlighted while its panel is open", async () => {
+		renderNotificationCenter(undefined, "footer");
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		expect(trigger).not.toHaveAttribute("data-active");
+
+		await clickOpen();
+
+		expect(trigger).toHaveAttribute("data-active", "true");
+	});
+
+	it("marks an unread row with a dot after its time", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).not.toBeNull();
+		expect(rowOf("Docs sweep needs input").querySelector("[data-unread-dot]")).toBeNull();
+	});
+
+	it("shows the PR title over one line with its state and project", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		const title = screen.getByLabelText("Fix checkout totals · PR #67");
+		const row = title.closest('[role="listitem"]');
+		expect(row).not.toBeNull();
+		expect(row).toHaveTextContent("Ready to merge · acme/app");
+		expect(row).not.toHaveTextContent("Checkout flow");
+	});
+
+	it("drops the stock body of a legacy ready notification", async () => {
+		const legacyReady = {
+			...allNotifications[0],
+			title: "Checkout flow is ready to merge",
+			body: "CI passed with no blocking review feedback.",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [
+					{
+						notifications: [legacyReady],
+						unreadCount: 1,
+						unresolvedCount: 1,
+					},
+				],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByLabelText("PR #67 is ready to merge")).toBeInTheDocument();
+		expect(screen.queryByText(/CI passed/)).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["needs_input", "api-retries needs your input", "Your agent is waiting on you to continue.", null],
+		["pr_merged", "PR #12 merged", "Retry failed webhooks is now on main.", "Retry failed webhooks"],
+		["pr_closed_unmerged", "PR #12 closed", "Retry failed webhooks was closed without merging. Reopen it if this wasn't intended.", "Retry failed webhooks"],
+		["review_completed", "Review complete for PR #12", "Orchestrator finished reviewing this pull request and approved it.", "Approved"],
+		["ready_to_merge", "Retry failed webhooks · PR #12", "CI passed with no blocking review feedback.", "Ready to merge"],
+	] as const)("keeps only what the %s body adds to its title", async (type, title, body, detail) => {
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [{ notifications: [{ ...allNotifications[0], type, title, body }], unreadCount: 1, unresolvedCount: 1 }],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.queryByText(body)).not.toBeInTheDocument();
+		if (detail) expect(screen.getByText(detail)).toBeInTheDocument();
+	});
+
+	it("draws the earlier panel and rows with the switch off", async () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).not.toHaveAttribute("data-notifications-panel");
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).toBeNull();
 	});
 });

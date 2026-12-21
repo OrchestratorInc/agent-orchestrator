@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { peekSessionSearchReveal, resetSessionSearchReveals } from "../lib/session-search-reveal";
 import { sessionUiKey } from "../lib/hosts";
@@ -100,7 +101,6 @@ const ctx = vi.hoisted(() => {
 	];
 	return {
 		params: {} as { hostId?: string; projectId?: string; sessionId?: string },
-		enabled: true,
 		workspaces,
 		// The mocked route and workspace hooks subscribe here, as the real ones
 		// subscribe to the router and the query cache, so the memoized palette
@@ -133,11 +133,6 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.enabled,
-	useAppVersion: () => "0.0.0-test",
-}));
-
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		client: { searchWorkspaceReview: cloudSearchMock, searchChats: cloudChatSearchMock },
@@ -147,12 +142,21 @@ vi.mock("../hooks/useCloudCp", () => ({
 	}),
 }));
 
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[], remoteWorkspaces: [] as WorkspaceSummary[] }));
+vi.mock("../hooks/useAllArtifacts", () => ({
+	useAllArtifacts: (options?: { enabled?: boolean }) => {
+		artifactGroups.enabled.push(options?.enabled !== false);
+		return { groups: artifactGroups.current, remote: { data: artifactGroups.remoteWorkspaces } };
+	},
+}));
+
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: (options: { subscribed?: boolean }) => {
 		useSyncExternalStore(subscribeCtx, ctxVersion);
 		workspaceSubscriptionMock(options);
 		return { data: ctx.workspaces };
 	},
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
 }));
 
@@ -278,8 +282,8 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 };
 
 beforeEach(() => {
+	artifactGroups.remoteWorkspaces = [];
 	ctx.params = {};
-	ctx.enabled = true;
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
 	delete ctx.workspaces[0].kind;
@@ -385,19 +389,72 @@ describe("CommandPalette gating", () => {
 
 	it("subscribes to workspace updates only while open", () => {
 		renderPalette();
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: false });
+		expect(workspaceSubscriptionMock).not.toHaveBeenCalled();
 
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
+		expect(workspaceSubscriptionMock).toHaveBeenCalledWith({ subscribed: true });
 	});
 
-	it("renders nothing and binds no shortcut on a disabled (stable) build", () => {
-		ctx.enabled = false;
+	it("opens the root command palette on Cmd+K after Quick Open closes and unmounts", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([]);
 		renderPalette();
-		pressKey({ key: "k", metaKey: true });
-		expect(paletteInput()).toBeNull();
-		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
+
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		await screen.findByPlaceholderText("Search files");
+
+		act(() => useUiStore.getState().setCommandPaletteOpen(false));
+		await new Promise((resolve) => window.setTimeout(resolve, 350));
+
+		act(() => appShortcutBus.emit({ id: "command-palette" }));
+		await screen.findByPlaceholderText(/search sessions/i);
+		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
 	});
+
+	it("finds artifacts by name while searching and opens the picked one's preview", async () => {
+		artifactGroups.current = [{
+			id: "proj-1",
+			name: "app",
+			isScratchpad: false,
+			cloud: false,
+			rows: [
+				{ path: "out/pricing-analysis.html", name: "pricing-analysis.html", kind: "html", updatedAt: "2026-12-01T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-notes", sessionTitle: "Notes", projectId: "proj-1" },
+				{ path: "out/report.md", name: "report.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-acme", sessionTitle: "Quarterly review", projectId: "proj-1", hostId: "studio" },
+				{ path: "pricing-site/index.html", name: "pricing-site", kind: "html", updatedAt: "2026-12-03T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1", bundle: { path: "pricing-site", fileCount: 3 } },
+			],
+		}];
+		artifactGroups.enabled = [];
+		renderPalette();
+		// Closed, the palette reads no artifacts.
+		expect(artifactGroups.enabled.every((enabled) => !enabled)).toBe(true);
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+		// Nothing typed lists no artifacts.
+		expect(screen.queryByText(rowTitle("pricing-analysis.html"))).toBeNull();
+
+		fireEvent.change(input, { target: { value: "pricing" } });
+		const row = await screen.findByText(rowTitle("pricing-analysis.html"));
+		expect(artifactGroups.enabled.at(-1)).toBe(true);
+		// A bundle opens on the Artifacts page, so it is offered here though it can't be attached.
+		expect(screen.getByText(rowTitle("pricing-site"))).toBeTruthy();
+		expect(screen.getByText("Artifacts")).toBeTruthy();
+		expect(screen.queryByText(rowTitle("notes.md"))).toBeNull();
+
+		fireEvent.click(row);
+		await waitFor(() => expect(useUiStore.getState().isCommandPaletteOpen).toBe(false));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/artifacts" });
+		expect(useArtifactsViewStore.getState().openArtifact).toMatchObject({ row: { name: "pricing-analysis.html" }, projectName: "app" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+
+		// A session title matches too, inside a word, and a remote host's row names its machine.
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "uarterl" } });
+		expect(await screen.findByText(rowTitle("report.md"))).toBeTruthy();
+		expect(screen.getByText("studio")).toBeTruthy();
+		artifactGroups.current = [];
+	});
+
 });
 
 /** Answers the palette's searches: file names, file contents and chats. */
@@ -1226,7 +1283,11 @@ describe("CommandPalette actions", () => {
 		await waitFor(() => expect(createProjectFlowMock.props?.onCreateStandaloneAgent).toBeTypeOf("function"));
 
 		act(() => createProjectFlowMock.props?.onCreateStandaloneAgent?.());
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("opens an already registered project selected by the import flow", async () => {
@@ -1596,7 +1657,45 @@ describe("CommandPalette New task", () => {
 		fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
 
 		await waitFor(() => expect(paletteInput()).toBeNull());
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it("treats /new with a fragment hash as the new chat route without confusing /sessions#new", async () => {
+		ctx.params = { projectId: "proj-1" };
+		const original = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+		try {
+			window.history.replaceState(null, "", "/new#composer");
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
+
+			await waitFor(() => expect(paletteInput()).toBeNull());
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: "/new",
+				search: { project: "proj-1", host: undefined, report: undefined },
+				replace: true,
+			});
+
+			navigateMock.mockClear();
+			window.history.replaceState(null, "", "/sessions/s-1#new");
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
+
+			await waitFor(() => expect(paletteInput()).toBeNull());
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: "/new",
+				search: { project: "proj-1", host: undefined, report: undefined },
+				replace: false,
+			});
+		} finally {
+			window.history.replaceState(null, "", original || "/");
+		}
 	});
 });
 
@@ -1749,6 +1848,61 @@ describe("CommandPalette session-text search", () => {
 		fireEvent.click(await screen.findByText("kettle notes", {}, { timeout: 2_000 }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "standalone-3" } });
 		expect(peekSessionSearchReveal("standalone-3")).toMatchObject({ messageId: "msg-1" });
+	});
+
+	it.each([
+		["Archive sessions from the mobile view", "agent-orchestrator · Cloud"],
+		["Archive sessions after review", "agent-orchestrator · Cloud"],
+		["Archive sessions from the mobile view", "Long project ".repeat(30)],
+		["Archive sessions after review", "Long project ".repeat(30)],
+		["archive ".repeat(40), "Long project ".repeat(30)],
+	])("keeps titles ahead of project labels and preserves conversation age (%#)", async (title, projectName) => {
+		const session = ctx.workspaces[0].sessions[1];
+		const original = { ...session };
+		const name = ctx.workspaces[0].name;
+		try {
+			session.title = title;
+			ctx.workspaces[0].name = projectName;
+			session.lastInteractionAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "archive" } });
+			const row = document.querySelector('[cmdk-item][data-value="session:w-fix"]');
+			const time = row?.querySelector("time");
+			expect(time).toHaveTextContent("2d");
+			expect(time).toHaveAttribute("datetime", session.lastInteractionAt);
+			expect(time).toHaveClass("shrink-0", "whitespace-nowrap");
+			const titleElement = row?.querySelector('[data-slot="command-item-title"]');
+			expect(titleElement).toHaveClass("truncate", "max-w-full", "shrink-0");
+			expect(titleElement?.nextElementSibling).toHaveTextContent(projectName.trim());
+			expect(titleElement?.nextElementSibling).toHaveClass("min-w-0", "truncate");
+			expect(titleElement?.nextElementSibling).not.toHaveClass("shrink-0");
+		} finally {
+			Object.assign(session, original);
+			delete session.lastInteractionAt;
+			ctx.workspaces[0].name = name;
+		}
+	});
+
+	it("shows activity for loaded remote workspaces and leaves unloaded hits undated", async () => {
+		const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+		artifactGroups.remoteWorkspaces = [{
+			...ctx.workspaces[0], hostId: "h_azure",
+			sessions: [{ ...ctx.workspaces[0].sessions[1], lastInteractionAt: at }],
+		}];
+		mockSearch([]);
+		remoteSearchMock.value = { settled: true, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "Loaded remote conversation" }] },
+			{ hostId: "h_other", label: "Other host", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "Unloaded remote conversation" }] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+		const loaded = (await screen.findByText("Loaded remote conversation", {}, { timeout: 2_000 })).closest("[cmdk-item]");
+		expect(loaded?.querySelector("time")).toHaveTextContent("2d");
+		expect(loaded?.querySelector("time")).toHaveAttribute("datetime", at);
+		const unloaded = (await screen.findByText("Unloaded remote conversation")).closest("[cmdk-item]");
+		expect(unloaded?.querySelector("time")).toBeNull();
 	});
 
 	it("searches every connected machine and opens a remote session on its machine", async () => {

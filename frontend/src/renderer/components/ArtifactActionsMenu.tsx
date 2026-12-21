@@ -18,6 +18,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudA
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -32,6 +33,7 @@ import { ShareArtifactMenuPopover, useHostShareLinks, useShareAccess, useShareAv
 import { isUnplayableShareVideo, type CloudShareFile } from "../../shared/cloud-share";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 const ERROR_CLEAR_MS = 5_000;
 
@@ -82,6 +84,7 @@ export function ArtifactActionsMenu({
 	artifact,
 	downloadUrl,
 	hostId,
+	notesPathShared,
 	session,
 	viewingHistoricalVersion = false,
 	iconOnly = false,
@@ -103,6 +106,8 @@ export function ArtifactActionsMenu({
 	downloadUrl?: string;
 	hostId?: string;
 	session: Pick<WorkspaceSession, "id" | "cloud">;
+	/** Another of the session's files was renamed from this one's path: deleting it keeps the notes kept by that path alone. */
+	notesPathShared?: boolean;
 	viewingHistoricalVersion?: boolean;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
@@ -171,11 +176,14 @@ export function ArtifactActionsMenu({
 			await (session.cloud
 				? cloudClient.deleteSessionArtifact(session.cloud.orgId, session.id, artifact.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: artifact.path, sessionId: session.id, hostId }));
+			// Unsent comments on it have nothing left to point at.
+			useArtifactCommentsStore.getState().pruneArtifact(session.id, artifact.path, session.cloud ? undefined : hostId, artifact.id, notesPathShared);
 			return links.unpublish();
 		},
 		onSuccess: async (linksLive) => {
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
+			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
 			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
 			onDeleted?.();
 			await Promise.all([
@@ -364,7 +372,7 @@ export function ArtifactActionsMenu({
 				) : menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
-					className="min-w-44"
+					className="min-w-menu-trigger"
 					data-browser-native-overlay="true"
 					// Focus goes to the share panel, not back to the trigger, which would close it.
 					onCloseAutoFocus={(event) => {

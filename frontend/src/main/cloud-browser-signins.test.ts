@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CookiesSetDetails } from "electron";
+import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
+
+vi.mock("electron", () => ({ ipcMain: {} }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn() }));
+
+const cookie = (url: string, name: string, extra: Partial<CookiesSetDetails> = {}): CookiesSetDetails => ({ url, name, value: `v-${name}`, path: "/", ...extra });
+
+const COOKIES = [
+	cookie("https://mail.google.com/", "SID", { domain: ".google.com", secure: true, httpOnly: true, sameSite: "no_restriction", expirationDate: 1_893_456_000 }),
+	cookie("https://accounts.google.com/", "__Host-GAPS", { secure: true, sameSite: "lax" }),
+	cookie("https://app.example.co.uk/", "s"),
+	cookie("http://localhost:3000/", "dev"),
+	cookie("http://api.localhost/", "dev2"),
+	cookie("http://127.0.0.1/", "ip"),
+	cookie("http://[::1]/", "ip6"),
+	cookie("http://localhost./", "dot"),
+	cookie("http://[::ffff:127.0.0.1]/", "mapped"),
+	cookie("http://127.1.2.3/", "ip127"),
+];
+
+function deps(overrides: Partial<CloudSigninsDeps> = {}) {
+	const calls: Array<{ method: string; url: string; auth: string | null; body: unknown; redirect?: RequestRedirect }> = [];
+	const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		calls.push({ method: init?.method ?? "GET", url: String(input), auth: new Headers(init?.headers).get("authorization"), redirect: init?.redirect, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+		if (String(input).endsWith("/browser-signins")) {
+			return Response.json({ saved: init?.method === "PUT", sites: 2, cookies: 3, sessions: ["s1", "../bad", "s2", "s3"] });
+		}
+		if (String(input).includes("/s2/")) return new Response("down", { status: 502 });
+		if (String(input).includes("/s3/")) return new Response("asleep", { status: 409 });
+		return new Response(null, { status: 204 });
+	});
+	let clock = 1_000;
+	const value: CloudSigninsDeps & { tick: (ms: number) => void } = {
+		readCookies: async () => ({ cookies: COOKIES, warnings: [] }),
+		controlPlaneUrl: async () => "https://cp.example.test/",
+		getToken: async () => "bearer-1",
+		trustedSender: () => true,
+		fetch: fetchImpl as unknown as typeof fetch,
+		now: () => clock,
+		tick: (ms) => { clock += ms; },
+		...overrides,
+	};
+	return { value, calls };
+}
+
+describe("browser sign-ins for Cloud", () => {
+	it("groups by site and never offers localhost", () => {
+		const sites = groupBySite(COOKIES);
+		expect([...sites.keys()].sort()).toEqual(["example.co.uk", "google.com"]);
+		expect(sites.get("google.com")).toEqual([
+			{ name: "SID", value: "v-SID", domain: ".google.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: 1_893_456_000 },
+			{ name: "__Host-GAPS", value: "v-__Host-GAPS", domain: "accounts.google.com", path: "/", secure: true, httpOnly: false, sameSite: "Lax", expires: 0 },
+		]);
+	});
+
+	it("sends only the ticked sites to the configured control plane, then reloads the person's live sessions", async () => {
+		const { value, calls } = deps();
+		const signins = createCloudSignins(value);
+		const prepared = await signins.prepare({ sourceId: "src", profileIds: ["Default"] });
+		expect(prepared.sites).toEqual([{ site: "example.co.uk", cookies: 1 }, { site: "google.com", cookies: 2 }]);
+		expect(JSON.stringify(prepared)).not.toContain("v-SID");
+
+		const saved = await signins.send({ token: prepared.token, sites: ["google.com", "evil.test"], orgId: "org-1", projectId: "proj-1" });
+		expect(saved).toEqual({ sites: 2, cookies: 3, sessions: 3, failed: 1 });
+		expect(calls[0]).toMatchObject({ method: "PUT", url: "https://cp.example.test/api/cloud/v1/orgs/org-1/projects/proj-1/browser-signins", auth: "Bearer bearer-1", redirect: "error" });
+		expect((calls[0]!.body as { sites: number; cookies: Array<{ name: string }> }).sites).toBe(1);
+		expect((calls[0]!.body as { cookies: Array<{ name: string }> }).cookies.map((c) => c.name)).toEqual(["SID", "__Host-GAPS"]);
+		expect(calls.slice(1).map((c) => `${c.method} ${c.url}`)).toEqual([
+			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s1/agent-browser/signins/refresh",
+			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s2/agent-browser/signins/refresh",
+			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s3/agent-browser/signins/refresh",
+		]);
+		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "org-1", projectId: "proj-1" })).rejects.toThrow(/again/);
+	});
+
+	it("drops what it read after ten minutes, on discard, and refuses an empty pick", async () => {
+		const { value, calls } = deps();
+		const signins = createCloudSignins(value);
+		let prepared = await signins.prepare({});
+		await expect(signins.send({ token: prepared.token, sites: [], orgId: "o", projectId: "p" })).rejects.toThrow(/Tick/);
+		value.tick(10 * 60 * 1_000 + 1);
+		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "o", projectId: "p" })).rejects.toThrow(/again/);
+		prepared = await signins.prepare({});
+		signins.discard();
+		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "o", projectId: "p" })).rejects.toThrow(/again/);
+		expect(calls).toEqual([]);
+	});
+
+	it("clears with DELETE and reloads the sessions it names", async () => {
+		const { value, calls } = deps();
+		await createCloudSignins(value).clear({ orgId: "org-1", projectId: "proj-1" });
+		expect(calls.map((c) => c.method)).toEqual(["DELETE", "POST", "POST", "POST"]);
+	});
+
+	it("shows the control plane's refusal and needs a signed-in configured control plane", async () => {
+		const refused = deps({ fetch: (async () => Response.json({ message: "Too many cookies." }, { status: 422 })) as unknown as typeof fetch });
+		const signins = createCloudSignins(refused.value);
+		const prepared = await signins.prepare({});
+		await expect(signins.send({ token: prepared.token, sites: ["google.com"], orgId: "o", projectId: "p" })).rejects.toThrow("Too many cookies.");
+		await expect(createCloudSignins(deps({ getToken: async () => null }).value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/Sign in/);
+		await expect(createCloudSignins(deps({ controlPlaneUrl: async () => null }).value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/control plane/);
+		const cleartext = deps({ controlPlaneUrl: async () => "http://cp.example.test" });
+		await expect(createCloudSignins(cleartext.value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/https/);
+		const cut = deps({ fetch: (async () => new Response("{\"sessions\":[", { status: 200 })) as unknown as typeof fetch });
+		await expect(createCloudSignins(cut.value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/did not confirm/);
+		expect(cleartext.calls).toEqual([]);
+	});
+
+	it("keeps nothing after a discard that lands while the profile is being read, or once the hold ends", async () => {
+		vi.useFakeTimers();
+		try {
+			let finish!: (read: { cookies: CookiesSetDetails[]; warnings: [] }) => void;
+			let signal!: AbortSignal;
+			const { value } = deps({ readCookies: (_source, _profiles, readSignal) => { signal = readSignal; return new Promise((resolve) => { finish = resolve; }); } });
+			const signins = createCloudSignins(value);
+			const reading = signins.prepare({});
+			signins.discard();
+			expect(signal.aborted).toBe(true);
+			finish({ cookies: COOKIES, warnings: [] });
+			await expect(reading).rejects.toThrow(/cancelled/);
+
+			const quick = createCloudSignins(deps().value);
+			const prepared = await quick.prepare({});
+			vi.advanceTimersByTime(10 * 60 * 1_000);
+			await expect(quick.send({ token: prepared.token, sites: ["google.com"], orgId: "o", projectId: "p" })).rejects.toThrow(/again/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("answers only the app window's main frame", async () => {
+		const handlers = new Map<string, (event: unknown, input: unknown) => unknown>();
+		const { value } = deps({ trustedSender: (sender) => sender === "shell" });
+		registerCloudSigninsIpc({ handle: (channel, handler) => void handlers.set(channel, handler) }, value);
+		const prepare = handlers.get("cloudSignins:prepare")!;
+		expect(() => prepare({ sender: "other", senderFrame: { parent: null } }, {})).toThrow(/app window/);
+		expect(() => prepare({ sender: "shell", senderFrame: { parent: {} } }, {})).toThrow(/app window/);
+		await expect(prepare({ sender: "shell", senderFrame: { parent: null } }, {})).resolves.toMatchObject({ sites: expect.any(Array) });
+	});
+});

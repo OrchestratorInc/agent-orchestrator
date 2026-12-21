@@ -54,7 +54,7 @@ const { mobileStatus } = vi.hoisted(() => ({
 // covered with the real useAwake hook in AwakeControl.test.tsx.
 vi.mock("../hooks/useAwake", () => ({
 	awakeQueryKey: ["awake"],
-	useAwake: () => ({ state: { sessions: [], rules: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn().mockResolvedValue({ active: true }), busy: false }),
+	useAwake: () => ({ state: { sessions: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn().mockResolvedValue({ active: true }), busy: false }),
 	awakeCapability: () => ({ available: true }),
 }));
 

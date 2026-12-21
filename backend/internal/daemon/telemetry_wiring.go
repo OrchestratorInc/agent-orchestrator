@@ -49,6 +49,10 @@ func newRateLimitedRemote(remote ports.EventSink) *telemetryadapter.RateLimitedS
 	// nor the default daily cap applies; the usage ceiling stays as a backstop.
 	rateLimited.SkipMinuteWindow("ao.notifications.sent")
 	rateLimited.UseUsageDailyWindow("ao.notifications.sent")
+	// One registration sends one event per content category and size band,
+	// all at once: the minute cap would drop the same kinds every time a
+	// batch has more than five. The day cap stays.
+	rateLimited.SkipMinuteWindow("ao.artifacts.registered")
 	return rateLimited
 }
 
@@ -69,6 +73,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 		log.Warn("telemetry remote sink disabled", "remote", cfg.Telemetry.Remote, "error", err)
 		return local, standaloneIdentity(cfg, log), false
 	}
+	remote.SetExecutionEnvironment(cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer)
 	// app-state.json and update-settings.json live beside running.json.
 	if cfg.RunFilePath != "" {
 		remote.SetInstallStateDir(filepath.Dir(cfg.RunFilePath))

@@ -5,6 +5,7 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const archivedScreenSource = readFileSync(new URL("./ArchivedChatScreen.tsx", import.meta.url), "utf8");
 const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
@@ -43,12 +44,11 @@ describe("active turn controls", () => {
 		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${entry.message.text}`}');
 	});
 
-	// Orchestrator Cloud has no route to steer with or delete a queued turn: its
-	// queue showed both, and Steer hid a message that stayed queued.
 	it("offers a queued message's actions only where the host takes them", () => {
 		expect(composerSource).toContain("{canSteer && onPromoteQueuedTurn ? <Pressable");
 		expect(composerSource).toContain("{onCancelQueuedTurn ? <Pressable");
-		expect(cloudScreenSource).not.toMatch(/onPromoteQueuedTurn=|onCancelQueuedTurn=/);
+		expect(cloudScreenSource).toContain("onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}");
+		expect(cloudScreenSource).toContain("onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}");
 	});
 
 	it("keeps the queued row compact without a second labeled steer pill", () => {
@@ -132,24 +132,69 @@ describe("ao://sessions links in the conversation", () => {
 		expect(openLink).toMatch(/const target = sessionLink\(url\);\s*if \(target\) \{\s*router\.push\(\{ pathname: "\/session\/\[id\]", params: \{ id: target\.sessionId, projectId: target\.projectId, hostId: currentHostId \} \}\);\s*return;/);
 		expect(source).toContain("<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}");
 	});
+
+	// Handed to Linking.openURL instead, an ao:// link opens nothing on the phone.
+	it.each([
+		["ChatSessionScreen", screenSource, "currentHostId"],
+		["ArchivedChatScreen", archivedScreenSource, "currentHostId"],
+		["CloudSessionScreen", cloudScreenSource, "CLOUD_HOST_ID"],
+	])("%s opens an artifact link in the artifact viewer on this conversation's machine", (_name, source, host) => {
+		const openLink = source.slice(source.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		expect(body).toContain("const artifact = artifactLink(url);");
+		expect(body).toContain(`router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: ${host} } });`);
+		expect(body.indexOf("artifactLink(url)")).toBeLessThan(body.indexOf("openGitHub("));
+	});
+
+	// Away from the active organization (a shared chat, or a member chat of another
+	// organization), the target is this chat's organization's only once Cloud has it there.
+	it("records a Cloud artifact link's organization only after Cloud confirms the target is there", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(openLink.indexOf("const artifact = artifactLink(url);"), openLink.indexOf("}, ["));
+		expect(body).toContain("if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {");
+		expect(body).toContain("void client.getSession(orgId, artifact.sessionId).then(");
+		expect(body).toMatch(/\(\) => \{\s*if \(!current\(\)\) return;\s*rememberSessionOrg\(artifact\.sessionId, orgId\);\s*openArtifact\(\);/);
+		expect(body).not.toContain("isShared");
+	});
+
+	it("drops a Cloud artifact lookup that finishes after the reader left or tapped another link, and opens nothing on a failed read", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		// useFocusedRequest.test.ts covers the dropping itself, including a blur and a return.
+		expect(body).toContain("const current = beginLinkOpen();");
+		expect(body).toMatch(/\(cause\) => \{\s*if \(!current\(\)\) return;\s*if \(cause instanceof CloudError && \(cause\.status === 404 \|\| cause\.status === 403\)\) openArtifact\(\);\s*else Alert\.alert\("Couldn't open this artifact", cloudErrorMessage\(cause\)\);/);
+		expect(cloudScreenSource).toContain("const beginLinkOpen = useFocusedRequest(sessionId, navigation);");
+	});
 });
 
 describe("the composer and the keyboard", () => {
 	// In a long chat, or one still loading as it opened, focusing the field kept
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
-	it("rides the keyboard outside the conversation's root, by a transform", () => {
+	// One layout for every screen with a floating composer, so New task (which
+	// sat in a keyboard-avoiding view and lagged the keys) gets the chat's ride.
+	it("rides the keyboard outside the conversation's root, by a transform, on every composer screen", () => {
+		const layout = readFileSync(new URL("./FloatingComposerLayout.tsx", import.meta.url), "utf8");
+		const root = layout.indexOf("const root = <View style={[styles.screen, keyboard.floatingRootStyle]}>{content}</View>;");
 		// The conversation's root is a real view inside the keyboard drag's
-		// gesture area: below Android 11 that area renders its children alone, and
-		// its own style (size, the missed-open padding) would be dropped.
-		const area = screenSource.indexOf("<KeyboardGestureArea");
-		const root = screenSource.indexOf("<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>");
-		const rootEnd = screenSource.indexOf("</KeyboardGestureArea>");
-		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
-		expect(root).toBeGreaterThan(area);
-		expect(rootEnd).toBeGreaterThan(root);
-		expect(follower).toBeGreaterThan(rootEnd);
-		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
+		// gesture area, and the composer is outside it: below Android 11 that area
+		// renders its children alone, and a drag on a long draft must scroll it.
+		const area = layout.indexOf("<KeyboardGestureArea style={styles.screen} {...gestureArea}>{root}</KeyboardGestureArea>");
+		const follower = layout.indexOf("<KeyboardFollower lift={keyboard.composerLift} style={styles.floating} onLayout={onComposerLayout}>{composer}</KeyboardFollower>");
+		expect(root).toBeGreaterThan(-1);
+		expect(area).toBeGreaterThan(root);
+		expect(follower).toBeGreaterThan(area);
+		// The chat drives the keyboard from the composer's top edge.
+		expect(screenSource).toContain("offset: dragOffset,");
+		expect(layout).toContain("<KeyboardMotionScope>");
+		const spawnSource = readFileSync(new URL("../../app/spawn.tsx", import.meta.url), "utf8");
+		for (const source of [screenSource, cloudScreenSource, spawnSource]) {
+			expect(source).toContain("<FloatingComposerLayout");
+			expect(source).toContain("keyboard={chatKeyboard}");
+			expect(source).not.toContain("KeyboardAvoidingView");
+		}
+		expect(spawnSource).toContain("useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER, floating: true })");
+		expect(screenSource.indexOf("composer={<>")).toBeLessThan(screenSource.indexOf("<StableChatComposer"));
 	});
 	// The root padded for the keyboard shrank the list, which then chased its end
 	// from JS a frame or more behind the keys: the text lagged, then jumped up.
@@ -165,17 +210,21 @@ describe("the composer and the keyboard", () => {
 		for (const source of [screenSource, cloudScreenSource]) {
 			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS,");
 			// A composer that opened before takes its settled padding at once (composerOpening).
-			expect(source).toContain("if (measured) composerOpens.settledAt(padding);");
+			expect(source).toContain("if (!measured) return;\n\t\tsetComposerPadded(true);\n\t\tcomposerOpens.settledAt(padding);");
 			expect(source).toContain("openDeficit={composerDeficit}");
 			// Only a padding settled once the composer worked out its pill is remembered (useComposerPadding).
 			expect(source).toContain("openDeficitMeasured={composerMeasured}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
 			expect(source).toContain("composerGrowth={composerFieldGrowth}");
-			// The conversation opens already padded for it (ChatTimeline's `insetsPending`).
-			expect(source).toContain("insetsPending={composerHeight === 0}");
+			// The conversation opens already padded for it (ChatTimeline's `insetsPending`). A padding
+			// settled before the composer worked out its pill is short, so it does not end the wait:
+			// taken for the padding, the measured one could land with the reveal, and the conversation
+			// drew a frame short of its end (3 of 24 launches into a chat on an iPhone 17 Pro Max).
+			expect(source).toContain("insetsPending={!composerPadded}");
+			expect(source).not.toContain("insetsPending={composerHeight === 0}");
 			// Drawn alike before, its padding is known at its first layout, so the opening does not wait out the settle hidden.
-			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) setComposerHeight(known);");
+			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) {\n\t\t\tsetComposerHeight(known);\n\t\t\tsetComposerPadded(true);\n\t\t}");
 			expect(source).toContain("composerOpens.settledAt(padding);");
 		}
 		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.
@@ -215,27 +264,29 @@ describe("dragging the keyboard down", () => {
 		expect(screenSource).toContain("					dragDismissesKeyboard\n");
 		// Android: the same rule, driven by keyboard-controller ("ios" interpolator),
 		// never opening the keyboard on a swipe up.
-		expect(screenSource).toContain("<KeyboardGestureArea");
-		expect(screenSource).toContain('interpolator="ios"');
-		expect(screenSource).toContain("showOnSwipeUp={false}");
+		// The shared layout's gesture area (FloatingComposerLayout).
+		expect(screenSource).toContain("gestureArea={{");
+		expect(screenSource).toContain('interpolator: "ios",');
+		expect(screenSource).toContain("showOnSwipeUp: false,");
 		// Android takes hold at the composer's top edge, as drawn with every line typed.
-		expect(screenSource).toContain("offset={dragOffset}");
+		expect(screenSource).toContain("offset: dragOffset,");
 		expect(screenSource).toContain("const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);");
 		// Not on iOS: keyboard-controller's iOS offset reported the keyboard back
 		// at the offset's height after a drag let go, throwing the composer up.
 		expect(screenSource).not.toContain("textInputNativeID=");
 		// Android's drag takes over the keyboard's insets, which React Native reads
 		// as a close; the screen's touches hold that report back (useChatKeyboard).
-		expect(screenSource).toContain('{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}');
+		expect(screenSource).toContain('...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined),');
 	});
 
 	it("leaves a drag that starts on the composer to the composer", () => {
 		// The gesture area holds the conversation and closes before the composer,
 		// so a drag on a long draft or a card in the composer scrolls them and
 		// never takes the keyboard.
-		const areaEnd = screenSource.indexOf("</KeyboardGestureArea>");
-		expect(areaEnd).toBeGreaterThan(screenSource.indexOf("<KeyboardGestureArea"));
-		expect(areaEnd).toBeLessThan(screenSource.indexOf("<KeyboardFollower"));
+		const layout = readFileSync(new URL("./FloatingComposerLayout.tsx", import.meta.url), "utf8");
+		const areaEnd = layout.indexOf("</KeyboardGestureArea>");
+		expect(areaEnd).toBeGreaterThan(layout.indexOf("<KeyboardGestureArea"));
+		expect(areaEnd).toBeLessThan(layout.indexOf("<KeyboardFollower lift={keyboard.composerLift} style={styles.floating}"));
 	});
 
 	it("drags the keyboard only on the session chat, the screen that does it on both platforms", () => {

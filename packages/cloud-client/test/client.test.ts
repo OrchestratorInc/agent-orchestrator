@@ -22,6 +22,30 @@ describe("CloudClient", () => {
     await client.updateProjectSettings("org/1", "project/1", { config: { worker: null, orchestrator: null } });
     expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"config":{"worker":null,"orchestrator":null}}');
   });
+  it("creates orchestrators and changes their identity, repositories and chat", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" }, repositories: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
+    await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.setOrchestratorMode("org/1", "project/1", "v2");
+    await client.listProjectRepositories("org/1", "project/1");
+    await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
+    await client.removeProjectRepository("org/1", "project/1", "api/v2");
+    await client.ensureChatOrchestrator("org/1", "project/1", { harness: "codex" });
+    const calls = fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url)]);
+    expect(calls).toEqual([
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator-mode"],
+      ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
+      ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
+      ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
+    ]);
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
+    expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"mode":"v2"}');
+    expect(fetchMock.mock.calls[4]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+  });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
       user: {
@@ -681,6 +705,15 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
   });
 
+  it("records the default worker session interface", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ interfaceMode: "chat" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/default-interface");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ interfaceMode: "chat" }) });
+  });
+
   it("surfaces a refused data retention change as a typed error", async () => {
     const fetchMock = vi
       .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({}))
@@ -1225,7 +1258,30 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ decisionId: "approve" }));
   });
 
-  it("routes cloud automations to the organization's automation resources", async () => {
+  it("routes service keys to the organization's key resources", async () => {
+    const key = { id: "key 1", name: "ci", level: "operate", last4: "abcd", createdBy: "user", createdAt: "2026-12-05T00:00:00Z", expiresAt: "2027-03-05T00:00:00Z" };
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      if (init?.method === "DELETE" || init?.method === "PUT") return new Response(null, { status: 204 });
+      return jsonResponse({ keys: [key], key, secret: "aok_secret" });
+    });
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock as typeof fetch });
+    const base = "https://cloud.test/api/cloud/v1/orgs/org%2F1/service-keys";
+
+    await expect(client.listServiceKeys("org/1")).resolves.toMatchObject({ keys: [key] });
+    await expect(client.createServiceKey("org/1", { name: "ci", level: "read" })).resolves.toMatchObject({ key, secret: "aok_secret" });
+    await expect(client.setServiceKeyComputers("org/1", "key 1", { computerIds: ["h_air"] })).resolves.toBeUndefined();
+    await expect(client.revokeServiceKey("org/1", "key 1")).resolves.toBeUndefined();
+
+    const calls = fetchMock.mock.calls.map(([input, init]) => [String(input), init?.method ?? "GET", init?.body ?? null]);
+    expect(calls).toEqual([
+      [base, "GET", null],
+      [base, "POST", JSON.stringify({ name: "ci", level: "read" })],
+      [`${base}/key%201/computers`, "PUT", JSON.stringify({ computerIds: ["h_air"] })],
+      [`${base}/key%201`, "DELETE", null],
+    ]);
+  });
+
+  it.each(["codex", "agy"] as const)("routes %s Cloud automations to the organization's automation resources", async (harness) => {
     const automation = { id: "auto 1" };
     const run = { id: "run", automationId: "auto 1", status: "pending" };
     const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input, init) => {
@@ -1238,7 +1294,7 @@ describe("CloudClient", () => {
     await client.listAutomations("org/1", { projectId: "project", limit: 100, cursor: "next" });
     await expect(client.getAutomation("org/1", "auto 1")).resolves.toMatchObject({ automation });
     await client.createAutomation("org/1", {
-      projectId: "project", displayName: "Nightly debt", prompt: "List debt.", harness: "codex",
+      projectId: "project", displayName: "Nightly debt", prompt: "List debt.", harness,
       rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata",
       mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: false, enabled: true,
     });
@@ -1261,7 +1317,7 @@ describe("CloudClient", () => {
       [`${base}/auto%201/subscription`, "PUT"],
       [`${base}/auto%201/subscription`, "DELETE"],
     ]);
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({ harness: "codex", timezone: "Asia/Kolkata" });
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({ harness, timezone: "Asia/Kolkata" });
     expect(fetchMock.mock.calls[3]?.[1]?.body).toBe(JSON.stringify({ enabled: false }));
     expect(new Headers(fetchMock.mock.calls[6]?.[1]?.headers).get("Idempotency-Key")).toBe("run-now-1");
   });
