@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildGoGraph, pickGoTargets } from './ci-go-affected.mjs';
 
 const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|shared|cloud-client)\/)/;
-const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
+const DOCS_REFERENCE = /^backend\/(cmd\/docsref\/|internal\/(cli\/|skillassets\/|adapters\/(agent\/|chatdriver\/|reviewer\/|registry\.go$)|domain\/(harness|reviewerharness)\.go$)|go\.(mod|sum)$)/;
 
 export const LANES = {
   go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],

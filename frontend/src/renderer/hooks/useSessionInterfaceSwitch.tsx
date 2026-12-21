@@ -26,6 +26,7 @@ import {
 } from "./useSessionInterfaceTransition";
 import {
 	chatDraftDiscardWarning,
+	flushPendingChatDrafts,
 	getChatDraftBoundaries,
 	subscribeChatDraftBoundaries,
 	type ChatDraftBoundaryKind,
@@ -133,6 +134,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		() => getChatDraftBoundaries(owner),
 	);
 	const confirmUnsafeDraftLeave = useCallback((): Promise<DraftDecision> => {
+		flushPendingChatDrafts();
 		const active = getChatDraftBoundaries(owner);
 		if (active.length === 0) return Promise.resolve({ kind: "safe" });
 		const pending = pendingDraftDecisionRef.current;
@@ -446,10 +448,9 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 
 	const { settings } = useSettings(hostId, !isCloud);
 	const chatHarnesses = settings?.chatHarnesses ?? [];
-	// A bot's home session runs in Chat only, so it has no switch to offer;
-	// its workers switch like any session.
+	// A V2 orchestrator runs in Chat only, so it has no switch to offer; its workers switch like any session.
 	const unsupported = interfaceSwitch.status?.reasonCode === "CHAT_UNSUPPORTED" ||
-		interfaceSwitch.status?.reasonCode === "BOT_CHAT_ONLY" ||
+		interfaceSwitch.status?.reasonCode === "ORCHESTRATOR_CHAT_ONLY" ||
 		(!isCloud && target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
 	const blockedReason = interfaceSwitch.status?.reasonCode === "INTERFACE_HANDOFF_UNSUPPORTED"
 		? t("session.interfaceHandoffUnsupported", {

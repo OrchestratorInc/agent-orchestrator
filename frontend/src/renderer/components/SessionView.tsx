@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import {
 	Activity,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -137,6 +138,8 @@ import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
 import { useBrowserView } from "../hooks/useBrowserView";
+import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
+import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
@@ -194,6 +197,8 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	getWindowChatDraftRisks,
+	setWindowChatDraftRisk,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -505,7 +510,7 @@ function cloudStartupStage(observedState: string | undefined, workerConnected: b
 /** How often the startup screen reads the session's events while their stream is down or still opening. */
 const STARTUP_EVENTS_POLL_MS = 2_000;
 
-const CHAT_VIEW_LEASE_MS = 30_000;
+const CHAT_VIEW_RENEW_MS = 25_000;
 
 /**
  * The furthest startup step a session's events confirm, with when it was
@@ -828,8 +833,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	});
 	useEffect(
-		() => () => aoBridge.app.setChatDraftRisk?.([]),
-		[sessionId],
+		() => () => {
+			const remaining = getWindowChatDraftRisks(uiSessionId);
+			if (remaining.length > 0) aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+			else aoBridge.app.setChatDraftRisk?.([]);
+		},
+		[sessionId, uiSessionId],
 	);
 	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
 	// The session's own organization decides whether it can be shared (feature=share).
@@ -856,6 +865,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
+	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
@@ -1765,7 +1775,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[chatDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
-		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
+		setWindowChatDraftRisk("unsaved-files", cloudDirtyPaths.length > 0);
+		return () => setWindowChatDraftRisk("unsaved-files", false);
+	}, [cloudDirtyPaths.length]);
+	useEffect(() => {
+		const windowRisks = getWindowChatDraftRisks();
+		const published = windowRisks.length > 0 ? windowRisks : draftRisks;
+		aoBridge.app.setChatDraftRisk?.(published, chatDraftDialogCopy(published));
 	}, [draftRisks, t]);
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
@@ -2173,6 +2189,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		previewUrl,
 		previewRevision,
 	});
+	const shellBrowserLink = useContext(AppBrowserLinkContext);
+	const cloudBrowserLink = useSessionBrowserLink(session, browserView.openLink);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: session?.id,
 		hostId,
@@ -2763,9 +2781,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!chatViewActive) return;
 		const viewId = crypto.randomUUID();
 		let left = false;
+		let activated = false;
 		let refreshed = false;
-		let renewedAt = Date.now();
+		let renewedAt = 0;
 		let pending = Promise.resolve();
+		let renewal: number | undefined;
 		const setViewActive = async (active: boolean) => {
 			try {
 				const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/chat-view", {
@@ -2790,6 +2810,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		};
 		const renewView = () => {
+			activated = true;
 			pending = pending.catch(() => {}).then(() => {
 				return left ? undefined : setViewActive(true);
 			});
@@ -2799,21 +2820,42 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (left || hostId) return;
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 		};
-		const leaseLapsed = () => Date.now() - renewedAt > CHAT_VIEW_LEASE_MS;
-		void renewView().catch(refreshAfterWakeError);
-		const renewal = window.setInterval(() => {
-			if (document.hidden && leaseLapsed()) return;
-			void renewView().catch(refreshAfterWakeError);
-		}, 10_000);
-		const renewOnReturn = () => {
-			if (!document.hidden && leaseLapsed()) void renewView().catch(refreshAfterWakeError);
+		const stopRenewal = () => {
+			if (renewal !== undefined) {
+				window.clearInterval(renewal);
+				renewal = undefined;
+			}
 		};
-		document.addEventListener("visibilitychange", renewOnReturn);
+		const startRenewal = () => {
+			if (left || document.hidden || renewal !== undefined) return;
+			renewal = window.setInterval(() => {
+				if (document.hidden) {
+					stopRenewal();
+					return;
+				}
+				void renewView().catch(refreshAfterWakeError);
+			}, CHAT_VIEW_RENEW_MS);
+		};
+		const syncVisibility = () => {
+			if (document.hidden) {
+				stopRenewal();
+				return;
+			}
+			if (renewedAt === 0 || Date.now() - renewedAt >= CHAT_VIEW_RENEW_MS) {
+				void renewView().catch(refreshAfterWakeError);
+			}
+			startRenewal();
+		};
+		if (!document.hidden) {
+			void renewView().catch(refreshAfterWakeError);
+			startRenewal();
+		}
+		document.addEventListener("visibilitychange", syncVisibility);
 		return () => {
 			left = true;
-			window.clearInterval(renewal);
-			document.removeEventListener("visibilitychange", renewOnReturn);
-			void setViewActive(false).catch(() => {});
+			stopRenewal();
+			document.removeEventListener("visibilitychange", syncVisibility);
+			if (activated) void setViewActive(false).catch(() => {});
 		};
 	}, [chatViewActive, hostId, queryClient, sessionId]);
 	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
@@ -2881,10 +2923,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// takes the agent's terminal off screen while the route still points here.
 	// Publish which one is showing: the notification runtime lives outside this
 	// subtree and must not treat "on the session route" as "watching the agent".
+	// A file, PR or group tab in front covers it too.
+	const terminalCovered = Boolean(mainActiveFilePath || activeWorkspaceTabKey || sessionPaneHidden || activePRUrl || filesPoppedOut);
 	useEffect(() => {
+		if (terminalCovered) return;
 		setVisibleTerminalKind(uiSessionId, reviewerChatId ? "reviewer" : routedTerminalTarget.kind);
 		return () => clearVisibleTerminalKind(uiSessionId);
-	}, [clearVisibleTerminalKind, reviewerChatId, routedTerminalTarget.kind, uiSessionId, setVisibleTerminalKind]);
+	}, [clearVisibleTerminalKind, reviewerChatId, routedTerminalTarget.kind, terminalCovered, uiSessionId, setVisibleTerminalKind]);
 
 	const prepareFilesInspector = useCallback(() => {
 		if (browserOnly) return;
@@ -3348,7 +3393,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		if (!hasInspector || terminated) return;
 		const activity = browserView.agentBrowserActivity;
-		if (activity && BROWSER_REVEAL_ACTIONS.has(activity.action)) {
+		if (activity && (BROWSER_REVEAL_ACTIONS.has(activity.action) || activity.reveal)) {
 			if (!activity.commandId || activity.viewId !== browserView.viewId || !activity.startObserved) {
 				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
 				return;
@@ -3425,12 +3470,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
 	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
 	// is actually visible (not covered by Settings or a starting chat).
+	const hasSession = Boolean(session);
 	useLayoutEffect(() => {
 		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
 		if (!surface || !mainViewVisible) return;
 		surface.setAttribute("data-native-rounded-body", "");
 		return () => surface.removeAttribute("data-native-rounded-body");
-	}, [mainViewVisible]);
+	}, [mainViewVisible, hasSession]);
 	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
@@ -3898,7 +3944,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
-									connectorsContainer={isQuickDetailsVisible ? connectorsContainer : null}
+									connectorsContainer={isQuickDetailsVisible || quickDetailsCardVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 									key={uiSessionId}
@@ -4192,6 +4238,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									isOpen={isQuickDetailsVisible}
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
+									onVisibleChange={setQuickDetailsCardVisible}
 									reserveSpace={canDockQuickDetails}
 									sessionKey={uiSessionId}
 									topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
@@ -4333,7 +4380,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					for (const path of request.paths) setCenterFileDirty(path, false);
 					// The main process must not ask again about files the person chose to drop.
 					cloudDirtyPathsRef.current = [];
-					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					setWindowChatDraftRisk("unsaved-files", false);
+					if (request.kind === "quit") {
+						const remaining = getWindowChatDraftRisks();
+						aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+					}
 					request.resolve(true);
 				}}
 				onSave={async () => {
@@ -4353,7 +4404,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						finishCloseCenterFile(request.path);
 					} else {
 						cloudDirtyPathsRef.current = [];
-						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						setWindowChatDraftRisk("unsaved-files", false);
+						if (request.kind === "quit") {
+							const remaining = getWindowChatDraftRisks();
+							aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+						}
 						request.resolve(true);
 					}
 					return true;
@@ -4424,11 +4479,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				: null}
 		</div>
 	);
+	const browserLink = !session?.cloud ? shellBrowserLink : session.kind === "worker" && !terminated ? cloudBrowserLink : undefined;
 	// The maximized Browser covers the whole app without hiding it, so videos
 	// under it learn to pause from the main-view flag. File panes keep their
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
-	return <MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>{view}</MainViewVisibleContext.Provider>;
+	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+			<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+		</MainViewVisibleContext.Provider>
+	);
 }
 
 /** The key a terminal target's tab has in the strips and the split layout. */

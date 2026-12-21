@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -57,11 +58,12 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
-	shared          bool
-	workspace       string
-	shellEnv        map[string]string
-	threadID        string
-	historyParentID string
+	shared            bool
+	workspace         string
+	shellEnv          map[string]string
+	browserCapability string
+	threadID          string
+	historyParentID   string
 	// launchIndexes are the launches read back from each parent thread after a
 	// reattach, shared by every child recovering its chain. See launchNaming.
 	launchIndexMu   sync.Mutex
@@ -124,9 +126,12 @@ type conversation struct {
 
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
-	activeTurn        string
-	lastCompletedTurn string
-	reloadAfterTurn   bool
+	activeTurn               string
+	lastCompletedTurn        string
+	reloadAfterTurn          bool
+	staleAOMCP               bool
+	reconnectedBusy          bool
+	reconnectedActiveThreads map[string]struct{}
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -155,6 +160,7 @@ type conversation struct {
 	endedItem string
 	endedFrom int64
 
+	started      atomic.Bool
 	pumpDone     chan struct{}
 	eventsMu     sync.RWMutex
 	eventsClosed bool
@@ -164,6 +170,7 @@ type conversation struct {
 
 var _ ports.ChatConversation = (*conversation)(nil)
 var _ ports.ChatProviderHibernator = (*conversation)(nil)
+var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 
 // Asserted here so a refactor cannot silently drop model listing: the service
 // feature-detects this interface, and a missed method would just mean "no models"
@@ -204,6 +211,7 @@ func (c *conversation) start(threadID, model, effort string) {
 	c.threadID = threadID
 	c.threadModel = model
 	c.threadEffort = effort
+	c.started.Store(true)
 	go c.pump()
 }
 
@@ -217,6 +225,12 @@ func (c *conversation) PreservesProviderOnClose() bool { return c.proc.terminate
 // ReconnectedLive distinguishes attachment to the same initialized process from
 // native-history resume in a replacement process.
 func (c *conversation) ReconnectedLive() bool { return c.proc.reconnected }
+
+func (c *conversation) NeedsEndpointRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.staleAOMCP
+}
 
 // Capabilities reports what this conversation can do.
 func (c *conversation) Capabilities() ports.ChatCapabilities { return capabilities() }
@@ -275,20 +289,28 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
-		if c.shared && scope.ThreadID != "" && scope.ThreadID != c.threadID {
-			switch n.Method {
-			case codexproto.MethodTurnStarted:
+		switch n.Method {
+		case codexproto.MethodTurnStarted:
+			if scope.ThreadID != "" && scope.ThreadID != c.threadID {
 				c.mu.Lock()
 				if c.activeChildren == nil {
 					c.activeChildren = make(map[string]bool)
 				}
 				c.activeChildren[scope.ThreadID] = true
 				c.mu.Unlock()
-			case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
-				c.mu.Lock()
-				delete(c.activeChildren, scope.ThreadID)
-				c.mu.Unlock()
 			}
+		case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
+			threadID := scope.ThreadID
+			if threadID == "" {
+				threadID = c.threadID
+			}
+			c.mu.Lock()
+			if threadID != c.threadID {
+				delete(c.activeChildren, threadID)
+			}
+			delete(c.reconnectedActiveThreads, threadID)
+			c.reconnectedBusy = false
+			c.mu.Unlock()
 		}
 		citations.observeNotification(n, c.threadID)
 		subagents.observe(n, c.threadID)
@@ -1125,6 +1147,20 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
+	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
+		// An orchestrator runs only ao and read-only commands, or writes into its
+		// artifacts or a temp folder; anything else is declined, not put to the user.
+		// A request whose command cannot be read is declined like a refused one.
+		var p approvalPayload
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Command == "" {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		return map[string]any{"decision": "accept"}, nil
+	}
 	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
 		// An orchestrator writes only its artifacts: any other patch is declined,
 		// and an artifact patch follows the user's mode.
@@ -1238,7 +1274,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) {
+		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
 			return false
 		}
 	}
@@ -1409,6 +1445,7 @@ func (c *conversation) failPendingApprovals() {
 		delete(c.pendingInputs, id)
 		if !input.resolved {
 			input.result <- inputResult{err: errConversationClosed}
+			input.written <- errConversationClosed
 		}
 	}
 	c.mu.Unlock()
@@ -1420,6 +1457,9 @@ func (c *conversation) failPendingApprovals() {
 // Close releases the controller without touching provider-side history.
 func (c *conversation) Close() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		if c.proc.terminate == nil {
 			c.failPendingApprovals()
 		}
@@ -1434,6 +1474,9 @@ func (c *conversation) Close() error {
 // daemon-wide shutdown; explicit session/controller replacement calls this.
 func (c *conversation) Terminate() error {
 	c.closeOnce.Do(func() {
+		if c.conn != nil && !c.started.Load() {
+			c.conn.discardNotifications()
+		}
 		c.failPendingApprovals()
 		if c.proc.terminate != nil {
 			c.closeErr = c.proc.terminate()
@@ -1448,7 +1491,8 @@ func (c *conversation) Terminate() error {
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	c.mu.Lock()
-	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 ||
+		c.activeTurn != "" || c.reconnectedBusy || len(c.reconnectedActiveThreads) > 0
 	c.mu.Unlock()
 	if busy {
 		return false, nil
