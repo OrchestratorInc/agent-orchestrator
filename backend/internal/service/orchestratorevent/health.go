@@ -240,7 +240,7 @@ func (h *HealthLoop) pushStaleDone(ctx context.Context, t *tickState) error {
 	var errs []error
 	for _, rec := range waiting {
 		project, ok := t.project(rec.ProjectID)
-		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.TargetSessionID != "" {
+		if !ok || t.skip[rec.ProjectID] || rec.FilterReason == domain.ReportHeldPaused || rec.FilterReason == domain.ReportReasonUserStarted || rec.TargetSessionID != "" {
 			continue
 		}
 		if !project.Config.Digest.Enabled {
@@ -371,6 +371,17 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 			}
 			continue
 		}
+		// Nobody waits for a quiet note on a task the user started, and one would hide its last real report.
+		if rec.StartedByUser {
+			awaited, err := h.followedUp(ctx, rec)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !awaited {
+				continue
+			}
+		}
 		if found && !latest.CreatedAt.Before(turn.StartedAt) {
 			// A wait that named its length and is still quiet past it gets one note,
 			// on its own clock rather than after the silent-stop grace.
@@ -389,6 +400,17 @@ func (h *HealthLoop) checkSilentStops(ctx context.Context, t *tickState) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// followedUp reports an open follow-up of the orchestrator's on worker.
+func (h *HealthLoop) followedUp(ctx context.Context, worker domain.SessionRecord) (bool, error) {
+	followUps, err := h.store.ListOrchestratorFollowUps(ctx, worker.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(followUps, func(f domain.OrchestratorFollowUp) bool {
+		return f.Status == domain.FollowUpOpen && !f.ForUser() && f.TargetSessionID == worker.ID
+	}), nil
 }
 
 // sameIdleStretch reports a worker whose latest report is already a silent note, with no new direction since:
@@ -504,6 +526,10 @@ func (h *HealthLoop) checkWorkersIdle(ctx context.Context, t *tickState) error {
 	}
 	byProject := map[domain.ProjectID][]domain.ReportRecord{}
 	for _, rec := range waiting {
+		// A task the user started rides along on the next turn; it never wakes the orchestrator by itself.
+		if rec.FilterReason == domain.ReportReasonUserStarted {
+			continue
+		}
 		byProject[rec.ProjectID] = append(byProject[rec.ProjectID], rec)
 	}
 	working := map[domain.ProjectID]bool{}

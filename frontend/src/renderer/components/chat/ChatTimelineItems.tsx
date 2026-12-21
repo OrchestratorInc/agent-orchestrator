@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -298,6 +298,7 @@ const STREAM_STALL_MS = 1000;
 // landing at once; a backlog beyond this is shown whole.
 const STREAM_FINISH_SETTLE_MS = 90;
 const STREAM_FINISH_MAX_BACKLOG = 2000;
+const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export interface StreamGraphemeCache {
@@ -307,6 +308,30 @@ export interface StreamGraphemeCache {
 
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+function hasOpeningVisibleChars(text: string, threshold: number): boolean {
+	let visible = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text[i]!.trim().length > 0) {
+			visible++;
+			if (visible >= threshold) return true;
+		}
+	}
+	return false;
+}
+
+function openingImmediatePrefix(graphemes: string[], threshold: number): { text: string; count: number } {
+	let visible = 0;
+	let count = 0;
+	let text = "";
+	for (const grapheme of graphemes) {
+		text += grapheme;
+		count++;
+		visible += grapheme.trim().length;
+		if (visible >= threshold) break;
+	}
+	return { text, count };
 }
 
 export function updateStreamGraphemes(cache: StreamGraphemeCache, nextText: string): string[] {
@@ -358,6 +383,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const visibleGraphemeCountRef = useRef(0);
 	const targetGraphemesRef = useRef<string[]>([]);
 	const messageIdRef = useRef(message.id);
+	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
 	const lastFrameAtRef = useRef<number | undefined>(undefined);
 	const snapshotTimerRef = useRef<number | undefined>(undefined);
@@ -441,16 +467,25 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		frameRef.current = window.requestAnimationFrame(tick);
 	}, [cancelDrain, endFinishing]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const resetGraphemes = () => {
 			graphemeCacheRef.current = { text: "", graphemes: [] };
 			targetGraphemesRef.current = [];
 			visibleGraphemeCountRef.current = 0;
 		};
+		if (openingDoneRef.current === null) {
+			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+		}
+		const markOpeningDone = (text: string) => {
+			if (!openingDoneRef.current && hasOpeningVisibleChars(text, STREAM_OPENING_IMMEDIATE_CHARS)) {
+				openingDoneRef.current = true;
+			}
+		};
 		const showWhole = () => {
 			cancelDrain();
 			resetGraphemes();
 			visibleRef.current = message.text;
+			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
 		};
@@ -464,6 +499,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			gapMsRef.current = undefined;
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
+			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
 		}
@@ -513,11 +549,13 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
+				markOpeningDone(message.text);
 				setVisibleText(message.text);
 			} else if (snapshotTimerRef.current === undefined) {
 				snapshotTimerRef.current = window.setTimeout(() => {
 					snapshotTimerRef.current = undefined;
 					visibleRef.current = targetRef.current;
+					markOpeningDone(targetRef.current);
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
@@ -531,6 +569,19 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		}
 		const targetGraphemes = updateStreamGraphemes(graphemeCacheRef.current, message.text);
 		targetGraphemesRef.current = targetGraphemes;
+		if (!openingDoneRef.current) {
+			const opening = openingImmediatePrefix(targetGraphemes, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemes.length) {
+				showWhole();
+				return;
+			}
+			visibleRef.current = opening.text;
+			visibleGraphemeCountRef.current = opening.count;
+			markOpeningDone(opening.text);
+			setVisibleText(opening.text);
+			scheduleDrain();
+			return;
+		}
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
 		// different target grapheme. Reconcile that trailing fragment before using
 		// the old grapheme count, otherwise the drain can skip the merged suffix.
@@ -1520,6 +1571,9 @@ export const TurnActionsCopyOnly = createContext(false);
  * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
  */
 export const BubbleReplies = createContext(false);
+
+/** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
+export const HideSubagentLaunches = createContext(false);
 
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
@@ -5008,11 +5062,10 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
-/** Orchestrator V2: a tell, or a digest of what happened while the user was away, drawn as one of the orchestrator's own replies. */
+/** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const { t } = useTranslation();
 	const text = message.kind === "digest"
-		? `**${t("chat.orchestratorMessage.digestHeading")}**\n\n${(message.items ?? []).map((item) => `- ${item}`).join("\n")}`
+		? (message.items ?? []).join("\n\n")
 		: [message.text, message.detail].filter(Boolean).join("\n\n");
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,

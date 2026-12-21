@@ -25,6 +25,7 @@ import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowMo
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
+import { offerPushAfterTask } from "../lib/pushAfterTask";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
@@ -1243,6 +1244,8 @@ function SpawnPage() {
 				pathname: "/session/[id]",
 				params: { id: session.id, projectId: session.projectId, hostId: selectedHostId },
 			});
+			// Notifications earn their ask here, with a task now running.
+			void offerPushAfterTask().catch(() => {});
 		} catch (e) {
 			holding.current = false;
 			haptics.error();
