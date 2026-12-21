@@ -213,6 +213,9 @@ func placeMovedArtifact(ctx context.Context, from, to *os.Root, rel string) erro
 		return err
 	}
 	// A link is made whole and never replaces a file, and the download stays.
+	// It goes by path, as the rename in copyMovedArtifact does, so a folder swapped
+	// for a symlink since the check above would be followed. Only a replay runs
+	// beside the agent, which is the same user, and neither call replaces a file.
 	err = os.Link(filepath.Join(from.Name(), name), filepath.Join(to.Name(), name))
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
