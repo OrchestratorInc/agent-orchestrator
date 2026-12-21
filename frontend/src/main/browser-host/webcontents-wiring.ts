@@ -1,5 +1,6 @@
 import type { WebContents } from "electron";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
+import { classifySessionDeepLink } from "../session-deep-link";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -99,6 +100,12 @@ export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
 }
 
 
+function resolveBrowserSessionDeepLink(url: string): string | null {
+  if (isSessionDeepLink(url) || isProjectDeepLink(url)) return url;
+  const verdict = classifySessionDeepLink(url);
+  return verdict.ok ? verdict.url : null;
+}
+
 export function hardenWebContents(
   contents: BrowserWebContents,
   options: BrowserViewHostOptions,
@@ -113,10 +120,15 @@ export function hardenWebContents(
 ): void {
   contents.setWindowOpenHandler((details) => {
     const { url } = details;
-    if (
-      !isCurrent() ||
-      (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin))
-    ) {
+    if (!isCurrent()) {
+      return { action: "deny" };
+    }
+    const sessionLink = resolveBrowserSessionDeepLink(url);
+    if (sessionLink) {
+      openSessionLink(sessionLink);
+      return { action: "deny" };
+    }
+    if (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin)) {
       return { action: "deny" };
     }
     return {
@@ -129,8 +141,9 @@ export function hardenWebContents(
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
-        openSessionLink(url);
+      const sessionLink = resolveBrowserSessionDeepLink(url);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
