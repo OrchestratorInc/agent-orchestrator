@@ -1505,7 +1505,7 @@ function NotificationRestore({ disabled, loading, onRestore }: {
 	return (
 		<Button
 			aria-label={label}
-			title={label}
+			title=""
 			loading={loading}
 			variant="quiet"
 			size="icon-xs"
@@ -1544,7 +1544,7 @@ function NotificationRowTrailing({
 			<Button
 				loading={clearing}
 				aria-label={t("notify.clearOne", { title })}
-				title={t("notify.clearOne", { title })}
+				title=""
 				className={cn(
 					"peer absolute right-2 inset-y-0 my-auto",
 					clearing
