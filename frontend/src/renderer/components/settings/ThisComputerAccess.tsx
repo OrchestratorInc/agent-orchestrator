@@ -69,7 +69,7 @@ export function ThisComputerAccess() {
 	const accountHosts = useQuery({
 		queryKey: accountHostsKey,
 		// Only what this row shows: the cache never holds other hosts' tokens.
-		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudSessions, cloudAccess }) => ({ hostId, label, cloudSessions, cloudAccess })),
+		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
 		enabled: usable,
 	});
 
@@ -200,7 +200,7 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
-			{on && record && (record.cloudAccess || typeof record.cloudSessions === "boolean") ? (
+			{on && record?.cloudAccess ? (
 				<SettingsRow
 					label={<span id="cloud-agents-label">{t("remote.cloudAgents")}</span>}
 					description={
@@ -208,7 +208,7 @@ export function ThisComputerAccess() {
 							<RadioGroup
 								aria-labelledby="cloud-agents-label"
 								className="mt-2"
-								value={cloudAccessPending ?? record.cloudAccess ?? (record.cloudSessions ? "start" : "off")}
+								value={cloudAccessPending ?? record.cloudAccess}
 								disabled={cloudAccessPending !== null || pending !== null}
 								onValueChange={(next) => changeCloudAccess(record.hostId, next as CloudAccessLevel)}
 							>

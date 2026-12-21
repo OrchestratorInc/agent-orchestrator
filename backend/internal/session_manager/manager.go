@@ -1619,7 +1619,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
 		}
 		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
-			return domain.SessionRecord{}, 0, 0, errors.New("spawn: a walled session is a worker in a single-repository project")
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
 		}
 		if err := box.Check(ctx); err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)

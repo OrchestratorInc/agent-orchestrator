@@ -332,17 +332,16 @@ type SessionImportSource struct {
 	HistoryThrough int64 `json:"historyThrough,omitempty"`
 }
 
-// SessionMetadata is the typed, off-status metadata for a session: operational
-// handles and seed inputs used by Session Manager and reaper.
 // CloudOrigin names the Cloud session that started a session on this computer.
 type CloudOrigin struct {
 	SessionID   string `json:"sessionId"`
 	Name        string `json:"name"`
 	ProjectName string `json:"projectName"`
-	// Walled is true when the session runs inside the sandbox.
-	Walled bool `json:"walled"`
+	Walled      bool   `json:"walled"`
 }
 
+// SessionMetadata is the typed, off-status metadata for a session: operational
+// handles and seed inputs used by Session Manager and reaper.
 type SessionMetadata struct {
 	ImportSource *SessionImportSource `json:"-"`
 

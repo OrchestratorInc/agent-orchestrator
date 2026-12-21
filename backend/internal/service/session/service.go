@@ -2546,6 +2546,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
+	case errors.Is(err, ports.ErrWalledUnsupported):
+		return apierr.Conflict("WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
 		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):

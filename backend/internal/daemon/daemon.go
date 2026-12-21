@@ -1866,9 +1866,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 			denied = append(denied, tcp.Port)
 		}
-		if port := lan.BoundPort(); port != 0 {
-			denied = append(denied, port)
-		}
+		denied = append(denied, cmp.Or(lan.BoundPort(), mobilebridge.DefaultPort))
 		return denied
 	}})
 

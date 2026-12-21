@@ -112,8 +112,7 @@ type gitPaths struct {
 	write, deny             []string
 }
 
-// readGit follows the worktree's .git file. The box can write neither that
-// file nor commondir, so the answer stays true while the session runs.
+// readGit follows the worktree's .git file, which the box cannot write.
 func readGit(root string) (gitPaths, error) {
 	worktree, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -241,8 +240,7 @@ func quote(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path) + `"`
 }
 
-// realGit skips Apple's /usr/bin/git stub, which looks the tool up again on
-// every call when it cannot read its cache.
+// realGit skips Apple's /usr/bin/git stub, which cannot read its cache in the box.
 func realGit(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil {

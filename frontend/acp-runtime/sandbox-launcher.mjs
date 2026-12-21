@@ -118,7 +118,7 @@ const xcrun = (...query) => {
 	}
 };
 const developerDirs = ["git", "clang"].map((tool) => dirname(xcrun("--find", tool))).filter((dir) => dir !== ".");
-const toolDirs = [".local/bin", ".local/share/claude", ".nvm", ".volta", ".fnm", ".pyenv", ".rbenv", ".rustup", ".cargo/bin", ".bun/bin"].map((d) => join(home, d)).filter(existsSync);
+const toolDirs = [".local/bin", ".local/share/claude", ".nvm", ".volta", ".fnm", ".pyenv", ".rbenv", ".rustup", ".cargo/bin", ".bun/bin", "sdk", ".local/share/mise", ".asdf"].map((d) => join(home, d)).filter(existsSync);
 await SandboxManager.initialize({
 	network: {
 		allowedDomains: [model, "github.com", ...REGISTRIES],
@@ -132,7 +132,7 @@ await SandboxManager.initialize({
 	},
 	filesystem: {
 		denyRead: ["/Users", "/Volumes", "/private/tmp", "/private/var/folders", box.state],
-		allowRead: [box.worktree, box.git.common, config, inner, dirname(realpathSync(fileURLToPath(import.meta.url))), ...(box.read ?? []), ...toolDirs],
+		allowRead: [box.worktree, box.git.common, config, inner, dirname(realpathSync(fileURLToPath(import.meta.url))), ...toolDirs],
 		allowWrite: [box.worktree, inner, ...box.git.write],
 		denyWrite: box.git.deny,
 	},
@@ -141,7 +141,7 @@ let sandboxed = await SandboxManager.wrapWithSandbox('export TMPDIR="$HOME/tmp";
 if (!sandboxed.includes(LOCALHOST_RULE)) throw new Error("the sandbox profile has no localhost rule to tighten");
 sandboxed = sandboxed.replace(LOCALHOST_RULE, [LOCALHOST_RULE, "(deny process-info*)", "(allow process-info* (target same-sandbox))", ...box.denyPorts.map((port) => `(deny network-outbound (remote ip "localhost:${port}"))`)].join("\n"));
 
-const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT_ENV.test(name) || box.env?.includes(name)));
+const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT_ENV.test(name)));
 Object.assign(childEnv, {
 	HOME: inner,
 	CLAUDE_CODE_TMPDIR: join(inner, "tmp"),
