@@ -62,7 +62,7 @@ The only persistent session state is:
 - `is_terminated` — Whether the session should be treated as over
 - `session_mode` plus its runtime/provider handle and generation — The currently committed controller epoch
 - `session_interface_transitions` — Durable checkpoints for an in-progress or completed TUI↔Chat handoff
-- PR facts — `pr`, `pr_checks`, `pr_comment` tables
+- PR facts — `pr`, `pr_checks`, `pr_comment`, `pr_reviews` and `pr_review_threads` tables
 
 ### What is not durable
 
@@ -336,7 +336,8 @@ backend/internal/
 │   ├── session/         # Session read-model assembly
 │   ├── chat/            # Chat controllers, persistent provider hosts + durable projection
 │   ├── pr/              # PR observation service
-│   └── review/          # Code review service
+│   ├── review/          # Code review service
+│   └── ...              # One package per other product resource
 ├── session_manager/     # Internal session command engine
 ├── lifecycle/           # Durable session fact reducer
 ├── observe/             # Observation loops
@@ -348,7 +349,7 @@ backend/internal/
 ├── httpd/               # HTTP API, controllers, terminal mux
 ├── terminal/            # Terminal session protocol
 ├── adapters/            # Concrete adapter implementations
-│   ├── agent/           # 23+ agent harnesses
+│   ├── agent/           # One package per TUI agent harness, plus shared helpers
 │   ├── chatdriver/      # Native provider protocols and reusable ACP transport
 │   ├── runtime/         # native PTY/ConPTY (legacy/fallback tmux) runtimes
 │   ├── workspace/       # git worktree and standalone-directory adapters
@@ -390,7 +391,7 @@ sequenceDiagram
     Note over Mgr: 1. Create session row
     Mgr->>DB: Insert session
     DB->>CDC: trigger change_log
-    CDC->>UI: SSE session.created
+    CDC->>UI: SSE session_created
 
     Note over Mgr: 2. Create workspace
     alt project session
@@ -418,7 +419,7 @@ sequenceDiagram
     Mgr->>LCM: MarkSpawned(handle)
     LCM->>DB: Update activity_state
     DB->>CDC: trigger change_log
-    CDC->>UI: SSE session.updated
+    CDC->>UI: SSE session_updated
 
     Mgr-->>Svc: Session(created)
     Svc-->>HTTP: Session response
@@ -442,7 +443,7 @@ flowchart TD
     InitialMode -->|tui| RuntimePreflight[Validate runtime prerequisites]
     Preflight --> CreateRow[Create session row in SQLite]
     RuntimePreflight --> CreateRow
-    CreateRow --> Trigger1[CDC: session.created]
+    CreateRow --> Trigger1[CDC: session_created]
     CreateRow --> CreateWS[Create git worktree or standalone directory]
     CreateWS --> LaunchMode{Persisted mode}
     LaunchMode -->|tui| CreateRT[Launch native PTY / ConPTY / tmux]
@@ -452,7 +453,7 @@ flowchart TD
     ChatController --> Fence[Claim controller generation]
     ExecAgent --> MarkSpawned[MarkSpawned in LCM]
     Fence --> MarkSpawned
-    MarkSpawned --> Trigger2[CDC: session.updated]
+    MarkSpawned --> Trigger2[CDC: session_updated]
     Trigger1 --> Done
     Trigger2 --> Done([Session running])
 
@@ -501,8 +502,8 @@ and PR ownership also stay the same. Only the mode-owned controller changes.
 
 The generic coordinator lives in `session_manager`; providers opt in through the
 small `AgentInterfaceHandoff` capability only after their TUI resume id and Chat
-protocol id are proven to name the same native conversation. Claude Code and
-Codex currently satisfy that contract. Merely having a Chat/ACP driver is not
+protocol id are proven to name the same native conversation. The adapters with a
+`NativeConversationID` method are the current set. Merely having a Chat/ACP driver is not
 enough to enable switching for another harness.
 
 The native ID handed over is the current Terminal conversation, which can differ
@@ -717,7 +718,7 @@ flowchart TD
     end
 
     subgraph Reaper["Runtime Reaper Loop"]
-        Poll2[Poll every 5s]
+        Poll2[Poll every 5s, 15s when idle]
         Poll2 --> Probe[Probe each runtime]
         Probe --> Report[Report fact to LCM]
         Report --> Trigger2[CDC event]
@@ -799,81 +800,19 @@ nothing.
 
 ### SQLite schema
 
-```mermaid
-erDiagram
-    projects o|--o{ sessions : optionally_owns
-    projects o|--o| conversations : optionally_owns_orchestrator_narrative
-    sessions ||--o| conversations : owns_worker_narrative
-    sessions ||--o{ session_interface_transitions : records_controller_handoffs
-    session_interface_transitions ||--o{ session_interface_transition_messages : holds_messages_during_gap
-    conversations ||--o{ conversation_turns : contains
-    conversations ||--o{ conversation_messages : contains
-    conversations ||--o{ conversation_activities : contains
-    sessions ||--o{ pull_requests : owns
-    pull_requests ||--o{ pr_checks : has
-    pull_requests ||--o{ pr_review_threads : has
-    pull_requests ||--o{ pr_comments : has
-    sessions ||--o{ notifications : has
-    change_log }o--o| projects : optionally_tracks
-    change_log }o--o| sessions : optionally_tracks
-    change_log }|--|| pull_requests : tracks
+The migrations in `backend/internal/storage/sqlite/migrations/` define the schema and
+`backend/internal/storage/sqlite/gen/models.go` lists every table's columns. The
+tables that carry the model above:
 
-    projects {
-        string id PK
-        string name
-        string repo
-        jsonb config
-    }
-
-    sessions {
-        string id PK
-        string project_id FK "nullable for standalone workers"
-        string harness
-        string session_mode
-        string runtime_handle_id
-        string provider_conversation_id
-        string controller_generation
-        string activity_state
-        boolean is_terminated
-        jsonb metadata
-    }
-
-    conversations {
-        string id PK
-        string scope
-        string project_id FK "nullable for standalone conversations"
-        string session_id FK
-        string current_session_id FK
-        integer latest_sequence
-    }
-
-    pull_requests {
-        string id PK
-        string session_id FK
-        integer number
-        string state
-        string title
-        boolean draft
-        boolean mergeable
-    }
-
-    pr_checks {
-        string id PK
-        string pr_id FK
-        string name
-        string status
-        string conclusion
-    }
-
-    change_log {
-        bigint seq PK
-        string table_name
-        string row_id
-        string operation
-        jsonb old_data
-        jsonb new_data
-    }
-```
+| Table | Holds |
+| --- | --- |
+| `projects` | Registered repository path, origin URL, display name and JSON `config` |
+| `sessions` | One row per session: mode, harness, activity, termination, runtime and controller identity. `project_id` is null for standalone workers |
+| `session_interface_transitions`, `session_interface_transition_messages` | Controller handoffs, and messages held while no controller is live |
+| `conversations`, `conversation_turns`, `conversation_messages`, `conversation_activities` | Durable Chat history. A worker conversation belongs to its session, an orchestrator narrative to its project |
+| `pr`, `pr_checks`, `pr_comment`, `pr_reviews`, `pr_review_threads` | SCM facts, keyed by PR URL |
+| `notifications` | Durable user notifications |
+| `change_log` | CDC feed: `seq`, `project_id`, `session_id`, `event_type`, `payload`, `created_at`. Event types are in `backend/internal/cdc/event.go` |
 
 ### CDC pipeline
 
@@ -899,59 +838,41 @@ flowchart LR
 
 ### Display status precedence
 
-The `service.Session` computes display status from durable facts using this precedence (highest to lowest):
+`DeriveStatus` in `backend/pkg/contract/status.go` computes display status from
+durable facts. The first match wins:
 
-```mermaid
-flowchart TD
-    CheckTerm{is_terminated?}
-    CheckTerm -->|Yes| PRMerged{PR merged?}
-    CheckTerm -->|No| CheckWait{activity_state in<br/>waiting_input, blocked?}
-
-    PRMerged -->|Yes| Merged[merged]
-    PRMerged -->|No| Terminated[terminated]
-
-    CheckWait -->|Yes| NeedsInput[needs_input]
-    CheckWait -->|No| CheckPR{Has PR facts?}
-
-    CheckPR -->|Yes| PRPipeline[PR Pipeline Check]
-    CheckPR -->|No| CheckActive{activity_state<br/>== active?}
-
-    PRPipeline --> PRState{PR State}
-    PRState -->|ci failed| CIFailed[ci_failed]
-    PRState -->|draft| Draft[draft]
-    PRState -->|changes requested| Changes[changes_requested]
-    PRState -->|not mergeable| Conflict[merge_conflict]
-    PRState -->|mergeable| Mergeable[mergeable]
-    PRState -->|approved| Approved[approved]
-    PRState -->|review pending| ReviewPending[review_pending]
-    PRState -->|open| PROpen[pr_open]
-
-    CheckActive -->|Yes| Working[working]
-    CheckActive -->|No| CheckSignal{Signal capable<br/>&& no signal?}
-
-    CheckSignal -->|Yes| NoSignal[no_signal]
-    CheckSignal -->|No| Idle[idle]
-
-```
+| Order | Fact | Status |
+| --- | --- | --- |
+| 1 | Terminated, no open PR and at least one merged | `merged` |
+| 2 | Terminated | `terminated` |
+| 3 | Activity `active` | `working` |
+| 4 | Activity `exited` | `exited` |
+| 5 | Activity `waiting_input` or `blocked` | `needs_input` |
+| 6 | Any open or merged PR | The PR status below |
+| 7 | Hook signals expected, none ever received, and silent past the grace period | `no_signal` |
+| 8 | Otherwise | `idle` |
 
 ### PR pipeline states
 
-```mermaid
-flowchart LR
-    PR[Open PR] --> CI{CI Status}
-    CI -->|failing| CIFailed[ci_failed]
-    CI -->|pending| CIPending[ci_pending]
-    CI -->|passing| Review{Reviews}
+Each open PR takes the first match:
 
-    Review -->|changes requested| Changes[changes_requested]
-    Review -->|approved| Mergeable{Mergeable?}
+| Order | Fact | Status |
+| --- | --- | --- |
+| 1 | CI failing | `ci_failed` |
+| 2 | Draft | `draft` |
+| 3 | Provider review decision requests changes | `changes_requested` |
+| 4 | Unresolved review comments without a formal decision | `commented` |
+| 5 | Mergeable | `mergeable` |
+| 6 | Review required | `review_pending` |
+| 7 | Merge blocked | `pr_open` |
+| 8 | Approved | `approved` |
+| 9 | Otherwise | `pr_open` |
 
-    Mergeable -->|conflict| Conflict[merge_conflict]
-    Mergeable -->|yes| Merged[Mergeable]
-
-    PR -.->|draft| Draft[Draft State]
-
-```
+With several open PRs the most severe status wins: `ci_failed`,
+`changes_requested`, `commented`, `draft`, `review_pending`, `pr_open`,
+`approved`, `mergeable`. A PR stacked on another open PR counts only when its own
+status needs action (the first four). With no open PR and one merged, the status
+is `merged`. Pending CI and merge conflicts have no status of their own.
 
 ---
 
@@ -998,65 +919,27 @@ flowchart TD
 
 ```
 
-### Session state machine
+### Session state
 
-```mermaid
-stateDiagram-v2
-    [*] --> Spawning: Spawn()
-    Spawning --> Active: MarkSpawned
-    Active --> Idle: activity_state = idle
-    Active --> Working: activity_state = active
-    Active --> Waiting: activity_state = waiting_input / blocked
-    Active --> Exited: activity_state = exited
-    Working --> Active: work completes
-    Waiting --> Active: user responds
-    Idle --> Active: agent starts work
-    Exited --> Terminated: process exit
-    Active --> Terminated: Kill()
-    Waiting --> Terminated: Kill()
-    Idle --> Terminated: Kill()
-    Terminated --> [*]
-
-    note right of Active
-        Agent is working
-        TUI runtime or Chat controller alive
-    end note
-
-    note right of Waiting
-        Agent needs input
-        Waiting for user
-    end note
-
-    note right of Terminated
-        Session over
-        Mode-owned controller cleaned up
-    end note
-```
+`activity_state` and `is_terminated` are independent facts. Activity moves freely
+between `active`, `idle`, `waiting_input` and `blocked` as the agent reports.
+`exited` means the agent process ended while its session (and possibly its
+terminal) stays; it can be resumed. Only `is_terminated` ends a session.
 
 ### Termination guardrails
 
-The lifecycle manager only terminates when **all** conditions are met:
+`ApplyRuntimeObservation` (`backend/internal/lifecycle/manager.go`) terminates a
+session only when **all** of these hold:
 
-```mermaid
-flowchart TD
-    Check{Can terminate?}
-    Check -->|No| Keep[Keep running]
+- the runtime probe says dead, not failed or unknown;
+- there was no recent activity that contradicts it;
+- the probe belongs to the session's current launch;
+- AO did not release that runtime on purpose, as it does for an agent exit;
+- no other mutation of the session is in progress.
 
-    Check -->|Yes| AllDead{Runtime AND<br/>process dead?}
-    AllDead -->|No| Keep
-    AllDead -->|Yes| NoRecent{No recent<br/>activity?}
-    NoRecent -->|No| Keep
-    NoRecent -->|Yes| NoPR{No merged PR<br/>ownership?}
-    NoPR -->|No| Keep
-    NoPR -->|Yes| Terminate[Mark terminated]
+A live runtime whose agent process is dead sets `exited` and never terminates.
 
-    Terminate --> Cleanup[Trigger cleanup]
-    Cleanup --> CDC[CDC event]
-    CDC --> UI[Dashboard update]
-
-```
-
-**Key principle:** Failed probes are NOT proof of death. A session is only terminated when the runtime and process are **both** clearly dead and recent activity doesn't contradict that.
+**Key principle:** Failed probes are NOT proof of death.
 
 ---
 
@@ -1093,7 +976,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start([Reaper Start]) --> Loop{Tick every 5s}
+    Start([Reaper Start]) --> Loop{Tick every 5s,<br/>15s when idle}
 
     Loop --> List[List non-terminated<br/>sessions]
     List --> ForEach[For each session]
@@ -1221,11 +1104,13 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
    through desktop settings. Bearer-password middleware protects the app API.
    Loopback-gated shutdown, telemetry, mobile-control, and browser-control routes
-   remain unavailable. Exactly `GET /api/v1/identity` is public for host and
-   contract verification. Direct LAN transport is plaintext for trusted
+   remain unavailable. Exactly two routes skip the password: `GET /api/v1/identity`
+   for host and contract verification, and `POST /hooks/{key}`, which starts an
+   automation and is checked by that automation's own key
+   ([ADR 0007](adr/0007-unauthenticated-automation-hook.md)). Direct LAN transport is plaintext for trusted
    networks. A managed cloudflared HTTPS endpoint wraps the authenticated mobile
-   path. The current v2 offer advertises Tailscale addresses as plaintext;
-   Tailscale TLS setup and QR advertisement remain incomplete. The rotating password is persisted in a mode-`0600`
+   path. While secure pairing is active, the pairing offer lists the Tailscale
+   Serve HTTPS name ahead of the raw, plaintext Tailscale addresses. The rotating password is persisted in a mode-`0600`
    file at `AO_DATA_DIR/mobile/config.json` (normally
    `~/.ao/data/mobile/config.json`); its comparison hash is in memory. See the
    [current access guide](../frontend/src/docs/content/configuration/remote-access.mdx)
@@ -1435,21 +1320,6 @@ architectural assumptions:
 5. **Keep the primary daemon on loopback:** Only the opt-in authenticated mobile path provides off-device access. Control routes remain loopback-gated.
 6. **Keep the CLI thin:** All logic lives in the daemon. The CLI is an HTTP client.
 7. **Use CDC as the source of truth for events:** DB triggers write to `change_log`, and the poller fans out changes.
-8. **Keep adapters as leaves:** Adapters never import core packages, only ports and domain.
+8. **Keep adapters as leaves:** New adapter code imports ports and domain, not services, managers, storage, HTTP or CLI packages.
 9. **Keep hooks gitignored:** Every file an adapter writes must be in `.gitignore`.
 10. **Never change migrations:** Add new migrations instead of modifying existing ones.
-
----
-
-## Summary
-
-Agent Orchestrator's architecture is designed around:
-
-- **Separation of concerns:** Observation, persistence, and display are distinct layers.
-- **Port-based design:** Core code depends on interfaces, not implementations.
-- **Durable minimalism:** Store only facts, and compute everything else.
-- **Event-driven updates:** CDC broadcasts changes to all subscribers.
-- **Isolation:** Each project session owns a Git worktree, each standalone worker owns an AO-managed directory, and every session has exactly one live mode-specific controller, including across handoffs.
-- **Safety:** Termination is conservative, paths are validated, and hooks are gitignored.
-
-This architecture enables parallel AI agents to work safely while maintaining complete visibility and control.

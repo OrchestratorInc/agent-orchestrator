@@ -4114,6 +4114,16 @@ paths:
                         format: int64
                         description: The transcript and its sidecar folder.
                       subagents: { type: integer }
+                  artifacts:
+                    type: object
+                    description: >-
+                      The session's artifact files as AO Cloud last synced
+                      them, which move/export lists. Absent from an older
+                      control plane or one that keeps no artifacts.
+                    required: [files, bytes]
+                    properties:
+                      files: { type: integer }
+                      bytes: { type: integer, format: int64 }
         "409":
           description: >-
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
@@ -4151,6 +4161,16 @@ paths:
             An export already started (from a 202): wait on it and answer with
             its result instead of starting another.
           schema: { type: string, format: uuid }
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4233,6 +4253,17 @@ paths:
         it does: the move once done (a late answer is adopted, no second export
         runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT
         once it can no longer finish.
+      parameters:
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4362,6 +4393,127 @@ paths:
               description: >-
                 A gzipped tar of regular files at paths relative to the
                 folder, at most 32 MiB gzipped and 64 MiB unzipped.
+      responses:
+        "204":
+          description: Stored.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Chosen by the caller; createSession names it as artifactImportId.
+    put:
+      operationId: putSessionArtifactImport
+      tags: [Sessions]
+      description: >-
+        Declares the artifact files of a session moving here from another
+        machine, before createSession starts it, and answers with the ones
+        still to upload (putSessionArtifactImportFile). The list replaces an
+        earlier one under the same id. A file keeps its upload only while its
+        path, size and sha256 stay the same; one declared again with another
+        size or sha256 is missing until those bytes arrive. So repeating the
+        list is how to retry and to check that everything arrived. A file AO
+        Cloud cannot hold is left out and named in skipped; it never fails the
+        others. Another user's id is 409 conflict. An import is one move's:
+        use a new id for each move, and declare, upload and create from the
+        one place, because createSession takes the list as last declared
+        under the id.
+        A person keeps 5 unused imports at once (429 artifact_import_limit),
+        and an import no create uses is dropped after a day. Available when
+        /me offering.features lists session.artifactImport.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  maxItems: 10000
+                  description: More than 10000 is 413 artifact_import_too_many_files.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, size, sha256]
+                    properties:
+                      path:
+                        type: string
+                        description: Relative to the session's artifact folder, with / between folders.
+                      size: { type: integer, format: int64, minimum: 0 }
+                      sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                      modifiedAt: { type: string, format: date-time }
+                      registered:
+                        type: boolean
+                        description: The agent registered the file as a deliverable.
+      responses:
+        "200":
+          description: The import as it stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [missing, skipped, expiresAt]
+                properties:
+                  missing:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      The declared paths still to upload, in NFC (a path sent
+                      decomposed, as macOS stores it, is answered composed;
+                      either form uploads).
+                  skipped:
+                    type: array
+                    description: Files the session will not have.
+                    items:
+                      type: object
+                      required: [path, reason]
+                      properties:
+                        path: { type: string, description: As it was sent. }
+                        reason:
+                          type: string
+                          description: >-
+                            invalid_path (a name AO Cloud cannot store),
+                            path_too_long, excluded_folder (inside .git,
+                            node_modules or a nested .versions, which are not
+                            artifacts), duplicate_path, or too_large (over 5
+                            GiB). New reasons may be added.
+                  expiresAt: { type: string, format: date-time }
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: path
+        in: query
+        required: true
+        schema: { type: string }
+        description: A path the import declares.
+    put:
+      operationId: putSessionArtifactImportFile
+      tags: [Sessions]
+      description: >-
+        Uploads one declared file, streamed, with its Content-Length. It must
+        have the declared size (400 artifact_import_size_mismatch) and SHA-256
+        (422 checksum_mismatch). Uploading it again is safe. An upload may
+        take as long as its bytes keep arriving. 404
+        artifact_import_file_not_found means that the import does not declare
+        the path, expired, or was used; declare the files again.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
       responses:
         "204":
           description: Stored.
@@ -10575,6 +10727,36 @@ components:
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
         handoffNote: { type: string }
+        artifacts:
+          type: object
+          description: >-
+            The session's artifact files, which are not on the branch, when
+            the request asked with copyArtifacts=true. The caller downloads
+            them (createSessionArtifactAccess) before it deletes the session,
+            and checks each against its size and sha256 (a file's ETag is its
+            SHA-256). One that differs changed after the export, for example
+            by an edit saved in the app: it did not arrive, and the caller
+            keeps the session. Absent without copyArtifacts, from an older
+            control plane, or from one that keeps no artifacts.
+          required: [complete, files]
+          properties:
+            complete:
+              type: boolean
+              description: >-
+                The files are the ones the session had on disk. False when the
+                last changes could not be confirmed as synced, or the worker
+                is too old to say: some may be missing or out of date.
+            files:
+              type: array
+              items:
+                type: object
+                required: [path, size, sha256, modifiedAt, registered]
+                properties:
+                  path: { type: string }
+                  size: { type: integer, format: int64 }
+                  sha256: { type: string }
+                  modifiedAt: { type: string, format: date-time }
+                  registered: { type: boolean }
         transcript:
           type: object
           description: >-
@@ -12089,8 +12271,9 @@ components:
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
-            (customCoder), session.branch and session.transcriptImport for
-            sessions moving here from another machine, session.nameFromPrompt
+            (customCoder), session.branch, session.transcriptImport and
+            session.artifactImport for sessions moving here from another
+            machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
@@ -19857,6 +20040,17 @@ components:
             caller's and for this harness, else 422
             transcript_import_not_found; a create uses it up. Send it only
             when /me offering.features lists session.transcriptImport.
+        artifactImportId:
+          type: string
+          format: uuid
+          description: >-
+            Files uploaded to artifact-imports/{importId}. They are the
+            session's artifacts from its creation, and its worker puts them in
+            its artifact folder. Every declared file must have arrived, else
+            409 artifact_import_incomplete; one that is not the caller's, or
+            that expired or was used, is 422 artifact_import_not_found. A
+            create uses it up; one that fails leaves it for another try. Send
+            it only when /me offering.features lists session.artifactImport.
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
