@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1528,7 +1529,11 @@ func (c *conversation) finishPrompt(
 		}
 	}
 	if state == domain.TurnStateFailed && failureCode != domain.ConversationFailureProviderKeyMissing {
-		recordACPFailure(c.harness, "session_prompt", turnErr)
+		if turnErr == nil {
+			failuretelemetry.ACPStop(c.harness, "session_prompt", string(resp.StopReason))
+		} else {
+			recordACPFailure(c.harness, "session_prompt", turnErr)
+		}
 	}
 	c.mu.Lock()
 	emptyTurn := c.emptyTurnNotice != "" && !c.turnHadOutput && !isCompaction &&

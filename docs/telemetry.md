@@ -1067,7 +1067,10 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
   `auth_expired`, a lowercase AO API error code, or the error's type
   (`exec_exit`, `network`, `filesystem`, `sqlite`, `context_deadline`,
-  `api_error`, `unknown`). On `ao.agents.check_failed` it is
+  `api_error`, `unknown`). A prompt the agent ended with a failing stop reason
+  and no error reports `stop_refusal`, `stop_max_tokens`,
+  `stop_max_turn_requests` or `stop_other` on `ao.acp.failed`. On
+  `ao.agents.check_failed` it is
   `install_check_timeout`, `install_check_failed`, `auth_check_timeout`,
   `auth_check_failed`, `auth_check_inconclusive` or `native_login_rejected`.
 - `method` is the sign-in method ID AO offers (for example `browser`,

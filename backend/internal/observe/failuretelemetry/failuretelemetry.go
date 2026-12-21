@@ -56,9 +56,10 @@ var (
 	chatReasons    = set("send", "stop", "wake", "drain")
 	acpStages      = set("process_open", "connect", "initialize", "initialize_replaced", "initialize_retry",
 		"session_new", "session_load", "session_resume", "initial_settings", "session_prompt")
-	loginOutcomes = set("failed", "timed_out")
-	checks        = set("install", "auth")
-	checkCodes    = set(domain.AgentReadinessReasonInstallCheckTimeout, domain.AgentReadinessReasonInstallCheckFailed,
+	failingStopReasons = set("max_tokens", "max_turn_requests", "refusal")
+	loginOutcomes      = set("failed", "timed_out")
+	checks             = set("install", "auth")
+	checkCodes         = set(domain.AgentReadinessReasonInstallCheckTimeout, domain.AgentReadinessReasonInstallCheckFailed,
 		domain.AgentReadinessReasonAuthCheckInconclusive, domain.AgentReadinessReasonAuthCheckTimeout,
 		domain.AgentReadinessReasonAuthCheckFailed, "native_login_rejected")
 	modelCodes     = set(ports.ModelCatalogWarningAuthExpired, ports.ModelCatalogWarningAuthRequired)
@@ -125,6 +126,20 @@ func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
 		payload["rpc_code"] = rpcCode
 	}
 	emit(context.Background(), ACPFailed, payload)
+}
+
+// ACPStop records a prompt the agent ended without an error but with a stop
+// reason that fails the turn, such as refusal or max_tokens.
+func ACPStop(harness domain.AgentHarness, stage, stopReason string) {
+	code := "stop_other"
+	if _, ok := failingStopReasons[stopReason]; ok {
+		code = "stop_" + stopReason
+	}
+	emit(context.Background(), ACPFailed, map[string]any{
+		"harness":    harnessValue(harness),
+		"stage":      oneOf(acpStages, stage),
+		"error_code": code,
+	})
 }
 
 // Login records a sign-in that ended failed or timed_out. A cancelled or

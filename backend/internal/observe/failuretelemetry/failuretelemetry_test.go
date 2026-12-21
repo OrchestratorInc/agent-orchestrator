@@ -46,6 +46,8 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 	secret := errors.New("open /Users/alice/secret-project: token sk-abc")
 	ChatFault(context.Background(), domain.AgentHarness("my-private-agent"), "made_up_op", "made_up_reason", secret)
 	ACP(domain.HarnessCodex, "session_load", -32603, errors.Errorf("load: %w", ports.ErrChatHistoryLoadFailed))
+	ACPStop(domain.HarnessCodex, "session_prompt", "refusal")
+	ACPStop(domain.HarnessCodex, "session_prompt", "made up reason")
 	Login("codex", "sk-abc def", "failed", false)
 	Check(domain.HarnessClaudeCode, "auth", domain.AgentReadinessReasonAuthCheckTimeout)
 	Models(domain.HarnessCodex, "", context.DeadlineExceeded, true, false)
@@ -58,6 +60,8 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 	}{
 		{ChatTurnFailed, map[string]any{"harness": "other", "operation": "other", "reason": "other", "error_code": "unknown"}},
 		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_load", "error_code": "history_load_failed", "rpc_code": -32603}},
+		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_prompt", "error_code": "stop_refusal"}},
+		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_prompt", "error_code": "stop_other"}},
 		{LoginFailed, map[string]any{"harness": "codex", "method": "other", "outcome": "failed", "account": false}},
 		{CheckFailed, map[string]any{"harness": "claude-code", "check": "auth", "error_code": domain.AgentReadinessReasonAuthCheckTimeout}},
 		{ModelsFailed, map[string]any{"harness": "codex", "error_code": "timeout", "stale_fallback": true, "explicit_refresh": false}},
