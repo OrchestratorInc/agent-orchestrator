@@ -38,6 +38,11 @@ export function readAttachmentNames(): Readonly<Record<string, string>> {
 	return cached.names;
 }
 
+export function attachmentNameLookup(sessionId?: string) {
+	const names = readAttachmentNames();
+	return (path: string): string | undefined => (sessionId ? names[attachmentNameKey(path, sessionId)] : undefined) ?? names[path];
+}
+
 export function rememberAttachmentName(path: string, name: string): void {
 	try {
 		const entries = { ...readAttachmentNames() };
