@@ -13,9 +13,11 @@ import (
 // person's latest prompt before one. Turns the transcript hides (undone,
 // cancelled, or folded into a later turn) are skipped, using the same rule as
 // SelectConversationMessages. Only the first 600 bytes are read, which is
-// all the sidebar's one line needs. The ids arrive as one JSON array.
+// all the sidebar's one line needs. The ids arrive as one JSON array. An
+// Orchestrator V2 orchestrator's chat is its project's conversation, read for
+// the session that currently drives it.
 const sessionLatestMessagesSQL = `
-SELECT c.session_id, COALESCE(
+SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id END, COALESCE(
   (SELECT substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'assistant' AND trim(m.text) <> ''
     AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
@@ -28,8 +30,9 @@ SELECT c.session_id, COALESCE(
     ORDER BY m.sequence DESC LIMIT 1),
   '')
 FROM conversations c
-WHERE c.scope = 'session' AND c.active_branch_id <> ''
-  AND c.session_id IN (SELECT value FROM json_each(?))`
+WHERE c.active_branch_id <> '' AND (
+  (c.scope = 'session' AND c.session_id IN (SELECT value FROM json_each(?1)))
+  OR (c.scope = 'project' AND c.current_session_id IN (SELECT value FROM json_each(?1))))`
 
 // SessionLatestMessages reads, for each chat session in ids, the newest
 // transcript text on its conversation's active branch: the agent's latest
