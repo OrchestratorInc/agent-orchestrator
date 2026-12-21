@@ -30,7 +30,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 	/** The machine's projects: their names and looks are taken. */
 	projects: readonly ProjectInfo[];
 	/** Made, and its chat is up: open it. */
-	onCreated(projectId: string, sessionId: string): void;
+	onCreated(projectId: string, sessionId: string): void | Promise<void>;
 	/** Made, but its chat didn't come up: open its project instead. */
 	onSetUpFailed(projectId: string, message: string): void;
 }) {
@@ -96,7 +96,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 		try {
 			const chat = await waitForOrchestratorChat(() => ensureOrchestratorChat(config, projectId));
 			haptics.success();
-			if (chat.kind === "open") onCreated(projectId, chat.sessionId);
+			if (chat.kind === "open") await onCreated(projectId, chat.sessionId);
 			else onSetUpFailed(projectId, "Its agent can't chat, so it opens as a project.");
 		} catch (cause) {
 			onSetUpFailed(projectId, cause instanceof Error ? cause.message : userFacingError(cause));

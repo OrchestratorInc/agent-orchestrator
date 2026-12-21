@@ -14,16 +14,18 @@ export default function NewOrchestratorScreen() {
 	const t = useTheme();
 	const router = useRouter();
 	const params = useLocalSearchParams<{ hostId?: string }>();
-	const { hostStates } = useApp();
+	const { hostStates, refreshHost } = useApp();
 	const modeOf = useOrchestratorModes();
 	const host = useMemo(() => {
 		const open = hostStates.filter((item) => item.connection === "open" && item.config && modeOf(item.hostId) === "v2");
 		return open.find((item) => item.hostId === params.hostId) ?? open[0];
 	}, [hostStates, modeOf, params.hostId]);
-	const onCreated = useCallback((projectId: string, sessionId: string) => {
+	const onCreated = useCallback(async (projectId: string, sessionId: string) => {
 		if (!host) return;
+		// Read the machine again first, so its chat opens under the new name and face.
+		await Promise.race([refreshHost(host.hostId).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
 		router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId, hostId: host.hostId } });
-	}, [host, router]);
+	}, [host, refreshHost, router]);
 	const onSetUpFailed = useCallback((projectId: string, message: string) => {
 		if (!host) return;
 		Alert.alert("Its chat didn't start", message);

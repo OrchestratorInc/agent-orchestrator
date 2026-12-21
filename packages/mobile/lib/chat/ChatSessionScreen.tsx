@@ -187,6 +187,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Its own name and face, with the Orchestrator V2 experiment on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
+	// An orchestrator made on V2 owns its folder, named after it: its machine says more under its name.
+	const machineName = useAppSelector((state) => state.hostStates?.find((host) => host.hostId === currentHostId)?.name);
+	const headerSubtitle = orchestratorFace && machineName && projectName?.trim().toLowerCase() === orchestratorFace.name.trim().toLowerCase() ? machineName : projectName;
 	const { scheme } = useThemeState();
 	const ownerOf = useWorkerOwners(currentHostId);
 	const orchestratorChat = useMemo(() => ({
@@ -694,7 +697,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={projectName}
+						subtitle={headerSubtitle}
 						harness={headerHarness}
 						state={headerState}
 						face={orchestratorFace?.look}
@@ -704,7 +707,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerOwner, headerState, navigation, orchestratorFace?.look, projectName, title, t]);
+	}, [goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
