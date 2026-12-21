@@ -9,7 +9,6 @@
 import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../cloud-cp/types";
 import type { NudgesConfig } from "./config";
 
-const DAY_MS = 24 * 60 * 60_000;
 
 export type NearLimitLevel = "warn" | "urgent" | "full";
 export type NearLimitScope = "window" | "week";
@@ -45,18 +44,6 @@ export interface UpgradeNudge {
 	key: string;
 }
 
-export interface ReengageNudge {
-	kind: "reengage";
-	plan: string;
-	/** Whole days since the org's last cloud session; absent when it never ran one. */
-	idleDays?: number;
-	/** The plan's cloud hours a week; absent when unknown. */
-	weeklyHours?: number;
-	/** When the subscription renews; absent when unknown. */
-	renewsAt?: string;
-	key: string;
-}
-
 export interface TryCloudNudge {
 	kind: "try_cloud";
 	key: "try_cloud";
@@ -68,7 +55,7 @@ export interface AgentSwitchNudge {
 	key: "agent_switch";
 }
 
-export type Nudge = NearLimitNudge | UpgradeNudge | ReengageNudge | TryCloudNudge | AgentSwitchNudge;
+export type Nudge = NearLimitNudge | UpgradeNudge | TryCloudNudge | AgentSwitchNudge;
 export type NudgeKind = Nudge["kind"];
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */
@@ -236,10 +223,6 @@ export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config:
 }
 
 /**
- * A reminder for a paying org whose cloud went quiet: no session started,
- * written to or working for reengageDays (or never one at all).
- */
-/**
  * Whether a usage-limit nudge offers Continue on credits: the control plane
  * meters credits, the account has not turned running on credits past the
  * plan's limits on yet, and it has credits to run on. Admission still checks
@@ -254,28 +237,6 @@ export function runsOnCredits(summary: CloudCpBillingSummary | undefined): boole
 export function canContinueOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
 	const credits = summary?.credits;
 	return Boolean(credits?.enabled && !credits.overflowEnabled && credits.balanceMinutes > 0);
-}
-
-export function reengageNudge(summary: CloudCpBillingSummary | undefined, config: NudgesConfig | null, now = Date.now()): ReengageNudge | null {
-	if (!config?.reengage || !paysSelfServe(summary) || settling(summary)) return null;
-	const signals = summary.nudgeSignals;
-	if (!signals) return null;
-	const plan = currentPlan(summary);
-	const last = signals.lastSessionAt ? Date.parse(signals.lastSessionAt) : NaN;
-	let idleDays: number | undefined;
-	if (Number.isFinite(last)) {
-		idleDays = Math.max(0, Math.floor((now - last) / DAY_MS));
-		if (idleDays < config.reengageDays) return null;
-	}
-	const weeklyHours = summary.limits?.weeklySessionHours;
-	return {
-		kind: "reengage",
-		plan,
-		...(idleDays === undefined ? {} : { idleDays }),
-		...(weeklyHours && weeklyHours > 0 ? { weeklyHours } : {}),
-		...(summary.currentPeriodEnd ? { renewsAt: summary.currentPeriodEnd } : {}),
-		key: plan,
-	};
 }
 
 export interface TryCloudInput {

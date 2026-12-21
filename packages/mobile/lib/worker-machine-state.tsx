@@ -49,7 +49,8 @@ export function WorkerMachineState({ host, environments, onSelectEnvironment, on
 			</Text>
 			<View style={styles.actions}>
 				{!connecting && !phoneOffline ? <Button title="Retry" icon="refresh" variant="secondary" loading={retrying} onPress={onRetry} /> : null}
-				<EnvironmentPicker environments={environments} selectedEnvironmentId={host.hostId} onSelectEnvironment={onSelectEnvironment} />
+				{/* One machine paired: there is nowhere else to switch to. */}
+				{environments.length > 1 ? <EnvironmentPicker environments={environments} selectedEnvironmentId={host.hostId} onSelectEnvironment={onSelectEnvironment} /> : null}
 			</View>
 		</View>
 	);

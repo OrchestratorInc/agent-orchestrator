@@ -161,8 +161,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// take their title from the mode the app already loaded.
 	const { settings: modeSettings } = useSettings(undefined, isProjectSettings && (knownLocal || Boolean(remoteHostId)));
 	const orchestratorMode = modeSettings?.orchestratorMode;
-	// Orchestrator V2 shows a local or self-hosted project as its orchestrator.
-	const asOrchestrator = isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2";
+	// Orchestrator V2 shows a project as its orchestrator. A Cloud project says itself
+	// which it runs, the same for everyone in it.
+	const cloudSettingsProject = cloudProjectRecord.data ?? cloudProject;
+	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
+		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
+		: orchestratorMode === "v2");
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -394,7 +398,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		/** The project these settings are for is a Cloud one. */
 		isCloudProject: isCloudProjectSettings,
 		/** Orchestrator V2 names every project's settings, Cloud ones too, as an orchestrator's. */
-		orchestratorTitle: isProjectSettings && orchestratorMode === "v2",
+		orchestratorTitle: isProjectSettings && (asOrchestrator || orchestratorMode === "v2"),
 		navigation,
 		navItems,
 		search,

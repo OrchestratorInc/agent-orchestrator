@@ -1283,6 +1283,67 @@ export interface paths {
         patch: operations["setOrchestratorIdentity"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). */
+        patch: operations["setOrchestratorMode"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the project's Orchestrator V2 orchestrator does on a schedule, oldest first. The orchestrator adds and removes them itself when asked. */
+        get: operations["listProjectRoutines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pause or resume one routine. A resumed one skips the runs it missed and runs at its next time. */
+        post: operations["pauseProjectRoutine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
         parameters: {
             query?: never;
@@ -5522,7 +5583,7 @@ export interface components {
             sessionId?: string;
             /** @constant */
             source: "cloud";
-            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
+            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. `orchestrator_message`: the orchestrator of a project in Orchestrator V2 told the user something they asked to be notified of, titled with the orchestrator's name. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
             type: string;
             title: string;
             /** @description The notification's text. A `mentioned` or `aside_reply` row's copies the first line of what was written (a message, steer, comment or reply; a thread's quote first). It goes, with the row and its events, when the session's content is deleted at the end of its retention period (getDataRetention). */
@@ -5658,12 +5719,18 @@ export interface components {
             teamMentions: boolean;
             /** @description New replies to comments I'm in (aside_reply). On by default. */
             asideReplies: boolean;
+            /** @description An orchestrator in Orchestrator V2 needs the person (orchestrator_message). On by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorNeedsYou?: boolean;
+            /** @description What an orchestrator's routine told the person (orchestrator_message). Off by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorRoutines?: boolean;
         };
         /** @description The preferences to change; a field left out keeps its value. */
         NotificationPreferencesInput: {
             mentions?: boolean;
             teamMentions?: boolean;
             asideReplies?: boolean;
+            orchestratorNeedsYou?: boolean;
+            orchestratorRoutines?: boolean;
         };
         /** @enum {string} */
         AuthProvider: "workos" | "local";
@@ -6391,6 +6458,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6583,6 +6654,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6598,6 +6673,23 @@ export interface components {
         ProjectOrchestratorSandboxProvider: "freestyle" | "coder";
         /** @description Workers request AO's review of their own pull request once it is pushed and ready, instead of waiting to be asked. Defaults to off. */
         ProjectWorkersRequestReview: boolean;
+        /** @description Orchestrator V2: the orchestrator is paused, so only the user's own messages start it. Defaults to false. */
+        ProjectOrchestratorPaused: boolean;
+        /** @description Orchestrator V2: the "While you were away" summary. */
+        ProjectOrchestratorDigest: {
+            /** @description Show a summary in the chat of what happened while the user was away. Defaults to false. */
+            enabled?: boolean;
+        };
+        /**
+         * @description Orchestrator V2: whether a worker's done report starts the orchestrator (wake, the default) or waits for the next thing that does (log).
+         * @enum {string}
+         */
+        ProjectDoneReports: "wake" | "log";
+        /**
+         * @description Orchestrator V2: what happens when a worker stops without reporting. log, the default, tells the orchestrator with the next thing that starts it; wake starts it; off does nothing.
+         * @enum {string}
+         */
+        ProjectSilentWorkers: "log" | "wake" | "off";
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
@@ -6965,6 +7057,41 @@ export interface components {
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
         };
+        /**
+         * @description Which orchestrator a project runs, the same for everyone in it.
+         * @enum {string}
+         */
+        OrchestratorMode: "v1" | "v2";
+        ProjectRoutine: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What the orchestrator does at each run. */
+            instruction: string;
+            /** @description A 5-field cron expression, in timezone. */
+            schedule: string;
+            /** @description The schedule in words, such as "Weekdays at 9:00 am", or the expression itself. */
+            scheduleText: string;
+            /** @description An IANA time zone name. */
+            timezone: string;
+            paused: boolean;
+            /**
+             * Format: date-time
+             * @description When it runs next; past while a due run waits for the orchestrator to be free.
+             */
+            nextRunAt: string;
+            /** Format: date-time */
+            lastRunAt?: string;
+        };
+        ProjectRoutineList: {
+            routines: components["schemas"]["ProjectRoutine"][];
+        };
+        PauseProjectRoutineInput: {
+            paused: boolean;
+        };
+        SetOrchestratorModeInput: {
+            mode: components["schemas"]["OrchestratorMode"];
+        };
         /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
@@ -7031,6 +7158,13 @@ export interface components {
             /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
             privateOrchestrator?: boolean;
             identity?: components["schemas"]["OrchestratorIdentityView"];
+            /** @description The mode the project's orchestrator runs: the one its creator chose, else v2 for a private orchestrator and v1 for any other project. Absent for a standalone agent and from older servers. */
+            orchestratorMode?: components["schemas"]["OrchestratorMode"];
+            /**
+             * Format: uuid
+             * @description Who made the project: the person who may switch its orchestratorMode. Absent when that is not known, for someone the project is shared with from outside its organization, and from older servers.
+             */
+            createdByUserId?: string;
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -11290,6 +11424,8 @@ export interface components {
         After: number;
         /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
         EventTypes: string[];
+        /** @description The sender's time zone, such as Asia/Kolkata, from their computer. On a message to an orchestrator the control plane keeps it for the person, and a routine the orchestrator adds for them runs in it unless it names another zone. A missing or unknown zone is ignored; a control plane that predates it ignores the header. */
+        UserTimezone: string;
         /** @description Reusing a key with the same command returns the original result.
          *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
          *      */
@@ -13988,6 +14124,87 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setOrchestratorMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrchestratorModeInput"];
+            };
+        };
+        responses: {
+            /** @description The project in its new mode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRoutines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's routines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRoutineList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseProjectRoutine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseProjectRoutineInput"];
+            };
+        };
+        responses: {
+            /** @description The project's routines after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRoutineList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectRepositories: {
         parameters: {
             query?: never;
@@ -16494,6 +16711,8 @@ export interface operations {
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The sender's time zone, such as Asia/Kolkata, from their computer. On a message to an orchestrator the control plane keeps it for the person, and a routine the orchestrator adds for them runs in it unless it names another zone. A missing or unknown zone is ignored; a control plane that predates it ignores the header. */
+                "X-AO-Timezone"?: components["parameters"]["UserTimezone"];
             };
             path: {
                 orgId: components["parameters"]["OrgId"];

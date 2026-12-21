@@ -96,12 +96,16 @@ function fixture(platform, { version = "0.15.11-rc.1", plistVersion = version, e
 		writeFileSync(path.join(contents, "MacOS", "agent-orchestrator"), exe ?? macho(platform.endsWith("arm64") ? ARM64 : X64));
 		writeFileSync(path.join(contents, "Resources", "app.asar"), asar(files));
 	} else {
+		const isWindows = platform.startsWith("win32");
 		mkdirSync(path.join(extracted, "resources"), { recursive: true });
-		const name = platform === "win32-x64" ? "agent-orchestrator.exe" : "agent-orchestrator";
-		writeFileSync(path.join(extracted, name), exe ?? (platform === "win32-x64" ? pe(0x8664) : elf(0x3e)));
+		const name = isWindows ? "agent-orchestrator.exe" : "agent-orchestrator";
+		writeFileSync(
+			path.join(extracted, name),
+			exe ?? (isWindows ? pe(platform.endsWith("arm64") ? 0xaa64 : 0x8664) : elf(0x3e)),
+		);
 		writeFileSync(path.join(extracted, "resources", "app.asar"), asar(files));
 	}
-	const ext = platform.startsWith("darwin") ? "zip" : platform === "win32-x64" ? "exe" : "AppImage";
+	const ext = platform.startsWith("darwin") ? "zip" : platform.startsWith("win32") ? "exe" : "AppImage";
 	const artifact = path.join(root, `agent-orchestrator-${platform}.${ext}`);
 	writeFileSync(artifact, `uploaded bytes of ${platform}`);
 	const sha256 = createHash("sha256").update(`uploaded bytes of ${platform}`).digest("hex");
@@ -156,6 +160,7 @@ describe("buildReceipt", () => {
 		["darwin-arm64", "darwin", "arm64", "mac-arm64", "Agent.Orchestrator-darwin-arm64-0.15.11-rc.1.zip", "Mach-O header of Agent Orchestrator.app/Contents/MacOS/agent-orchestrator"],
 		["darwin-x64", "darwin", "x64", "mac-x64", "Agent.Orchestrator-darwin-x64-0.15.11-rc.1.zip", "Mach-O header of Agent Orchestrator.app/Contents/MacOS/agent-orchestrator"],
 		["win32-x64", "win32", "x64", "win", "Agent.Orchestrator.Setup.0.15.11-rc.1.exe", "PE header of agent-orchestrator.exe"],
+		["win32-arm64", "win32", "arm64", "win-arm64", "Agent.Orchestrator.Setup.0.15.11-rc.1-arm64.exe", "PE header of agent-orchestrator.exe"],
 		["linux-x64", "linux", "x64", "linux", "Agent.Orchestrator-0.15.11-rc.1.AppImage", "ELF header of agent-orchestrator"],
 	])("records %s exactly as the v1 interface specifies", (platform, osName, arch, runArtifact, updater, archEvidence) => {
 		const f = fixture(platform);
@@ -181,6 +186,7 @@ describe("buildReceipt", () => {
 		["an arm64 executable in the x64 build", "darwin-x64", { exe: macho(ARM64) }, {}, /executable is arm64, expected x64/],
 		["a universal macOS executable", "darwin-arm64", { exe: fat(X64, ARM64) }, {}, /executable is x64\+arm64, expected arm64/],
 		["an x86 Windows executable", "win32-x64", { exe: pe(0x14c) }, {}, /executable is ia32, expected x64/],
+		["an x64 Windows executable in the arm64 build", "win32-arm64", { exe: pe(0x8664) }, {}, /executable is x64, expected arm64/],
 		["an arm64 Linux executable", "linux-x64", { exe: elf(0xb7) }, {}, /executable is arm64, expected x64/],
 		["Info.plist disagreeing with app.asar", "darwin-arm64", { plistVersion: "0.15.10" }, {}, /CFBundleShortVersionString 0.15.10 disagrees/],
 		["package.json left outside app.asar", "win32-x64", { asarFiles: { "package.json": null } }, {}, /unpacked/],
