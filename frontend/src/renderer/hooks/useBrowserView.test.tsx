@@ -3298,4 +3298,79 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		expect(bridge.openTab).not.toHaveBeenCalled();
 		expect(bridge.selectTab).not.toHaveBeenCalled();
 	});
+
+	it("opens both destinations when two openLink calls overlap while awaiting getTabs", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		const populatedTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "https://existing.example.test/", title: "Existing", active: true }],
+		};
+		let resolveFirst!: (value: BrowserTabsState) => void;
+		let resolveSecond!: (value: BrowserTabsState) => void;
+		bridge.getTabs
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveFirst = resolve; }))
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveSecond = resolve; }));
+
+		let first!: Promise<void>;
+		let second!: Promise<void>;
+		act(() => {
+			first = result.current.openLink("https://first.example.test/");
+			second = result.current.openLink("https://second.example.test/");
+		});
+
+		await act(async () => {
+			resolveFirst(populatedTabs);
+			resolveSecond(populatedTabs);
+			await Promise.all([first, second]);
+		});
+
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://first.example.test/" });
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://second.example.test/" });
+	});
+
+	it("does not adopt a departed session view when sessionId changes while openLink awaits ensure", async () => {
+		const bridge = setupBridge();
+		const pendingSess1: Array<(state: BrowserNavState) => void> = [];
+		bridge.ensure.mockImplementation((sessionId: string) => {
+			if (sessionId === "sess-1") {
+				return new Promise<BrowserNavState>((resolve) => { pendingSess1.push(resolve); });
+			}
+			return Promise.resolve(bridge.stateFor(`42:${sessionId}`));
+		});
+
+		const { result, rerender } = renderHook(
+			({ sessionId }) => useBrowserView({ sessionId, active: true, poppedOut: false }),
+			{ initialProps: { sessionId: "sess-1" } },
+		);
+
+		let opening!: Promise<void>;
+		act(() => {
+			opening = result.current.openLink("https://departed.example.test/");
+		});
+		expect(pendingSess1).toHaveLength(2);
+
+		rerender({ sessionId: "sess-2" });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+
+		await act(async () => {
+			const departedState: BrowserNavState = {
+				...bridge.stateFor("42:sess-1"),
+				url: "https://old-session.example.test/",
+				title: "Old session",
+			};
+			pendingSess1.forEach((resolve) => resolve(departedState));
+			await opening;
+		});
+
+		expect(result.current.viewId).toBe("42:sess-2");
+		expect(result.current.navState.viewId).toBe("42:sess-2");
+		expect(result.current.navState.url).toBe("");
+		expect(bridge.getTabs).not.toHaveBeenCalledWith("42:sess-1");
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+	});
 });

@@ -394,6 +394,7 @@ export function useBrowserView({
 	const [agentBrowserActivity, setAgentBrowserActivity] = useState<ObservedBrowserAgentActivity | null>(null);
 	const [openingLink, setOpeningLink] = useState<{ token: number; url: string } | null>(null);
 	const openingLinkTokenRef = useRef(0);
+	const openLinkCancelGenerationRef = useRef(0);
 	const observedCommandStartsRef = useRef(new Set<string>());
 	const [stateSessionId, setStateSessionId] = useState(sessionId);
 	const slotNodeRef = useRef<HTMLDivElement | null>(null);
@@ -622,6 +623,7 @@ export function useBrowserView({
 		setAgentBrowserActive(false);
 		setAgentBrowserActivity(null);
 		openingLinkTokenRef.current += 1;
+		openLinkCancelGenerationRef.current += 1;
 		setOpeningLink(null);
 		observedCommandStartsRef.current.clear();
 		if (tabNoticeTimerRef.current !== null) {
@@ -729,6 +731,7 @@ export function useBrowserView({
 		});
 		return () => {
 			disposed = true;
+			openLinkCancelGenerationRef.current += 1;
 			if (transient) {
 				transientClosedRef.current = true;
 				consumedPreviewTriggers.delete(sessionId);
@@ -1333,7 +1336,11 @@ export function useBrowserView({
 				(tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url),
 			);
 			const token = ++openingLinkTokenRef.current;
-			const isCancelled = () => transientClosedRef.current || openingLinkTokenRef.current !== token;
+			const cancelGeneration = openLinkCancelGenerationRef.current;
+			const isCancelled = () =>
+				transientClosedRef.current ||
+				lifecycleRef.current.sessionId !== sessionId ||
+				openLinkCancelGenerationRef.current !== cancelGeneration;
 			if (!hasMatchingCachedTab) setOpeningLink({ token, url });
 			try {
 				let id = viewIdRef.current;
@@ -1343,11 +1350,11 @@ export function useBrowserView({
 						window.ao?.browser.destroy(ensured.viewId);
 						return;
 					}
+					if (isCancelled()) return;
 					id = ensured.viewId;
 					viewIdRef.current = id;
 					setViewId(id);
 					setNavState(ensured);
-					if (isCancelled()) return;
 				}
 				let tabs = tabsStateRef.current.tabs;
 				// The native tab host is authoritative. The renderer cache can lag after
@@ -1679,6 +1686,7 @@ export function useBrowserView({
 		setFindState(EMPTY_FIND_STATE);
 		setClosedTabs([]);
 		openingLinkTokenRef.current += 1;
+		openLinkCancelGenerationRef.current += 1;
 		setOpeningLink(null);
 	}, [sendHiddenBounds]);
 
@@ -1717,6 +1725,7 @@ export function useBrowserView({
 	const reload = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.reload(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
 	const stop = useCallback(() => {
 		openingLinkTokenRef.current += 1;
+		openLinkCancelGenerationRef.current += 1;
 		setOpeningLink(null);
 		return hasNativeBrowser ? withView((id) => window.ao!.browser.stop(id)) : Promise.resolve();
 	}, [hasNativeBrowser, withView]);
