@@ -67,7 +67,7 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "cache" } } };
 });
 
-type Fake = { page: string | (() => Promise<string>); texts?: Record<string, string | Error>; sizes?: Record<string, number | Error>; stamps?: Record<string, string | Error> };
+type Fake = { page: string | (() => Promise<string>); texts?: Record<string, string | Error>; sizes?: Record<string, number | Error>; stamps?: Record<string, string | Error | (() => Promise<string>)> };
 
 /** An error as the machine answers for a file it does not have. */
 const missing = () => Object.assign(new Error("Not found"), { status: 404 });
@@ -87,7 +87,7 @@ function backend({ page, texts = {}, sizes = {}, stamps }: Fake): ArtifactsBacke
 			stamp: async (_sessionId: string, path: string) => {
 				const stamp = stamps[path];
 				if (stamp instanceof Error) throw stamp;
-				return stamp;
+				return typeof stamp === "function" ? stamp() : stamp;
 			},
 		} : {}),
 		text: async (_sessionId: string, path: string) => {
@@ -271,6 +271,38 @@ describe("localArtifactPage", () => {
 		const versionOf = (path: string) => path === "gone-unlisted.html" ? "1" : undefined;
 		const page = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "gone-unlisted.html", version: "1", versionOf }));
 		expect(manifestOf(page.folder)).toBeDefined();
+	});
+
+	it("builds a page again when a file was read though its stamp said it was missing", async () => {
+		const fake = backend({ page: '<link rel="stylesheet" href="late.css"><p>x</p>', texts: { "late.css": "p{}" }, stamps: { "late.css": missing() } });
+		const versionOf = (path: string) => path === "late.html" ? "1" : undefined;
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "late.html", version: "1", versionOf }));
+		expect(manifestOf(first.folder)?.files).toEqual({ "late.css": "" });
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "late.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(2);
+	});
+
+	it("never hands back a page built beside another that went while that one's stamps were checked", async () => {
+		const stamps: Record<string, string | Error | (() => Promise<string>)> = { "shot.png": '"1"' };
+		const fake = backend({ page: '<img src="shot.png">', stamps });
+		const versionOf = (path: string) => path === "gone-beside.html" ? "1" : undefined;
+		const open = async () => held(await localArtifactPage({ backend: fake, sessionId: "s", path: "gone-beside.html", version: "1", versionOf }));
+		const shown = await open();
+		stamps["shot.png"] = '"2"';
+		const beside = await open();
+		expect(beside.folder).not.toBe(shown.folder);
+
+		// The next open checks the first folder's stamp slowly; meanwhile the one beside it goes.
+		let answer!: (stamp: string) => void;
+		stamps["shot.png"] = () => new Promise<string>((resolve) => { answer = resolve; });
+		const opening = open();
+		await settle();
+		for (const dir of [...fs.dirs]) if (dir.startsWith(beside.folder)) fs.dirs.delete(dir);
+		for (const file of [...fs.files.keys()]) if (file.startsWith(`${beside.folder}/`)) fs.files.delete(file);
+		stamps["shot.png"] = '"2"';
+		answer('"2"');
+		const page = await opening;
+		expect(fs.dirs.has(page.folder)).toBe(true);
 	});
 
 	it("builds a page again when a stylesheet could not be read just now", async () => {

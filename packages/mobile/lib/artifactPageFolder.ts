@@ -126,27 +126,34 @@ function buildPage({ backend, sessionId, path, versionOf, html, entry }: {
  * still opens.
  */
 async function keptPage(name: string, versionOf: (path: string) => string | undefined, stamp: (path: string) => Promise<string | undefined>): Promise<HeldPage | undefined> {
-	const candidates: Array<{ folder: Directory; manifest: PageManifest }> = [];
-	const read = (folder: Directory) => {
+	const current = (folder: Directory): PageManifest | undefined => {
 		try {
 			const file = new File(folder, PAGE_MANIFEST);
-			if (!file.exists) return;
+			if (!file.exists) return undefined;
 			const manifest = parsePageManifest(file.textSync());
-			if (manifest && pageManifestCurrent(manifest, versionOf)) candidates.push({ folder, manifest });
+			return manifest && pageManifestCurrent(manifest, versionOf) ? manifest : undefined;
 		} catch {
 			// An unreadable page is built again.
+			return undefined;
 		}
 	};
+	const candidates: Directory[] = [];
 	try {
 		const parent = root();
-		read(new Directory(parent, name));
-		for (const item of parent.list()) if (item instanceof Directory && item.name.startsWith(`${name}-`)) read(item);
+		candidates.push(new Directory(parent, name));
+		for (const item of parent.list()) if (item instanceof Directory && item.name.startsWith(`${name}-`)) candidates.push(item);
 	} catch {
 		// Kept pages that cannot be listed are built again.
 	}
-	for (const { folder, manifest } of candidates) {
-		// Held as it is found, so no build's trim takes it while its stamps are checked.
+	for (const folder of candidates) {
+		// Held, then read: a trim during an earlier candidate's stamp checks may
+		// have taken this one, and none can take it while its own are checked.
 		const release = holdFolder(folder.uri);
+		const manifest = current(folder);
+		if (!manifest) {
+			release();
+			continue;
+		}
 		const checks = await Promise.all(manifestStamps(manifest).map(({ path, stamp: kept }) =>
 			stamp(path).then((now) => now === kept, (cause) => !settledFailure(cause))));
 		if (checks.every(Boolean)) return { folder: folder.uri, html: manifest.html, release };
@@ -213,8 +220,10 @@ function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Dire
 		build.incomplete = true;
 		return undefined;
 	};
+	// A file read with nothing to tell its changes by is still recorded, as ""
+	// (never current), so the kept page is built again rather than kept without it.
 	const record = (path: string, version: string | undefined) => {
-		if (version !== undefined) build.files[path] = version;
+		build.files[path] = version ?? "";
 	};
 	return {
 		// The backend's own read, not its page loader's, which hides why a read failed.
