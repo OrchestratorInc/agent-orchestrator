@@ -1,4 +1,4 @@
-import { beforeEach, expect } from "vitest";
+import { afterAll, beforeEach, expect } from "vitest";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 import { setLoadingDelayForTest } from "../lib/loading-delay";
@@ -137,6 +137,32 @@ if (typeof window !== "undefined") {
 		value: ResizeObserverStub,
 	});
 
+	// jsdom's rAF tracks pending callbacks around a single setInterval, which
+	// wedges after vi.useFakeTimers()/useRealTimers() if a frame was queued.
+	const pendingAnimationFrames = new Map<number, () => void>();
+	window.requestAnimationFrame = (callback) => {
+		const clearTimer = window.clearTimeout;
+		const id = window.setTimeout(() => {
+			pendingAnimationFrames.delete(id);
+			if (typeof window === "undefined") return;
+			callback(performance.now());
+		}, 16);
+		pendingAnimationFrames.set(id, () => {
+			if (typeof window !== "undefined") clearTimer.call(window, id);
+		});
+		return id;
+	};
+	window.cancelAnimationFrame = (id) => {
+		const cancel = pendingAnimationFrames.get(id);
+		pendingAnimationFrames.delete(id);
+		if (cancel) cancel();
+		else window.clearTimeout(id);
+	};
+	afterAll(() => {
+		for (const cancel of pendingAnimationFrames.values()) cancel();
+		pendingAnimationFrames.clear();
+	});
+
 	// jsdom has no Web Animations API. Components that animate from a
 	// requestAnimationFrame callback (the file tree's expand slide) would
 	// otherwise throw after their test has already passed.
@@ -257,6 +283,8 @@ if (typeof window !== "undefined") {
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onOpenSettingsShortcut: () => () => undefined,
 			onPreviousSessionShortcut: () => () => undefined,
 			onNextSessionShortcut: () => () => undefined,

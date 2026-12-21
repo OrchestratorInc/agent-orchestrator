@@ -37,6 +37,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
@@ -592,7 +593,7 @@ function ShellLayout() {
 		.flatMap((workspace) => workspace.sessions)
 		.find((session) => session.id === routeParams.sessionId && session.hostId === routeParams.hostId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
-	const canOpenBrowserLink = linkSession?.kind === "worker" && sessionIsActive(linkSession);
+	const canOpenBrowserLink = linkSession?.kind === "worker" && !linkSession.cloud && sessionIsActive(linkSession);
 	useEffect(() => {
 		document.addEventListener("click", handleModifierLinkClick);
 		return () => document.removeEventListener("click", handleModifierLinkClick);
@@ -1523,6 +1524,25 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const resolveQuitConfirm = useCallback((confirmed: boolean) => {
 		setIsQuitConfirmOpen(false);
 		aoBridge.app.resolveQuitConfirm(confirmed);
+	}, []);
+	useEffect(
+		() =>
+			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
+				const risks = flushAndGetWindowChatDraftRisks();
+				aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+			}),
+		[],
+	);
+	useEffect(() => {
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			const risks = flushAndGetWindowChatDraftRisks();
+			if (risks.length === 0) return;
+			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	}, []);
 
 	// A folder was dropped on the app's taskbar icon/shortcut (main process,
