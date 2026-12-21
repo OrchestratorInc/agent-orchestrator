@@ -587,6 +587,36 @@ describe("CloudDesktopPanel", () => {
 			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
 
+		it("outlines a selection in the brand accent token, not a fixed colour", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const strokes: string[] = [];
+			const fakeContext = {
+				clearRect: () => undefined,
+				fillRect: () => undefined,
+				strokeRect() {
+					strokes.push(String((this as { strokeStyle?: unknown }).strokeStyle));
+				},
+				strokeStyle: "",
+				fillStyle: "",
+				lineWidth: 1,
+			};
+			vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(fakeContext as unknown as CanvasRenderingContext2D);
+			document.documentElement.style.setProperty("--color-brand-logo", "#123456");
+			try {
+				renderPanel("ses-accent");
+				const canvas = await screen.findByTestId("cloud-desktop-canvas");
+				vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+				fireEvent.click(screen.getByTestId("cloud-desktop-select-btn"));
+				fireEvent.pointerDown(canvas, { clientX: 50, clientY: 40, pointerId: 1 });
+				fireEvent.pointerMove(canvas, { clientX: 250, clientY: 140, pointerId: 1 });
+
+				await waitFor(() => expect(strokes.length).toBeGreaterThan(0));
+				expect(strokes.at(-1)).toBe("#123456");
+			} finally {
+				document.documentElement.style.removeProperty("--color-brand-logo");
+			}
+		});
+
 		it("disables Start for someone the control plane says can't start the desktop", async () => {
 			vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: false, available: true, canStart: false }) }));
 			renderPanel("ses-viewer");

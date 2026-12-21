@@ -590,8 +590,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
 			ctx.fillRect(0, 0, overlay.width, overlay.height);
 			ctx.clearRect(activeRect.x, activeRect.y, activeRect.width, activeRect.height);
-			// The selection takes the theme's accent (DESIGN.md: meaningful selected state).
-			const accent = getComputedStyle(overlay).getPropertyValue("--color-accent").trim();
+			// The selection takes the brand accent (DESIGN.md: meaningful selected
+			// state), as the canvas view's selected frame does. `--color-accent` is a
+			// faint surface wash in some themes, too weak for an outline.
+			const accent = getComputedStyle(overlay).getPropertyValue("--color-brand-logo").trim();
 			if (accent) ctx.strokeStyle = accent;
 			ctx.lineWidth = 2;
 			ctx.strokeRect(activeRect.x + 1, activeRect.y + 1, Math.max(0, activeRect.width - 2), Math.max(0, activeRect.height - 2));
