@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Completion belongs to the database it describes. Pure SQL triggers also work
@@ -120,7 +122,7 @@ func finishTimestampProgress(ctx context.Context, db *sql.DB, table, signature s
 		return err
 	}
 	if n != 1 {
-		return fmt.Errorf("timestamp repair of %s invalidated by a concurrent write; retry required", table)
+		return errors.Errorf("timestamp repair of %s invalidated by a concurrent write; retry required", table)
 	}
 	return nil
 }

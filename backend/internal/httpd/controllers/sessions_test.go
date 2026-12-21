@@ -78,6 +78,8 @@ type fakeSessionService struct {
 	sendErr                    error
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
+	taskAgentToken             string
+	taskAgentInput             *sessionsvc.DelegateTaskInput
 	cleanupProjects            []domain.ProjectID
 	cleanupResult              []domain.SessionID
 	cleanupSkipped             []sessionsvc.CleanupSkipped
@@ -526,12 +528,25 @@ func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.Deleg
 	if f.delegationErr != nil {
 		return sessionsvc.DelegateTaskOutcome{}, f.delegationErr
 	}
-	return sessionsvc.DelegateTaskOutcome{WorkerID: "ao-worker", OrchestratorID: "ao-orch"}, nil
+	return sessionsvc.DelegateTaskOutcome{
+		WorkerID:       "ao-worker",
+		OrchestratorID: "ao-orch",
+		Session: &domain.Session{
+			ID:        "ao-worker",
+			ProjectID: in.ProjectID,
+			Kind:      domain.KindWorker,
+			Mode:      domain.SessionModeChat,
+		},
+	}, nil
 }
 
 func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
 	f.preparedProject = projectID
 	return "prep-token", nil
+}
+
+func (f *fakeSessionService) SetTaskAgent(_ context.Context, token string, in *sessionsvc.DelegateTaskInput) {
+	f.taskAgentToken, f.taskAgentInput = token, in
 }
 
 func (f *fakeSessionService) CancelTaskPreparation(_ context.Context, token string) error {
@@ -3110,7 +3125,7 @@ func TestSessionsAPI_ArtifactMediaETagTracksRapidReplacements(t *testing.T) {
 			if first.StatusCode != http.StatusOK || body != "first clip" || etag == "" || lastModified == "" {
 				t.Fatalf("initial response: status=%d body=%q headers=%v", first.StatusCode, body, first.Header)
 			}
-			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag, Content-Length, Content-Range, Accept-Ranges" {
 				t.Fatalf("ETag must be readable by the renderer: headers=%v", first.Header)
 			}
 			if first.Header.Get("Cache-Control") != "private, no-cache" {
@@ -5258,12 +5273,13 @@ func TestSessionsAPI_DelegateTask(t *testing.T) {
 		t.Fatalf("delegate = %d, want 202; body=%s", status, body)
 	}
 	var got struct {
-		OK             bool   `json:"ok"`
-		WorkerID       string `json:"workerId"`
-		OrchestratorID string `json:"orchestratorId"`
+		OK             bool                     `json:"ok"`
+		WorkerID       string                   `json:"workerId"`
+		OrchestratorID string                   `json:"orchestratorId"`
+		Session        *controllers.SessionView `json:"session"`
 	}
 	mustJSON(t, body, &got)
-	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" {
+	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" || got.Session == nil || got.Session.ID != "ao-worker" || got.Session.ProjectID != "ao" {
 		t.Fatalf("response = %#v", got)
 	}
 	if svc.delegationInput.ProjectID != "ao" || svc.delegationInput.Brief != "Fix it" || svc.delegationInput.Branch != "ao/new-task" || svc.delegationInput.RequestedAgent != domain.HarnessCursor || svc.delegationInput.Model != "sonnet-custom" || svc.delegationInput.Effort == nil || *svc.delegationInput.Effort != "high" || svc.delegationInput.RequestedMode != domain.SessionModeChat || svc.delegationInput.ApprovalMode != domain.PermissionModeBypassPermissions || svc.delegationInput.TaskPreparation != "prep-token" {
@@ -5309,6 +5325,15 @@ func TestSessionsAPI_PreparesAndCancelsTaskWorkspace(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/projects/ao/tasks/prepare", "")
 	if status != http.StatusAccepted || svc.preparedProject != "ao" || !strings.Contains(string(body), `"taskPreparation":"prep-token"`) {
 		t.Fatalf("prepare = %d %s, project %q", status, body, svc.preparedProject)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/task-preparations/prep-token/agent", `{"agent":"codex","model":"gpt-5","effort":"high","approvalMode":"auto"}`)
+	if in := svc.taskAgentInput; status != http.StatusNoContent || svc.taskAgentToken != "prep-token" || in == nil ||
+		in.RequestedAgent != domain.HarnessCodex || in.Model != "gpt-5" || in.Effort == nil || *in.Effort != "high" || in.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("set agent = %d, token %q, input %+v", status, svc.taskAgentToken, in)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token/agent", "")
+	if status != http.StatusNoContent || svc.taskAgentInput != nil {
+		t.Fatalf("stop agent = %d, input %+v", status, svc.taskAgentInput)
 	}
 	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token", "")
 	if status != http.StatusNoContent || svc.canceledPreparation != "prep-token" {
@@ -6094,56 +6119,58 @@ func TestSessionsAPI_PreviewArtifactNamesResolvedPath(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_ListFiltersByBotAndParent(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1&parentSessionId=home-1", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET sessions = %d, want 200; body=%s", status, body)
-	}
-	if f := svc.lastListFilter; f.BotID != "bot-1" || f.ParentSessionID != "home-1" {
-		t.Fatalf("filter = %+v, want bot-1 / home-1", f)
-	}
-}
-
-// A bot's worker names only the session that starts it: no repos (it gets
-// every one of the bot's) and never a bot.
-func TestSessionsAPI_SpawnPassesBotParent(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions",
-		`{"kind":"worker","parentSessionId":"home-1","prompt":"ship it"}`)
-	if status != http.StatusCreated {
-		t.Fatalf("spawn = %d, want 201; body=%s", status, body)
-	}
-	got := svc.lastSpawn
-	if got.ParentSessionID != "home-1" || got.Prompt == "" {
-		t.Fatalf("spawn config = %+v, want parent home-1", got)
-	}
-	if got.BotID != "" {
-		t.Fatalf("spawn config BotID = %q; the API never names a bot", got.BotID)
+// `notes.txt ` and `notes.txt` are different files. A trimmed read handed the
+// editor the sibling's content and fingerprint, so the next save was stale.
+func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
+	srv := newSessionTestServer(t, newFakeSessionService())
+	for _, route := range []string{"workspace/file", "memory/file"} {
+		for _, name := range []string{"notes.txt ", " notes.txt"} {
+			body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape(name), "")
+			if status != http.StatusOK {
+				t.Fatalf("GET %s %q = %d; body=%s", route, name, status, body)
+			}
+			var got struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Path != name {
+				t.Fatalf("GET %s read %q, want %q", route, got.Path, name)
+			}
+		}
+		if _, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/"+route+"?path="+url.QueryEscape("  "), ""); status != http.StatusBadRequest {
+			t.Fatalf("GET %s with a blank path = %d, want 400", route, status)
+		}
 	}
 }
 
-func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
+func TestSessionsAPI_FileRevisionKeepsBoundarySpacesInPath(t *testing.T) {
 	svc := newFakeSessionService()
-	sess := svc.sessions["ao-1"]
-	sess.BotID = "bot-1"
-	sess.ParentSessionID = "home-1"
-	sess.BotRepoID = "repo-1"
-	svc.sessions["ao-1"] = sess
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/workspace/file/revision?side=after&path="+url.QueryEscape("notes.txt "), "")
+	if status != http.StatusOK {
+		t.Fatalf("GET revision = %d; body=%s", status, body)
+	}
+	if svc.workspaceRevisionPath != "notes.txt " {
+		t.Fatalf("revision read %q, want %q", svc.workspaceRevisionPath, "notes.txt ")
+	}
+}
+
+// Bots are retired: their list filter is refused, never ignored, so an old
+// client cannot mistake every session for one bot's. The parent filter, which
+// sessions use for the workers they started, stays.
+func TestSessionsAPI_ListRefusesTheRetiredBotFilter(t *testing.T) {
+	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
 
-	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET session = %d, want 200; body=%s", status, body)
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1", "")
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "no longer supported") {
+		t.Fatalf("GET sessions?botId = %d %s, want 400 naming the retired filter", status, body)
 	}
-	if !strings.Contains(string(body), `"botId":"bot-1"`) || !strings.Contains(string(body), `"parentSessionId":"home-1"`) {
-		t.Fatalf("session body lacks botId/parentSessionId: %s", body)
-	}
-	if strings.Contains(string(body), "repo-1") {
-		t.Fatalf("session body exposes the bot repo id: %s", body)
+	for _, query := range []string{"project=ao", "parentSessionId=ao-1"} {
+		if _, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?"+query, ""); status != http.StatusOK {
+			t.Fatalf("GET sessions?%s = %d, want 200", query, status)
+		}
 	}
 }

@@ -1,8 +1,10 @@
 package sessionmanager
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	chatregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -70,10 +73,11 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 	}
 }
 
-func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
+func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
 	l.background = append(l.background, cfg)
 	l.backgroundHarnesses = append(l.backgroundHarnesses, harness)
 	l.backgroundPrompts = append(l.backgroundPrompts, prompt)
+	l.backgroundContent = append(l.backgroundContent, content)
 	if l.onNaming != nil {
 		l.onNaming()
 	}
@@ -641,5 +645,127 @@ func TestRetryRecreatesMissingWorktree(t *testing.T) {
 		return step.ID == domain.SessionProvisionStepWorktree && step.Status == domain.SessionProvisionStepDone
 	}) {
 		t.Fatalf("retry checklist = %+v", actual.ProvisionSteps)
+	}
+}
+
+func TestTaskNamingForwardsImageAttachments(t *testing.T) {
+	launcher := &taskNamingLauncher{result: `{"title":"Fix sidebar alignment","slug":"sidebar-alignment"}`}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	m.attachments = attachmentstore.New(m.dataDir)
+	m.runBackground = func(work func()) { work() }
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-png-body")
+	jpegBytes := []byte("\xff\xd8\xff\xe0fake-jpeg-body")
+	uploadID, _, err := m.attachments.Upload(context.Background(), bytes.NewReader(jpegBytes))
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+
+	cfg := asyncChatSpawnConfig("fix issue pr")
+	cfg.NameFromPrompt = true
+	cfg.Attachments = []ports.SpawnAttachment{
+		{Ext: ".png", Data: pngBytes},
+		{Ext: ".txt", Data: []byte("plain notes")},
+		{Ext: ".png", Upload: uploadID},
+	}
+
+	wait, stop := m.startTaskNaming(cfg, domain.SessionRecord{ID: "mer-1", Harness: domain.HarnessClaudeCode}, st.projects["mer"].Config)
+	defer stop()
+	got := wait()
+	if got.Title != "Fix sidebar alignment" || got.Slug != "sidebar-alignment" {
+		t.Fatalf("name = %+v, want title/slug from image-aware naming", got)
+	}
+	if len(launcher.backgroundContent) != 1 || len(launcher.backgroundContent[0]) != 2 {
+		t.Fatalf("backgroundContent = %#v, want 2 image blocks", launcher.backgroundContent)
+	}
+	first, second := launcher.backgroundContent[0][0], launcher.backgroundContent[0][1]
+	if first.Type != "image" || first.MIMEType != "image/png" || first.Data != base64.StdEncoding.EncodeToString(pngBytes) {
+		t.Fatalf("first image = %#v", first)
+	}
+	if second.Type != "image" || second.MIMEType != "image/jpeg" || second.Data != base64.StdEncoding.EncodeToString(jpegBytes) {
+		t.Fatalf("second image = %#v, want sniffed image/jpeg", second)
+	}
+
+	imageOnly := asyncChatSpawnConfig("")
+	imageOnly.NameFromPrompt = true
+	imageOnly.Attachments = []ports.SpawnAttachment{{Ext: ".png", Data: pngBytes}}
+	waitOnly, stopOnly := m.startTaskNaming(imageOnly, domain.SessionRecord{ID: "mer-2", Harness: domain.HarnessClaudeCode}, st.projects["mer"].Config)
+	defer stopOnly()
+	if got := waitOnly(); got.Slug != "sidebar-alignment" {
+		t.Fatalf("image-only name = %+v, want sidebar-alignment", got)
+	}
+}
+
+func TestTaskNamingDefersBackgroundCallAndRespectsCancel(t *testing.T) {
+	called := make(chan time.Time, 4)
+	launcher := &taskNamingLauncher{
+		result:   `{"title":"Fix login","slug":"fix-login"}`,
+		onNaming: func() { called <- time.Now() },
+	}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	m.taskNamingDelay = 60 * time.Millisecond
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	rec := domain.SessionRecord{ID: "mer-1", Harness: cfg.Harness}
+
+	started := time.Now()
+	wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer cancel()
+	if got := wait(); got.Slug != "fix-login" {
+		t.Fatalf("name = %+v, want fix-login", got)
+	}
+	if at := <-called; at.Sub(started) < m.taskNamingDelay {
+		t.Fatalf("naming ran after %s, want >= %s", at.Sub(started), m.taskNamingDelay)
+	}
+
+	m.taskNamingSlots = make(chan struct{}, 1)
+	m.taskNamingDelay = time.Hour
+	waitSleeping, stopSleeping := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	if occupied := len(m.taskNamingSlots); occupied != 0 {
+		stopSleeping()
+		t.Fatalf("taskNamingSlots occupied = %d while sleeping, want 0", occupied)
+	}
+	m.taskNamingDelay = 0
+	waitImmediate, stopImmediate := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer stopImmediate()
+	if got := waitImmediate(); got.Slug != "fix-login" {
+		stopSleeping()
+		t.Fatalf("immediate naming while another sleeps = %+v, want fix-login", got)
+	}
+	<-called
+
+	stopSleeping()
+	if got := waitSleeping(); got.Slug != "fix-login" {
+		t.Fatalf("cancelled fallback = %+v, want fix-login", got)
+	}
+	if err := m.WaitBackgroundWorkers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+		t.Fatal("cancelled naming still invoked RunBackgroundTask")
+	default:
+	}
+}
+
+func TestAsyncChatSpawnMarksBranchNamingOnce(t *testing.T) {
+	m, st, _, _ := newGitTaskPreparationManager(t)
+	m.dataDir = t.TempDir()
+	m.chat = &taskNamingLauncher{result: `{"title":"Fix login","slug":"fix-login"}`}
+	store := &namingWritesStore{fakeStore: st, writes: make(chan bool, 8)}
+	m.store = store
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for len(store.writes) > 0 {
+		got = append(got, <-store.writes)
+	}
+	if !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("SetSessionBranchNaming writes = %v, want [true false]", got)
 	}
 }

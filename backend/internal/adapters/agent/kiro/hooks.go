@@ -3,13 +3,12 @@ package kiro
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -31,6 +30,11 @@ const (
 	kiroAgentName        = "ao"
 	kiroAgentDescription = "Agent Orchestrator session instructions"
 )
+
+// AgentName is the workspace-local custom agent AO installs for Kiro sessions.
+// TUI launches select it with `chat --agent`; Chat launches select the same
+// agent with `acp --agent`, so both surfaces share AO's standing instructions.
+const AgentName = kiroAgentName
 
 // kiroHookFile is the on-disk shape of .kiro/agents/ao.json. It is used by
 // tests to decode the written file. Kiro hooks are a map of camelCase event
@@ -96,13 +100,13 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	hooksPath := kiroAgentPath(cfg.WorkspacePath)
 	topLevel, rawHooks, err := readKiroHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
+		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
 
 	for event, specs := range groupKiroHooksByEvent() {
 		var existing []kiroHookEntry
 		if err := parseKiroHookEvent(rawHooks, event, &existing); err != nil {
-			return fmt.Errorf("kiro.GetAgentHooks: %w", err)
+			return errors.Errorf("kiro.GetAgentHooks: %w", err)
 		}
 		existing = removeKiroLegacyPreToolUse(existing, event)
 		for _, spec := range specs {
@@ -111,20 +115,67 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 			}
 		}
 		if err := marshalKiroHookEvent(rawHooks, event, existing); err != nil {
-			return fmt.Errorf("kiro.GetAgentHooks: %w", err)
+			return errors.Errorf("kiro.GetAgentHooks: %w", err)
 		}
 	}
 
 	if strings.TrimSpace(cfg.SystemPrompt) != "" && strings.TrimSpace(cfg.SystemPromptFile) == "" {
-		return fmt.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
+		return errors.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
 	}
 	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config); err != nil {
-		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
+		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), kiroAgentFileName); err != nil {
-		return fmt.Errorf("kiro.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("kiro.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
+}
+
+// PrepareACPAgent installs the workspace-local custom agent selected by
+// `kiro-cli acp --agent ao`. Chat sessions call this immediately before launch;
+// unlike TUI sessions, they do not run GetAgentHooks during workspace setup.
+func PrepareACPAgent(ctx context.Context, workspacePath, systemPrompt string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(workspacePath) == "" {
+		return errors.New("kiro: workspace path is required for ACP agent")
+	}
+
+	agentPath := kiroAgentPath(workspacePath)
+	topLevel, rawHooks, err := readKiroHooks(agentPath)
+	if err != nil {
+		return errors.Errorf("kiro: prepare ACP agent: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The Terminal UI path writes this same file. Chat picks its model through
+	// session/set_model, so keep a model the file already names, and keep its
+	// prompt (including a `file://` reference) when Chat has none to set. The
+	// standing prompt stays inline: Kiro's V3 engine refuses a `file://` prompt
+	// outside the workspace, such as AO's session-private prompt directory.
+	if strings.TrimSpace(systemPrompt) == "" {
+		systemPrompt = kiroStringField(topLevel, "prompt")
+	}
+	keep := ports.AgentConfig{Model: kiroStringField(topLevel, "model")}
+	if err := writeKiroHooks(agentPath, topLevel, rawHooks, systemPrompt, "", keep); err != nil {
+		return errors.Errorf("kiro: prepare ACP agent: %w", err)
+	}
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(agentPath), kiroAgentFileName); err != nil {
+		return errors.Errorf("kiro: gitignore ACP agent: %w", err)
+	}
+	return ctx.Err()
+}
+
+// kiroStringField returns a string value from the agent file, or "" when the
+// key is absent or not a string.
+func kiroStringField(topLevel map[string]json.RawMessage, key string) string {
+	var value string
+	if raw, ok := topLevel[key]; ok && json.Unmarshal(raw, &value) == nil {
+		return value
+	}
+	return ""
 }
 
 // UninstallHooks removes AO's Kiro hooks from the workspace-local
@@ -144,22 +195,22 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	}
 	topLevel, rawHooks, err := readKiroHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("kiro.UninstallHooks: %w", err)
+		return errors.Errorf("kiro.UninstallHooks: %w", err)
 	}
 
 	for _, event := range kiroManagedEvents() {
 		var entries []kiroHookEntry
 		if err := parseKiroHookEvent(rawHooks, event, &entries); err != nil {
-			return fmt.Errorf("kiro.UninstallHooks: %w", err)
+			return errors.Errorf("kiro.UninstallHooks: %w", err)
 		}
 		entries = removeKiroManagedHooks(entries)
 		if err := marshalKiroHookEvent(rawHooks, event, entries); err != nil {
-			return fmt.Errorf("kiro.UninstallHooks: %w", err)
+			return errors.Errorf("kiro.UninstallHooks: %w", err)
 		}
 	}
 
 	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}); err != nil {
-		return fmt.Errorf("kiro.UninstallHooks: %w", err)
+		return errors.Errorf("kiro.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -180,13 +231,13 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	_, rawHooks, err := readKiroHooks(hooksPath)
 	if err != nil {
-		return false, fmt.Errorf("kiro.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("kiro.AreHooksInstalled: %w", err)
 	}
 
 	for _, event := range kiroManagedEvents() {
 		var entries []kiroHookEntry
 		if err := parseKiroHookEvent(rawHooks, event, &entries); err != nil {
-			return false, fmt.Errorf("kiro.AreHooksInstalled: %w", err)
+			return false, errors.Errorf("kiro.AreHooksInstalled: %w", err)
 		}
 		for _, entry := range entries {
 			if isKiroManagedHook(entry.Command) {
@@ -213,17 +264,17 @@ func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 		return topLevel, rawHooks, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, rawHooks, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return nil, nil, errors.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
 		if err := json.Unmarshal(hooksRaw, &rawHooks); err != nil {
-			return nil, nil, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
+			return nil, nil, errors.Errorf("parse hooks in %s: %w", hooksPath, err)
 		}
 	}
 	return topLevel, rawHooks, nil
@@ -241,21 +292,21 @@ func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 	} else {
 		hooksJSON, err := json.Marshal(rawHooks)
 		if err != nil {
-			return fmt.Errorf("encode hooks: %w", err)
+			return errors.Errorf("encode hooks: %w", err)
 		}
 		topLevel["hooks"] = hooksJSON
 	}
 
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
-		return fmt.Errorf("create hook dir: %w", err)
+		return errors.Errorf("create hook dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", hooksPath, err)
+		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", hooksPath, err)
+		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil
 }
@@ -293,7 +344,7 @@ func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, sys
 		}
 		data, err := json.Marshal(value)
 		if err != nil {
-			return fmt.Errorf("encode agent %s: %w", key, err)
+			return errors.Errorf("encode agent %s: %w", key, err)
 		}
 		topLevel[key] = data
 	}
@@ -363,7 +414,7 @@ func parseKiroHookEvent(rawHooks map[string]json.RawMessage, event string, targe
 		return nil
 	}
 	if err := json.Unmarshal(data, target); err != nil {
-		return fmt.Errorf("parse %s hooks: %w", event, err)
+		return errors.Errorf("parse %s hooks: %w", event, err)
 	}
 	return nil
 }
@@ -375,7 +426,7 @@ func marshalKiroHookEvent(rawHooks map[string]json.RawMessage, event string, ent
 	}
 	data, err := json.Marshal(entries)
 	if err != nil {
-		return fmt.Errorf("encode %s hooks: %w", event, err)
+		return errors.Errorf("encode %s hooks: %w", event, err)
 	}
 	rawHooks[event] = data
 	return nil

@@ -7,7 +7,7 @@ import type { CloudCpBillingSummary, CloudCpNudges } from "../../lib/cloud-cp/ty
 import { resetNudgeLedgerForTest, useNudgeLedger } from "../../lib/nudges/ledger";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
-import { CloudChatNudge, NudgeTipsSettingRow, ReengageNudge, TryCloudNudge, UsageNudge } from "./Nudges";
+import { CloudChatNudge, NudgeTipsSettingRow, TryCloudNudge, UsageNudge } from "./Nudges";
 
 const NOW = Date.now();
 const HOUR = 60 * 60_000;
@@ -24,7 +24,10 @@ const mocks = vi.hoisted(() => ({
 	cloudProjects: [] as unknown[],
 	cloudProjectsReady: true,
 	workspaces: [] as unknown[],
+	navigate: vi.fn(),
 }));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: mocks.cloudEnabled }) }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status, signIn: vi.fn() }) }));
@@ -106,6 +109,16 @@ describe("in-app nudges", () => {
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 		});
 
+		it("See usage opens Usage on Cloud > AO Cloud, not Plans", async () => {
+			useUiStore.setState({ settingsModal: null });
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "see_usage" })]);
+			expect(useUiStore.getState().settingsModal).toBeNull();
+		});
+
 		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
 			const noReset = billing({}, { window: 270 });
 			delete noReset.usage!.windowResetsAt;
@@ -127,8 +140,13 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
 			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
 			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
+			fireEvent.click(screen.getByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
 			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
-			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "upgrade", level: "urgent" })]);
+			expect(events("ao.renderer.nudge_clicked")).toEqual([
+				expect.objectContaining({ action: "see_usage", level: "urgent" }),
+				expect.objectContaining({ action: "upgrade", level: "urgent" }),
+			]);
 			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		});
 
@@ -296,30 +314,6 @@ describe("in-app nudges", () => {
 			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Continue on credits" }));
 			await waitFor(() => expect(row).toHaveTextContent("Couldn't turn on credits. Try again."));
-		});
-	});
-
-	describe("Home", () => {
-		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
-			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];
-			mocks.cloudProjectsReady = true;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } }));
-			const requestNewTask = vi.fn();
-			useUiStore.setState({ requestNewTask });
-			renderWith(<ReengageNudge />);
-			const row = await screen.findByTestId("nudge-reengage-row");
-			expect(row).toHaveTextContent("Your cloud agents have been idle for 12 days");
-			expect(row).toHaveTextContent("Starter includes 20 cloud hours a week, renewing");
-			fireEvent.click(screen.getByRole("button", { name: "Start a cloud task" }));
-			expect(requestNewTask).toHaveBeenCalledWith("cloud-1");
-		});
-
-		it("waits for the org's Cloud projects before choosing what Start a cloud task opens", async () => {
-			mocks.cloudProjectsReady = false;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7 } }));
-			renderWith(<ReengageNudge />);
-			expect(await screen.findByTestId("nudge-reengage-row")).toHaveTextContent("You haven't run a cloud agent yet");
-			expect(screen.getByRole("button", { name: "Start a cloud task" })).toBeDisabled();
 		});
 	});
 

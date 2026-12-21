@@ -163,9 +163,10 @@ type AgentImportedSessionPreparer interface {
 }
 
 // AgentImportVersionChecker is an OPTIONAL capability for preparers pinned to
-// one verified native CLI version. Import calls it before registering a
-// conversation, so an unsupported installed version fails on that row with a
-// message naming the supported version instead of at first open. Prepared
+// verified native CLI versions (one version, or a checked range). Import calls
+// it before registering a conversation, so an unsupported installed version
+// fails on that row with a message naming what is supported instead of at
+// first open. Prepared
 // private copies remain reopenable after updates; this gates new imports only.
 type AgentImportVersionChecker interface {
 	CheckImportVersion(context.Context) error

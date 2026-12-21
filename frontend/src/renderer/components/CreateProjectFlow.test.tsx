@@ -671,6 +671,21 @@ describe("CreateProjectFlow droppedPath", () => {
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
 	});
 
+	it("opens for a drop still pending at mount and reports it handled", async () => {
+		const onDroppedPathHandled = vi.fn();
+		render(
+			<CreateProjectFlow
+				mode="choose"
+				{...noop}
+				droppedPath={{ nonce: 3, path: "/dropped/while-hidden" }}
+				onDroppedPathHandled={onDroppedPathHandled}
+			/>,
+		);
+
+		expect(await screen.findByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
+		expect(onDroppedPathHandled).toHaveBeenCalledWith(3);
+	});
+
 	it("opens the mode picker without invoking the native folder chooser", async () => {
 		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
 
@@ -1276,7 +1291,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Importing a workspace requires at least one direct child Git repository that already has a commit and an origin remote. You can import this folder as a project instead.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Go Back" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 		expect(useUiStore.getState().globalToast).toBeNull();
 		expect(screen.getByRole("dialog", { name: "Import workspace" })).not.toHaveClass("modal-shake");
 	});
@@ -1624,9 +1639,13 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it.each([
-		"/repo/AO Desktop App",
-		"C:\\repo\\AO Desktop App",
-	])("normalizes spaces in a repository name from %s", async (repoPath) => {
+		["/repo/AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
+		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+		["/repo/notes.git, v2.git", "notes.git, v2", "notes.git-v2"],
+		["/repo/--release--", "--release--", "release"],
+	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
 		apiMocks.POST
@@ -1646,11 +1665,11 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 
-		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
-		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Repository name")).toHaveValue(folderName);
+		expect(screen.getByText(`Will create \`${repoName}\``)).toBeInTheDocument();
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
 			owner: "username",
-			name: "AO-Desktop-App",
+			name: repoName,
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
@@ -1660,11 +1679,50 @@ describe("CreateProjectFlow project import validation", () => {
 				importKind: "project",
 				path: repoPath,
 				approvedActions: ["create_remote_repository"],
-				remoteUrl: "https://github.com/username/AO-Desktop-App.git",
-				githubRepository: { owner: "username", name: "AO-Desktop-App", private: true },
+				remoteUrl: `https://github.com/username/${repoName}.git`,
+				githubRepository: { owner: "username", name: repoName, private: true },
 				stepwise: true,
 			},
 		}));
+	});
+
+	it.each(["/repo/日本語", "/repo/🚀", "/repo/,,,,"])("starts from a generic repository name when %s has no character GitHub keeps", async (repoPath) => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation(repoPath, {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+
+		expect(await screen.findByLabelText("Repository name")).toHaveValue("repository");
+		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({ owner: "username", name: "repository" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
+	});
+
+	it("says why a typed repository name with no valid character cannot be created", async () => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation("/repo/project", {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+		const repoNameInput = await screen.findByLabelText("Repository name");
+		await user.clear(repoNameInput);
+		await user.type(repoNameInput, "日本, 🚀");
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one of the letters A–Z or a–z, or a digit 0–9.");
+		expect(repoNameInput).toHaveAccessibleDescription(/letters A–Z or a–z, or a digit 0–9/);
+		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
 	});
 
 	it("prepares the project and then opens agent selection", async () => {
@@ -2104,7 +2162,9 @@ describe("CreateProjectFlow project import validation", () => {
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch(/failed while running Initial commit/i));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create the first commit in this folder."));
+		expect(screen.getAllByText("Orchestrator could not create the first commit in this folder.").length).toBeGreaterThan(0);
+		expect(screen.getByText("commit hook failed")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("dialog", { name: "Prepare project" })).toHaveClass("modal-shake"));
 		expect(screen.getAllByText("Done")).toHaveLength(1);
 		expect(screen.getAllByText("Needs attention")).toHaveLength(1);
@@ -2673,6 +2733,236 @@ describe("CreateProjectFlow project import validation", () => {
 		await waitFor(() => expect(cloudMocks.startGitHubInstallation).toHaveBeenCalledWith("org-1", expect.anything()));
 		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/apps/ao/installations/new"));
 	});
+
+	it("asks to authorize GitHub again, beside the other repositories, when a connection's authorization ended", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const personal = {
+			id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "User",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		const team = {
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			userAuthorizationRequired: true,
+		};
+		// The personal connection's updatedAt moves on every read (a background re-sync); only the team flag ends the flow.
+		let reads = 0;
+		let readsAfterBrowser = -1;
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			reads += 1;
+			if (readsAfterBrowser >= 0) readsAfterBrowser += 1;
+			// A read that fails while waiting says nothing about the browser flow.
+			if (readsAfterBrowser === 1) throw new Error("control plane unavailable");
+			const authorized = readsAfterBrowser >= 3;
+			return {
+				installations: [
+					{ ...personal, updatedAt: String(reads) },
+					authorized ? { ...team, userAuthorizationRequired: undefined, updatedAt: String(reads) } : team,
+				],
+			};
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		cloudMocks.startGitHubInstallation.mockResolvedValue({ installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" });
+		bridgeMocks.openExternal.mockImplementation(async () => {
+			readsAfterBrowser = 0;
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const authorize = await screen.findByRole("button", { name: "Authorize GitHub" });
+		expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).not.toBeInTheDocument();
+		expect(screen.getByText("Your GitHub authorization for OrchestratorInc ended. Authorize GitHub again to see its repositories.")).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Select a repository" })).toBeInTheDocument();
+
+		await user.click(authorize);
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
+		expect(await screen.findByText("Authorize GitHub in the browser, then return here.")).toBeInTheDocument();
+		await waitFor(
+			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
+			{ timeout: 12_000 },
+		);
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
+		expect(await screen.findByRole("button", { name: "Reconnect GitHub" }, { timeout: 4000 })).toBeInTheDocument();
+	}, 20_000);
+
+	it("turns the connect card into Authorize GitHub when the only connection waits on the authorization", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({ installations: [{
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			userAuthorizationRequired: true,
+		}] });
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const card = await screen.findByRole("button", { name: /^Authorize GitHub/ });
+		expect(card).toHaveTextContent("Your GitHub authorization for OrchestratorInc ended. Authorize GitHub again to see its repositories.");
+		expect(screen.queryByRole("button", { name: /^Connect repository/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).not.toBeInTheDocument();
+	});
+
+	it("keeps Authorize GitHub reachable when the connection waiting on it is not ready, and says what to do once", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({ installations: [{
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "retry", createdAt: "", updatedAt: "",
+			userAuthorizationRequired: true,
+		}] });
+		cloudMocks.startGitHubInstallation.mockResolvedValue({ installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" });
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		const card = await screen.findByRole("button", { name: /^Authorize GitHub/ });
+		expect(card).toBeEnabled();
+		await user.click(card);
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
+		await waitFor(() => expect(screen.getAllByText("Authorize GitHub in the browser, then return here.")).toHaveLength(1));
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+	});
+
+	it("follows a connection that lost its authorization after the picker read it", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const personal = {
+			id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "User",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		const team = { ...personal, id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization" };
+		// Team loses its authorization after the picker's read; personal's moving updatedAt must not end the flow.
+		let reads = 0;
+		let readsAfterStart = -1;
+		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
+			readsAfterStart = 0;
+			return { installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" };
+		});
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			reads += 1;
+			if (readsAfterStart >= 0) readsAfterStart += 1;
+			const flagged = readsAfterStart >= 1 && readsAfterStart < 4;
+			const authorizedAgain = readsAfterStart >= 4;
+			return {
+				installations: [
+					{ ...personal, updatedAt: String(reads) },
+					flagged ? { ...team, userAuthorizationRequired: true } : { ...team, updatedAt: authorizedAgain ? String(reads) : "" },
+				],
+			};
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		await user.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
+		await waitFor(
+			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
+			{ timeout: 12_000 },
+		);
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
+	}, 20_000);
+
+	it("retries a failed read after starting, then ends on the connection that was authorized", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const personal = {
+			id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "User",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		const team = { ...personal, id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization" };
+		// First read after start fails; team is authorized before the first poll; personal's updatedAt keeps moving.
+		let reads = 0;
+		let readsAfterStart = -1;
+		let readsBeforeBrowser = -1;
+		bridgeMocks.openExternal.mockImplementation(async () => {
+			readsBeforeBrowser = readsAfterStart;
+		});
+		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
+			readsAfterStart = 0;
+			return { installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" };
+		});
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			reads += 1;
+			if (readsAfterStart >= 0) readsAfterStart += 1;
+			if (readsAfterStart === 1) throw new CloudCpError("service unavailable", { status: 503 });
+			const flagged = readsAfterStart === 2;
+			const authorizedAgain = readsAfterStart >= 3;
+			return {
+				installations: [
+					{ ...personal, updatedAt: String(reads) },
+					flagged ? { ...team, userAuthorizationRequired: true } : { ...team, updatedAt: authorizedAgain ? String(reads) : "" },
+				],
+			};
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		await user.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
+		// When the connect read itself gets the 503 (not a background refetch), it waits
+		// 1s before retrying, so the browser opens just past waitFor's 1s default.
+		await waitFor(
+			() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"),
+			{ timeout: 5_000 },
+		);
+		await waitFor(
+			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
+			{ timeout: 12_000 },
+		);
+		expect(readsBeforeBrowser).toBe(2);
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
+		expect(screen.queryByText("AO Cloud ran into a problem. Retry in a moment.")).not.toBeInTheDocument();
+	}, 20_000);
+
+	it("stops without opening the browser when the read after starting keeps failing", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const team = {
+			id: "inst-2", githubInstallationId: "200", accountLogin: "OrchestratorInc", accountType: "Organization",
+			status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+		};
+		let started = false;
+		cloudMocks.startGitHubInstallation.mockImplementation(async () => {
+			started = true;
+			return { installationUrl: "https://github.com/login/oauth/authorize?client_id=ao", expiresAt: "" };
+		});
+		cloudMocks.listGitHubInstallations.mockImplementation(async () => {
+			if (started) throw new CloudCpError("service unavailable", { status: 503 });
+			return { installations: [team] };
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app",
+				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
+			page: { hasMore: false },
+		});
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(screen.getByRole("button", { name: "Connect more repositories" }));
+		expect(await screen.findByText("AO Cloud ran into a problem. Retry in a moment.", undefined, { timeout: 8_000 })).toBeInTheDocument();
+		expect(bridgeMocks.openExternal).not.toHaveBeenCalled();
+		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalled();
+	}, 15_000);
 
 	it("shows repositories from every GitHub App page in the picker", async () => {
 		cloudMocks.cloudEnabled = true;

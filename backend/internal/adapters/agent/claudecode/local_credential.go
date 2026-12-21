@@ -2,13 +2,12 @@ package claudecode
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
@@ -55,11 +54,11 @@ func SaveLocalOAuthToken(dataDir string, token []byte) (err error) {
 	path := LocalOAuthTokenPath(dataDir)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create Claude credential directory: %w", err)
+		return errors.Errorf("create Claude credential directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".setup-token-*")
 	if err != nil {
-		return fmt.Errorf("save Claude setup token: %w", err)
+		return errors.Errorf("save Claude setup token: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -68,17 +67,17 @@ func SaveLocalOAuthToken(dataDir string, token []byte) (err error) {
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("protect Claude setup token: %w", err)
+		return errors.Errorf("protect Claude setup token: %w", err)
 	}
 	if _, err := tmp.Write(token); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("save Claude setup token: %w", err)
+		return errors.Errorf("save Claude setup token: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("save Claude setup token: %w", err)
+		return errors.Errorf("save Claude setup token: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("save Claude setup token: %w", err)
+		return errors.Errorf("save Claude setup token: %w", err)
 	}
 	return nil
 }
@@ -89,7 +88,7 @@ func SaveLocalOAuthToken(dataDir string, token []byte) (err error) {
 // login, so it cannot shadow the login the user just completed.
 func RemoveLocalOAuthToken(dataDir string) error {
 	if err := os.Remove(LocalOAuthTokenPath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove saved Claude setup token: %w", err)
+		return errors.Errorf("remove saved Claude setup token: %w", err)
 	}
 	return nil
 }

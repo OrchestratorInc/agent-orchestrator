@@ -1,6 +1,6 @@
 package domain
 
-import "fmt"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // SessionMode is the conversation controller currently committed for a session.
 // It is chosen before the first controller launches and can change only through
@@ -62,7 +62,7 @@ func ParseSessionMode(raw string) (SessionMode, error) {
 	}
 	mode := SessionMode(raw)
 	if !mode.Valid() {
-		return "", fmt.Errorf("unknown session mode %q: want %q or %q", raw, SessionModeChat, SessionModeTUI)
+		return "", errors.Errorf("unknown session mode %q: want %q or %q", raw, SessionModeChat, SessionModeTUI)
 	}
 	return mode, nil
 }

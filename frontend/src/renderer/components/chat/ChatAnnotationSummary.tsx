@@ -25,10 +25,16 @@ export interface ChatAnnotationSummaryItem {
 	revision?: number;
 	/** Who wrote the message a chat excerpt quotes. */
 	role?: "user" | "assistant";
+	/** Where the annotation is from, in place of whose message (an artifact note's file name). */
+	source?: string;
+	/** `text` names a place (a line, a point of an image) rather than quoting text. */
+	plain?: boolean;
 }
 
 interface ChatAnnotationSummaryProps {
 	annotations: readonly ChatAnnotationSummaryItem[];
+	/** Marks the card for tests and styling hooks. */
+	testId?: string;
 	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemove?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemoveAll?: () => void;
@@ -47,6 +53,7 @@ export function ChatAnnotationSummary({
 	disabled = false,
 	className,
 	appearance = "chip",
+	testId,
 }: ChatAnnotationSummaryProps) {
 	const [open, setOpen] = useState(false);
 	annotations = sortedAnnotations(annotations);
@@ -70,18 +77,21 @@ export function ChatAnnotationSummary({
 	const trigger = appearance === "card" ? (
 		<div
 			className={cn("relative flex h-14 w-50 min-w-0 shrink-0 self-start rounded-lg border border-border bg-interactive-hover transition-colors", !disabled && "has-[>button:first-child:hover]:bg-interactive-active", className)}
+			data-testid={testId}
 		>
 			<PopoverTrigger asChild>
 				<Pressable
 					ref={triggerRef}
 					disabled={disabled}
 					aria-label={label}
-					className="flex h-full w-full min-w-0 select-none items-center rounded-[inherit] px-3.5 text-left leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+					className="flex h-full w-full min-w-0 select-none items-center rounded-[inherit] px-3.5 text-left leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
 				>
 					<span className="flex min-w-0 flex-col gap-1">
 						<span className="truncate text-control text-foreground">{annotationQuote(annotations[0]!, t)}</span>
-						<span className="truncate text-sm-md text-muted-foreground">
-							{annotations.length > 1 ? t("browser.annotationCount", { count: annotations.length }) : annotationSource(annotations[0]!, t)}
+						<span className="truncate text-label text-muted-foreground">
+							{annotations.length > 1
+								? annotations[0]!.source ? `${t("browser.annotationCount", { count: annotations.length })} · ${annotations[0]!.source}` : t("browser.annotationCount", { count: annotations.length })
+								: annotationSource(annotations[0]!, t)}
 						</span>
 					</span>
 				</Pressable>
@@ -107,11 +117,11 @@ export function ChatAnnotationSummary({
 						disabled={disabled}
 						aria-label={label}
 						className={cn(
-							"inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md px-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50",
+							"inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md px-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50",
 							onRemoveAll && "pr-7",
 						)}
 					>
-						<MessageSquareQuote aria-hidden="true" className="size-3.5 shrink-0" />
+						<MessageSquareQuote aria-hidden="true" className="size-icon-sm shrink-0" />
 						<span className="truncate">{label}</span>
 					</Pressable>
 				</PopoverTrigger>
@@ -128,7 +138,7 @@ export function ChatAnnotationSummary({
 							onRemoveAll();
 						}}
 					>
-						<X aria-hidden="true" className="size-3" />
+						<X aria-hidden="true" className="size-icon-xs" />
 					</Button>
 				) : null}
 			</div>
@@ -184,7 +194,7 @@ export function ChatAnnotationSummary({
 										onRemove(annotation);
 									}}
 								>
-									<X aria-hidden="true" className="size-3" />
+									<X aria-hidden="true" className="size-icon-xs" />
 								</Button>
 							) : null}
 						</div>
@@ -303,7 +313,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 				{/* The number matches the marker beside this text in the chat. */}
 				<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
 				<span className="min-w-0 flex-1 truncate text-control font-medium">
-					{t(annotation.fileReference ? "chat.annotation.selectedCode" : "chat.annotation.selectedText")}
+					{annotation.plain ? annotation.text : t(annotation.fileReference ? "chat.annotation.selectedCode" : "chat.annotation.selectedText")}
 				</span>
 				{onRemove ? (
 					<Button
@@ -314,11 +324,11 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 						aria-label={t("chat.removeAnnotation", { count: index + 1 })}
 						onClick={() => onRemove(annotation, index)}
 					>
-						<Trash2 aria-hidden="true" className="size-3.5" />
+						<Trash2 aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				) : null}
 				<Button type="button" variant="quiet" size="icon-sm" aria-label={t("common.close")} onClick={onClose}>
-					<X aria-hidden="true" className="size-3.5" />
+					<X aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
 			<div className="max-h-[min(20rem,50vh)] overflow-y-auto px-4 pb-3.5">
@@ -329,11 +339,11 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 			{total > 1 ? (
 				<div className="flex items-center justify-center gap-0.5 pb-2.5 text-xs text-muted-foreground tabular-nums">
 					<Button ref={previous} type="button" variant="quiet" size="icon-xs" disabled={index === 0} aria-label={t("chat.annotation.previous")} onClick={() => go(index - 1)}>
-						<ChevronLeft aria-hidden="true" className="size-3.5" />
+						<ChevronLeft aria-hidden="true" className="size-icon-sm" />
 					</Button>
 					<span aria-live="polite" className="min-w-12 text-center">{t("chat.annotation.position", { current: index + 1, total })}</span>
 					<Button ref={next} type="button" variant="quiet" size="icon-xs" disabled={index === total - 1} aria-label={t("chat.annotation.next")} onClick={() => go(index + 1)}>
-						<ChevronRight aria-hidden="true" className="size-3.5" />
+						<ChevronRight aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</div>
 			) : null}
@@ -343,6 +353,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 
 /** The card's first line: the start of what was selected, in quotes. */
 function annotationQuote(annotation: ChatAnnotationSummaryItem, t: TFunction): string {
+	if (annotation.plain) return annotation.text.split("\n").map((part) => part.trim()).find(Boolean) ?? annotation.comment ?? "";
 	const text = annotation.fileReference
 		? annotation.fileReference.lines.map((row) => row.text.trim()).find(Boolean) ?? ""
 		: annotation.snapshot?.badgeOnly ? "" : annotation.text;
@@ -353,6 +364,7 @@ function annotationQuote(annotation: ChatAnnotationSummaryItem, t: TFunction): s
 /** The card's second line: whose message, or which file, the selection came from. */
 function annotationSource(annotation: ChatAnnotationSummaryItem, t: TFunction): string {
 	if (annotation.fileReference) return fileReferenceLabel(annotation.fileReference);
+	if (annotation.source) return annotation.source;
 	return annotation.role === "user" ? t("chat.excerpt.fromUser") : t("chat.excerpt.fromAgent");
 }
 
@@ -389,7 +401,8 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 	};
 	return <div
 		ref={card}
-		className={disabled ? undefined : "cursor-pointer text-popover-foreground hover:text-foreground"}
+		data-pointer-control={disabled ? undefined : ""}
+		className={disabled ? undefined : "text-popover-foreground hover:text-foreground"}
 		onPointerDownCapture={event => {
 			pointerStart.current = { x: event.clientX, y: event.clientY };
 			dragged.current = false;
@@ -407,7 +420,10 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 		{bare ? (
 			<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
 				className="block w-full min-w-0 select-text text-left text-popover-foreground hover:text-foreground">
-				{text ? (
+				{annotation.plain ? (
+					// A note with no comment still needs something to press to go to its place.
+					annotation.comment ? null : <span className="text-sm text-muted-foreground">{t("artifactComments.local.showInFile")}</span>
+				) : text ? (
 					<span ref={(node) => { preview.current = node; }} id={previewId} className={cn("block whitespace-pre-wrap break-words text-sm leading-[1.55]", !expanded && "line-clamp-5")}>
 						{t("chat.excerpt.quoted", { text: expanded ? text : shortened + (clipped ? "…" : "") })}
 					</span>
@@ -418,14 +434,14 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 			<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
 				className="mb-1 flex w-full min-w-0 items-center gap-2 border-b border-border/60 pb-1.5 text-left text-popover-foreground hover:text-foreground">
 				<span className="min-w-0 flex-1 font-semibold">{index}. {t("chat.excerpt.selectedText")}</span>
-				{annotation.snapshot?.containsFlowchart ? <span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-micro">{t("chat.excerpt.flowchartAttached")}</span> : null}
+				{annotation.snapshot?.containsFlowchart ? <span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-caption">{t("chat.excerpt.flowchartAttached")}</span> : null}
 			</Pressable>
 			{text ? <pre ref={(node) => { preview.current = node; }} id={previewId} className={cn("whitespace-pre-wrap break-words font-sans text-xs leading-5 select-text", !expanded && "line-clamp-6")}>{expanded ? text : shortened + (clipped ? "…" : "")}</pre> : null}
 			</>
 		)}
 		{clipped || overflow ? <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
-		{annotation.comment ? <p className={cn("flex gap-1.5 whitespace-pre-wrap break-words text-foreground select-text", bare ? "mt-2.5 rounded-md bg-interactive-hover px-2.5 py-2 text-sm-md leading-5" : "mt-1.5 text-xs font-medium leading-5")}>
-			<MessageSquareQuote aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+		{annotation.comment ? <p className={cn("flex gap-1.5 whitespace-pre-wrap break-words text-foreground select-text", bare ? "mt-2.5 rounded-md bg-interactive-hover px-2.5 py-2 text-label leading-5" : "mt-1.5 text-xs font-medium leading-5")}>
+			<MessageSquareQuote aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="min-w-0">{annotation.comment}</span>
 		</p> : null}
 	</div>;

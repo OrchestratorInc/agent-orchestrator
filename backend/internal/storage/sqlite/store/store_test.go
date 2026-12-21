@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -127,6 +128,13 @@ func TestClientRequestSessionBindsOneWorkerAndPreparedPromotionCannotStealKey(t 
 	}
 }
 
+func TestSessionStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	_, _, err := s.CreateClientRequestSession(context.Background(), sampleRecord("mer"))
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
+
 func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -235,6 +243,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	visible := sampleRecord("mer")
 	visible.Harness = domain.HarnessCodex
 	visible.Metadata.Effort = "high"
+	visible.StartedByUser = true
 	if ok, err := s.PromoteTaskPreparation(ctx, created.ID, visible); err != nil || !ok {
 		t.Fatalf("promote preparation = %v, %v", ok, err)
 	}
@@ -242,7 +251,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get promoted session = %v, %v", ok, err)
 	}
-	if got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" {
+	if !got.StartedByUser || got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" {
 		t.Fatalf("promoted session = %+v", got)
 	}
 }
@@ -437,6 +446,59 @@ func TestDeleteTaskPreparationRemovesItsCDC(t *testing.T) {
 	// A preparation is never listed, so its delete asks no client to refetch.
 	if events, err := s.EventsAfter(ctx, before, 10); err != nil || len(events) != 0 {
 		t.Fatalf("events after deleting a preparation = %+v, %v; want none", events, err)
+	}
+}
+
+func TestClearTaskPreparationChatOnlyTouchesAnUnclaimedRow(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	for _, hidden := range []bool{true, false} {
+		seed := sampleRecord("mer")
+		seed.IsTaskPreparation, seed.Mode = hidden, domain.SessionModeChat
+		rec, err := s.CreateSession(ctx, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "thread-1", "gen-1"
+		if err := s.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		conversationID := "conversation-" + string(rec.ID)
+		if _, err := s.CreateConversation(ctx, conversationID, domain.ConversationScopeSession, "mer", rec.ID, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ClearTaskPreparationChat(ctx, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.GetSession(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = s.ConversationFindSource(ctx, conversationID)
+		kept := err == nil
+		if cleared := got.Metadata.ControllerGeneration == "" && got.Metadata.ProviderConversationID == ""; cleared != hidden || kept == hidden {
+			t.Fatalf("hidden=%v: cleared=%v conversation kept=%v", hidden, cleared, kept)
+		}
+	}
+}
+
+func TestDeleteTaskPreparationAfterAnEarlyAgent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	seed := sampleRecord("mer")
+	seed.IsTaskPreparation, seed.Mode = true, domain.SessionModeChat
+	rec, err := s.CreateSession(ctx, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.AgentSessionID, rec.Metadata.ControllerGeneration = "claude-session-1", "gen-1"
+	if err := s.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTaskPreparation(ctx, rec.ID); err != nil || !deleted {
+		t.Fatalf("delete preparation = %v, %v", deleted, err)
 	}
 }
 
@@ -2912,3 +2974,228 @@ func TestReviewThreadSideRoundTrips(t *testing.T) {
 		t.Errorf("side after the next write = %q, want none", got)
 	}
 }
+
+func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
+
+func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "own")
+	r, _ := s.CreateSession(ctx, sampleRecord("own"))
+	if ok, err := s.SetSessionOwner(ctx, r.ID, "key-1", "Grok Bot", r.UpdatedAt); err != nil || !ok {
+		t.Fatalf("owner on a session: ok=%v err=%v", ok, err)
+	}
+	if got, _, _ := s.GetSession(ctx, r.ID); got.OwnerID != "key-1" || got.OwnerName != "Grok Bot" {
+		t.Fatalf("owner = %q %q", got.OwnerID, got.OwnerName)
+	}
+	preparation := sampleRecord("own")
+	preparation.IsTaskPreparation = true
+	p, err := s.CreateSession(ctx, preparation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.SetSessionOwner(ctx, p.ID, "key-1", "Grok Bot", p.UpdatedAt); err != nil || ok {
+		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestWorkspaceReimportKeepsAddedRepos(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	project := domain.ProjectRecord{ID: "web", Path: "/tmp/web", Kind: domain.ProjectKindWorkspace, RegisteredAt: now}
+	scanned := []domain.WorkspaceRepoRecord{
+		{Name: "api", RelativePath: "api", RegisteredAt: now},
+		{Name: "ui", RelativePath: "ui", RegisteredAt: now},
+	}
+	if err := s.UpsertWorkspaceProject(ctx, project, scanned); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	added := domain.WorkspaceRepoRecord{
+		Name: "landing", RelativePath: "landing", SourcePath: "/src/landing", RegisteredAt: now,
+		Origin: domain.WorkspaceRepoOriginAdded,
+		Setup:  domain.WorkspaceRepoSetup{Env: map[string]string{"PORT": "3000"}, PostCreate: []string{"npm ci"}},
+	}
+	project.RootManaged = true
+	if err := s.UpsertWorkspaceProject(ctx, project, append(scanned, added)); err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+
+	project.RootManaged = false
+	rescan := []domain.WorkspaceRepoRecord{
+		{Name: "api", RelativePath: "api", RegisteredAt: now},
+		{Name: "landing", RelativePath: "landing", RegisteredAt: now},
+	}
+	if err := s.ImportWorkspaceProject(ctx, project, rescan); err != nil {
+		t.Fatalf("re-import: %v", err)
+	}
+
+	repos, err := s.ListWorkspaceRepos(ctx, "web")
+	if err != nil {
+		t.Fatalf("list repos: %v", err)
+	}
+	if len(repos) != 2 || repos[0].Name != "api" || repos[1].Name != "landing" {
+		t.Fatalf("repos = %+v, want api (scan) and landing (added)", repos)
+	}
+	if repos[0].Origin != domain.WorkspaceRepoOriginScan || repos[0].SourcePath != "" {
+		t.Fatalf("api = %+v, want an unchanged scanned row", repos[0])
+	}
+	got := repos[1]
+	if got.Origin != domain.WorkspaceRepoOriginAdded || got.SourcePath != "/src/landing" ||
+		got.Setup.Env["PORT"] != "3000" || len(got.Setup.PostCreate) != 1 {
+		t.Fatalf("landing = %+v, want the added row untouched by the rescan", got)
+	}
+	stored, ok, err := s.GetProject(ctx, "web")
+	if err != nil || !ok {
+		t.Fatalf("get project: ok=%v err=%v", ok, err)
+	}
+	if !stored.RootManaged {
+		t.Fatal("re-import at the same path cleared root_managed")
+	}
+}
+
+func TestNewSessionsRecordWorkspaceLayout(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	seedProject(t, s, "single")
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{
+		ID: "multi", Path: "/tmp/multi", Kind: domain.ProjectKindWorkspace, RegisteredAt: now,
+	}, nil); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	for project, want := range map[string]domain.SessionWorkspaceLayout{
+		"single": domain.SessionWorkspaceLayoutSingle,
+		"multi":  domain.SessionWorkspaceLayoutNested,
+		"":       domain.SessionWorkspaceLayoutScratch,
+	} {
+		rec, err := s.CreateSession(ctx, sampleRecord(project))
+		if err != nil {
+			t.Fatalf("create session in %q: %v", project, err)
+		}
+		got, ok, err := s.GetSession(ctx, rec.ID)
+		if err != nil || !ok {
+			t.Fatalf("get session %s: ok=%v err=%v", rec.ID, ok, err)
+		}
+		if got.WorkspaceLayout != want {
+			t.Fatalf("session in %q layout = %q, want %q", project, got.WorkspaceLayout, want)
+		}
+	}
+}
+
+// A settings or config save made from an older read keeps the bot, and a
+// config replace never moves the project off the root it is on.
+func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true, RegisteredAt: now}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stale, _, _ := s.GetProject(ctx, "ao")
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
+		t.Fatalf("set bot: ok=%v err=%v", ok, err)
+	}
+	staleConfig := stale.Config
+	staleConfig.AgentRules = "be brief"
+	if _, err := s.UpdateProjectSettings(ctx, "ao", "ao", staleConfig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceProjectConfig(ctx, "ao", staleConfig); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.GetProject(ctx, "ao")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.Identity == nil || got.Config.Identity.Name != "Ops" || got.Config.AgentRules != "be brief" {
+		t.Fatalf("config = %+v, want the bot kept and the new rules saved", got.Config)
+	}
+	if got.Path != "/data/projects/ao" || got.Kind != domain.ProjectKindWorkspace || !got.RootManaged {
+		t.Fatalf("project = %+v, want its owned root untouched", got)
+	}
+	if _, err := s.SetProjectOrchestratorAgent(ctx, "ao", domain.HarnessCodex); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Identity == nil {
+		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
+	}
+	if ok, err := s.MarkProjectOrchestratorV2(ctx, "ao"); err != nil || !ok {
+		t.Fatalf("mark v2: ok=%v err=%v", ok, err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Identity == nil || !got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" || got.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("config = %+v, want only the bot's V2 mark set", got.Config)
+	}
+	if ok, err := s.UnmarkProjectOrchestratorV2(ctx, "ao"); err != nil || !ok {
+		t.Fatalf("unmark v2: ok=%v err=%v", ok, err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
+		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
+	}
+}
+
+// A worktree row keeps the source repo it recorded when a later write (a
+// shutdown save, say) does not name one.
+func TestSessionWorktreeKeepsItsRecordedSource(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := domain.SessionWorktreeRecord{SessionID: rec.ID, RepoName: "api", WorktreePath: "/ws/api", RepoPath: "/src/api"}
+	if err := s.UpsertSessionWorktree(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	row.RepoPath, row.PreservedRef = "", "refs/ao/saved"
+	if err := s.UpsertSessionWorktree(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListSessionWorktrees(ctx, rec.ID)
+	if err != nil || len(rows) != 1 || rows[0].RepoPath != "/src/api" || rows[0].PreservedRef != "refs/ao/saved" {
+		t.Fatalf("rows = %+v, %v; want the recorded source kept", rows, err)
+	}
+}
+
+// Moving a project onto an owned root takes the root's setup from the config
+// stored when the change is written, so an edit made while the root was being
+// built is neither lost nor left behind.
+func TestOwnProjectRootMovesTheCurrentSetup(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{ID: "ao", Path: "/code/ao", Kind: domain.ProjectKindWorkspace, RegisteredAt: now,
+		Config: domain.ProjectConfig{PostCreate: []string{"npm ci"}, DefaultBranch: "main"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SetProjectInstructions(ctx, "ao", ptrString("be brief"), nil); err != nil {
+		t.Fatal(err)
+	}
+	repos := []domain.WorkspaceRepoRecord{
+		{ProjectID: "ao", Name: "ao", RelativePath: "ao", SourcePath: "/code/ao", RegisteredAt: now, Origin: domain.WorkspaceRepoOriginAdded},
+	}
+	if err := s.OwnProjectRoot(ctx, domain.OwnedRootChange{ProjectID: "ao", Path: "/data/projects/ao", PriorLayout: domain.SessionWorkspaceLayoutNested, SetupRepo: "ao", Repos: repos}); err != nil {
+		t.Fatalf("own root: %v", err)
+	}
+	got, _, err := s.GetProject(ctx, "ao")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.AgentRules != "be brief" || len(got.Config.PostCreate) != 0 || got.Config.DefaultBranch != "" {
+		t.Fatalf("config = %+v, want the rules kept and the root setup moved off", got.Config)
+	}
+	rows, err := s.ListWorkspaceRepos(ctx, "ao")
+	if err != nil || len(rows) != 1 || len(rows[0].Setup.PostCreate) != 1 || rows[0].DefaultBranch != "main" {
+		t.Fatalf("repos = %+v, %v; want the root's setup and branch on its repo", rows, err)
+	}
+}
+
+func ptrString(s string) *string { return &s }

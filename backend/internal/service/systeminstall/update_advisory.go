@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 )
 
 // UpdateStatus describes observed version availability, not whether AO knows
@@ -125,7 +126,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 		return UpdateAdvisory{}, errors.Errorf("systeminstall: unknown harness %q", target)
 	}
 	if err := ctx.Err(); err != nil {
-		return UpdateAdvisory{}, err
+		return UpdateAdvisory{}, errors.WithStack(err)
 	}
 	now := time.Now().UTC()
 	if s.updateChecksDisabled {
@@ -163,7 +164,7 @@ func (s *Service) releaseAdvisory(ctx context.Context, target Target, refresh bo
 	case <-call.done:
 		return call.advisory, call.err
 	case <-ctx.Done():
-		return UpdateAdvisory{}, ctx.Err()
+		return UpdateAdvisory{}, errors.WithStack(ctx.Err())
 	}
 }
 
@@ -452,7 +453,7 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := fspath.Resolved(path)
 	if err != nil {
 		return identity
 	}

@@ -23,7 +23,6 @@ import {
   TEMPORARY_BROWSER_PARTITION_PREFIX,
   UNTRUSTED_BEGIN,
   UNTRUSTED_END,
-  type ApprovalBinding,
   type BrowserDevToolsState,
   type BrowserEntry,
   type BrowserLogEntry,
@@ -100,26 +99,6 @@ export function shouldHandleAppShortcutInBrowserContext(
   );
 }
 
-// Isolated world for the approval gate's element read; page scripts cannot
-// patch the DOM APIs it uses.
-
-export function parseApprovalBinding(value: unknown): ApprovalBinding | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { tabId, document, ref } = value as Record<string, unknown>;
-  if (typeof tabId !== "string" || typeof document !== "number") {
-    // A binding the runtime cannot read must not be ignored.
-    return { tabId: "", document: -1 };
-  }
-  const focus = (value as Record<string, unknown>).focus;
-  return {
-    tabId,
-    document,
-    ...(typeof ref === "string" && ref ? { ref: ref.replace(/^@/, "") } : {}),
-    ...(typeof focus === "string" && focus ? { focus } : {}),
-  };
-}
-
-
 export function canWriteBrowserClipboard(
   webContents: Pick<WebContents, "getURL"> | null,
   permission: string,
@@ -170,6 +149,10 @@ export function previewTab(session: BrowserSessionEntry): BrowserEntry | undefin
 
 export function temporaryBrowserPartition(): string {
   return `${TEMPORARY_BROWSER_PARTITION_PREFIX}${randomUUID()}`;
+}
+
+export function remoteBrowserSessionId(hostId: string, sessionId: string): string {
+  return `remote:${encodeURIComponent(hostId)}:${encodeURIComponent(sessionId)}`;
 }
 
 export function remoteHostOfBrowserSession(sessionId: string): string | undefined {
@@ -275,8 +258,10 @@ export function withDefaultScheme(raw: string): string {
 
 // Treat input as a navigable host when the authority (the part before any
 // path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
+// dot (a domain). Bare words like "hi" fail this and become a search instead,
+// as do bare numbers like "2.5" or "1.2.3" that the URL parser expands to IPv4.
 export function looksLikeHost(raw: string): boolean {
+  if (/^\d+(?:\.\d+){1,2}$/.test(raw)) return false;
   const host = raw.split(/[/?#]/, 1)[0];
   if (host === "") return false;
   if (host.startsWith("[") && host.includes("]")) return true;
@@ -386,6 +371,29 @@ export function bindAgentTarget(session: BrowserSessionEntry): void {
   // tab until it has a real one, so their next selection frees it.
   const front = session.tabs.get(session.activeTabId);
   session.agentTargetTabId = front && front.agentTab === undefined ? front.tabId : undefined;
+}
+
+/**
+ * The tab an agent command starting now will act on: its bound target if that
+ * tab still exists, otherwise the tab in front, as bindAgentTarget picks it.
+ */
+export function liveAgentTargetTab(session: BrowserSessionEntry): BrowserEntry | undefined {
+  const own = session.agentTargetTabId;
+  if (own && session.tabs.has(own)) return session.tabs.get(own);
+  const front = session.tabs.get(session.activeTabId);
+  return front && front.agentTab === undefined ? front : undefined;
+}
+
+/**
+ * Whether a running agent command acts on this tab: a native tab it targets,
+ * or a remote agent tab while the agent has no native target (it is working
+ * in its own remote browser).
+ */
+export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEntry): boolean {
+  if (session.agentBrowserCommands <= 0) return false;
+  if (entry.agentTab !== undefined)
+    return session.agentTargetTabId === undefined || session.agentTargetTabId === entry.tabId;
+  return session.agentTargetTabId === entry.tabId;
 }
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {

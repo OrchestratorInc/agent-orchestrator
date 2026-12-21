@@ -1,21 +1,20 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, ChevronRight, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useTranslation } from "react-i18next";
-import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { keptArtifactsQueryKey, useKeptArtifacts } from "../hooks/useKeptArtifacts";
+import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
-import { useSharedArtifacts } from "../hooks/useSharedArtifacts";
+import { useAllArtifacts } from "../hooks/useAllArtifacts";
 import {
 	ARTIFACT_OWNERS,
 	ARTIFACT_SHARINGS,
@@ -30,13 +29,8 @@ import {
 	artifactOwner,
 	canChangeSessionArtifacts,
 	filterArtifactGroups,
-	groupArtifactsByProject,
 	hostArtifactLocation,
-	sharedArtifactGroup,
 	sharedArtifactRow,
-	withHostShareLinks,
-	withKeptArtifacts,
-	withShareAccess,
 	type ArtifactGroup,
 	type ArtifactLocation,
 	type ArtifactOwner,
@@ -44,22 +38,23 @@ import {
 	type ArtifactSharing,
 	type ArtifactType,
 } from "../lib/artifacts";
+import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
 import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
 import { captureRendererEvent } from "../lib/telemetry";
+import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
-import { useShellMaybe } from "../lib/shell-context";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { DeferredArtifactActionsMenu } from "./ArtifactActionsMenu";
-import { useArtifactShareFile, useHostShareLinks, useReconciledShareLinks, useShareAccess } from "./ShareArtifactPopover";
+import { useArtifactShareFile, useShareAccess } from "./ShareArtifactPopover";
 import { combinePublishedChecks, deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { ArtifactGalleryCard, type ArtifactCardSelection } from "./ArtifactGalleryCard";
@@ -69,7 +64,9 @@ import { Checkbox } from "./ui/checkbox";
 import { ArtifactPreviewModal } from "./ArtifactPreviewModal";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -88,6 +85,19 @@ import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
+import { artifactRenameContext, listArtifactPaths, type ListedArtifact, type ListedArtifactPaths } from "../lib/artifact-note-paths";
+
+/** A row's session's files, all it lists, for which notes kept by path are a file's. */
+type SessionFilesOf = (row: ArtifactRow) => readonly (ListedArtifact & { name: string })[];
+const SessionFilesContext = createContext<SessionFilesOf>((row) => [row]);
+const listedPathsByFiles = new WeakMap<readonly ListedArtifact[], ListedArtifactPaths>();
+
+/** Whether another of the row's session's files was renamed from its path. */
+function notesPathShared(row: ArtifactRow, files: readonly ListedArtifact[]): boolean {
+	let listed = listedPathsByFiles.get(files);
+	if (!listed) listedPathsByFiles.set(files, listed = listArtifactPaths(files));
+	return artifactRenameContext(row, listed).pathShared;
+}
 
 // Three previews a row; narrow panels drop to two, then one.
 const ARTIFACT_GRID_CLASS = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-cols-3";
@@ -114,7 +124,7 @@ type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
  */
 function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<WorkspaceSummary, "id" | "name" | "path">; avatarUrl?: string }) {
 	return (
-		<span aria-hidden="true" className="inline-flex size-icon-md shrink-0 items-center justify-center">
+		<span aria-hidden="true" className="inline-flex size-icon-sm shrink-0 items-center justify-center">
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
 		</span>
 	);
@@ -132,32 +142,10 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const cloudArtifacts = useCloudOffering().artifacts;
-	const workspaceQuery = useWorkspaceQuery({ includeCloud: cloudArtifacts });
-	const workspaces = workspaceQuery.data;
-	// Every saved remote host, so an offline host's last list still shows.
-	const remoteHosts = useShellMaybe()?.remoteHosts;
-	const remoteHostIds = useMemo(() => remoteHosts?.map((host) => host.hostId), [remoteHosts]);
-	const remote = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
-	const remoteWorkspaces = remote.data;
-	const hostLabels = useMemo(() => new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label])), [remoteHosts]);
-	const orchestratorTitle = t("shell.orchestrator");
-	// Published marks and the Sharing filter read each file's shareUrl; bring
-	// the publish records behind it up to date first.
-	const shareAccess = useReconciledShareLinks();
-	const hostShareLinks = useHostShareLinks();
-	// Artifacts kept after their session was deleted or their project removed.
-	const kept = useKeptArtifacts().data;
-	const noProjectName = t("artifacts.noProject");
-	// Links other people published that open for this person, listed under Cloud.
-	const sharedQuery = useSharedArtifacts();
-	const sharedWithMe = sharedQuery.data;
-	const sharedGroupName = t("artifacts.owner.shared");
-	const groups = useMemo(() => {
-		const own = withShareAccess(withHostShareLinks(withKeptArtifacts(groupArtifactsByProject([...(workspaces ?? []), ...remoteWorkspaces], orchestratorTitle), kept, workspaces ?? [], noProjectName), hostShareLinks), shareAccess);
-		const shared = sharedArtifactGroup(sharedWithMe, sharedGroupName);
-		return shared ? [...own, shared] : own;
-	}, [workspaces, remoteWorkspaces, orchestratorTitle, kept, noProjectName, hostShareLinks, shareAccess, sharedWithMe, sharedGroupName]);
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
+	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
+	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
+		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
 	const [query, setQuery] = useState("");
 	// Each filter keeps several values at once; an empty list shows every artifact.
 	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
@@ -167,8 +155,20 @@ export function ArtifactsView() {
 	const [owner, setOwner] = useState<ArtifactOwner | undefined>();
 	const [pinnedOnly, setPinnedOnly] = useState(false);
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
+	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
+	const previewKey = preview ? artifactKey(preview.row) : undefined;
+	useEffect(() => {
+		if (previewKey) recordArtifactOpened(previewKey);
+	}, [previewKey]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
+	// An artifact picked in the command palette opens here once.
+	const openArtifact = useArtifactsViewStore((state) => state.openArtifact);
+	useEffect(() => {
+		if (!openArtifact) return;
+		setPreview({ ...openArtifact, source: openArtifact.row.shared ? "shared_with_me" : "page" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+	}, [openArtifact]);
 	// A shared link opened from outside the app (ao-app://shared-artifact) opens here once.
 	const openSharedArtifact = useArtifactsViewStore((state) => state.openSharedArtifact);
 	useEffect(() => {
@@ -181,8 +181,15 @@ export function ArtifactsView() {
 	const previewRow = useMemo(() => {
 		if (!preview) return null;
 		const key = artifactKey(preview.row);
-		return groups.flatMap((group) => group.rows).find((row) => artifactKey(row) === key) ?? preview.row;
+		const rows = groups.flatMap((group) => group.rows);
+		// A tracked file renamed while it is open is found by its identity.
+		const { id, sessionId, hostId } = preview.row;
+		return rows.find((row) => artifactKey(row) === key)
+			?? (id ? rows.find((row) => row.id === id && row.sessionId === sessionId && (row.hostId ?? "") === (hostId ?? "")) : undefined)
+			?? preview.row;
 	}, [groups, preview]);
+	// The previewed file's session's files, for which notes kept by path are its own.
+	const previewSessionFiles = useMemo(() => (previewRow && !previewRow.kept ? sessionFilesOf(previewRow) : undefined), [previewRow, sessionFilesOf]);
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
 	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
@@ -319,6 +326,11 @@ export function ArtifactsView() {
 			const results = await Promise.allSettled(rows.map((row) => row.cloud
 				? cloudClient.deleteSessionArtifact(row.cloud.orgId, row.sessionId, row.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: row.path, sessionId: row.sessionId, hostId: row.hostId })));
+			// Unsent comments on a deleted file have nothing left to point at.
+			rows.forEach((row, index) => {
+				if (results[index]?.status !== "fulfilled") return;
+				useArtifactCommentsStore.getState().pruneArtifact(row.sessionId, row.path, row.hostId, row.id, notesPathShared(row, sessionFilesOf(row)));
+			});
 			const linksLive = await Promise.all(links.map((link, index) => results[index]?.status === "fulfilled" ? link.unpublish() : 0));
 			warnLinksStillLive(t, linksLive.reduce((sum, count) => sum + count, 0));
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
@@ -415,7 +427,7 @@ export function ArtifactsView() {
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
 	}, [showSections, recentOthers, cards, view, untitled]);
-	// Only the first few pages and PDFs render live; the rest show their thumbnail.
+	// Only the first few pages, PDFs and local videos render live; the rest show their thumbnail.
 	// Someone else's page in the first two Recently opened cards (shown at every
 	// width) comes first: it has no snapshot to fall back on.
 	const livePreviews = useMemo(() => {
@@ -429,7 +441,8 @@ export function ArtifactsView() {
 			const remote = row.hostId && row.hostId !== LOCAL_HOST;
 			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
 			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
-			if (page || pdf) live.add(artifactKey(row));
+			const video = !row.cloud && fileMediaKind(row.path) === "video" && Boolean(row.rawUrl);
+			if (page || pdf || video) live.add(artifactKey(row));
 		}
 		return live;
 	}, [recentCards, recentFolded, cards]);
@@ -478,6 +491,7 @@ export function ArtifactsView() {
 		</Button>
 	) : undefined;
 	const showRecent = recentCards.length > 0;
+	const emptyPage = !workspaceQuery.isLoading && !workspaceQuery.error && !hasArtifacts && !showRecent;
 	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
@@ -535,8 +549,9 @@ export function ArtifactsView() {
 	);
 
 	return (
+		<SessionFilesContext.Provider value={sessionFilesOf}>
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-md" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
 				<div className="flex min-h-control-md items-center gap-2">
 					{hasArtifacts ? (
@@ -682,14 +697,14 @@ export function ArtifactsView() {
 										<TooltipContent side="bottom">{t("artifacts.select")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								<CreateArtifactMenu
+								{emptyPage ? null : <CreateArtifactMenu
 									workspaces={workspaces ?? []}
 									create={createArtifact.create}
 									pending={createArtifact.pending}
 									label="new"
 									align="end"
 									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
-								/>
+								/>}
 							</>
 						)}
 					</div>
@@ -738,14 +753,15 @@ export function ArtifactsView() {
 					{/* Radix wraps the content in a display:table box that grows to its widest
 					    row, so long names never truncate and push each row's time out of
 					    view in a narrow panel; a block box keeps the rows to the panel's width. */}
-					<ScrollArea.Viewport ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!">
-						<div className="@container pt-3 pr-4 pb-4 pl-(--space-4_5)">
+					<ScrollArea.Viewport ref={fadeRef} className={cn("edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!", emptyPage && "[&>div]:h-full")}>
+						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
 							) : workspaceQuery.error ? (
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
 							) : !hasArtifacts && !showRecent ? (
-								<EmptyArtifacts workspaces={workspaces ?? []} />
+								// A failed source keeps its error above; the drawing is for a truly empty list.
+								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
 								<>
 									<ArtifactsSection
@@ -790,6 +806,7 @@ export function ArtifactsView() {
 			</ScrollArea.Root>
 			<ArtifactPreviewModal
 				artifact={previewRow}
+				sessionArtifacts={previewSessionFiles}
 				projectName={preview?.projectName ?? ""}
 				onClose={() => setPreview(null)}
 				onSharedViewed={recordSharedView}
@@ -825,6 +842,7 @@ export function ArtifactsView() {
 				</ul>
 			</ConfirmDialog>
 		</div>
+		</SessionFilesContext.Provider>
 	);
 }
 
@@ -924,6 +942,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	const id = artifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(row);
+	const sessionFilesOf = useContext(SessionFilesContext);
+	const pathShared = !row.kept && notesPathShared(row, sessionFilesOf(row));
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const navigateToSession = useNavigateToSession();
 	const startSession = useStartSessionFromArtifact();
@@ -992,10 +1012,9 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						aria-disabled={Boolean(selection?.disabledReason) || undefined}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
+						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}
 						{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
@@ -1005,7 +1024,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 							<span className="flex min-w-0 items-center gap-1.5 @3xl:max-w-[60%] @3xl:shrink-0">
 								{pinned ? (
 									<span role="img" aria-label={t("artifacts.pinned")} className="inline-flex shrink-0 text-passive">
-										<Pin aria-hidden="true" className="size-3" />
+										<Pin aria-hidden="true" className="size-icon-xs" />
 									</span>
 								) : null}
 								<span className="min-w-0 truncate text-control font-medium text-foreground">{row.name}</span>
@@ -1030,6 +1049,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
 							hostId={row.hostId}
+							notesPathShared={pathShared}
 							session={{ id: row.sessionId, cloud: row.cloud }}
 							iconOnly
 							share={share}
@@ -1059,6 +1079,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 				<DeferredArtifactActionsMenu
 					artifact={row}
 					hostId={row.hostId}
+					notesPathShared={pathShared}
 					session={{ id: row.sessionId, cloud: row.cloud }}
 					iconOnly
 					share={share}
@@ -1073,7 +1094,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[] }) {
+function EmptyArtifacts({ workspaces, illustration = true, className }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
@@ -1082,28 +1103,30 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	// Without a local agent a cloud project, which runs its own, can still start one.
 	if (!agentReady && !hasCloudProject) {
 		return (
-			<div className="flex flex-col items-center gap-1 py-24 text-center">
-				<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.noAgent.title")}</h2>
-				<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.noAgent.description")}</p>
-				<Button variant="ghost" size="sm" className="mt-2" onClick={() => openGlobalSettings("harness")}>
-					{t("artifacts.noAgent.action")}
-				</Button>
-			</div>
+			<EmptyState
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("artifacts.noAgent.action")}</Button>}
+				className={className}
+				description={t("artifacts.noAgent.description")}
+				title={t("artifacts.noAgent.title")}
+			/>
 		);
 	}
 	return (
-		<div className="flex flex-col items-center gap-1 py-24 text-center">
-			<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.empty.title")}</h2>
-			<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.empty.description")}</p>
-			<CreateArtifactMenu
-				workspaces={workspaces}
-				create={create}
-				pending={pending}
-				className="mt-3"
-				align="center"
-				localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
-			/>
-		</div>
+		<EmptyState
+			actions={(
+				<CreateArtifactMenu
+					workspaces={workspaces}
+					create={create}
+					pending={pending}
+					align="center"
+					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+				/>
+			)}
+			className={className}
+			description={t("artifacts.empty.description")}
+			scene={illustration ? "artifacts" : undefined}
+			title={t("artifacts.empty.title")}
+		/>
 	);
 }
 
@@ -1144,24 +1167,18 @@ function CreateArtifactMenu({
 	const disabled = pending || Boolean(disabledReason);
 	const trigger =
 		label === "new" ? (
-			<Button type="button" size="icon-sm"
+			<Button loading={pending} type="button" size="icon-sm"
 				variant="quiet"
 				className={className}
 				disabled={disabled}
-				aria-busy={pending}
 				aria-label={pending ? t("artifacts.creating") : t("artifacts.new")}
 			>
-				{pending ? (
-					<Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" />
-				) : (
-					<Plus aria-hidden="true" className="size-icon-sm" />
-				)}
+				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button size="sm" className={className} disabled={disabled} aria-busy={pending}>
-				{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin text-status-working motion-reduce:animate-none" /> : null}
-				{pending ? t("artifacts.creating") : t("artifacts.create")}
-				{pending ? null : <ChevronDown aria-hidden="true" className="size-icon-sm" />}
+			<Button loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
+				{t("artifacts.create")}
+				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		);
 	if (disabledReason) {

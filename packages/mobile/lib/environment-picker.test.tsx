@@ -10,6 +10,10 @@ vi.mock("./ThemeProvider", () => ({
 }));
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("./machine-menu-image.android", () => ({ machineMenuImage: (symbol: string) => `machine:${symbol}` }));
+vi.mock("@expo/ui", async () => {
+	const React = await import("react");
+	return { Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("SwiftHost", props, children) };
+});
 vi.mock("@expo/ui/swift-ui", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);

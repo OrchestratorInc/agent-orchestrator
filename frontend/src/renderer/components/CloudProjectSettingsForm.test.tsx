@@ -10,14 +10,14 @@ import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
-	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
+	get: vi.fn(), patch: vi.fn(), identity: vi.fn(), workspaces: [] as unknown[], localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
 	templates: [] as Array<{ id: string; name: string; displayName: string }>,
 	orgCoderConfig: null as { baseUrl: string; templateId?: string } | null,
 }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, setOrchestratorIdentity: mocks.identity, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: [] }),
+	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: mocks.workspaces }),
 	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => [] },
 	useCloudProjectsQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
 }));
@@ -25,11 +25,14 @@ vi.mock("../hooks/useCoderTemplates", () => ({ useCoderTemplates: () => ({ templ
 vi.mock("../hooks/useOrgCoderConfig", () => ({ useOrgCoderConfig: () => ({ data: mocks.orgCoderConfig, isLoading: false }) }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: mocks.localGet }, apiErrorMessage: (error: { message: string }) => error.message }));
 
-let project: CloudCpProject;
+vi.mock("./projectbots/OrchestratorReposSettings", () => ({ OrchestratorReposSettings: ({ target }: { target: { cloudOrgId: string } }) => <div data-testid="repositories">{target.cloudOrgId}</div> }));
 
-function mount(section: "general" | "agents" | "sandbox" = "agents", onSaveState = vi.fn()) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} /></TooltipProvider></QueryClientProvider>);
+let project: CloudCpProject;
+let queryClient: QueryClient;
+
+function mount(section: "general" | "agents" | "sandbox" | "pullRequests" = "agents", onSaveState = vi.fn(), asOrchestrator = false) {
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} asOrchestrator={asOrchestrator} /></TooltipProvider></QueryClientProvider>);
 }
 
 async function choose(label: string, choice: string) {
@@ -40,6 +43,8 @@ async function choose(label: string, choice: string) {
 beforeEach(() => {
 	mocks.get.mockReset();
 	mocks.patch.mockReset();
+	mocks.identity.mockReset();
+	mocks.workspaces = [];
 	mocks.localGet.mockReset();
 	// Cloud's list for the account names the same models these tests pick, so
 	// they exercise the field through the list a Cloud project's settings use.
@@ -136,6 +141,30 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: effort })).toHaveTextContent("Low");
 		expect(screen.getByRole("button", { name: approval })).toHaveTextContent("Bypass permissions");
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
+	});
+
+	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
+		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
+		// agy's list names each effort as its own model id and reports no separate levels.
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "gemini-3-pro-high", label: "Gemini 3 Pro (High)", isDefault: true },
+			{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" },
+			{ id: "gemini-3-flash", label: "Gemini 3 Flash" },
+		] } });
+		const view = mount();
+		expect(await screen.findByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
+		const model = await screen.findByRole("button", { name: "Reviewer model" });
+		await waitFor(() => expect(model).toHaveTextContent("Gemini 3 Pro"));
+		const expectedPatch = (agentConfig: { model: string; permissions: string }) => ({ config: { reviewers: [{ harness: "agy", agentConfig: { ...agentConfig, effort: "", mode: "" } }] } });
+		await choose("Reviewer approval", "Bypass permissions");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", permissions: "bypass-permissions" })));
+		await choose("Reviewer model", "Gemini 3 Flash");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "gemini-3-flash", permissions: "bypass-permissions" })));
+		view.unmount();
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Gemini 3 Flash"));
+		expect(screen.getByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
 	});
 
 	it("shows the agent each role runs with and lets each change, as local projects do", async () => {
@@ -300,15 +329,15 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "New name" }));
 		// The control plane runs issue intake, so its rule shows as on local projects.
 		expect(screen.getByRole("switch", { name: "Enable issue intake" })).toBeChecked();
-		expect(screen.queryByRole("button", { name: "Add label" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
 		expect(screen.getByText("legacy")).toBeInTheDocument();
 	});
 
-	it("says issue intake takes only issues from the repository's owners, members and collaborators", async () => {
+	it("says issue intake takes issues from the repository's owners, members and collaborators, and labelled ones agents opened", async () => {
 		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
 		mount("general");
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
-			"Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
 		);
 		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
 	});
@@ -399,6 +428,50 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
+	it("shows a V2 project as its orchestrator, renamed without renaming the project", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => {
+			project = { ...project, identity: { ...project.identity!, name } };
+			return { project };
+		});
+		mount("general", vi.fn(), true);
+		expect(await screen.findByTestId("repositories")).toHaveTextContent("org");
+		expect(screen.queryByRole("switch", { name: "Workers request a built-in review" })).not.toBeInTheDocument();
+		expect(screen.getByText("Nova")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit Name" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Vega{Enter}");
+		await waitFor(() => expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { name: "Vega" }));
+		expect(mocks.patch).not.toHaveBeenCalled();
+		expect(await screen.findByText("Vega")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { digest: { enabled: true } } }));
+	});
+
+	it("shows a V2 orchestrator's new name even when the rest of the save fails", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.identity.mockImplementation(async (_org: string, _id: string, { name }: { name: string }) => ({ project: { ...project, identity: { ...project.identity!, name } } }));
+		mocks.patch.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const name = screen.getByRole("textbox", { name: "Name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Vega");
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
+		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
+		expect(mocks.identity).toHaveBeenCalledTimes(1);
+	});
+
+	it("gives a V2 orchestrator's pull request settings their own page", async () => {
+		mount("pullRequests", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+		expect(mocks.identity).not.toHaveBeenCalled();
+	});
+
 	it("turns on workers requesting review through the settings patch", async () => {
 		mount("general");
 		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
@@ -430,6 +503,44 @@ describe("Cloud project settings", () => {
 		expect(mocks.patch).toHaveBeenCalledTimes(1);
 		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+	});
+
+	it("puts issue intake back when the control plane does not support the label yet", async () => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support an intake label yet, so issue intake stays as it was.", tone: "error",
+		}));
+		expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { label: "self-merge-candidate" } } });
+		expect(await screen.findByRole("button", { name: "Add label" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		expect(mocks.patch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["a control plane without the label", "self-merge-candidate", "unsupported or null trackerIntake.label"],
+		["a label the control plane refuses", "fix,me", "trackerIntake.label must be at most 200 characters without commas"],
+	])("turns issue intake off in the same save as a label edit on %s", async (_name, label, refusal) => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		const merge = mocks.patch.getMockImplementation()!;
+		mocks.patch.mockImplementation(async (orgId: string, projectId: string, patch: CloudCpProjectSettingsRequest) => {
+			if (patch.config?.trackerIntake?.label !== undefined) throw new CloudCpError(refusal, { status: 422, code: "validation_error" });
+			return merge(orgId, projectId, patch);
+		});
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), label);
+		await userEvent.keyboard("{Enter}");
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Enable issue intake" })).not.toBeChecked());
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
 	});
 
 	// Only an older control plane's exact rejection of the unknown setting puts

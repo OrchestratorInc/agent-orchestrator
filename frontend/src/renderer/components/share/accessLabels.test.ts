@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../../i18n";
 import { capLabel, defaultCap, effectiveAccessText, listNames, roleLabel } from "./accessLabels";

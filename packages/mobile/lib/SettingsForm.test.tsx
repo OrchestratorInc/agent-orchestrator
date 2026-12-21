@@ -28,7 +28,7 @@ vi.mock("@expo/ui/swift-ui", async () => {
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const modifier = (type: string) => (...args: unknown[]) => ({ $type: type, args });
 	return Object.fromEntries(
-		["accessibilityAddTraits", "accessibilityHidden", "background", "buttonBorderShape", "buttonStyle", "controlSize", "defaultScrollAnchorForRole", "disabled", "font", "foregroundStyle", "frame", "ignoreSafeArea", "imageScale", "labelsHidden", "lineLimit", "listRowBackground", "listRowInsets", "listRowSeparator", "pickerStyle", "scrollContentBackground", "tag", "tint"].map((name) => [name, modifier(name)]),
+		["accessibilityAddTraits", "accessibilityElement", "accessibilityHidden", "background", "buttonBorderShape", "buttonStyle", "controlSize", "defaultScrollAnchorForRole", "disabled", "font", "foregroundStyle", "frame", "ignoreSafeArea", "imageScale", "labelsHidden", "lineLimit", "listRowBackground", "listRowInsets", "listRowSeparator", "pickerStyle", "scrollContentBackground", "tag", "tint"].map((name) => [name, modifier(name)]),
 	);
 });
 
@@ -127,6 +127,19 @@ describe("the iOS settings form", () => {
 
 	// An expired session: the person's own row says so in place of the email and
 	// is the button (the whole row, as a list row is on iOS), Sign in at its end.
+	// Seen on an iPhone: the Share page's "Can't publish" reason ended in "…".
+	it("shows a wrapping value in full under its label", () => {
+		const reason = "Update Orchestrator on that machine to share its files.";
+		const root = render(<SettingsValueRow icon="cancel" label="Can't publish" value={reason} tone="bad" wraps />);
+		expect(root.findAllByType("LabeledContent" as never)).toHaveLength(0);
+		const value = root.findAllByType("Text" as never).find((text) => text.props.children === reason)!;
+		expect(has(value, "lineLimit")).toBe(false);
+		expect(has(value, "foregroundStyle", "#red")).toBe(true);
+		// A value that fits stays beside its label, on one line.
+		const plain = render(<SettingsValueRow icon="fileSize" label="Size" value="7 KB" />);
+		expect(has(plain.findAllByType("Text" as never).find((text) => text.props.children === "7 KB")!, "lineLimit", 1)).toBe(true);
+	});
+
 	it("makes an account that needs attention the row's own button", () => {
 		const onPress = vi.fn();
 		const item = render(createElement(SettingsAccountRow, { name: "Prasad Ware", email: "me@example.com", avatar: createElement("Avatar"), status: { label: "Session expired", tone: "bad" }, action: "Sign in", onPress })).findByType("ListItem" as never);
@@ -212,5 +225,14 @@ describe("the iOS settings form", () => {
 		expect(rows[0].findAllByType("Swatch" as never)).toHaveLength(1);
 		rows[1].props.onPress();
 		expect(onValueChange).toHaveBeenCalledWith("ayu");
+	});
+
+	it("heads a choice section with its title", () => {
+		const root = render(
+			<SettingsChoiceSection label="Who can open it" title="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />,
+		);
+		expect(root.findAll((node) => node.props.children === "Who can open it")).not.toHaveLength(0);
+		const untitled = render(<SettingsChoiceSection label="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />);
+		expect(untitled.findAll((node) => node.props.children === "Who can open it")).toHaveLength(0);
 	});
 });
