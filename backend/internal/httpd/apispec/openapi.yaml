@@ -6275,6 +6275,17 @@ paths:
   /api/v1/dictation/stream:
     get:
       operationId: streamDictation
+      parameters:
+      - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
+          Omit to follow the app language and the engine's own detection.
+        in: query
+        name: language
+        schema:
+          description: Force the recognizer's language, a BCP-47 tag such as de or
+            pt-BR. Omit to follow the app language and the engine's own detection.
+          type:
+          - "null"
+          - string
       responses:
         "101":
           description: Switching Protocols
@@ -23106,6 +23117,64 @@ paths:
       summary: Cancel an unclaimed speculative task worktree
       tags:
       - projects
+  /api/v1/task-preparations/{token}/agent:
+    delete:
+      operationId: stopTaskAgent
+      parameters:
+      - description: Opaque speculative task-worktree token.
+        in: path
+        name: token
+        required: true
+        schema:
+          description: Opaque speculative task-worktree token.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop the agent started for an unsent task and keep its worktree
+      tags:
+      - projects
+    put:
+      operationId: setTaskAgent
+      parameters:
+      - description: Opaque speculative task-worktree token.
+        in: path
+        name: token
+        required: true
+        schema:
+          description: Opaque speculative task-worktree token.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTaskAgentRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start the selected agent in a prepared task's worktree before it is
+        sent
+      tags:
+      - projects
   /api/v1/telemetry/identity:
     get:
       operationId: getTelemetryIdentity
@@ -25212,6 +25281,17 @@ components:
       - file
       - partSize
       - parts
+      type: object
+    ArtifactTotals:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        files:
+          type: integer
+      required:
+      - files
+      - bytes
       type: object
     ArtifactVersionResponse:
       properties:
@@ -31147,6 +31227,8 @@ components:
           type: string
         installed:
           type: boolean
+        languageControl:
+          type: boolean
         languages:
           items:
             type: string
@@ -31163,6 +31245,7 @@ components:
       - downloadBytes
       - installed
       - available
+      - languageControl
       type: object
     DictationRequest:
       properties:
@@ -31172,6 +31255,7 @@ components:
           - select
           - delete
           - cancel
+          - unload
           type: string
         model:
           type: string
@@ -31180,14 +31264,24 @@ components:
       type: object
     DictationStatus:
       properties:
+        arch:
+          type: string
+        compute:
+          type: string
         error:
           type: string
         installing:
           type: string
+        loaded:
+          type: boolean
         models:
           items:
             $ref: '#/components/schemas/DictationModel'
           type: array
+        platform:
+          type: string
+        platformReason:
+          type: string
         preparing:
           type: boolean
         progressDone:
@@ -31202,6 +31296,8 @@ components:
           type: string
         stage:
           type: string
+        supported:
+          type: boolean
       required:
       - selected
       - models
@@ -31212,6 +31308,12 @@ components:
       - error
       - recording
       - preparing
+      - platform
+      - arch
+      - supported
+      - platformReason
+      - compute
+      - loaded
       type: object
     DomainActivity:
       properties:
@@ -33289,6 +33391,10 @@ components:
       type: object
     MoveExportResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         changes:
           type: integer
         handoffNote:
@@ -33398,6 +33504,10 @@ components:
       type: object
     MovePreviewResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         branch:
           type: string
         changes:
@@ -37357,6 +37467,8 @@ components:
       properties:
         archive:
           $ref: '#/components/schemas/DomainSessionTransferArchive'
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
         bundle:
@@ -37932,6 +38044,43 @@ components:
       required:
       - key
       - record
+      type: object
+    SetTaskAgentRequest:
+      properties:
+        accountId:
+          maxLength: 128
+          type: string
+        agent:
+          type: string
+        approvalMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
+        autoCompactWindow:
+          enum:
+          - 200k
+          - 500k
+          - 1m
+          - "off"
+          type: string
+        effort:
+          maxLength: 64
+          type:
+          - "null"
+          - string
+        fastMode:
+          type: boolean
+        mode:
+          enum:
+          - tui
+          - chat
+          type: string
+        model:
+          maxLength: 256
+          type: string
       type: object
     SetTurnAutoResumeRequest:
       properties:

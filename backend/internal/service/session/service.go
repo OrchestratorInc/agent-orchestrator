@@ -137,6 +137,13 @@ type taskPreparationRenewer interface {
 	RenewTaskPreparation(domain.TaskPreparationToken)
 }
 
+// taskAgentStarter starts a prepared task's agent before its send. Optional so
+// focused service fakes need not implement it.
+type taskAgentStarter interface {
+	StartTaskAgent(domain.TaskPreparationToken, ports.SpawnConfig)
+	StopTaskAgent(domain.TaskPreparationToken)
+}
+
 // agentAccountCommander keeps account moves optional for focused service fakes.
 type agentAccountCommander interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error)

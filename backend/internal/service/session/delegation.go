@@ -68,6 +68,43 @@ func (s *Service) CancelTaskPreparation(ctx context.Context, token string) error
 	return s.manager.CancelTaskPreparation(ctx, domain.TaskPreparationToken(token))
 }
 
+// SetTaskAgent starts the agent a prepared task's page has selected, ahead of
+// its send. Nil stops it. Unknown and claimed tokens are ignored.
+func (s *Service) SetTaskAgent(ctx context.Context, token string, in *DelegateTaskInput) {
+	starter, ok := s.manager.(taskAgentStarter)
+	if !ok {
+		return
+	}
+	if in == nil {
+		starter.StopTaskAgent(domain.TaskPreparationToken(token))
+		return
+	}
+	cfg := taskSpawnConfig(*in)
+	cfg.CreatedBy = s.spawnCreatedBy(ctx, cfg)
+	starter.StartTaskAgent(domain.TaskPreparationToken(token), cfg)
+}
+
+// taskSpawnConfig is the part of a task's spawn that picks its agent. The early
+// start and the send share it, so an unchanged selection finds its agent running.
+func taskSpawnConfig(in DelegateTaskInput) ports.SpawnConfig {
+	effort, effortOverride := optionalTuningValue(in.Effort)
+	return ports.SpawnConfig{
+		ProjectID: in.ProjectID,
+		Kind:      domain.KindWorker,
+		Harness:   in.RequestedAgent,
+		AgentConfig: ports.AgentConfig{
+			Model:       strings.TrimSpace(in.Model),
+			Effort:      effort,
+			Permissions: in.ApprovalMode,
+		},
+		EffortOverride:    effortOverride,
+		RequestedMode:     in.RequestedMode,
+		AgentAccountID:    in.AccountID,
+		FastMode:          in.FastMode,
+		AutoCompactWindow: in.AutoCompactWindow,
+	}
+}
+
 // DelegateTask spawns the worker directly, matching `ao spawn`, with a
 // provisional display name derived from the task brief. Git tasks finalize
 // title and workspace names during provisioning; Scratch titles refine after spawn.
@@ -97,36 +134,21 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		prompt = ""
 	}
 
-	effort, effortOverride := optionalTuningValue(in.Effort)
-	spawnCfg := ports.SpawnConfig{
-		ClientRequestID:   in.ClientRequestID,
-		ClientRequestHash: in.ClientRequestHash,
-		ProjectID:         in.ProjectID,
-		Kind:              domain.KindWorker,
-		Harness:           in.RequestedAgent,
-		BaseBranch:        in.BaseBranch,
-		Branch:            in.Branch,
-		RequireNewBranch:  in.Branch != "",
-		Prompt:            prompt,
-		DisplayName:       delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief)),
-		NameFromPrompt:    (prompt != "" || len(in.Attachments) > 0) && in.Branch == "" && project.Kind.WithDefault() != domain.ProjectKindScratch,
-		AgentConfig: ports.AgentConfig{
-			Model:       strings.TrimSpace(in.Model),
-			Effort:      effort,
-			Permissions: in.ApprovalMode,
-		},
-		EffortOverride: effortOverride,
-		RequestedMode:  in.RequestedMode,
-		AgentAccountID: in.AccountID,
-		Attachments:    in.Attachments,
-		// This is the desktop's new-task path: there is a UI waiting to navigate
-		// to the session. A Chat worker answers as soon as it is addressable and
-		// finishes starting in the background.
-		Async:             true,
-		TaskPreparation:   in.TaskPreparation,
-		FastMode:          in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow,
-	}
+	spawnCfg := taskSpawnConfig(in)
+	spawnCfg.ClientRequestID = in.ClientRequestID
+	spawnCfg.ClientRequestHash = in.ClientRequestHash
+	spawnCfg.BaseBranch = in.BaseBranch
+	spawnCfg.Branch = in.Branch
+	spawnCfg.RequireNewBranch = in.Branch != ""
+	spawnCfg.Prompt = prompt
+	spawnCfg.DisplayName = delegatedTaskDisplayName(domain.WithoutRelayHeader(in.Brief))
+	spawnCfg.NameFromPrompt = (prompt != "" || len(in.Attachments) > 0) && in.Branch == "" && project.Kind.WithDefault() != domain.ProjectKindScratch
+	spawnCfg.Attachments = in.Attachments
+	spawnCfg.TaskPreparation = in.TaskPreparation
+	// This is the desktop's new-task path: there is a UI waiting to navigate
+	// to the session. A Chat worker answers as soon as it is addressable and
+	// finishes starting in the background.
+	spawnCfg.Async = true
 	// This path does not go through spawn, so it runs the same check itself.
 	if err := refuseUnsupportedStartSettings(spawnCfg, project); err != nil {
 		return DelegateTaskOutcome{}, err

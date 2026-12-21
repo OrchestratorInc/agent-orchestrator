@@ -440,6 +440,14 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	return true, nil
 }
 
+func (f *fakeStore) ClearTaskPreparationChat(_ context.Context, id domain.SessionID) error {
+	if rec, ok := f.sessions[id]; ok && rec.IsTaskPreparation {
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "", ""
+		f.sessions[id] = rec
+	}
+	return nil
+}
+
 func (f *fakeStore) UpdateBrowserCapabilityVerifier(_ context.Context, id domain.SessionID, expected domain.SessionControllerOwner, verifier string) (bool, error) {
 	if f.updateBrowserCapabilityVerifierErr != nil {
 		return false, f.updateBrowserCapabilityVerifierErr

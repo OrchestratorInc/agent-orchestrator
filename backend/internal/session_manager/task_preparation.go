@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
@@ -31,11 +32,20 @@ type taskPreparation struct {
 	promoted         bool
 	cancelled        bool
 	cleaning         bool
+
+	// agentChoice numbers the page's agent choices, so an overtaken one is not
+	// started. Guarded by Manager.taskPreparationsMu.
+	agentChoice int
+	// cancelAgentStart interrupts a start in progress. Guarded by
+	// Manager.taskPreparationsMu; nil until the first start.
+	cancelAgentStart context.CancelFunc
+	agentMu          sync.Mutex
+	agent            *earlyAgent // guarded by agentMu
 }
 
 // PrepareTaskWorkspace reserves the final session id and starts only the Git
-// worktree work. Provider startup and project post-create commands still wait
-// for an explicit Start Task action.
+// worktree work. The agent starts once the page names one (StartTaskAgent);
+// project post-create commands still wait for an explicit Start Task action.
 func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.ProjectRecord) (domain.TaskPreparationToken, error) {
 	if project.ID == "" {
 		return "", nil
@@ -53,7 +63,9 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 	}
 	now := m.clock()
 	projectID := domain.ProjectID(project.ID)
-	rec := m.seedRecord(ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker}, project.Config, now)
+	// Chat, because only a chat row can own the agent StartTaskAgent starts;
+	// the send's own mode replaces it.
+	rec := m.seedRecord(ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat}, project.Config, now)
 	rec.IsTaskPreparation = true
 	rec.ProvisionState = domain.SessionProvisionProvisioning
 	rec, err := m.store.CreateSession(ctx, rec)
@@ -258,6 +270,13 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	m.interruptTaskAgentStart(prep)
+	prep.agentMu.Lock()
+	err := m.stopTaskAgent(ctx, prep)
+	prep.agentMu.Unlock()
+	if err != nil {
+		return err
+	}
 	if prep.workspace.Path != "" || prep.workspaceProject != nil && len(prep.workspaceProject.Worktrees) > 0 {
 		if err := m.destroyPreparedWorkspace(ctx, prep.workspace, prep.workspaceProject); err != nil {
 			return err
@@ -281,12 +300,32 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 			}
 			m.rollbackSpawnSeedRow(ctx, prep.record.ID)
 		}
-	} else {
-		if _, err := m.store.DeleteTaskPreparation(ctx, prep.record.ID); err != nil {
-			return err
-		}
+	} else if err := m.deleteTaskPreparation(ctx, prep.record.ID); err != nil {
+		return err
 	}
 	return nil
+}
+
+// deleteTaskPreparation deletes a hidden preparation row, then the files an
+// early agent start made for that session id: its prompt, skill copies and
+// artifact directory.
+func (m *Manager) deleteTaskPreparation(ctx context.Context, id domain.SessionID) error {
+	deleted, err := m.store.DeleteTaskPreparation(ctx, id)
+	if err != nil || !deleted {
+		return err
+	}
+	m.cleanupSystemPromptDir(id)
+	m.cleanupArtifactDir(id)
+	return nil
+}
+
+// returnTaskPreparation gives a claimed preparation that was never promoted back
+// to its page, so a retried send finds the files staged in its worktree.
+func (m *Manager) returnTaskPreparation(prep *taskPreparation) {
+	m.taskPreparationsMu.Lock()
+	defer m.taskPreparationsMu.Unlock()
+	m.taskPreparations[domain.TaskPreparationToken(prep.record.ID)] = prep
+	prep.timer.Reset(m.taskPreparationTTL)
 }
 
 func (m *Manager) discardClaimedTaskPreparation(ctx context.Context, prep *taskPreparation) {
@@ -323,6 +362,13 @@ func (m *Manager) CleanupInterruptedTaskPreparations(ctx context.Context) error 
 }
 
 func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.SessionRecord) error {
+	if m.chat != nil {
+		// An early agent outlives the daemon, also one stopped before its
+		// controller generation was saved.
+		if err := m.clearTaskPreparationChat(ctx, rec.ID); err != nil {
+			return err
+		}
+	}
 	ws := workspaceInfo(rec)
 	ws.BaseSHA = rec.Metadata.DiffBaseSHA
 	rows, err := m.store.ListSessionWorktrees(ctx, rec.ID)
@@ -364,8 +410,7 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	} else if err := m.deletePreparedBranches(ctx, ws, nil); err != nil {
 		return err
 	}
-	_, err = m.store.DeleteTaskPreparation(ctx, rec.ID)
-	return err
+	return m.deleteTaskPreparation(ctx, rec.ID)
 }
 
 func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, project domain.ProjectRecord, rows []domain.SessionWorktreeRecord) error {
