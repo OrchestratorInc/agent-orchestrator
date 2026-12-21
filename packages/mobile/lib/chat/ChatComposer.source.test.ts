@@ -259,7 +259,7 @@ describe("composer chips", () => {
 	// Android sends a touch only inside the parent's bounds: a chip wrapped for its
 	// shadow keeps its slop's taps only if the wrapper is a full touch target tall.
 	it("keeps an Android chip's full touch target under a capsule-sized shadow", () => {
-		expect(composer).toContain("<View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View>");
+		expect(composer).toContain('return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;');
 		expect(composer).toContain("chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },");
 		expect(composer).toContain('chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT,');
 	});
