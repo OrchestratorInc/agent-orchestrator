@@ -27,10 +27,11 @@ handles and host-start fallback use tmux. `ao doctor` still checks tmux on both.
 agent-orchestrator/
   backend/              # Go daemon (Cobra CLI, HTTP API, services, storage)
     cmd/ao/             # CLI entry point
+    cmd/ao-pilot/       # Shared queue home and native worker supervisor
     internal/           # All library code
       cli/              # CLI command implementations
       httpd/            # HTTP controllers, apispec, middleware
-      service/          # Business logic layer
+      service/          # Business logic layer, including the task queue runtime
       domain/           # Domain types
       ports/            # Port interfaces (contracts)
       storage/          # SQLite migrations, queries, generated code
@@ -47,7 +48,7 @@ agent-orchestrator/
 ## Getting the code
 
 ```bash
-git clone https://github.com/Untrivial-ai/agent-orchestrator.git
+git clone https://github.com/georgeyhere/agent-orchestrator.git
 cd agent-orchestrator
 npm ci
 ```

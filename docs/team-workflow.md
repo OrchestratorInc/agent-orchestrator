@@ -1,4 +1,6 @@
-# Project teams
+# Project teams (mission workflow)
+
+This guide documents the earlier mission and project team workflow. For the task-based native desktop, see [Using the AO task workspace](task-workspace.md) and the [agent task CLI](task-cli.md).
 
 ## Usage model
 

@@ -1,5 +1,7 @@
 # Agent task CLI
 
+For the human-facing desktop workflow, see [Using the AO task workspace](task-workspace.md). This reference covers the project-scoped commands used by agents.
+
 In linked Codex and Claude chats, use the `task_cli` tool with arguments
 after `ao task`. For example, `{"args":["ready"]}` runs the ready command.
 The tool runs the same CLI in process with the current session identity.
@@ -13,6 +15,8 @@ A project override must match. There is no caller-supplied agent or host identit
 Use `ao task` for all queue interactions. Commands return indented JSON by default.
 Use `--json` for compact version 1 output. IDs and revisions below are illustrative.
 Read the actual IDs, revisions and generation from each result.
+
+Each linked project has an independent queue. Task IDs are scoped to the project's queue, so the same ID may occur in different projects. An agent's authenticated native session fixes the project and host.
 
 ## Find work and claim it
 

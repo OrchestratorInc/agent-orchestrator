@@ -3,8 +3,7 @@
 **Native chat pilot, December 13, 2026.** [PC and the-closet](native-task-pilot.md)
 now run Codex and Claude with distinct chat identities on one queue. A live
 desktop handoff completed T-10. This covers a preconfigured pair of hosts.
-General enrollment, recovery after restart and multi-client continuity still
-need acceptance tests.
+The later pilot adds multiple shared projects, task tree editing, the horizontal dependency graph, and subscription tracking. The original native chat and queue services have also been updated on both machines. General enrollment, recovery after reboot, and multi-client continuity still need acceptance tests. See the [current workspace guide](task-workspace.md).
 
 [Design and end-to-end scenarios](task-based-orchestration.md) · [Local agent CLI](task-cli.md)
 

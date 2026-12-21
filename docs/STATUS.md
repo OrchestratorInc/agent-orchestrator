@@ -1,4 +1,12 @@
-# agent-orchestrator status
+# Agent Orchestrator status
+
+## Fork task workflow
+
+The native pilot supports separate shared queues for multiple projects, native Codex and Claude sessions on the enrolled Windows and Linux hosts, task groups, priority and host restrictions, atomic claims, dependency-driven readiness, task messages, and optional reviewer approval. The desktop provides an editable tree and horizontal dependency graph with filtering, project and machine selection, resizable chat, and subscription usage. See the [workspace guide](task-workspace.md) and [native pilot](native-task-pilot.md).
+
+General host enrollment, dedicated task-message inspection, simplified agent retirement, and broader multi-client acceptance testing remain in the [implementation backlog](task-implementation-backlog.md).
+
+## Upstream baseline
 
 Current `main` ships a working single-user local loop: the Go daemon and the
 Electron/React frontend both drive a live daemon over HTTP/SSE/WebSocket. The
@@ -75,7 +83,7 @@ surface (`npm run sqlc`, `npm run api`).
   (verified live: a non-read-only shell under auto-edit asks), so AO maps its
   permission modes onto Qwen's (default to Ask Permissions) and admits Qwen Chat
   in every mode. GitHub Copilot Chat uses native `copilot --acp` and requires
-  Copilot CLI 1.0.93 or newer; see [the Copilot harness note](harnesses/copilot.md)
+  Copilot CLI 1.0.93 or newer; see the [upstream agent setup guides](https://docs.orchestrator.inc/plugins/agents)
   for its approval mapping and model limits. OMP Chat uses native `omp acp` and requires OMP
   15.0.0 or newer. Pi's independently installed pi-acp adapter does not enforce
   approval modes, so AO admits Pi Chat only after the user explicitly chooses the
