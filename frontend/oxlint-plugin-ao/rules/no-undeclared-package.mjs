@@ -53,6 +53,7 @@ export default {
 			ExportAllDeclaration: fromSource,
 			ImportExpression: fromSource,
 			TSImportType: fromSource,
+			TSImportEqualsDeclaration: (node) => check(node.moduleReference.expression, isTypeOnly(node)),
 			CallExpression(node) {
 				if (node.callee.type === "Identifier" && node.callee.name === "require") check(node.arguments[0]);
 			},
