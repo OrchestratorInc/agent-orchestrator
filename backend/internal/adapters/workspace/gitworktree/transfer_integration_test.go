@@ -520,6 +520,7 @@ func TestCheckTransferNamesTheCheckedOutBranch(t *testing.T) {
 	writeFile(t, info.Path, "topic.txt", "topic\n")
 	runGit(t, git, info.Path, "add", "-A")
 	runGit(t, git, info.Path, "commit", "-qm", "topic")
+	runGit(t, git, info.Path, "tag", "feature/topic")
 	if branch, err := wsA.CheckTransfer(ctx, info); err != nil || branch != "feature/topic" {
 		t.Fatalf("check = %q, %v; want feature/topic", branch, err)
 	}
@@ -529,7 +530,7 @@ func TestCheckTransferNamesTheCheckedOutBranch(t *testing.T) {
 	}
 	info.Branch = "feature/topic"
 	head, _, bundled, err := wsA.BundleTransfer(ctx, info, "", "refs/ao/preserved/trtopic00", bundle)
-	if err != nil || !bundled || head != gitOutput(t, git, info.Path, "rev-parse", "feature/topic") {
+	if err != nil || !bundled || head != gitOutput(t, git, info.Path, "rev-parse", "refs/heads/feature/topic") {
 		t.Fatalf("bundle of the checked-out branch = %s, %v, %v", head, bundled, err)
 	}
 	runGit(t, git, info.Path, "switch", "-q", "--detach")

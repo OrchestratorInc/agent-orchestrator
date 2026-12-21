@@ -146,9 +146,9 @@ func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo)
 	if err := w.checkMovable(ctx, path); err != nil {
 		return "", err
 	}
-	out, err := w.run(ctx, w.binary, "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
-	branch := strings.TrimSpace(string(out))
-	if err != nil || branch == "" {
+	out, err := w.run(ctx, w.binary, "-C", path, "symbolic-ref", "--quiet", "HEAD")
+	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/")
+	if err != nil || !onBranch || branch == "" {
 		return "", ports.ErrDetachedHead
 	}
 	return branch, nil
