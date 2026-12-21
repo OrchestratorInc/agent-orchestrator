@@ -222,7 +222,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
 			RepoKey:           key,
-			CurrentRepoKey:    domain.RenamedRepoKey(key, renames),
+			CurrentRepoKey:    domain.CurrentRepoKey(key, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})

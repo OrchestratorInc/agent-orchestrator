@@ -4,7 +4,7 @@ import type { WorkspaceSummary } from "../types/workspace";
 /** A project for one repository on one computer. */
 export type RepoHost = { hostId: HostId; projectId: string; projectName: string };
 
-type RepoKeys = Pick<WorkspaceSummary, "repoKey" | "currentRepoKey">;
+export type RepoKeys = Pick<WorkspaceSummary, "repoKey" | "currentRepoKey">;
 
 /** Every project for repo's repository under either of its keys: this computer's first, then remote hosts' in list order. */
 export function projectsWithRepo(local: WorkspaceSummary[], remote: WorkspaceSummary[], repo: RepoKeys | undefined): RepoHost[] {

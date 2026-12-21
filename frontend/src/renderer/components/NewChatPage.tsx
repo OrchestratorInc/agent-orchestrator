@@ -1062,8 +1062,8 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
 	const current = hostId ?? LOCAL_HOST;
-	const repo = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
-	const hosts = hostsWithRepo(local, remote, repo);
+	const source = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
+	const hosts = hostsWithRepo(local, remote, source);
 	if (hosts.length < 2) return null;
 	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host);
 	return (
