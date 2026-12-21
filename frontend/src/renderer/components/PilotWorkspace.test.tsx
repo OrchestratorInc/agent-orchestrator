@@ -45,7 +45,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("./ui/resizable", () => ({
 	ResizablePanelGroup: "div", ResizablePanel: "div", ResizableHandle: () => null,
 }));
-afterEach(() => { localStorage.removeItem("ao.pilot.project"); cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
+afterEach(() => { localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
 
 const leaf: PilotTask = { id: "T-2", seq: 2, creator: "pc-worker", revision: 1, parent: "T-1", summary: false, title: "Run native check", state: "running", priority: "P2", owner: "claude", hosts: ["any"], execution_host: "the-closet" };
 const group = { ...leaf, id: "T-1", seq: 1, parent: null, summary: true, state: "open", title: "Parent", progress: { done: 1, total: 2 }, children: [leaf, { ...leaf, id: "T-3", state: "done" }] };
@@ -84,6 +84,25 @@ it("keeps other creators' plans read-only without desktop enrollment", async () 
 	mount(true, undefined, "other-worker");
 	await screen.findByText("Parent");
 	expect(screen.queryByLabelText("Edit T-1")).toBeNull();
+});
+
+it("groups agents from either machine without mixing identical session IDs", async () => {
+	mount(true);
+	fireEvent.click(await screen.findByRole("button", { name: "Add group" }));
+	fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Build team" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save group" }));
+	const groupSelect = screen.getByLabelText("Move Remote chat to group") as HTMLSelectElement;
+	const id = groupSelect.options[1].value;
+	fireEvent.change(groupSelect, { target: { value: id } });
+	expect((screen.getByLabelText("Move Local chat to group") as HTMLSelectElement).value).toBe("");
+	const group = screen.getByRole("button", { name: "Build team, 1 agent" });
+	fireEvent.click(group);
+	expect(screen.queryByText("Remote chat")).toBeNull();
+	expect(screen.getByText("Local chat")).toBeTruthy();
+	const layout = JSON.parse(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)!);
+	expect(layout.groups[0].collapsed).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "Remove Build team" }));
+	expect(screen.getByText("Remote chat")).toBeTruthy();
 });
 
 it("shows one project and tree with both chats, routing new agents by host", async () => {

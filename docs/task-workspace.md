@@ -13,6 +13,13 @@ A project represents a repository and its shared work queue. Each machine can ha
 
 The initial **Shared tasks** project remains available for the original pilot work.
 
+## Group agents
+
+Select **Add group** under Agents and enter a name. Use the list beside an agent to move it into a group.
+A group can contain agents from both machines. Select its name to show or hide the agents.
+Use the pencil to rename the group or the trash button to remove it. Removing a group moves its agents to Ungrouped.
+AO saves the groups for each project on this device.
+
 ## Plan a task
 
 Select **New task** in the task pane. Choose **Task** for work an agent can claim or **Group** for a collection of subtasks.
