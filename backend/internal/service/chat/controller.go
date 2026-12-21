@@ -305,6 +305,7 @@ type Controller struct {
 	// until this controller sends a turn.
 	dispatchedApproval    ports.PermissionMode
 	hasDispatchedApproval bool
+	approvalRev           uint64
 	// dispatchingTurnID is AO's durable turn row while SendTurn is in flight.
 	// Eager providers can emit turn/started before SendTurn returns with the
 	// provider id; that event must bind this row instead of adopting a duplicate.
@@ -339,10 +340,12 @@ type Controller struct {
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
-	artifactBaseline map[string]artifactStamp
-	snapshotDone     chan struct{}
-	snapshotCancel   context.CancelFunc
-	state            ports.ChatControllerState
+	artifactBaseline    map[string]artifactStamp
+	freshEmptyArtifacts bool
+	snapshotReady       chan struct{}
+	snapshotDone        chan struct{}
+	snapshotCancel      context.CancelFunc
+	state               ports.ChatControllerState
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
@@ -1915,9 +1918,11 @@ func (c *Controller) sendLocked(
 		return queuedTurn, nil
 	}
 
-	providerMessage := msg
+	var providerMessage ports.ChatUserMessage
 	if providerOverride != nil {
 		providerMessage = *providerOverride
+	} else {
+		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
@@ -2062,6 +2067,9 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 	if prompt.ProviderInputText != "" {
 		prompt.Text = prompt.ProviderInputText
 	}
+	if err := c.restoreOverflow(ctx, prompt.Text+"\n"+prompt.DeliveryContentJSON); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 
 	now := c.now()
 	newTurnID := c.newID()
@@ -2189,7 +2197,17 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 		return errors.Errorf("record conversation settings: %w", err)
 	}
 	c.mu.Lock()
+	previousApproval := c.settings.ApprovalMode
 	c.settings = settings
+	if settings.ApprovalMode != "" && settings.ApprovalMode != previousApproval {
+		if c.approvalRev == 0 {
+			c.approvalRev = 1
+		}
+		c.approvalRev++
+		if setter, ok := c.conv.(ports.ChatApprovalModeSetter); ok {
+			setter.SetApprovalMode(settings.ApprovalMode, c.approvalRev)
+		}
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -2321,20 +2339,23 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	fastEmptyArtifacts := c.tryFastEmptyArtifactBaseline()
 	if hasDeferredStart {
-		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	} else {
-		c.snapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.snapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	}
 	var baselineDone chan struct{}
-	if hasDeferredStart && c.artifactDir != "" {
-		baselineDone = make(chan struct{})
-		go func() {
-			defer close(baselineDone)
-			c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
-		}()
-	} else {
-		c.captureArtifactBaseline(ctx, true)
+	if !fastEmptyArtifacts {
+		if hasDeferredStart && c.artifactDir != "" {
+			baselineDone = make(chan struct{})
+			go func() {
+				defer close(baselineDone)
+				c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
+			}()
+		} else {
+			c.captureArtifactBaseline(ctx, true)
+		}
 	}
 	waitBaseline := func() {
 		if baselineDone != nil {
@@ -2344,6 +2365,21 @@ func (c *Controller) dispatch(
 	}
 	c.mu.Lock()
 	c.dispatchingTurnID = turnID
+	if c.approvalRev == 0 {
+		c.approvalRev = 1
+	}
+	if c.settings != (domain.ConversationSettings{}) {
+		msg.Settings = ports.ChatTurnSettings{
+			Model:            c.settings.Model,
+			Effort:           c.settings.ReasoningEffort,
+			Approval:         c.settings.ApprovalMode,
+			Fast:             c.settings.FastMode,
+			Plan:             c.settings.PlanMode,
+			ApprovalRevision: c.approvalRev,
+		}
+	} else {
+		msg.Settings.ApprovalRevision = c.approvalRev
+	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -2423,7 +2459,7 @@ func (c *Controller) dispatch(
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
 		waitBaseline()
-		c.waitSnapshot(context.WithoutCancel(ctx))
+		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
@@ -2437,6 +2473,7 @@ func (c *Controller) dispatch(
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
+		c.keepRunningSnapshot()
 		// ACP reports no separate acceptance, so its pickup ends at this start.
 		c.reportDispatched(clientIDs...)
 	}

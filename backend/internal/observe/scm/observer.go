@@ -188,7 +188,8 @@ func defaultRateLimitCooldown(now time.Time) time.Duration {
 // Config holds optional observer knobs. Zero values use production defaults.
 type Config struct {
 	// Tick is the fast PR/CI polling interval. Zero uses DefaultTickInterval.
-	Tick time.Duration
+	Tick       time.Duration
+	StartDelay time.Duration
 	// ReviewInterval is the slower review-thread refresh interval.
 	ReviewInterval time.Duration
 	// Clock supplies timestamps for observations and tests. Nil uses time.Now.
@@ -272,7 +273,8 @@ type Observer struct {
 	// lifecycle is notified after successful persistence of meaningful changes.
 	lifecycle Lifecycle
 	// tick is the active PR/CI polling cadence.
-	tick time.Duration
+	tick       time.Duration
+	startDelay time.Duration
 	// reviewInterval is the minimum duration between review-thread fetches per PR.
 	reviewInterval time.Duration
 	// unresolvedThreadRecheck is the longest an open PR with a stored unresolved
@@ -338,6 +340,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		store:                    store,
 		lifecycle:                lifecycle,
 		tick:                     cfg.Tick,
+		startDelay:               cfg.StartDelay,
 		reviewInterval:           cfg.ReviewInterval,
 		clock:                    cfg.Clock,
 		logger:                   cfg.Logger,
@@ -397,7 +400,7 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 		})
 		return o.Poll(ctx)
 	}
-	pollDone := observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, poll, o.logger, "scm observer")
+	pollDone := observe.StartStaggeredTriggeredPollLoop(ctx, o.tick, o.startDelay, o.trigger, poll, o.logger, "scm observer")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

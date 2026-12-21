@@ -61,3 +61,10 @@ var (
 func (s *Service) HeldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
 	return s.heldQueueMayStay(ctx, conversationID)
 }
+
+// SetWriteSnapshotRefs overrides snapshot ref writing for tests and returns a restore function.
+func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) error) (restore func()) {
+	previous := writeSnapshotRefs
+	writeSnapshotRefs = fn
+	return func() { writeSnapshotRefs = previous }
+}

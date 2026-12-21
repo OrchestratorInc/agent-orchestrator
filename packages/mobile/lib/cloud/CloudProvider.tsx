@@ -17,6 +17,7 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, registerCloudPushUntilTaken, unregisterCloudPush } from "./push";
+import { onPushPermissionGranted } from "../push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
 import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { CLOUD_HOST_ID } from "./mapping";
@@ -623,6 +624,11 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	const statusRef = useRef(status);
 	statusRef.current = status;
+	// Permission granted after the connect (the notification screen): register now
+	// rather than on the next launch.
+	useEffect(() => onPushPermissionGranted(() => {
+		if (statusRef.current === "ready" && !signingOut.current) syncCloudPush();
+	}), [syncCloudPush]);
 	const refresh = useCallback(async () => {
 		// A workspace in error resolves again: refreshing its lists alone never
 		// brings it back to ready.

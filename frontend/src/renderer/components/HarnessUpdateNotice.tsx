@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useAgentAuthPlans } from "../hooks/useAgentAuth";
 import { cacheAgentReadiness, ensureAgentReadiness, useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { CLOUD_HARNESS_HOST, CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions, type CloudHarnessDetails } from "../hooks/useCloudHarnessVersions";
-import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, updateAdvisoryQueryKey, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
+import { advisoryInUse, hasConfirmedHarnessUpdate, harnessUpdateNoticeKey, installedAgentIds, installerQueryKey, installersQueryOptions, installJobsQueryKey, installJobsQueryOptions, installRequestPending, isActiveInstallJob, isFailedInstallJob, maintenanceMethodId, needsHarnessLogin, updateAdvisoryQueryKey, useHarnessUpdates, useStartHarnessUpdate, versionLabel, type AgentUpdateAdvisory, type HarnessInUse, type InstallJob } from "../hooks/useHarnessUpdates";
 import { publishHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { useLiveBrowserViewportRect, type ViewportRect } from "../hooks/useLiveBrowserViewportRect";
 import { useCenterPanelBox } from "../hooks/useCenterPanelBox";
@@ -14,16 +14,16 @@ import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
 import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
+import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import { useUiStore } from "../stores/ui-store";
-import { installerProgress } from "../lib/installer-progress";
 import { AgentAvatar } from "./AgentAvatar";
-import { formatElapsed } from "./BackgroundTasks";
-import { installPercent, installStage, showsInstallProgress } from "./settings/harness/describe-harness";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const DISMISSED_KEY = "ao.harness-update-dismissals.v1";
+const AGENT_IDS = new Set<string>(AGENT_OPTIONS);
 
 function readDismissals(): Set<string> {
 	try {
@@ -57,16 +57,28 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const startingRef = useRef(new Set<AgentId>());
 	const updateAllInFlight = useRef(false);
 	const [startingAll, setStartingAll] = useState(false);
-	const [errors, setErrors] = useState<Partial<Record<AgentId, string>>>({});
+	const [errors, setErrorState] = useState<Partial<Record<AgentId, string>>>(() =>
+		Object.fromEntries([...refusedHarnessStarts].map(([agentId, refusal]) => [agentId, refusal.error])));
 	const [updateAllSummary, setUpdateAllSummary] = useState<string | null>(null);
-	// Updates started here that succeeded, by the version they moved to: shown
-	// as done for a moment once the advisory stops offering them, so success
-	// never looks like the notice simply vanishing.
+	// AO Cloud saves a release without a job, so its success shows here instead of the sidebar.
 	const [updated, setUpdated] = useState<ReadonlyMap<AgentId, string>>(new Map());
-	const startedJobs = useRef(new Set<AgentId>());
-	// The advisory each update started here acted on, so its failure can still
-	// be shown after a refresh stops reporting a newer release.
-	const startedUpdates = useRef(new Map<AgentId, AgentUpdateAdvisory>());
+	// Keeps a refused start explained after a refresh stops reporting the newer release.
+	const startedUpdates = useRef(new Map<AgentId, AgentUpdateAdvisory>(
+		[...refusedHarnessStarts].map(([agentId, refusal]) => [agentId, refusal.advisory])));
+	const setErrors = (update: (current: Partial<Record<AgentId, string>>) => Partial<Record<AgentId, string>>) => setErrorState((current) => {
+		const next = update(current);
+		for (const agentId of AGENT_OPTIONS) {
+			if (next[agentId] === current[agentId]) continue;
+			const error = next[agentId];
+			const advisory = startedUpdates.current.get(agentId);
+			if (error && advisory) refusedHarnessStarts.set(agentId, { error, advisory });
+			else refusedHarnessStarts.delete(agentId);
+		}
+		return next;
+	});
+	const failedOutcomes = useHarnessUpdateActivityStore((state) => state.outcomes);
+	const observeActivity = useHarnessUpdateActivityStore((state) => state.observe);
+	const autoUpdate = useHarnessAutoUpdateStore((state) => state.enabled);
 	const stackId = useId();
 	// The expanded stack scrolls; fade its lower edge while more cards sit below.
 	const stackRef = useRef<HTMLDivElement>(null);
@@ -108,36 +120,30 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		});
 		void queryClient.invalidateQueries({ queryKey: installerQueryKey });
 	};
-	const showUpdated = (agentId: AgentId, job: InstallJob) => {
-		const version = startedUpdates.current.get(agentId)?.latestVersion;
-		if (job.status !== "succeeded" || !startedJobs.current.has(agentId) || !version) return;
-		setUpdated((current) => new Map(current).set(agentId, version));
-		window.setTimeout(() => setUpdated((current) => {
-			const next = new Map(current);
-			next.delete(agentId);
-			return next;
-		}), UPDATED_MS);
-	};
+	useEffect(() => { if (enabled) observeActivity(jobs.data); }, [enabled, jobs.data, observeActivity]);
 	useEffect(() => {
 		if (!enabled) return;
 		for (const job of jobs.data ?? []) {
 			if (isActiveInstallJob(job)) { observedJobs.current.add(job.target); continue; }
-			if (observedJobs.current.delete(job.target)) {
-				refreshAfterJob(job.target);
-				showUpdated(job.target as AgentId, job);
-			}
+			if (observedJobs.current.delete(job.target)) refreshAfterJob(job.target);
 		}
 	}, [enabled, jobs.data, queryClient]);
 
 	/** Resolves to the sessions that kept the update from starting, if any. */
-	const startUpdate = async (agentId: AgentId, advisory: AgentUpdateAdvisory, methodId: string): Promise<HarnessInUse | undefined> => {
-		if (startingRef.current.has(agentId) || isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.find((job) => job.target === agentId))) return undefined;
+	/** reservation: an automatic attempt's release key, released again if no request goes out. */
+	const startUpdate = async (agentId: AgentId, advisory: AgentUpdateAdvisory, methodId: string, canStart?: () => boolean, reservation?: string): Promise<HarnessInUse | undefined> => {
+		if (startingRef.current.has(agentId) || isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.find((job) => job.target === agentId))) {
+			if (reservation) autoAttemptedReleases.delete(reservation);
+			return undefined;
+		}
 		startedUpdates.current.set(agentId, advisory);
 		startingRef.current.add(agentId);
 		setStarting((current) => new Set([...current, agentId]));
 		setErrors((current) => ({ ...current, [agentId]: undefined }));
 		try {
-			const result = await startHarnessUpdate({ agentId, methodId });
+			const result = await startHarnessUpdate({ agentId, methodId, canStart });
+			if (!result.sent && reservation) autoAttemptedReleases.delete(reservation);
+			if (result.sent && result.advisory?.latestVersion) autoAttemptedReleases.add(harnessUpdateNoticeKey(agentId, result.advisory.latestVersion));
 			if (result.inUse) {
 				// The notice only updates; a refusal is explained, never a session list.
 				const refusal = result.inUse.starting ? t("settings.harness.inUseStarting", { agent: agentLabel(agentId) })
@@ -145,16 +151,12 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				setErrors((current) => ({ ...current, [agentId]: refusal }));
 				return result.inUse;
 			}
-			// The click-time check may have moved the target to a newer release.
 			if (result.advisory) startedUpdates.current.set(agentId, result.advisory);
 			if (result.error) setErrors((current) => ({ ...current, [agentId]: result.error }));
-			if (!result.job) return undefined;
-			startedJobs.current.add(agentId);
-			// A job that already finished never shows up as running, so refresh it now.
-			if (!isActiveInstallJob(result.job)) {
-				refreshAfterJob(agentId);
-				showUpdated(agentId, result.job);
-			}
+			if (!result.job || isActiveInstallJob(result.job)) return undefined;
+			// A job refused before it ran never reaches the sidebar, so the card explains it.
+			if (isFailedInstallJob(result.job)) setErrors((current) => ({ ...current, [agentId]: result.job?.error || t("settings.harness.updateFailed") }));
+			refreshAfterJob(agentId);
 			return undefined;
 		} finally {
 			startingRef.current.delete(agentId);
@@ -195,6 +197,31 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		}
 	};
 
+	// One automatic update at a time: the next starts only once no agent job is running.
+	useEffect(() => {
+		if (!enabled || !autoUpdate || starting.size > 0 || installRequestPending() || !readinessComplete || readiness.isError) return;
+		if (!authPlans.data || !installers.data || !jobs.data) return;
+		if (jobs.data.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job))) return;
+		const readinessById = new Map(readiness.data?.agents.map((agent) => [agent.id, agent]));
+		const target = AGENT_OPTIONS.flatMap((agentId) => {
+			const query = advisories.get(agentId);
+			const advisory = query?.data;
+			if (!installed.has(agentId) || query?.isError || !hasConfirmedHarnessUpdate(advisory) || advisoryInUse(advisory)) return [];
+			const key = harnessUpdateNoticeKey(agentId, advisory!.latestVersion!);
+			if (autoAttemptedReleases.has(key)) return [];
+			const method = installers.data?.find((plan) => plan.agentId === agentId)?.methods.find((candidate) => candidate.id === maintenanceMethodId(advisory));
+			if (!method?.available || !method.updateAvailable) return [];
+			if (needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state)) return [];
+			return [{ agentId, advisory: advisory!, methodId: method.id, key }];
+		})[0];
+		if (!target) return;
+		autoAttemptedReleases.add(target.key);
+		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
+			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
+			&& !installRequestPending()
+			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
+	});
+
 	// Settings and the one-time project-click notice are modals that block
 	// pointer and focus outside them; keep this notice hidden underneath.
 	if (settingsOpen || projectClickNoticeOpen || archiveOnMergeNoticeOpen || !readinessComplete || readiness.isError) return null;
@@ -210,15 +237,15 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	// its cloud target after the notice is up.
 	if (cloud.isPending) return null;
 	const readinessById = new Map(readiness.data?.agents.map((agent) => [agent.id, agent]));
-	// An update started here that failed stays explained until it is dismissed,
-	// even once a refresh reports the harness current: an updater can replace
-	// the binary and still exit with an error.
 	const failedUpdateAdvisory = (agentId: AgentId) => {
 		const advisory = startedUpdates.current.get(agentId);
-		const job = jobs.data?.find((candidate) => candidate.target === agentId);
-		return advisory && (errors[agentId] || (startedJobs.current.has(agentId) && isFailedInstallJob(job))) ? advisory : undefined;
+		return advisory && errors[agentId] ? advisory : undefined;
 	};
+	// Not while the start request is in flight, so a refusal still lands on the card.
+	const inSidebar = (agentId: AgentId) => isActiveInstallJob(jobs.data?.find((job) => job.target === agentId))
+		|| settling.has(agentId) || failedOutcomes[agentId]?.status === "failed";
 	const localUpdate = (agentId: AgentId) => {
+		if (inSidebar(agentId)) return undefined;
 		const query = advisories.get(agentId);
 		const confirmed = installed.has(agentId) && !query?.isError && hasConfirmedHarnessUpdate(query?.data) ? query?.data : undefined;
 		const advisory = confirmed ?? failedUpdateAdvisory(agentId);
@@ -227,6 +254,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const needsLogin = needsHarnessLogin(authPlans.data?.find((plan) => plan.agentId === agentId), readinessById.get(agentId)?.authentication.state);
 		if (!method?.available || !method.updateAvailable || needsLogin) return undefined;
 		const key = harnessUpdateNoticeKey(agentId, advisory.latestVersion!);
+		// With automatic updates on there is no card: AO runs the update itself and the sidebar strip shows it.
+		if (autoUpdate) return undefined;
 		return dismissed.has(key) ? undefined : { advisory, key };
 	};
 	// Only an update the person can make: someone who may not change AO
@@ -329,11 +358,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		const needsLogin = Boolean(advisory) && needsHarnessLogin(authPlan, readinessById.get(agentId)?.authentication.state);
 		const canUpdate = Boolean(method?.available && method.updateAvailable) || Boolean(cloudDetails?.actionable);
 		const busy = isActiveInstallJob(job) || starting.has(agentId) || settling.has(agentId) || cloudStarting.has(agentId);
-		// A job this notice started that failed stays explained here.
-		const failed = startedJobs.current.has(agentId) && isFailedInstallJob(job);
-		const error = errors[agentId] ?? (failed ? job?.error || t("settings.harness.updateJobFailed") : undefined) ?? cloudErrors[agentId];
-		// A start error means this attempt made no job; any retained job is an older one.
-		const failedJobStartedAt = errors[agentId] === undefined && failed ? job?.startedAt ?? undefined : undefined;
+		const error = errors[agentId] ?? cloudErrors[agentId];
 		const requestAction = () => {
 			if (cloudDetails?.actionable) void startCloudUpdate(agentId, cloudDetails, !advisory);
 			if (!advisory) return;
@@ -372,11 +397,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 				</Tooltip>
 				: <Button size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true })}>{t("settings.harness.viewDetails")}</Button>}
 			</div>
-			{busy ? <UpdateProgress agentId={agentId} job={job} /> : null}
 			{/* One click to the Harness page with this failure's diagnostics open, ready to copy. */}
 			{error && !busy ? <div className="mt-2 flex flex-col items-start gap-1.5">
 				<p role="alert" className="line-clamp-3 break-words text-caption text-error">{error}</p>
-				<Button type="button" size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true, showDiagnostics: { jobStartedAt: failedJobStartedAt, error } })}>{t("settings.harness.showDiagnostics")}</Button>
+				<Button type="button" size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true, showDiagnostics: { error } })}>{t("settings.harness.showDiagnostics")}</Button>
 			</div> : null}
 		</SwipeCard>;
 	};
@@ -520,52 +544,6 @@ const UPDATED_MS = 4_000;
  * the whole transparent shell above the page, which then swallows every click
  * and scroll meant for the browser. This notice never does that. It turns
  * invisible while the live page overlaps it, and stays measurable meanwhile. */
-/**
- * A running update's progress under its button: the installer's percentage
- * (or a sweep when it states none), what it is doing, and how long it has run,
- * so a slow download reads as progress rather than a stuck "Updating…".
- */
-function UpdateProgress({ agentId, job }: { agentId: AgentId; job?: InstallJob }) {
-	const { t } = useTranslation();
-	const running = showsInstallProgress(job);
-	const startedAt = job?.startedAt ? Date.parse(job.startedAt) : Number.NaN;
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!running || !Number.isFinite(startedAt)) return;
-		const update = () => {
-			if (!document.hidden) setNow(Date.now());
-		};
-		const timer = window.setInterval(update, 1_000);
-		document.addEventListener("visibilitychange", update);
-		return () => {
-			window.clearInterval(timer);
-			document.removeEventListener("visibilitychange", update);
-		};
-	}, [running, startedAt]);
-	if (!job || !running) return null;
-	const stage = installStage(job);
-	const percent = installPercent(job);
-	const doing = stage === "verifying"
-		? t("settings.harness.progress.verifyingDetail")
-		: installerProgress(job.progress, t)
-			?? (percent !== undefined
-				? t(stage === "installing" ? "settings.harness.progress.installingPercent" : "settings.harness.progress.downloadingPercent", { percent })
-				: job.progress?.detail || t("settings.harness.progress.downloadingNow"));
-	const elapsed = Number.isFinite(startedAt) ? t("settings.harness.updateElapsed", { time: formatElapsed(now - startedAt) }) : undefined;
-	const label = t("settings.harness.updateProgressLabel", { agent: agentLabel(agentId) });
-	return <div className="mt-2 flex flex-col gap-1.5" data-testid="harness-update-progress">
-		{percent !== undefined ? <div key="determinate" className="ao-install-progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-			<div className="ao-install-progress__bar ao-install-progress__bar--determinate" style={{ width: `${percent}%` }} />
-		</div> : <div key="indeterminate" className="ao-install-progress" role="progressbar" aria-label={label}>
-			<div className="ao-install-progress__bar" />
-		</div>}
-		<p className="flex min-w-0 gap-2 text-caption text-muted-foreground">
-			<span className="min-w-0 flex-1 truncate" title={doing}>{doing}</span>
-			{elapsed ? <span className="shrink-0 tabular-nums">{elapsed}</span> : null}
-		</p>
-	</div>;
-}
-
 function NoticeFrame({ label, children }: { label: string; children: ReactNode }) {
 	const browserRect = useLiveBrowserViewportRect();
 	const panel = useCenterPanelBox();

@@ -2275,14 +2275,19 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 }
 
 func (m *sideManager) cleanupLoop() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	firstWait := 30 * time.Second
+	if m.service.sideCleanupStartDelay > 0 {
+		firstWait += m.service.sideCleanupStartDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	m.retryCleanup()
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(30 * time.Second)
 			m.retryCleanup()
 		}
 	}

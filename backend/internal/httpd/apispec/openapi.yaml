@@ -5047,6 +5047,15 @@ paths:
   /api/v1/computer-use/status:
     get:
       operationId: getComputerUseStatus
+      parameters:
+      - description: When true, skip cua-driver CLI probes and return in-memory platform
+          and remote routing status only.
+        in: query
+        name: summary
+        schema:
+          description: When true, skip cua-driver CLI probes and return in-memory
+            platform and remote routing status only.
+          type: boolean
       responses:
         "200":
           content:
