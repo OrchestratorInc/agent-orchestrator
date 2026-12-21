@@ -81,3 +81,10 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	writeSnapshotRefs = fn
 	return func() { writeSnapshotRefs = previous }
 }
+
+// ControllerBusy reports whether the session's controller still holds a turn,
+// which a stored turn state can read as finished before.
+func (s *Service) ControllerBusy(id domain.SessionID) bool {
+	c, err := s.Controller(id)
+	return err == nil && c.busy()
+}

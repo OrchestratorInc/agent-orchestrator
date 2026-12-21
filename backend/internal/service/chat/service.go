@@ -96,13 +96,14 @@ type Service struct {
 	renderCheck      RenderCheck
 	renderMeasure    RenderMeasure
 	// renderMeasures tracks background measures, so tests can wait for them.
-	renderMeasures     sync.WaitGroup
-	sides              *sideManager
-	wakeChat           func(context.Context, domain.SessionID) error
-	resumeAgent        func(context.Context, domain.SessionID) error
-	autoResumeAgent    func(context.Context, domain.SessionID) error
-	coldSwitchLaunch   ColdSwitchLauncher
-	hibernationEnabled func() bool
+	renderMeasures        sync.WaitGroup
+	sides                 *sideManager
+	sideCleanupStartDelay time.Duration
+	wakeChat              func(context.Context, domain.SessionID) error
+	resumeAgent           func(context.Context, domain.SessionID) error
+	autoResumeAgent       func(context.Context, domain.SessionID) error
+	coldSwitchLaunch      ColdSwitchLauncher
+	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
 	orchestratorsBypass func(context.Context) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
@@ -408,7 +409,8 @@ type Options struct {
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
-	VersionRefresh func() (time.Duration, bool)
+	VersionRefresh        func() (time.Duration, bool)
+	SideCleanupStartDelay time.Duration
 }
 
 // New builds a Chat service.
@@ -456,6 +458,7 @@ func New(opts Options) *Service {
 		hibernationEnabled:     opts.HibernationEnabled,
 		orchestratorsBypass:    opts.OrchestratorPermissionsFixed,
 		versionRefresh:         opts.VersionRefresh,
+		sideCleanupStartDelay:  opts.SideCleanupStartDelay,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
