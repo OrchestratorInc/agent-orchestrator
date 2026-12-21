@@ -101,7 +101,8 @@
 .pilot-progress progress { flex: 1; width: 0; height: 5px; appearance: none; }
 .pilot-progress progress::-webkit-progress-bar { background: var(--muted); border-radius: 4px; }
 .pilot-progress progress::-webkit-progress-value { background: var(--pilot-accent); border-radius: 4px; }
-.pilot-filters { padding: 14px; font-size: 12px; }
+.pilot-filters { padding: 14px; font-size: 12px; flex-wrap: wrap; }
+.pilot-filters label { flex-basis: 100%; }
 .pilot-filters label, .pilot-filters select { height: 30px; padding: 0 7px; border-radius: 7px; border: 1px solid var(--border); }
 .pilot-filters label { flex: 1; min-width: 0; }
 .pilot-filters input { width: 100%; min-width: 0; }

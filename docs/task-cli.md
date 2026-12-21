@@ -133,6 +133,12 @@ In the next submission, identify the new artifact revision and give evidence for
 Submission clears the active request. The previous result and decision stay in history.
 See [Review a result](task-workspace.md#review-a-result-and-request-changes) for desktop controls.
 
+## Archive and restore closed work
+
+The principal can archive or restore work in the desktop task pane.
+Use `ao task list --archive archived` to see archived tasks, or `--archive all` to see all tasks.
+The default list and tree show active tasks. Use `tree --include-archived` to include archived work. Use `show` to inspect any task by ID.
+
 ## Discuss a task
 
 ```sh

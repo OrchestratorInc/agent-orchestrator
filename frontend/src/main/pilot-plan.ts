@@ -19,6 +19,9 @@ export function planArgs(change: PlanChange): string[] {
 			if (typeof change.approve !== "boolean" || typeof change.body !== "string" || !change.body.trim() ||
 				change.body.length > 12000 || change.body.includes("\0")) throw new Error("Invalid review");
 			return ["review", change.id, ...flags, change.approve ? "--approve" : "--return", "--body=" + change.body.trim()];
+		case "archive":
+		case "restore":
+			return [change.kind, change.id, ...flags];
 		case "move":
 			return ["move", change.id, ...flags, "--parent=" + (change.parent === null ? "root" : taskId(change.parent))];
 		case "add":
@@ -60,7 +63,7 @@ export function buildTree({ tasks, actor }: { tasks: PilotTask[]; actor: string 
 		const children = node.parent ? nodes.get(node.parent)?.children : root.tasks;
 		if (!children) throw new Error("Invalid parent");
 		children.push(node);
-		if (node.summary) continue;
+		if (node.summary || node.archived_at) continue;
 		let parent = node.parent;
 		let progress = root.progress;
 		for (;;) {

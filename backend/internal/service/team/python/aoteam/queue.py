@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS queue_receipts (
 
 READS = {"list", "show", "tree", "ready", "why", "deps", "thread"}
 WRITES = {"create", "batch", "edit", "move", "dep_add", "dep_remove", "claim", "next",
-          "release", "submit", "review", "cancel", "post", "reply", "inbox", "ack"}
+          "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
 FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
 
@@ -71,11 +71,11 @@ def initialize(db):
     db.executescript(SCHEMA)
     db.execute("BEGIN IMMEDIATE")
     version = db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()
-    if version and version[0] not in ("1", "2", "3"):
+    if version and version[0] not in ("1", "2", "3", "4"):
         raise ContractError("Unsupported queue schema")
-    if not version or version[0] != "3":
+    if not version or version[0] != "4":
         columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
-        for field in (*FIELDS, "definition"):
+        for field in (*FIELDS, "definition", "archived_at"):
             if field not in columns:
                 db.execute(f"ALTER TABLE queue_tasks ADD COLUMN {field} TEXT")
         # Preserve existing claims. An unattached agent requires explicit release.
@@ -84,7 +84,7 @@ def initialize(db):
             SELECT t.id,t.generation,t.owner,t.execution_host,n.session_id,?
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
-        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','3')")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','4')")
     db.commit()
 
 
@@ -205,7 +205,10 @@ def check_revision(item, revision):
 def check_parent(db, parent, task=None):
     if parent is None:
         return
-    if not get_task(db, parent)["summary"]:
+    parent_item = get_task(db, parent)
+    if parent_item["archived_at"]:
+        raise ContractError("Restore the parent group first")
+    if not parent_item["summary"]:
         raise ContractError("Only a summary task can contain subtasks")
     row = db.execute("""WITH RECURSIVE ancestors(id) AS (
         SELECT ? UNION SELECT q.parent FROM queue_tasks q JOIN ancestors a ON q.id=a.id
@@ -283,7 +286,7 @@ class TaskQueue:
                     raise QueueError("TASK_FORBIDDEN", "Unregistered host")
                 if self.planner:
                     if self.actor != PRINCIPAL or self.session or action not in {
-                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove", "review"}:
+                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove", "review", "archive", "restore"}:
                         raise QueueError("TASK_FORBIDDEN", "Desktop access permits planning and principal review only")
                 elif not db.execute(
                         """SELECT 1 FROM pilot_hosts WHERE id=?1 AND agent=?2 AND session=?3
@@ -318,9 +321,9 @@ class TaskQueue:
 
     def record(self, db, decision, action, task, **extra):
         item = get_task(db, task)
-        if action in ("created", "edited", "submitted", "reviewed") and not item["summary"]:
+        if action in ("archived", "restored") or (action in ("created", "edited", "submitted", "reviewed") and not item["summary"]):
             snapshot = {key: item[key] for key in (
-                "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation")}
+                "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation", "archived_at")}
             if action in ("submitted", "reviewed"):
                 snapshot.update(result=item["result"], evidence=item["evidence"])
             if action == "reviewed":
@@ -404,8 +407,8 @@ class TaskQueue:
         item = get_task(db, task)
         decision = self.permit(db, "plan", item)
         check_revision(item, revision)
-        if item["state"] != "open":
-            raise QueueError("TASK_STATE", "Only open tasks can be changed")
+        if item["state"] != "open" or item["archived_at"]:
+            raise QueueError("TASK_STATE", "Only open tasks that are not archived can be changed")
         return item, decision
 
     def edit(self, db, task, revision, title=None, priority=None, hosts=None,
@@ -461,7 +464,10 @@ class TaskQueue:
         return {"task": get_task(db, task), "history": history, "dependencies": links(db, task),
                 "dependents": links(db, task, reverse=True)}
 
-    def tree(self, db, task=None, limit=100, offset=0, depth=12):
+    def tree(self, db, task=None, limit=100, offset=0, depth=12, include_archived=False):
+        if type(include_archived) is not bool:
+            raise ContractError("Expected a boolean archive option")
+        include_archived = include_archived or bool(task and get_task(db, task)["archived_at"])
         if (type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0
                 or type(depth) is not int or not 1 <= depth <= 20):
             raise ContractError("Tree requires limit 1..100, nonnegative offset and depth 1..20")
@@ -476,14 +482,15 @@ class TaskQueue:
             parent = item["id"] if item is not None else None
             result = item if item is not None else {}
             total, done = db.execute("""WITH RECURSIVE nodes(id,summary,state) AS (
-                SELECT id,summary,state FROM queue_tasks WHERE parent IS ?
-                UNION ALL SELECT t.id,t.summary,t.state FROM queue_tasks t JOIN nodes n ON t.parent=n.id)
+                SELECT id,summary,state FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL)
+                UNION ALL SELECT t.id,t.summary,t.state FROM queue_tasks t JOIN nodes n ON t.parent=n.id
+                WHERE (? OR t.archived_at IS NULL))
                 SELECT count(*),count(*) FILTER (WHERE state='done') FROM nodes WHERE summary=0""",
-                                     (parent,)).fetchone()
+                                     (parent, include_archived, include_archived)).fetchone()
             result["progress"] = {"done": done, "total": total}
             size = min(limit, remaining) if levels else 0
-            rows = db.execute("""SELECT * FROM queue_tasks WHERE parent IS ? ORDER BY seq
-                               LIMIT ? OFFSET ?""", (parent, size+1, start)).fetchall()
+            rows = db.execute("""SELECT * FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL) ORDER BY seq
+                               LIMIT ? OFFSET ?""", (parent, include_archived, size+1, start)).fetchall()
             children = [decode(row) for row in rows[:size]]
             remaining -= len(children)
             result["children"] = children
@@ -501,7 +508,9 @@ class TaskQueue:
         root["tasks"] = root.pop("children")
         return root
 
-    def list(self, db, state=None, owner="any", reviewer=None):
+    def list(self, db, state=None, owner="any", reviewer=None, archive="active"):
+        if archive not in ("active", "archived", "all"):
+            raise ContractError("Archive filter must be active, archived or all")
         if state is not None and state not in ("open", "running", "review", "done", "cancelled"):
             raise ContractError("Unknown task state")
         rows = db.execute("SELECT * FROM queue_tasks ORDER BY priority,seq")
@@ -511,8 +520,36 @@ class TaskQueue:
         for task, prerequisite in db.execute("SELECT task, prerequisite FROM queue_deps ORDER BY task, prerequisite"):
             prerequisites.setdefault(task, []).append(prerequisite)
         return {"tasks": [dict(decode(r), dependencies=prerequisites.get(r["id"], [])) for r in rows if (state is None or r["state"] == state)
+                          and (archive == "all" or bool(r["archived_at"]) == (archive == "archived"))
                           and (owner == "any" or r["owner"] == who)
                           and (reviewer is None or r["reviewer"] == reviewer)]}
+
+    def archive(self, db, task, revision):
+        return self.set_archive(db, task, revision, True)
+
+    def restore(self, db, task, revision):
+        return self.set_archive(db, task, revision, False)
+
+    def set_archive(self, db, task, revision, archive):
+        item = get_task(db, task)
+        decision = self.permit(db, "archive", item)
+        check_revision(item, revision)
+        if bool(item["archived_at"]) == archive:
+            raise QueueError("TASK_STATE", "Task already has the requested archive state")
+        if not archive and item["parent"] and get_task(db, item["parent"])["archived_at"]:
+            raise QueueError("TASK_STATE", "Restore the parent group first")
+        rows = list(db.execute("""WITH RECURSIVE nodes(id) AS (
+            SELECT ? UNION ALL SELECT t.id FROM queue_tasks t JOIN nodes n ON t.parent=n.id)
+            SELECT t.* FROM queue_tasks t JOIN nodes n ON t.id=n.id ORDER BY t.seq""", (task,)))
+        if archive and any(not r["summary"] and r["state"] not in ("done", "cancelled") for r in rows):
+            raise QueueError("TASK_STATE", "Finish or cancel all tasks before archiving")
+        stamp = now() if archive else None
+        for row in rows:
+            if bool(row["archived_at"]) != archive:
+                db.execute("UPDATE queue_tasks SET archived_at=?,revision=revision+1 WHERE id=?",
+                           (stamp, row["id"]))
+                self.record(db, decision, "archived" if archive else "restored", row["id"])
+        return {"task": get_task(db, task)}
 
     def candidates(self, db, task=None):
         # Reads and claims use exactly the same snapshot and eligibility rules.

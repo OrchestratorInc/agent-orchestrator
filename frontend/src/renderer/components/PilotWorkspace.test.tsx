@@ -57,6 +57,16 @@ afterEach(() => { localStorage.removeItem("ao.pilot.project"); cleanup(); vi.res
 const leaf: PilotTask = { id: "T-2", seq: 2, creator: "pc-worker", revision: 1, parent: "T-1", summary: false, title: "Run native check", state: "running", priority: "P2", owner: "claude", hosts: ["any"], execution_host: "the-closet" };
 const group = { ...leaf, id: "T-1", seq: 1, parent: null, summary: true, state: "open", title: "Parent", progress: { done: 1, total: 2 }, children: [leaf, { ...leaf, id: "T-3", state: "done" }] };
 
+it("archives closed work and can select the archived view", async () => {
+	const task = { ...leaf, parent: null, state: "done", revision: 3 };
+	mount(true, undefined, "principal", [task]);
+	const change = vi.spyOn(aoBridge.remotes, "changePlan").mockResolvedValue({ task: { ...task, archived_at: "2026-12-21" } });
+	fireEvent.click(await screen.findByRole("button", { name: "Archive T-2" }));
+	expect(change).toHaveBeenCalledWith(expect.objectContaining({ kind: "archive", id: task.id, revision: 3 }), PILOT_PROJECT);
+	fireEvent.change(screen.getByLabelText("Task archive"), { target: { value: "archived" } });
+	expect(screen.queryByText(task.title)).toBeNull();
+});
+
 it("keeps the path to a matching task without altering the source tree", () => {
 	const result = filterTasks([group], "CLOSET", "running");
 	expect(result[0].id).toBe("T-1");

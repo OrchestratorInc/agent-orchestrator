@@ -3210,7 +3210,7 @@ ipcMain.handle("pilot:tree", (event, project = PILOT_PROJECT) => {
 	if (event.sender !== getShellWebContents() || event.senderFrame !== event.sender.mainFrame) throw new Error("Desktop window required");
 	const pending = treeReads.get(project);
 	if (pending) return pending;
-	const read = pilotCommand<Parameters<typeof buildTree>[0]>(["list"], project).then(buildTree).finally(() => treeReads.delete(project));
+	const read = pilotCommand<Parameters<typeof buildTree>[0]>(["list", "--archive=all"], project).then(buildTree).finally(() => treeReads.delete(project));
 	treeReads.set(project, read);
 	return read;
 });

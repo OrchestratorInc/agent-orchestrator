@@ -84,6 +84,29 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(events[4]["evidence"], "log2")
         self.assertEqual(events[5]["state"], "done")
 
+    def test_archive_preserves_dependencies_and_restores_groups(self):
+        group = self.create(summary=True)
+        task = self.create(parent=group)
+        dependent = self.create(after=[task])
+        with self.assertRaises(QueueError):
+            self.run_action("archive", None, task=group, revision=1)
+        result = self.finish(task)
+        with self.assertRaises(QueueError):
+            self.run_action("archive", task=task, revision=result["revision"])
+        archived = self.run_action("archive", None, task=group, revision=1)["task"]
+        self.assertTrue(archived["archived_at"])
+        self.assertEqual(self.ready(), [dependent])
+        self.assertEqual([t["id"] for t in self.run_action("list", archive="archived")["tasks"]], [group, task])
+        self.assertEqual([t["id"] for t in self.run_action("list")["tasks"]], [dependent])
+        row = self.run_action("show", task=task)["task"]
+        with self.assertRaises(QueueError):
+            self.run_action("restore", None, task=task, revision=row["revision"])
+        self.run_action("restore", None, task=group, revision=archived["revision"])
+        restored = self.run_action("show", task=task)
+        self.assertIsNone(restored["task"]["archived_at"])
+        self.assertEqual(restored["task"]["result"], result["result"])
+        self.assertEqual([e["action"] for e in restored["history"]][-2:], ["archived", "restored"])
+
     def test_definition_contract(self):
         for invalid in (None, {}, EXECUTION | {"inputs": " "}, DISCOVERY | {"method": "TBD"},
                         DISCOVERY | {"objective": "Extra"}, DISCOVERY | {"question": 5},
