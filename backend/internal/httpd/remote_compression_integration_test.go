@@ -2,7 +2,9 @@ package httpd
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,12 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
@@ -204,4 +208,162 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 			t.Fatalf("inner response changed: %v", err)
 		}
 	}
+}
+
+type idleEventSource struct{}
+
+func (idleEventSource) EventsAfter(context.Context, int64, int) ([]cdc.Event, error) {
+	return nil, nil
+}
+
+func (idleEventSource) LatestSeq(context.Context) (int64, error) { return 0, nil }
+
+func TestLANManagerCompressesRequestedEventStreamOnWire(t *testing.T) {
+	restore := eventsHeartbeatInterval
+	eventsHeartbeatInterval = 100 * time.Millisecond
+	defer func() { eventsHeartbeatInterval = restore }()
+	for _, tc := range []struct {
+		name, route, accept, optIn, encoding string
+	}{
+		{"remote_asked", "remote", "gzip", "1", "gzip"},
+		{"remote_asked_deflate", "remote", "deflate", "1", "deflate"},
+		{"remote_not_asked", "remote", "gzip", "", ""},
+		{"remote_asked_without_gzip", "remote", "identity", "1", ""},
+		{"tunnel_asked", "tunnel", "gzip", "1", "gzip"},
+		{"tunnel_not_asked", "tunnel", "gzip", "", ""},
+		{"loopback_asked", "loopback", "gzip", "1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &fakeEventSubscriber{}
+			router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{HostID: "h_scratch", CDC: idleEventSource{}, Events: live}, ControlDeps{})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			client, base := eventStreamClient(ctx, t, router, tc.route)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events?after=latest", nil)
+			req.Header.Set("Authorization", "Bearer test-password")
+			req.Header.Set("Accept-Encoding", tc.accept)
+			if tc.optIn != "" {
+				req.Header.Set(remoteEventStreamCompressionHeader, tc.optIn)
+			}
+			response, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK || response.Header.Get("Content-Encoding") != tc.encoding {
+				t.Fatalf("status=%d encoding=%q; want 200 %q", response.StatusCode, response.Header.Get("Content-Encoding"), tc.encoding)
+			}
+			var body io.Reader = response.Body
+			switch tc.encoding {
+			case "gzip":
+				if body, err = gzip.NewReader(response.Body); err != nil {
+					t.Fatal(err)
+				}
+			case "deflate":
+				if body, err = zlib.NewReader(response.Body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			frames := bufio.NewReader(body)
+			// A held-back frame fails at ctx's deadline.
+			next := func() string {
+				var frame strings.Builder
+				for {
+					line, err := frames.ReadString('\n')
+					if err != nil {
+						t.Fatalf("stream stalled or ended after %q: %v", frame.String(), err)
+					}
+					if line == "\n" {
+						return frame.String()
+					}
+					frame.WriteString(line)
+				}
+			}
+			if got := next(); got != "id: 0\nevent: cursor\ndata: {}\n" {
+				t.Fatalf("first frame=%q, want the cursor", got)
+			}
+			const heartbeat = "event: heartbeat\ndata: {}\n"
+			for i := int64(1); i <= 3; i++ {
+				live.publish(testCDCEvent(i))
+				got := next()
+				for got == heartbeat {
+					got = next()
+				}
+				if want := fmt.Sprintf("id: %d\nevent: session_updated\ndata: {", i); !strings.HasPrefix(got, want) {
+					t.Fatalf("frame=%q, want live event %d", got, i)
+				}
+			}
+			if got := next(); got != heartbeat {
+				t.Fatalf("idle frame=%q, want a heartbeat", got)
+			}
+		})
+	}
+}
+
+func TestLANManagerEventStreamOptInLeavesJSONUnchanged(t *testing.T) {
+	body := strings.Repeat(`{"id":"scratch-session"}`, 200)
+	remote := NewMobileLAN(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = io.WriteString(w, body)
+	}), "h_scratch", 0, discardLogger(), nil)
+	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
+	for _, accept := range []string{"gzip", "deflate", "identity"} {
+		get := func(optIn bool) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
+			req.Header.Set("Authorization", "Bearer test-password")
+			req.Header.Set("Accept-Encoding", accept)
+			if optIn {
+				req.Header.Set(remoteEventStreamCompressionHeader, "1")
+			}
+			recorder := httptest.NewRecorder()
+			remote.handler.ServeHTTP(recorder, req)
+			return recorder
+		}
+		without, with := get(false), get(true)
+		if !reflect.DeepEqual(with.Header(), without.Header()) || !bytes.Equal(with.Body.Bytes(), without.Body.Bytes()) {
+			t.Fatalf("%s: JSON changed with the event stream opt-in: headers %v vs %v", accept, with.Header(), without.Header())
+		}
+	}
+}
+
+func eventStreamClient(ctx context.Context, t *testing.T, router http.Handler, route string) (*http.Client, string) {
+	t.Helper()
+	remote := NewMobileLAN(router, "h_scratch", 0, discardLogger(), nil)
+	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
+	if route != "tunnel" {
+		handler := remote.handler
+		if route == "loopback" {
+			handler = router
+		}
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		transport := &http.Transport{DisableCompression: true}
+		t.Cleanup(transport.CloseIdleConnections)
+		return &http.Client{Transport: transport}, server.URL
+	}
+	port, err := remote.StartLoopback(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Stop(context.Background()) })
+	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws://127.0.0.1:%d%s", port, lanTunnelPath), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer test-password"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := websocket.NetConn(context.WithoutCancel(ctx), ws, websocket.MessageBinary)
+	t.Cleanup(func() { _ = conn.Close() })
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{
+		Protocols:          protocols,
+		DisableCompression: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return conn, nil
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}, "http://tunnel"
 }

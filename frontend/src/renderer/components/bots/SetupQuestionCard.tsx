@@ -26,7 +26,7 @@ function ChoiceBody({ letter, choice }: { letter: string; choice: Choice }) {
 			) : (
 				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
 					<span className={cn("flex size-4 items-center justify-center rounded border", choice.checked ? "border-foreground bg-foreground text-background" : "border-border")}>
-						{choice.checked ? <Check className="size-3" /> : null}
+						{choice.checked ? <Check className="size-icon-xs" /> : null}
 					</span>
 				</span>
 			)}

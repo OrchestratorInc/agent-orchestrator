@@ -3,13 +3,14 @@ package agentcreds
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Credential resolution for the local machine.
@@ -303,7 +304,7 @@ func claudeConfigDir(opts ResolveOptions) (string, error) {
 			var err error
 			home, err = os.UserHomeDir()
 			if err != nil {
-				return "", fmt.Errorf("agentcreds: resolve home directory: %w", err)
+				return "", errors.Errorf("agentcreds: resolve home directory: %w", err)
 			}
 		}
 		dir = filepath.Join(home, ".claude")

@@ -76,7 +76,7 @@ export function PullRequestChipContent({ href, repo, number }: { href: string; r
 	const Icon = state?.icon;
 	return (
 		<>
-			{Icon ? <Icon aria-hidden="true" className={cn("size-3.5 shrink-0 self-center", state.className)} /> : <GitHubMark className="size-3.5 shrink-0 self-center text-foreground" />}
+			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0 self-center", state.className)} /> : <GitHubMark className="size-icon-sm shrink-0 self-center text-foreground" />}
 			{repo ? <span className="font-normal text-muted-foreground">{repo}</span> : null}
 			<span>#{number}</span>
 			{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
@@ -106,7 +106,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 	return (
 		<div data-testid="pr-preview-card" className="flex flex-col gap-1.5 px-3 py-2.5">
 			<div className="flex items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-				<GitHubMark className="size-3.5 shrink-0 text-foreground" />
+				<GitHubMark className="size-icon-sm shrink-0 text-foreground" />
 				<a href={url} onClick={open} className="min-w-0 truncate hover:underline focus-visible:underline">{preview.repo}</a>
 			</div>
 			{preview.title ? (
@@ -115,7 +115,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 				</a>
 			) : null}
 			<div className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground tabular-nums">
-				<StateIcon aria-hidden="true" className={cn("size-3.5 shrink-0", state.className)} />
+				<StateIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
 				<span className={state.className}>{t(`prLink.state.${preview.state}`)}</span>
 				<span aria-hidden="true">·</span>
 				<span>#{preview.number}</span>
@@ -135,7 +135,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 				<div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-2 text-caption leading-4 text-muted-foreground tabular-nums">
 					{checks && ChecksIcon ? (
 						<span className="flex min-w-0 items-center gap-1.5">
-							<ChecksIcon aria-hidden="true" className={cn("size-3.5 shrink-0", checks.className)} />
+							<ChecksIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", checks.className)} />
 							<span className="truncate">{t(checks.labelKey)}</span>
 						</span>
 					) : <span />}

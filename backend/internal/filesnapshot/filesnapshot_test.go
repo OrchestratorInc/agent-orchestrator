@@ -605,6 +605,180 @@ func TestDeleteAllRemovesOnlyThatSessionsSnapshots(t *testing.T) {
 	}
 }
 
+func TestPrecomputeCleanReusesUntouchedAndRejectsMutations(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "wt", worktree)
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean: %v", err)
+	}
+	prepared, ok := ConsumePreparedClean(worktree)
+	if !ok || prepared == nil || prepared.Snapshot == "" {
+		t.Fatalf("ConsumePreparedClean = (%+v, %v), want valid prepared snapshot", prepared, ok)
+	}
+	if _, second := ConsumePreparedClean(worktree); second {
+		t.Fatal("second ConsumePreparedClean unexpectedly succeeded")
+	}
+	ref := Ref("s1", "turn-1")
+	if err := WriteRefs(ctx, prepared.Top, prepared.Snapshot, ref); err != nil {
+		t.Fatalf("WriteRefs: %v", err)
+	}
+	write(t, worktree, "a.txt", "changed\n")
+	write(t, worktree, "extra.txt", "extra\n")
+	restore, err := Plan(ctx, worktree, ref)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if err := restore.Apply(ctx); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if got := read(t, worktree, "a.txt"); got != "a\n" {
+		t.Fatalf("a.txt = %q, want original", got)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "extra.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("extra.txt survived restore: %v", err)
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(index): %v", err)
+	}
+	write(t, worktree, "staged.txt", "staged\n")
+	runGit(t, worktree, "add", "staged.txt")
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after index changed")
+	}
+
+	runGit(t, worktree, "commit", "-q", "-m", "staged")
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(head): %v", err)
+	}
+	write(t, worktree, "another.txt", "another\n")
+	runGit(t, worktree, "add", "another.txt")
+	runGit(t, worktree, "commit", "-q", "-m", "another")
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after HEAD changed")
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(invalidate): %v", err)
+	}
+	InvalidatePreparedClean(worktree)
+	if _, ok := ConsumePreparedClean(worktree); ok {
+		t.Fatal("ConsumePreparedClean succeeded after InvalidatePreparedClean")
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(tracked edit): %v", err)
+	}
+	entry, ok := ConsumePreparedClean(worktree)
+	if !ok || !entry.VerifyClean(ctx) {
+		t.Fatalf("VerifyClean on clean worktree = %v (consumed=%v), want true", ok && entry.VerifyClean(ctx), ok)
+	}
+	write(t, worktree, "a.txt", "unstaged edit\n")
+	if entry.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded after unstaged tracked file edit")
+	}
+	write(t, worktree, "a.txt", "a\n")
+	write(t, worktree, "notes.txt", "untracked before send\n")
+	if entry.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded with untracked file present")
+	}
+}
+
+func TestPrecomputeCleanAndVerifyCleanHandlePrunedObjects(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "-q", "-b", "wt", worktree)
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean: %v", err)
+	}
+	first, ok := ConsumePreparedClean(worktree)
+	if !ok || first == nil || first.Snapshot == "" {
+		t.Fatalf("ConsumePreparedClean = (%+v, %v), want valid entry", first, ok)
+	}
+	runGit(t, repo, "prune", "--expire=now")
+	if !first.MatchesUntouched() {
+		t.Fatal("MatchesUntouched returned false after git prune")
+	}
+	if snapshotCommitExists(ctx, first.Top, first.Snapshot) {
+		t.Fatalf("prepared snapshot %s still exists after git prune", first.Snapshot)
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean after prune: %v", err)
+	}
+	recreated, ok := ConsumePreparedClean(worktree)
+	if !ok || recreated == nil || !recreated.VerifyClean(ctx) {
+		t.Fatalf("recreated prepared snapshot invalid after prune: (%+v, %v)", recreated, ok)
+	}
+	ref := Ref("s1", "turn-pruned")
+	if err := WriteRefs(ctx, recreated.Top, recreated.Snapshot, ref); err != nil {
+		t.Fatalf("WriteRefs(recreated): %v", err)
+	}
+	write(t, worktree, "a.txt", "edited\n")
+	restore, err := Plan(ctx, worktree, ref)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if err := restore.Apply(ctx); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if got := read(t, worktree, "a.txt"); got != "a\n" {
+		t.Fatalf("a.txt = %q, want original", got)
+	}
+
+	write(t, worktree, "c.txt", "c\n")
+	runGit(t, worktree, "add", "c.txt")
+	runGit(t, worktree, "commit", "-q", "-m", "c")
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(c): %v", err)
+	}
+	pruned, ok := ConsumePreparedClean(worktree)
+	if !ok || pruned == nil {
+		t.Fatalf("ConsumePreparedClean(c) = (%+v, %v)", pruned, ok)
+	}
+	runGit(t, repo, "prune", "--expire=now")
+	if !pruned.MatchesUntouched() {
+		t.Fatal("MatchesUntouched returned false after git prune on commit c")
+	}
+	if pruned.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded after prepared commit was pruned")
+	}
+
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean(index-parent): %v", err)
+	}
+	missingParent, ok := ConsumePreparedClean(worktree)
+	if !ok || missingParent == nil {
+		t.Fatalf("ConsumePreparedClean(index-parent) = (%+v, %v)", missingParent, ok)
+	}
+	idxOID := gitOutput(t, worktree, "rev-parse", missingParent.Snapshot+"^2")
+	objPath := filepath.Join(repo, ".git", "objects", idxOID[:2], idxOID[2:])
+	if err := os.Chmod(objPath, 0o644); err != nil {
+		t.Fatalf("chmod index commit object: %v", err)
+	}
+	if err := os.Remove(objPath); err != nil {
+		t.Fatalf("remove index commit object: %v", err)
+	}
+	if !missingParent.MatchesUntouched() {
+		t.Fatal("MatchesUntouched returned false after removing index parent object")
+	}
+	if missingParent.VerifyClean(ctx) {
+		t.Fatal("VerifyClean succeeded after index parent commit was removed")
+	}
+	if err := PrecomputeClean(ctx, worktree); err != nil {
+		t.Fatalf("PrecomputeClean after missing index parent: %v", err)
+	}
+	rebuilt, ok := ConsumePreparedClean(worktree)
+	if !ok || rebuilt == nil || !rebuilt.VerifyClean(ctx) {
+		t.Fatalf("rebuilt prepared snapshot invalid after missing index parent: (%+v, %v)", rebuilt, ok)
+	}
+}
+
 func newRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { haptics } from "../haptics";
 import { Feather } from "../icons";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, space, touchTarget, type } from "../tokens";
@@ -38,14 +38,16 @@ export function ReportedArtifactRow({ sessionId, artifact, reportedAt }: { sessi
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const feedback = usePressFeedback("row");
-	const { currentHostId, sessions, getLastSyncAt } = useApp();
-	const listed = sessions?.find((session) => session.id === sessionId)?.artifacts;
-	const path = listedArtifactPath(listed, artifact.path);
-	// Re-read on each render: a new list (and so a new sync) re-renders the row.
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const reported = reportedAt ? Date.parse(reportedAt) : Number.NaN;
-	const listedSinceReport = Number.isFinite(reported) && getLastSyncAt() > reported;
+	const { path, unavailable } = useAppSelector((state) => {
+		const listed = state.sessions?.find((session) => session.id === sessionId)?.artifacts;
+		const resolved = listedArtifactPath(listed, artifact.path);
+		const listedSinceReport = Number.isFinite(reported) && state.getLastSyncAt() > reported;
+		return { path: resolved, unavailable: Boolean(listed && !resolved && listedSinceReport) };
+	}, (a, b) => a.path === b.path && a.unavailable === b.unavailable);
 
-	if (listed && !path && listedSinceReport) {
+	if (unavailable) {
 		return (
 			<View accessible accessibilityLabel={`Artifact ${artifact.name}. ${ARTIFACT_UNAVAILABLE}`} style={styles.row}>
 				<Feather name="file-text" size={iconSize.xs} color={t.textTertiary} />

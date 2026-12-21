@@ -207,7 +207,7 @@ describe("ChatAnnotationSummary", () => {
 		expect(remove).toHaveClass("absolute", "right-1", "top-1");
 		expect(remove.parentElement).toHaveClass("relative");
 		expect(screen.getByRole("button", { name: "selected text" }).parentElement?.parentElement).toHaveClass("pr-7");
-		expect(remove.querySelector("svg")).toHaveClass("size-3");
+		expect(remove.querySelector("svg")).toHaveClass("size-icon-xs");
 		expect(screen.getByRole("button", { name: "selected text" })).toBeDisabled();
 		await user.click(remove);
 		expect(onRemove).not.toHaveBeenCalled();
@@ -243,7 +243,7 @@ describe("ChatAnnotationSummary", () => {
 		const clear = screen.getByRole("button", { name: "Remove all annotations" });
 		expect(clear).toHaveClass("absolute", "right-1", "top-1/2", "-translate-y-1/2");
 		expect(clear.parentElement).toHaveClass("relative", "inline-flex");
-		expect(clear.querySelector("svg")).toHaveClass("size-3");
+		expect(clear.querySelector("svg")).toHaveClass("size-icon-xs");
 		expect(clear).toBeDisabled();
 		await userEvent.click(clear);
 		expect(onRemoveAll).not.toHaveBeenCalled();

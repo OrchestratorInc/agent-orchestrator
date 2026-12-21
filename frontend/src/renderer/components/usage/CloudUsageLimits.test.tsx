@@ -67,6 +67,32 @@ describe("CloudUsageLimits", () => {
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
+	it("shows an agy Google login's per-model quota after Claude", () => {
+		const agyId = "55555555-5555-4555-8555-555555555555";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ email: "claude@example.com" }),
+				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", plan: "Google AI Pro", isDefault: false }),
+			]}
+			limits={[
+				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
+					{ id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", usedPercent: 25, resetsAt: "2026-11-30T18:00:00Z" },
+					// Two models on a five-hour window keep their own names.
+					{ id: "agy:gemini-4-neon", label: "Gemini 4 Neon", usedPercent: 40, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
+					{ id: "agy:gemini-4-argon", label: "Gemini 4 Argon", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
+				] }),
+			]}
+		/>);
+
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
+		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
+		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
+	});
+
 	it("says when an account has no reading yet, and when its reading is old", () => {
 		const second = "33333333-3333-4333-8333-333333333333";
 		render(<CloudUsageLimits
@@ -128,5 +154,49 @@ describe("CloudUsageLimits", () => {
 		/>);
 		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+	});
+
+	it("shows pace projection and runs-out warning for fresh readings", () => {
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ email: "claude@example.com" })]}
+			limits={[reading({ observedAt: "2026-11-30T11:55:00Z", windows: [
+				{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
+				{ id: "seven_day", label: "Weekly", usedPercent: 25, durationMinutes: 10080, resetsAt: "2026-12-04T00:00:00Z" },
+			] })]}
+		/>);
+		expect(screen.getByText("At this pace it runs out in 1h 55m")).toBeInTheDocument();
+		expect(screen.getByText("At this pace: about 50% used by the reset")).toBeInTheDocument();
+	});
+
+	it("hides pace projection when the reading is stale, reset, signed out, or limited", () => {
+		const staleId = "33333333-3333-4333-8333-333333333333";
+		const signedOutId = "66666666-6666-4666-8666-666666666666";
+		const limitedId = "77777777-7777-4777-8777-777777777777";
+		const resetId = "88888888-8888-4888-8888-888888888888";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ id: staleId, email: "stale@example.com" }),
+				account({ id: signedOutId, email: "signedout@example.com", isDefault: false, validationState: "invalid" }),
+				account({ id: limitedId, email: "limited@example.com", isDefault: false }),
+				account({ id: resetId, email: "reset@example.com", isDefault: false }),
+			]}
+			limits={[
+				reading({ accountId: staleId, observedAt: "2026-11-30T09:00:00Z", windows: [
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
+				] }),
+				reading({ accountId: signedOutId, observedAt: "2026-11-30T11:55:00Z", windows: [
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
+				] }),
+				reading({ accountId: limitedId, status: "rejected", limitedUntil: "2026-11-30T14:00:00Z", observedAt: "2026-11-30T11:55:00Z", windows: [
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T14:55:00Z" },
+				] }),
+				reading({ accountId: resetId, observedAt: "2026-11-30T11:55:00Z", windows: [
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 50, durationMinutes: 300, resetsAt: "2026-11-30T11:58:00Z" },
+				] }),
+			]}
+		/>);
+		expect(screen.queryByText(/At this pace/)).not.toBeInTheDocument();
 	});
 });

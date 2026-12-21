@@ -96,7 +96,7 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&prURL, "url", "", "Full URL of the tracked pull request (required)")
 	cmd.Flags().StringVar(&expectedHeadSHA, "expected-head-sha", "", "Head commit SHA reviewed and approved for merge (required)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -135,7 +135,7 @@ func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 

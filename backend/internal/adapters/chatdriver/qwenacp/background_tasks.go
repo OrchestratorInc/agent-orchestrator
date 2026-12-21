@@ -3,12 +3,12 @@ package qwenacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -175,8 +175,11 @@ var errTaskMethodsUnavailable = errors.New("qwen code task methods are unavailab
 func callTaskMethod(ctx context.Context, conn *acpsdk.ClientSideConnection, method string, params, result any) error {
 	raw, err := conn.CallExtension(ctx, method, params)
 	var rpcErr *acpsdk.RequestError
-	if errors.As(err, &rpcErr) && (rpcErr.Code == -32601 || rpcErr.Code == -32602) {
-		return errTaskMethodsUnavailable
+	if errors.As(err, &rpcErr) {
+		data, _ := rpcErr.Data.(map[string]any)
+		if rpcErr.Code == -32601 || (rpcErr.Code == -32602 && data["errorKind"] == "unsupported_operation") {
+			return errTaskMethodsUnavailable
+		}
 	}
 	if err != nil {
 		return err

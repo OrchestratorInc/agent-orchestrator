@@ -1,9 +1,9 @@
 import { recordArtifactOpened } from "../lib/opened-artifacts";
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
@@ -12,10 +12,10 @@ import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifa
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
-import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
+import { commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "../lib/artifact-frame-cache";
 import { ArtifactScrollMemory, ArtifactScrollMemoryContext, useArtifactScrollRestore } from "../lib/artifact-scroll-memory";
 import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, useArtifactZoomTarget, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
@@ -25,6 +25,7 @@ import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { useHasChatSurface } from "../lib/chat-context-bus";
 import { mediaPlaybackKey } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { useUiStore, type RememberedArtifactsView, type ScrollPosition } from "../stores/ui-store";
@@ -33,11 +34,15 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ShareArtifactButton, useHostShareLinks, useReconciledShareLinks, useShareAvailable } from "./ShareArtifactPopover";
-import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind } from "./artifact-comments/ArtifactComments";
-import { ARTIFACT_VIEW_IN_CHAT_EVENT, LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
-import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
+import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind, localCommentsPickable } from "./artifact-comments/ArtifactComments";
+import { LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
+import { ArtifactChatDock, DAEMON_SEND_MAX_BYTES, daemonSessionSender } from "./artifact-comments/ArtifactChatDock";
+import { closeOneNoteLayer } from "./artifact-comments/ArtifactNoteBox";
+import { ArtifactOverlayContext, overlayInside } from "./artifact-comments/artifact-overlay";
+import { ArtifactBarContext, useArtifactBar } from "./artifact-comments/artifact-bar";
+import type { ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
+import { ArtifactPageFeedback } from "./ArtifactPageFeedback";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFindScope } from "./ArtifactFindScope";
@@ -49,8 +54,9 @@ import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
-import { FileAnnotationComposer, PanelMessage, RetryButton } from "./WorkspaceDiffView";
+import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
+import { artifactRenameContext, listArtifactPaths, type ListedArtifactPaths } from "../lib/artifact-note-paths";
 
 export type ArtifactOpenRequest = { feedback?: boolean; key: number; path: string };
 
@@ -203,9 +209,9 @@ const ZOOM_CONTROLS_IDLE_MS = 1_500;
  * buttons or the shortcuts), when the pointer nears the bottom edge (over a
  * local framed page, the page reports that through the controller), and when
  * the pointer reaches its own spot, then fades out once idle. Hover or
- * keyboard focus keeps it up.
+ * keyboard focus keeps it up. With a file's comment `threads`, it always shows.
  */
-function ArtifactZoomControls({ controller }: { controller: ArtifactZoomController }) {
+function ArtifactZoomControls({ controller, endRef, startRef, threads = false }: { controller: ArtifactZoomController; endRef?: (node: HTMLElement | null) => void; startRef?: (node: HTMLElement | null) => void; threads?: boolean }) {
 	const { t } = useTranslation();
 	const { available, zoom } = useArtifactZoomState(controller);
 	const toolbarRef = useRef<HTMLDivElement>(null);
@@ -234,8 +240,8 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 			unsubscribe();
 		};
 	}, [available, controller, reveal]);
-	if (!available) return null;
-	const visible = shown || held;
+	if (!available && !threads) return <span hidden ref={startRef} />;
+	const visible = shown || held || threads;
 	const release = () => {
 		setHeld(false);
 		reveal();
@@ -274,16 +280,23 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 			ref={toolbarRef}
 			role="group"
 		>
-			{button(controls[0])}
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant="quiet">
-						{Math.round(zoom * 100)}%
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent side="top">{t("artifacts.resetZoom")}</TooltipContent>
-			</Tooltip>
-			{button(controls[1])}
+			<span className="contents" ref={startRef} />
+			{available ? (
+				<>
+					{threads ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
+					{button(controls[0])}
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant="quiet">
+								{Math.round(zoom * 100)}%
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="top">{t("artifacts.resetZoom")}</TooltipContent>
+					</Tooltip>
+					{button(controls[1])}
+				</>
+			) : null}
+			<span className="contents" ref={endRef} />
 		</div>
 	);
 }
@@ -349,24 +362,17 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 	));
 }
 
-// Full screen covers the whole app window; Markdown keeps its shared reading layout.
-const FULLSCREEN_FRAME_CLASS =
-	"fixed inset-0 z-overlay flex flex-col bg-background outline-none";
-// The window's macOS traffic lights sit over the overlay's header unless the
-// window itself is full screen.
-const FULLSCREEN_MAC_HEADER_CLASS = "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html[data-native-fullscreen]_&]:min-h-9 [html[data-native-fullscreen]_&]:pl-1";
+const FULLSCREEN_FRAME_CLASS = "fixed inset-0 z-overlay flex flex-col bg-background outline-none";
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
+/** Editors that take Escape themselves. */
+const FULLSCREEN_ESCAPE_OWNERS = "[data-artifact-comment-ui] :is(form, textarea), [data-artifact-note-box], .cm-search, .cm-tooltip-autocomplete";
+const FULLSCREEN_PORTAL_TARGETS = "[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
 
-/**
- * The open artifact's viewer, in the inspector or full screen. It renders
- * into one node that moves between its inspector slot and a window overlay,
- * so an edit in progress survives the switch. Escape leaves full screen, also
- * from inside a framed page, whose keys main reports.
- */
 function ArtifactViewerFrame({
 	children,
 	fullscreen,
 	label,
+	notesKey,
 	onEngagedChange,
 	onExitFullscreen,
 	onKeyDown,
@@ -374,10 +380,10 @@ function ArtifactViewerFrame({
 	children: ReactNode;
 	fullscreen: boolean;
 	label: string;
-	/** Told whether the viewer is under the pointer or holds focus, also inside a framed page. */
+	/** The open file's notes: Escape closes their box, shown note and comment mode before full screen. */
+	notesKey?: string;
 	onEngagedChange?: (engaged: boolean) => void;
 	onExitFullscreen: () => void;
-	/** Keys pressed with focus in the viewer, which stays the same node in and out of full screen. */
 	onKeyDown?: (event: KeyboardEvent) => void;
 }) {
 	const [frame] = useState(() => {
@@ -387,7 +393,12 @@ function ArtifactViewerFrame({
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
 	const switchedRef = useRef(false);
-	useLayoutEffect(() => () => frame.remove(), [frame]);
+	// Boxes go inside full screen, so they show over it and move with it.
+	const overlay = useMemo(() => (fullscreen ? overlayInside(frame, frame) : null), [frame, fullscreen]);
+	useLayoutEffect(() => () => {
+		parkArtifactFramesInside(frame);
+		frame.remove();
+	}, [frame]);
 	useEffect(() => {
 		if (!onKeyDown) return;
 		frame.addEventListener("keydown", onKeyDown);
@@ -402,7 +413,6 @@ function ArtifactViewerFrame({
 			// A DOM without :hover support starts unhovered.
 		}
 		let reported: boolean | undefined;
-		// A framed page that takes focus leaves the iframe as this document's activeElement.
 		const update = () => {
 			const engaged = hovered || frame.contains(document.activeElement);
 			if (engaged === reported) return;
@@ -411,7 +421,6 @@ function ArtifactViewerFrame({
 		};
 		const enter = () => { hovered = true; update(); };
 		const leave = () => { hovered = false; update(); };
-		// Focus settles after focusout and window blur, so read it a tick later.
 		const later = () => window.setTimeout(update, 0);
 		frame.addEventListener("pointerenter", enter);
 		frame.addEventListener("pointerleave", leave);
@@ -431,36 +440,48 @@ function ArtifactViewerFrame({
 	useLayoutEffect(() => {
 		frame.className = fullscreen ? FULLSCREEN_FRAME_CLASS : INLINE_FRAME_CLASS;
 		if (fullscreen) {
-			// A dialog role also hides the native Browser view and gives the
-			// overlay solid surfaces in a translucent window.
 			frame.setAttribute("role", "dialog");
 			frame.setAttribute("aria-modal", "true");
 			frame.setAttribute("aria-label", label);
 			frame.dataset.state = "open";
-			document.body.append(frame);
+			frame.dataset.artifactFullscreen = "";
+			moveElement(document.body, frame);
 		} else {
-			for (const name of ["role", "aria-modal", "aria-label", "data-state"]) frame.removeAttribute(name);
-			slotRef.current?.append(frame);
+			for (const name of ["role", "aria-modal", "aria-label", "data-state", "data-artifact-fullscreen"]) frame.removeAttribute(name);
+			if (slotRef.current) moveElement(slotRef.current, frame);
 		}
-		// Moving the node drops focus; after a switch it lands on the frame.
+		commitArtifactFramesInside(frame);
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
 	}, [frame, fullscreen, label]);
 	useEffect(() => {
 		if (!fullscreen) return;
-		// Escape from a menu or dialog opened over the artifact is theirs.
-		const onKeyDown = (event: KeyboardEvent) => {
+		const onEscape = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest(FULLSCREEN_ESCAPE_OWNERS)) return;
+			const closed = closeOneNoteLayer(frame, notesKey);
+			if (!closed && target?.closest("[data-artifact-comment-ui]")) return;
 			event.preventDefault();
-			onExitFullscreen();
+			if (!closed) onExitFullscreen();
 		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [frame, fullscreen, onExitFullscreen]);
+		const onFocusIn = (event: FocusEvent) => {
+			const target = event.target;
+			if (!(target instanceof Node) || frame.contains(target)) return;
+			if (target instanceof Element && target.closest(FULLSCREEN_PORTAL_TARGETS)) return;
+			frame.focus({ preventScroll: true });
+		};
+		document.addEventListener("keydown", onEscape);
+		document.addEventListener("focusin", onFocusIn);
+		return () => {
+			document.removeEventListener("keydown", onEscape);
+			document.removeEventListener("focusin", onFocusIn);
+		};
+	}, [frame, fullscreen, notesKey, onExitFullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
 		<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
-			{createPortal(children, frame)}
+			{createPortal(<ArtifactOverlayContext.Provider value={overlay}>{children}</ArtifactOverlayContext.Provider>, frame)}
 		</div>
 	);
 }
@@ -476,7 +497,6 @@ function ArtifactViewerBody({
 	artifactRoot,
 	cloud = false,
 	cloudVersions,
-	commentButton = false,
 	onAccessRefused,
 	feedbackRequestKey,
 	initialEditing,
@@ -505,8 +525,6 @@ function ArtifactViewerBody({
 	cloud?: boolean;
 	/** A cloud file's versions, kept by the control plane. */
 	cloudVersions?: CloudArtifactVersions;
-	/** The header shows the local Comments button, so selecting the file's text comments only in comment mode. */
-	commentButton?: boolean;
 	/** Saves an edit to the control plane, for a cloud file. */
 	save?: ArtifactSave;
 	/** Takes a fresh access link for a cloud file whose link was refused. */
@@ -534,12 +552,15 @@ function ArtifactViewerBody({
 	menuActions: ArtifactMenuActions;
 }) {
 	const restore = useRestoreArtifactVersion({ cloud: cloudVersions, hostId, path: artifact.path, rawUrl: artifact.rawUrl, sessionId });
+	const identity = useArtifactIdentity(artifact);
 	const previewing = previewVersion !== null;
 	const media = fileMediaKind(artifact.path);
 	// Another host's page has no inline origin here; it is framed from its proxy's artifact origin, sandboxed.
 	const remotePage = artifact.kind === "html" && hostId && hostId !== LOCAL_HOST ? artifact.rawUrl : undefined;
 	const page = remotePage ?? (artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined);
 	const showingPage = Boolean(page) && !htmlSource && !previewing;
+	// The bar's threads are the live file's: hidden under an older version or the page, it keeps them to itself.
+	const bar = useArtifactBar();
 	// An error from one version's restore does not belong to the next one looked at.
 	const resetRestore = restore.reset;
 	useEffect(() => resetRestore(), [previewVersion, resetRestore]);
@@ -555,9 +576,11 @@ function ArtifactViewerBody({
 			<div className="relative min-h-0 min-w-0 flex-1">
 				{/* A hidden video or audio file would go on playing under the version shown. */}
 				{previewing && media ? null : <div className={cn("h-full", (previewing || showingPage) && "hidden")}>
+					<ArtifactBarContext.Provider value={previewing || showingPage ? null : bar}>
 					<ArtifactZoomContext.Provider value={previewing || showingPage ? null : zoomController}>
 					<ArtifactFileView
 						active={active}
+						artifact={identity}
 						artifactName={artifact.name}
 						initialEditing={initialEditing}
 						artifactRoot={artifactRoot}
@@ -572,7 +595,6 @@ function ArtifactViewerBody({
 						noFeedback={noFeedback}
 						published={published}
 						commentsElsewhere={showingPage}
-						commentButton={commentButton && !previewing && !htmlSource}
 						save={save}
 						sendMessage={sendMessage}
 						sessionId={sessionId}
@@ -581,19 +603,20 @@ function ArtifactViewerBody({
 						onEditingChange={onEditingChange}
 					/>
 					</ArtifactZoomContext.Provider>
+					</ArtifactBarContext.Provider>
 				</div>}
 				{showingPage && page && noFeedback ? (
 					<ArtifactZoomContext.Provider value={zoomController}>
 						{remotePage ? (
-							<HostArtifactPageFrame key={`${page}:${artifact.updatedAt}`} title={artifact.name} url={page} />
+							<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 						) : (
-							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />
+							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 						)}
 					</ArtifactZoomContext.Provider>
 				) : showingPage && page ? (
 					<ArtifactZoomContext.Provider value={zoomController}>
 						<ArtifactPageFeedback
-							active={active}
+							artifact={identity}
 							feedbackRequestKey={feedbackRequestKey}
 							hostId={hostId}
 							menuActions={menuActions}
@@ -605,9 +628,9 @@ function ArtifactViewerBody({
 							sessionId={sessionId}
 						>
 							{remotePage ? (
-								<HostArtifactPageFrame key={`${page}:${artifact.updatedAt}`} title={artifact.name} url={page} />
+								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 							) : (
-								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />
+								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 							)}
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
@@ -635,90 +658,34 @@ function ArtifactViewerBody({
 	);
 }
 
-/**
- * A rendered page with whole-file feedback for its worker, for an HTML
- * artifact shown as its page. The framed page is in another origin, so
- * feedback is on the file, not a selection in it.
- */
-function ArtifactPageFeedback({
-	active = true,
-	children,
-	feedbackRequestKey,
-	hostId,
-	menuActions,
-	name,
-	onFeedbackRequestConsumed,
-	path,
-	published = false,
-	noFeedback = false,
-	sendMessage,
-	sessionId,
-}: {
-	/** False while the view is hidden: it then holds no chat focus, so the chat sends none of its comments. */
-	active?: boolean;
-	children: ReactNode;
-	feedbackRequestKey?: number;
-	hostId?: string;
-	/** The header's file menu, which takes the feedback action. */
-	menuActions: ArtifactMenuActions;
-	name: string;
-	onFeedbackRequestConsumed?: (key: number) => void;
-	path: string;
-	/** The page has a published link: its comments are the published ones, and feedback here goes straight to the agent. */
-	published?: boolean;
-	/** Offers no feedback to the worker, as for an archived session's files. */
-	noFeedback?: boolean;
-	/** Sends feedback to the worker; without it feedback goes through the daemon. */
-	sendMessage?: (message: string) => Promise<void>;
-	sessionId: string;
-}) {
-	const { t } = useTranslation();
-	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
-	// An unpublished page's comments, on its elements or the whole file, wait with the file's others until sent.
-	const local = !published && !noFeedback;
-	const queue = useArtifactCommentQueue({ focused: active && local, hostId, name, path, sendMessage, sessionId });
-	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
-	const pageRef = useRef<HTMLDivElement>(null);
-	// Comment mode ends with the page.
-	const queueKey = queue.key;
-	useEffect(() => () => {
-		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
-	}, [queueKey]);
-	const begin = annotation.begin;
-	useEffect(() => {
-		if (feedbackRequestKey === undefined) return;
-		if (!noFeedback) begin({ path, side: "file", surface: "focused" });
-		onFeedbackRequestConsumed?.(feedbackRequestKey);
-	}, [feedbackRequestKey, onFeedbackRequestConsumed, path]);
-	const feedbackLabel = t("files.addFeedback");
-	useLayoutEffect(() => {
-		if (noFeedback) return;
-		menuActions.current = [{ id: "feedback", label: feedbackLabel, icon: <MessageSquarePlus aria-hidden="true" />, onSelect: () => begin({ path, side: "file", surface: "focused" }) }];
-		return () => { menuActions.current = []; };
-	}, [begin, feedbackLabel, menuActions, noFeedback, path]);
-	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null && item.element == null);
-	return (
-		<div className="relative flex h-full min-h-0 flex-col">
-			{target && !noFeedback ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
-			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
-			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
-			{local ? <LocalArtifactCommentsBar queue={queue} /> : null}
-		</div>
-	);
+/** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
+const ListedArtifactPathsContext = createContext<ListedArtifactPaths>({ paths: new Set(), renamedFrom: new Map() });
+
+/** Kept the same object while the artifact's identity and version are unchanged. */
+function useArtifactIdentity(artifact: SessionArtifact): ArtifactIdentity {
+	const listed = useContext(ListedArtifactPathsContext);
+	const context = artifactRenameContext(artifact, listed);
+	const previousPaths = context.previousPaths.join("\u0000");
+	const pathShared = context.pathShared;
+	return useMemo(() => ({
+		id: artifact.id,
+		previousPaths: previousPaths ? previousPaths.split("\u0000") : [],
+		version: artifact.updatedAt,
+		...(pathShared ? { pathShared } : {}),
+	}), [artifact.id, artifact.updatedAt, pathShared, previousPaths]);
 }
 
 /**
  * A remote host's HTML artifact, framed from its loopback proxy's artifact origin in an opaque
  * sandbox, as a Cloud page is. The frame zooms itself, from the viewer's buttons and shortcuts.
  */
-function HostArtifactPageFrame({ title, url }: { title: string; url: string }) {
+function HostArtifactPageFrame({ cacheGroup, cacheKey, hostId, path, sessionId, title, url }: { cacheGroup: string; cacheKey: string; hostId?: string; path: string; sessionId: string; title: string; url: string }) {
 	const { zoom } = useArtifactZoomTarget();
-	return <CloudArtifactFrame source="host" title={title} url={url} zoom={zoom} />;
+	return <CloudArtifactFrame cacheGroup={cacheGroup} cacheKey={cacheKey} owner={{ sessionId, path, hostId }} source="host" title={title} url={url} zoom={zoom} />;
 }
 
 /** A cloud session's HTML artifact, framed from the control plane. */
 function CloudHtmlArtifactView({
-	active,
 	artifact,
 	feedbackRequestKey,
 	menuActions,
@@ -731,8 +698,6 @@ function CloudHtmlArtifactView({
 	sessionId,
 	url,
 }: {
-	/** False while the view is hidden. */
-	active: boolean;
 	artifact: SessionArtifact;
 	feedbackRequestKey?: number;
 	/** The header's file menu, which takes the feedback action. */
@@ -752,9 +717,10 @@ function CloudHtmlArtifactView({
 	// The page is in the control plane's opaque origin, so the frame itself
 	// zooms: from the viewer's buttons and shortcuts, not a pinch inside it.
 	const { zoom } = useArtifactZoomTarget();
+	const identity = useArtifactIdentity(artifact);
 	return (
 		<ArtifactPageFeedback
-			active={active}
+			artifact={identity}
 			feedbackRequestKey={feedbackRequestKey}
 			menuActions={menuActions}
 			noFeedback={noFeedback}
@@ -765,7 +731,7 @@ function CloudHtmlArtifactView({
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
-			<CloudArtifactFrame onAccessRefused={onAccessRefused} onNavigate={onNavigate} title={artifact.name} url={url} zoom={zoom} />
+			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={url} zoom={zoom} />
 		</ArtifactPageFeedback>
 	);
 }
@@ -809,10 +775,13 @@ export function SessionArtifactsView({
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
 			(artifact.kind === "html" && (cloud || (artifact.rawUrl && (artifact.inlineUrl || remote))))
-			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl)),
+			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl))
+			|| (!cloud && fileMediaKind(artifact.path) === "video" && Boolean(artifact.rawUrl)),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts, cloud, remote]);
 	const uiKey = sessionUiKey(session.id, hostId);
+	// A session with no chat box beside its artifacts (one in a terminal) gets the dock inline too.
+	const hasChatSurface = useHasChatSurface(uiKey);
 	// The view is keyed per session and mounts again with each return to the
 	// tab or the session, so it starts as it was left, from the first frame.
 	const [initial] = useState(() => initialArtifactsView(
@@ -829,6 +798,11 @@ export function SessionArtifactsView({
 	const [editingPath, setEditingPath] = useState<string | null>(null);
 	// Share hides while the open file is being edited.
 	const [editingFile, setEditingFile] = useState(false);
+	// The zoom bar's slots on either side, where the open file's comment threads put their controls.
+	const [barStart, setBarStart] = useState<HTMLElement | null>(null);
+	const [barEnd, setBarEnd] = useState<HTMLElement | null>(null);
+	const [barThreads, setBarThreads] = useState(false);
+	const bar = useMemo(() => ({ start: barStart, end: barEnd, setThreads: setBarThreads }), [barEnd, barStart]);
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(initial.htmlSource ? initial.path : null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
@@ -884,6 +858,7 @@ export function SessionArtifactsView({
 		if (!cloudOrgId) throw new Error(t("files.feedbackError"));
 		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message });
 	}, [cloudClient, cloudOrgId, session.id, t]);
+	const dockSend = useMemo(() => (cloud ? sendCloudFeedback : daemonSessionSender(session.id, hostId, t("remote.sendFailed"))), [cloud, hostId, sendCloudFeedback, session.id, t]);
 
 	// History and comments are per file: opening another one starts on its live
 	// content, comments closed. The
@@ -960,12 +935,6 @@ export function SessionArtifactsView({
 		};
 	}, [reportEngaged, zoomController]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
-	// View in chat, from the sent-comments notice, needs the chat beside the viewer.
-	useEffect(() => {
-		if (!fullscreen) return;
-		window.addEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
-		return () => window.removeEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
-	}, [exitFullscreen, fullscreen]);
 	// A file left open whose session's list was still loading on return, until the list settles.
 	const untilListed = useRef(Boolean(initial.untilListed));
 	useEffect(() => {
@@ -976,6 +945,7 @@ export function SessionArtifactsView({
 		untilListed.current = false;
 		setEditingPath(null);
 		setHtmlSourcePath(null);
+		setPreviewVersion(null);
 		setSelectedPath(request.path);
 		setAwaitedPath(request.path);
 	}, [request]);
@@ -983,6 +953,10 @@ export function SessionArtifactsView({
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.
 	const listed = selectedPath === null ? undefined : artifactAtPath(artifacts, selectedPath);
+	const listedPaths = useMemo(() => listArtifactPaths(artifacts), [artifacts]);
+	// Notes on a file renamed while it was not open take the name it has now.
+	const notesHost = cloud ? undefined : hostId;
+	useEffect(() => useArtifactCommentsStore.getState().follow(session.id, notesHost, artifacts), [artifacts, notesHost, session.id]);
 	// The awaited file is listed once the lookup finds it, under its own path
 	// or, renamed since the link was written, under a new one.
 	if (awaitedPath !== null && listed) setAwaitedPath(null);
@@ -1086,10 +1060,6 @@ export function SessionArtifactsView({
 	// Only the cards in view and near it are built; the list itself scrolls.
 	const grid = useVirtualGridRows(listedArtifacts.length);
 	if (selected) {
-		const fullscreenLabel = t(fullscreen ? "common.returnToPanel" : "common.maximize");
-		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
-		// The page also opens in the session's Browser, the same target as
-		// `ao preview` on its path; full screen is left first since it covers it.
 		const browserUrl = openInBrowser && !cloud && previewVersion === null ? selected.previewUrl : undefined;
 		// Comments: a published Markdown or HTML file, for whoever sees its Publish button (its owner).
 		const shareOwner = !editingFile && !session.cloud?.shared && (!session.cloud || cloudOwner);
@@ -1098,22 +1068,28 @@ export function SessionArtifactsView({
 		const commentsSlug = shareOwner && shareAvailable && commentsKind && publishedUrl ? sharedArtifactLinkId(publishedUrl) : null;
 		const showingComments = commentsOpen && commentsSlug !== null && commentsKind !== null && previewVersion === null && !showingHtmlSource;
 		const commentsCover = showingComments && commentsShownFor === commentsSlug;
-		// Not published: the button that turns comment mode on, which selecting the file's text then needs.
-		const localCommentButton = !commentsSlug && commentsKind !== null && !archived && !editingFile && previewVersion === null && !showingHtmlSource;
+		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
+		const localCommentButton = !commentsSlug && commentsKind !== null && localCommentsPickable(selected.path) && !archived && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
-			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
+			<ArtifactBarContext.Provider value={bar}>
+			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
-				<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1", fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS)}>
-					<Button
-						aria-label={t("artifacts.back")}
-						onClick={() => setSelectedPath(null)}
-						size="icon-sm"
-						type="button"
-						variant="ghost"
-					>
-						<ChevronLeft aria-hidden="true" className="size-icon-sm" />
-					</Button>
-					<ArtifactActionsMenu artifact={selected} viewingHistoricalVersion={previewVersion !== null} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
+				<div
+					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"
+					data-artifact-fullscreen-header={fullscreen ? "" : undefined}
+				>
+					{fullscreen ? null : (
+						<Button
+							aria-label={t("artifacts.back")}
+							onClick={() => setSelectedPath(null)}
+							size="icon-sm"
+							type="button"
+							variant="ghost"
+						>
+							<ChevronLeft aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					)}
+					<ArtifactActionsMenu artifact={selected} viewingHistoricalVersion={previewVersion !== null} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} notesPathShared={artifactRenameContext(selected, listedPaths).pathShared} session={session}>
 						<ArtifactViewMenuItems
 							fileActions={fileMenuActions}
 							history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
@@ -1125,7 +1101,7 @@ export function SessionArtifactsView({
 					</ArtifactActionsMenu>
 					{/* The name sizes to its text; the rest of the row stays empty. */}
 					<div aria-hidden="true" className="min-w-0 flex-1" />
-					<div className="flex shrink-0 items-center gap-0.5">
+					<div className={cn("flex shrink-0 items-center gap-0.5", fullscreen && "gap-1")}>
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}
@@ -1168,22 +1144,22 @@ export function SessionArtifactsView({
 							/>
 						) : localCommentButton ? (
 							// Not published: comments wait here, for this session's agent, until sent.
-							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
+							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} />
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
-									aria-label={fullscreenLabel}
+									aria-label={t(fullscreen ? "common.returnToPanel" : "common.maximize")}
 									aria-pressed={fullscreen}
-									onClick={() => { if (cloud) pinned.refresh(); setFullscreen((current) => !current); }}
+									onClick={() => { if (cloud && !fullscreen) pinned.refresh(); setFullscreen((current) => !current); }}
 									size="icon-sm"
 									type="button"
 									variant="quiet"
 								>
-									<FullscreenIcon aria-hidden="true" className="size-icon-sm" />
+									{fullscreen ? <Minimize2 aria-hidden="true" className="size-icon-sm" /> : <Maximize2 aria-hidden="true" className="size-icon-sm" />}
 								</Button>
 							</TooltipTrigger>
-							<TooltipContent side="bottom">{fullscreenLabel}</TooltipContent>
+							<TooltipContent side="bottom">{t(fullscreen ? "common.returnToPanel" : "common.maximize")}</TooltipContent>
 						</Tooltip>
 					</div>
 				</div>
@@ -1198,8 +1174,8 @@ export function SessionArtifactsView({
 						)
 					) : cloud && selected.kind === "html" && !showingHtmlSource && previewVersion === null ? (
 						<ArtifactZoomContext.Provider value={zoomController}>
+							<ListedArtifactPathsContext.Provider value={listedPaths}>
 							<CloudHtmlArtifactView
-								active={active}
 								artifact={selected}
 								noFeedback={archived}
 								feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
@@ -1212,9 +1188,11 @@ export function SessionArtifactsView({
 								sessionId={session.id}
 								url={selected.rawUrl!}
 							/>
+							</ListedArtifactPathsContext.Provider>
 						</ArtifactZoomContext.Provider>
 					) : (
 						<ArtifactScrollMemoryContext.Provider value={showingPage && !remote ? scrollMemory : null}>
+						<ListedArtifactPathsContext.Provider value={listedPaths}>
 						<ArtifactViewerBody
 							active={active}
 							artifact={selected}
@@ -1223,7 +1201,6 @@ export function SessionArtifactsView({
 							artifactRoot={cloud ? pinned.root : undefined}
 							cloud={cloud}
 							cloudVersions={cloud ? cloudVersions : undefined}
-							commentButton={localCommentButton}
 							onAccessRefused={cloud ? accessRefused : undefined}
 							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 							hostId={hostId}
@@ -1241,10 +1218,11 @@ export function SessionArtifactsView({
 							zoomController={zoomController}
 							menuActions={fileMenuActions}
 						/>
+						</ListedArtifactPathsContext.Provider>
 						</ArtifactScrollMemoryContext.Provider>
 					)}
 					{showingComments && commentsSlug && commentsKind ? (
-						<div className={cn("absolute inset-0 bg-background", !commentsCover && "invisible")} data-testid="artifact-comments-layer">
+						<div className={cn("absolute inset-0 bg-background", !commentsCover && "invisible")} data-artifact-comment-ui="" data-testid="artifact-comments-layer">
 							<ArtifactCommentsWorkspace
 								kind={commentsKind}
 								mediaKey={mediaPlaybackKey(session.id, selected.path, hostId)}
@@ -1257,10 +1235,17 @@ export function SessionArtifactsView({
 							/>
 						</div>
 					) : null}
-					<ArtifactZoomControls controller={zoomController} />
+					<ArtifactZoomControls controller={zoomController} endRef={setBarEnd} startRef={setBarStart} threads={barThreads} />
 					</ArtifactFindScope>
 				</div>
+				{/* Full screen hides the session's chat, and a session in a terminal has none: its notes
+				    and a line to the agent come along. */}
+				{/* Only where the file takes notes for the agent: not while its published comments are here. */}
+				{(fullscreen || !hasChatSurface) && owner && !archived && !commentsSlug ? (
+					<ArtifactChatDock hostId={hostId} maxBytes={cloud ? undefined : DAEMON_SEND_MAX_BYTES} onOpenSession={fullscreen ? exitFullscreen : undefined} send={dockSend} sessionId={session.id} />
+				) : null}
 			</ArtifactViewerFrame>
+			</ArtifactBarContext.Provider>
 		);
 	}
 
@@ -1289,8 +1274,9 @@ export function SessionArtifactsView({
 						return (
 							<ArtifactGalleryCard
 								key={artifact.path}
+								panelVisible={active}
 								row={row}
-								previewLive={livePreviewPaths.has(artifact.path)}
+								previewLive={active && livePreviewPaths.has(artifact.path)}
 								// Every card here belongs to this session, so only its time shows.
 								context=""
 								onPreview={() => openArtifact(artifact)}
@@ -1298,6 +1284,7 @@ export function SessionArtifactsView({
 								actions={artifact.bundle ? null : <ArtifactActionsMenu
 									artifact={artifact}
 									hostId={hostId}
+									notesPathShared={artifactRenameContext(artifact, listedPaths).pathShared}
 									session={session}
 									iconOnly
 									variant="sidebar"

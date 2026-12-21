@@ -6,8 +6,16 @@ import os from "node:os";
 import path from "node:path";
 import { app, shell } from "electron";
 import crypto from "node:crypto";
+import {
+	AGY_LOOPBACK_PATH,
+	AGY_OAUTH_CLIENT_ID,
+	AGY_OAUTH_SCOPES,
+	agyLoopbackRedirect,
+	buildAgyAuthorizeUrl,
+} from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
 
@@ -120,40 +128,21 @@ export async function firstExecutable(name: string, dirs: readonly string[]): Pr
 // by version managers (nvm, asdf) that neither the inherited PATH nor the static
 // list above can know. Bounded by a hard timeout so a slow or prompting shell
 // can never hang the login flow; any failure just falls through to "not found".
-function resolveViaLoginShell(name: string): Promise<string | null> {
-	if (process.platform === "win32") return Promise.resolve(null);
+export async function resolveViaLoginShell(
+	name: string,
+	runnerOptions?: LoginShellRunnerOptions,
+): Promise<string | null> {
+	if (process.platform === "win32") return null;
 	const shell = process.env.SHELL || "/bin/zsh";
-	return new Promise((resolve) => {
-		let out = "";
-		let settled = false;
-		const child = spawn(shell, ["-lic", `command -v ${name} 2>/dev/null`], {
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			try {
-				child.kill();
-			} catch {
-				// already gone
-			}
-			resolve(value);
-		};
-		const timer = setTimeout(() => finish(null), 4000);
-		child.stdout.on("data", (chunk: Buffer) => {
-			out += chunk.toString();
-		});
-		child.once("error", () => finish(null));
-		child.once("exit", () => {
-			const resolved = out
-				.split("\n")
-				.map((line) => line.trim())
-				.filter(Boolean)
-				.pop();
-			finish(resolved && path.isAbsolute(resolved) ? resolved : null);
-		});
-	});
+	// An exit trap can change the shell's status after command -v prints the path.
+	const runShell = createLoginShellRunner(4000, { ...runnerOptions, acceptNonZeroExit: true });
+	const out = await runShell(shell, ["-lic", `command -v ${name} 2>/dev/null`]);
+	const resolved = out
+		?.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.pop();
+	return resolved && path.isAbsolute(resolved) ? resolved : null;
 }
 
 // Resolve an agent CLI to an absolute path and build a PATH the spawned CLI can
@@ -630,40 +619,12 @@ const githubAuthFlow: ProviderAuthFlow = {
 
 // agy (Google Antigravity CLI) signs in with Google through its own OAuth
 // client. agy has no login command (its sign-in lives in its TUI), so, as for
-// Claude, the desktop runs the same PKCE loopback flow itself and does not need
-// agy installed. Google's token exchange also needs the client's secret, which
-// only the control plane holds: the desktop sends it the code, and it answers
-// with the sign-in to save.
-export const AGY_OAUTH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const AGY_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-// The scopes agy itself asks for; Cloud Code refuses a token without them.
-export const AGY_OAUTH_SCOPES = [
-	"https://www.googleapis.com/auth/cloud-platform",
-	"https://www.googleapis.com/auth/userinfo.email",
-	"https://www.googleapis.com/auth/userinfo.profile",
-	"https://www.googleapis.com/auth/cclog",
-	"https://www.googleapis.com/auth/experimentsandconfigs",
-	"https://www.googleapis.com/auth/aicode",
-	"openid",
-] as const;
-
-// Build the Google authorize URL for agy's PKCE loopback login. offline access
-// with consent makes Google return the refresh token the control plane keeps
-// the login alive with.
-export function buildAgyAuthorizeUrl(redirectUri: string, codeChallenge: string, state: string): string {
-	const params = new URLSearchParams({
-		client_id: AGY_OAUTH_CLIENT_ID,
-		response_type: "code",
-		redirect_uri: redirectUri,
-		scope: AGY_OAUTH_SCOPES.join(" "),
-		code_challenge: codeChallenge,
-		code_challenge_method: "S256",
-		access_type: "offline",
-		prompt: "consent",
-		state,
-	});
-	return `${AGY_OAUTH_AUTHORIZE_URL}?${params.toString()}`;
-}
+// Claude, the desktop runs the PKCE loopback flow itself and does not need agy
+// installed. The flow's protocol is shared with the phone
+// (packages/shared/cloud/agy-sign-in.ts). Google's token exchange also needs
+// the client's secret, which only the control plane holds: the desktop sends
+// it the code, and it answers with the sign-in to save.
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
 
 const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
@@ -720,7 +681,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 
 			server = createServer((req, res) => {
 				const url = new URL(req.url ?? "/", "http://127.0.0.1");
-				if (url.pathname !== "/oauth-callback") {
+				if (url.pathname !== AGY_LOOPBACK_PATH) {
 					res.writeHead(404, { "Content-Type": "text/plain" });
 					res.end("Not found");
 					return;
@@ -782,7 +743,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 					reject(new AoError("AGY_SIGNIN_CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
 					return;
 				}
-				redirectUri = `http://127.0.0.1:${addr.port}/oauth-callback`;
+				redirectUri = agyLoopbackRedirect(addr.port);
 				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((err: unknown) => {
 					if (finished) return;
 					finished = true;
