@@ -2574,8 +2574,8 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 5 {
-		t.Fatalf("want 5 comments in one paste, got %d sends:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want the 5 comments in one paste, got %d sends:\n%s", len(msg.msgs), all)
 	}
 }
 
@@ -2672,7 +2672,7 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 			t.Fatal(err)
 		}
-		if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+		if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "fix this") || !strings.Contains(msg.msgs[0], "change this too") {
 			t.Fatalf("messages = %d (%v), want the comment and the review in one paste", len(msg.msgs), msg.msgs)
 		}
 	})
@@ -2893,52 +2893,80 @@ func TestPRObservation_ChangesRequestedReviewUsesPersistedBodyAndDecision(t *tes
 // The chat shows a PR event at the time the reviewer wrote it, read from the
 // nudge text. A nudge can be delivered long after (held while the session
 // waited on the user), so the delivery time is not the event time.
-func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
+// observeReviewFeedback sends one PR observation with the given comments and
+// reviews to a working terminal session and returns what was pasted.
+func observeReviewFeedback(t *testing.T, comments []domain.PullRequestComment, reviews []domain.PullRequestReview) []string {
+	t.Helper()
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
-	posted := time.Date(2026, 11, 16, 7, 54, 42, 0, time.FixedZone("IST", 5*3600+1800))
-	submitted := time.Date(2026, 11, 16, 7, 54, 41, 0, time.UTC)
-	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", File: "telemetry.ts", Line: 12, Body: "fix this", CreatedAt: posted, AutoInjectReview: true}}
-	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, Body: "change this", SubmittedAt: submitted, AutoInjectReview: true}}
+	st.comments["pr1"] = comments
+	st.reviews["pr1"] = reviews
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	msgs := batchItems(msg.msgs)
-	if len(msgs) != 2 {
-		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
+	return msg.sent()
+}
+
+func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
+	posted := time.Date(2026, 11, 16, 7, 54, 42, 0, time.FixedZone("IST", 5*3600+1800))
+	submitted := time.Date(2026, 11, 16, 7, 54, 41, 0, time.UTC)
+	comment := domain.PullRequestComment{ID: "1", Author: "alice", File: "telemetry.ts", Line: 12, Body: "fix this", CreatedAt: posted, AutoInjectReview: true}
+	review := domain.PullRequestReview{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, Body: "change this", SubmittedAt: submitted, AutoInjectReview: true}
+
+	got := observeReviewFeedback(t, []domain.PullRequestComment{comment}, nil)
+	if len(got) != 1 {
+		t.Fatalf("want one comment nudge, got %v", got)
 	}
 	// The time ends the first line, where older chat clients do not look; the
 	// comment heading keeps the shape they parse.
-	if first := strings.SplitN(msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
+	if first := strings.SplitN(got[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
 		t.Fatalf("comment nudge first line missing UTC posted time: %q", first)
 	}
-	if !strings.Contains(msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
-		t.Fatalf("comment heading changed shape:\n%s", msgs[0])
+	if !strings.Contains(got[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
+		t.Fatalf("comment heading changed shape:\n%s", got[0])
 	}
-	if first := strings.SplitN(msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
+
+	got = observeReviewFeedback(t, nil, []domain.PullRequestReview{review})
+	if len(got) != 1 {
+		t.Fatalf("want one review nudge, got %v", got)
+	}
+	if first := strings.SplitN(got[0], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
 		t.Fatalf("review nudge first line missing submitted time: %q", first)
+	}
+
+	// Together they go as one grouped message that keeps both times.
+	got = observeReviewFeedback(t, []domain.PullRequestComment{comment}, []domain.PullRequestReview{review})
+	if len(got) != 1 {
+		t.Fatalf("want one grouped paste, got %v", got)
+	}
+	if first := strings.SplitN(got[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
+		t.Fatalf("grouped first line missing UTC posted time: %q", first)
+	}
+	if !strings.Contains(got[0], "Review from @bob (changes requested), submitted at 2026-11-16T07:54:41Z:") {
+		t.Fatalf("grouped review header missing submitted time:\n%s", got[0])
 	}
 }
 
 func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
-	m, st, msg := newManager()
-	st.sessions["mer-1"] = working("mer-1")
-	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
-	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, Body: "change this", AutoInjectReview: true}}
-	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-		t.Fatal(err)
-	}
-	msgs := batchItems(msg.msgs)
-	if len(msgs) != 2 {
-		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
-	}
-	if strings.Contains(msgs[0], "posted at") {
-		t.Fatalf("comment nudge invented a posted time:\n%s", msgs[0])
-	}
-	if strings.Contains(msgs[1], "Submitted at") {
-		t.Fatalf("review nudge invented a submitted time:\n%s", msgs[1])
+	comment := domain.PullRequestComment{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}
+	review := domain.PullRequestReview{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, Body: "change this", AutoInjectReview: true}
+	for _, tc := range []struct {
+		name     string
+		comments []domain.PullRequestComment
+		reviews  []domain.PullRequestReview
+	}{
+		{"comment", []domain.PullRequestComment{comment}, nil},
+		{"review", nil, []domain.PullRequestReview{review}},
+		{"grouped", []domain.PullRequestComment{comment}, []domain.PullRequestReview{review}},
+	} {
+		got := observeReviewFeedback(t, tc.comments, tc.reviews)
+		if len(got) != 1 {
+			t.Fatalf("%s: want one paste, got %v", tc.name, got)
+		}
+		if lower := strings.ToLower(got[0]); strings.Contains(lower, "posted at") || strings.Contains(lower, "submitted at") {
+			t.Fatalf("%s: nudge invented a provider time:\n%s", tc.name, got[0])
+		}
 	}
 }
 
@@ -6018,7 +6046,7 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != len(comments) {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("first poll sent %d pastes, want every comment (%d) in one", len(msg.msgs), len(comments))
 	}
 	for _, c := range comments {

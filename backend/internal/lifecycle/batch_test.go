@@ -127,7 +127,7 @@ func TestHeldFeedbackGoesWhenTheAgentChangesState(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	_ = m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: time.Now()})
 	got := awaitSent(t, msg, 1)
-	if items := batchItems(got); len(items) != 2 {
+	if !strings.Contains(got[0], "first") || !strings.Contains(got[0], "second") {
 		t.Fatalf("both held comments should go in one paste: %q", got)
 	}
 }
@@ -443,5 +443,105 @@ func TestBatchLeavesOutReviewFeedbackWhileAutoInjectIsOff(t *testing.T) {
 	got := msg.sent()
 	if len(got) != 1 || !strings.Contains(got[0], "boom") || strings.Contains(got[0], "fix this") {
 		t.Fatalf("want the CI failure alone, got %q", got)
+	}
+}
+
+// A PR's review items in one paste go as one block: comments grouped under the
+// review they were submitted with, an AO pass's summary left out, another
+// reviewer's body kept, and a closing count of the PR's open threads. Other
+// items stay entries of their own.
+func TestPasteGroupsAPRsReviewFeedbackUnderItsReviews(t *testing.T) {
+	st := &aoRunStore{fakeStore: newFakeStore()}
+	msg := &fakeMessenger{}
+	m := New(st, msg)
+	st.sessions["mer-1"] = working("mer-1")
+	st.runs = []domain.ReviewRun{{ID: "run-1", SessionID: "mer-1", PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "77"}}
+	st.reviews["pr1"] = []domain.PullRequestReview{
+		{ID: "PRR_ao", Author: "me", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-77", Body: "Optional: rename x.", AutoInjectReview: true},
+		{ID: "PRR_human", Author: "alice", State: domain.ReviewNone, URL: "https://github.com/o/r/pull/1#pullrequestreview-88", Body: "Human summary.", AutoInjectReview: true},
+	}
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "c1", ThreadID: "T1", ReviewID: "77", Author: "me", File: "a.go", Line: 4, Body: "nil check", AutoInjectReview: true},
+		{ID: "c2", ThreadID: "T2", ReviewID: "77", Author: "me", File: "a.go", Line: 9, Body: "close the file", AutoInjectReview: true},
+		{ID: "c3", ThreadID: "T3", ReviewID: "88", Author: "alice", File: "b.go", Line: 2, Body: "typo", AutoInjectReview: true},
+		{ID: "c4", ThreadID: "T4", Author: "bob", Body: "general remark", AutoInjectReview: true},
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, Review: domain.ReviewChangesRequest, CI: domain.CIFailing,
+		Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "2 updates on PR #1:") {
+		t.Fatalf("want one paste with CI and the review block, got %q", got)
+	}
+	items := batchItems(got)
+	if len(items) != 2 || !strings.Contains(items[0], "boom") {
+		t.Fatalf("items = %q, want CI then the review block", items)
+	}
+	block := items[1]
+	if !strings.HasPrefix(block, "The following review feedback is on PR #1 as of just now: 1 changes-requested review(s) and 4 unresolved review comment(s).") {
+		t.Fatalf("block opening:\n%s", block)
+	}
+	order := []string{
+		"Review from @me (changes requested):",
+		"1. a.go:4 (@me):\nnil check",
+		"2. a.go:9 (@me):\nclose the file",
+		"Review from @alice:",
+		"Review body:\nHuman summary.",
+		"3. b.go:2 (@alice):\ntypo",
+		"Other review comments:",
+		"4. (general) (@bob):\ngeneral remark",
+		"4 unresolved review thread(s) are open on this PR. Address all of them, push once",
+		"\nPR: pr1",
+	}
+	at := 0
+	for _, want := range order {
+		i := strings.Index(block[at:], want)
+		if i < 0 {
+			t.Fatalf("block missing %q after offset %d:\n%s", want, at, block)
+		}
+		at += i + len(want)
+	}
+	if strings.Contains(block, "Optional: rename x.") {
+		t.Fatalf("block carried the AO review summary:\n%s", block)
+	}
+
+	// Every item was recorded as delivered: a second check sends nothing.
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(msg.sent()); n != 1 {
+		t.Fatalf("second check re-sent feedback: %d sends", n)
+	}
+}
+
+// A comment still eligible for injection does not carry the body of a parent
+// review whose own delivery is off; the comment and the review header stay.
+func TestPasteReviewBodyFollowsItsOwnDeliverySetting(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.reviews["pr1"] = []domain.PullRequestReview{{
+		ID: "PRR_off", Author: "alice", State: domain.ReviewNone,
+		URL: "https://github.com/o/r/pull/1#pullrequestreview-55", Body: "Body not to deliver.", AutoInjectReview: false,
+	}}
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "c1", ThreadID: "T1", ReviewID: "55", Author: "alice", File: "a.go", Line: 1, Body: "inline one", AutoInjectReview: true},
+		{ID: "c2", ThreadID: "T2", ReviewID: "55", Author: "alice", File: "a.go", Line: 2, Body: "inline two", AutoInjectReview: true},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 {
+		t.Fatalf("want one paste, got %q", got)
+	}
+	for _, want := range []string{"Review from @alice:", "inline one", "inline two", "Thread ID: T2", "2 unresolved review thread(s)"} {
+		if !strings.Contains(got[0], want) {
+			t.Fatalf("paste missing %q:\n%s", want, got[0])
+		}
+	}
+	if strings.Contains(got[0], "Body not to deliver.") {
+		t.Fatalf("paste carried the body of a review with delivery off:\n%s", got[0])
 	}
 }

@@ -95,6 +95,9 @@ type pendingNudge struct {
 	// threadID is the review thread a review-comment nudge relays; it is
 	// re-checked against the provider right before sending.
 	threadID string
+	// review is what a review-feedback nudge relays, so a paste carrying
+	// several of a PR's review items can group them under their reviews.
+	review *reviewItem
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
 	fb feedbackFacts
 }
@@ -235,6 +238,17 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
+		// The worker's own AO review passes on this PR, read once and only when
+		// review feedback is built.
+		var aoIDs []string
+		aoLoaded := false
+		withBody := func(review domain.PullRequestReview) bool {
+			if !aoLoaded {
+				aoIDs, aoLoaded = m.aoReviewIDs(ctx, id, o.URL), true
+			}
+			return !postedByAO(review, aoIDs)
+		}
+
 		if hasUnresolvedComments(o.Comments) {
 			comments := unresolvedReviewComments(o.Comments)
 			for _, comment := range comments {
@@ -255,22 +269,23 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				}
 				// Per comment, like the review loop below: a shared key is a
 				// shared signature slot and a shared attempt budget.
+				item := &reviewItem{comment: &comment}
+				if parent, ok := findReview(reviews, comment.ReviewID); ok {
+					// The body follows the parent review's own delivery setting.
+					item.parent, item.withBody = &parent, parent.AutoInjectReview && withBody(parent)
+				}
 				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID,
-					fb: base.with(deliverytelemetry.FeedbackReviewComment, comment.CreatedAt)})
+					review: item, fb: base.with(deliverytelemetry.FeedbackReviewComment, comment.CreatedAt)})
 			}
 		}
 
 		if o.Review == domain.ReviewChangesRequest {
-			var aoIDs []string
-			aoLoaded := false
 			for _, review := range reviews {
 				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
 					continue
 				}
-				if !aoLoaded {
-					aoIDs, aoLoaded = m.aoReviewIDs(ctx, id, o.URL), true
-				}
-				msg := formatReviewChangesRequestedMessage(review, !postedByAO(review, aoIDs))
+				body := withBody(review)
+				msg := formatReviewChangesRequestedMessage(review, body)
 				if ident != "your PR" {
 					msg = strings.Replace(msg, "your PR", ident, 1)
 				}
@@ -278,7 +293,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				}
 				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge,
-					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
+					review: &reviewItem{parent: &review, withBody: body},
+					fb:     base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
 		return nil
@@ -1099,6 +1115,17 @@ func postedByAO(review domain.PullRequestReview, aoIDs []string) bool {
 	return false
 }
 
+// findReview returns the stored review a comment was submitted with.
+func findReview(reviews []domain.PullRequestReview, reviewID string) (domain.PullRequestReview, bool) {
+	reviewID = strings.TrimSpace(reviewID)
+	for _, r := range reviews {
+		if reviewMatchesID(r, reviewID) {
+			return r, true
+		}
+	}
+	return domain.PullRequestReview{}, false
+}
+
 // reviewMatchesID reports whether review is the one with the given provider
 // review id: its node id, or the numeric database id in its URL anchor. A
 // comment and an AO review run carry the numeric id while GitHub review rows
@@ -1138,6 +1165,171 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview, withBo
 	return msg.String()
 }
 
+// reviewItem is one review-feedback nudge's content: an unresolved comment
+// (with the review it was submitted with, when stored), or a changes-requested
+// review alone.
+type reviewItem struct {
+	comment *ports.PRCommentObservation
+	parent  *domain.PullRequestReview
+	// withBody is whether parent's body may reach the agent: not for a review
+	// whose own delivery is off, nor for one an AO review pass posted.
+	withBody bool
+}
+
+// formatReviewFeedback renders several of a PR's review items as one message:
+// comments grouped under the review they were submitted with (and that review's
+// body, when allowed), closing with how many review threads are open on the PR,
+// so the agent fixes the whole set before pushing and asking for a re-review.
+func formatReviewFeedback(ident, prURL string, items []*reviewItem, openThreads int) string {
+	type group struct {
+		review   *domain.PullRequestReview
+		withBody bool
+		comments []ports.PRCommentObservation
+	}
+	var groups []*group
+	byReview := map[string]*group{}
+	groupFor := func(review *domain.PullRequestReview) *group {
+		id := ""
+		if review != nil {
+			id = review.ID
+		}
+		if g, ok := byReview[id]; ok {
+			return g
+		}
+		g := &group{review: review}
+		byReview[id] = g
+		groups = append(groups, g)
+		return g
+	}
+	// Changes-requested reviews lead, so their headers come first.
+	reviewCount := 0
+	for _, it := range items {
+		if it.comment == nil && it.parent != nil {
+			g := groupFor(it.parent)
+			g.withBody = g.withBody || it.withBody
+			reviewCount++
+		}
+	}
+	var comments []ports.PRCommentObservation
+	for _, it := range items {
+		if it.comment == nil {
+			continue
+		}
+		g := groupFor(it.parent)
+		g.withBody = g.withBody || it.withBody
+		g.comments = append(g.comments, *it.comment)
+		comments = append(comments, *it.comment)
+	}
+
+	var msg strings.Builder
+	var parts []string
+	if reviewCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d changes-requested review(s)", reviewCount))
+	}
+	if len(comments) > 0 {
+		parts = append(parts, fmt.Sprintf("%d unresolved review comment(s)", len(comments)))
+	}
+	fmt.Fprintf(&msg, "The following review feedback is on %s as of just now: %s.", ident, strings.Join(parts, " and "))
+	if newest := newestCommentTime(comments); !newest.IsZero() {
+		fmt.Fprintf(&msg, " Newest comment posted at %s.", providerEventTime(newest))
+	}
+	msg.WriteString("\n")
+	n := 0
+	for _, g := range groups {
+		if g.review != nil {
+			writeReviewHeader(&msg, *g.review, g.withBody)
+		} else if len(groups) > 1 {
+			msg.WriteString("\n---\nOther review comments:\n")
+		}
+		for _, c := range g.comments {
+			n++
+			writeReviewComment(&msg, n, c)
+		}
+	}
+	if openThreads > 0 {
+		fmt.Fprintf(&msg, "\n%d unresolved review thread(s) are open on this PR. Address all of them, push once, and resolve each thread (use its thread ID when available); if you request a re-review, request it once, after every thread is handled.", openThreads)
+	} else {
+		msg.WriteString("\nAddress the requested changes and push once.")
+	}
+	msg.WriteString(" You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
+	if prURL != "" {
+		msg.WriteString("\nPR: " + domain.SanitizeControlChars(prURL))
+	}
+	return msg.String()
+}
+
+// writeReviewHeader writes one review's header in a grouped message, with its
+// body only when withBody allows it.
+func writeReviewHeader(msg *strings.Builder, review domain.PullRequestReview, withBody bool) {
+	author := domain.SanitizeControlChars(review.Author)
+	if strings.TrimSpace(author) == "" {
+		author = "unknown reviewer"
+	}
+	fmt.Fprintf(msg, "\n---\nReview from @%s", author)
+	if review.State == domain.ReviewChangesRequest {
+		msg.WriteString(" (changes requested)")
+	}
+	if !review.SubmittedAt.IsZero() {
+		fmt.Fprintf(msg, ", submitted at %s", providerEventTime(review.SubmittedAt))
+	}
+	msg.WriteString(":")
+	if review.URL != "" {
+		fmt.Fprintf(msg, "\nReview URL: %s", domain.SanitizeControlChars(review.URL))
+	}
+	if review.ID != "" {
+		fmt.Fprintf(msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
+	}
+	// Review bodies are attacker-influenced (anyone who can review the PR) and
+	// get pasted into the agent's live pane; strip control/escape chars.
+	if body := domain.SanitizeControlChars(review.Body); withBody && strings.TrimSpace(body) != "" {
+		fmt.Fprintf(msg, "\nReview body:\n%s", body)
+	}
+	msg.WriteString("\n")
+}
+
+// writeReviewComment writes the n-th comment of a review-feedback message.
+func writeReviewComment(msg *strings.Builder, n int, c ports.PRCommentObservation) {
+	location := "(general)"
+	if c.File != "" {
+		location = domain.SanitizeControlChars(c.File)
+		if c.Line > 0 {
+			location = fmt.Sprintf("%s:%d", location, c.Line)
+		}
+	}
+	author := domain.SanitizeControlChars(c.Author)
+	if strings.TrimSpace(author) == "" {
+		author = "unknown reviewer"
+	}
+	// Comment bodies are attacker-influenced (anyone who can comment on the
+	// PR) and get pasted into the agent's live pane; strip control/escape
+	// chars before formatting them.
+	fmt.Fprintf(msg, "\n%d. %s (@%s):\n%s", n, location, author, domain.SanitizeControlChars(c.Body))
+	if c.URL != "" {
+		fmt.Fprintf(msg, "\n   %s", domain.SanitizeControlChars(c.URL))
+	}
+	if c.ThreadID != "" {
+		fmt.Fprintf(msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
+	}
+	msg.WriteString("\n")
+}
+
+// openReviewThreads counts the distinct review threads among a PR's
+// review-comment nudges; a comment without a thread id counts as its own.
+func openReviewThreads(nudges []pendingNudge) int {
+	seen := map[string]bool{}
+	for _, n := range nudges {
+		if n.review == nil || n.review.comment == nil {
+			continue
+		}
+		key := strings.TrimSpace(n.review.comment.ThreadID)
+		if key == "" {
+			key = "comment:" + strings.TrimSpace(n.review.comment.ID)
+		}
+		seen[key] = true
+	}
+	return len(seen)
+}
+
 func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 	if len(comments) == 0 {
 		return "A reviewer left feedback on your PR. Address it and push. Fetch the review details only if you need additional context beyond what Orchestrator has provided here."
@@ -1152,29 +1344,7 @@ func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 	}
 	msg.WriteString("\n")
 	for i, c := range comments {
-		location := "(general)"
-		if c.File != "" {
-			location = domain.SanitizeControlChars(c.File)
-			if c.Line > 0 {
-				location = fmt.Sprintf("%s:%d", location, c.Line)
-			}
-		}
-		author := domain.SanitizeControlChars(c.Author)
-		if strings.TrimSpace(author) == "" {
-			author = "unknown reviewer"
-		}
-		// Comment bodies are attacker-influenced (anyone who can comment on the
-		// PR) and get pasted into the agent's live pane; strip control/escape
-		// chars before formatting them.
-		body := domain.SanitizeControlChars(c.Body)
-		fmt.Fprintf(&msg, "\n%d. %s (@%s):\n%s", i+1, location, author, body)
-		if c.URL != "" {
-			fmt.Fprintf(&msg, "\n   %s", domain.SanitizeControlChars(c.URL))
-		}
-		if c.ThreadID != "" {
-			fmt.Fprintf(&msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
-		}
-		msg.WriteString("\n")
+		writeReviewComment(&msg, i+1, c)
 	}
 	msg.WriteString("\nAddress each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
 	return msg.String()
