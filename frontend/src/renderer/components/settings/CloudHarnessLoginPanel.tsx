@@ -54,6 +54,9 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
 	],
 	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
+	grok: [
+		{ value: "api_key", kind: "apiKey", provider: "xAI", help: { site: "console.x.ai", url: "https://console.x.ai" } },
+	],
 	opencode: [
 		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
 		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },

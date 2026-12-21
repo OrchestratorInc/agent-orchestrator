@@ -793,7 +793,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const connection = usableHarnessConnection(customConnections, agentId);
 		return connection ? [[agentId, customConnectionCatalog(connection)] as const] : [];
 	})), [customConnections, endpointHarnesses]);
-	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses), [cloudConnectionsQuery.data, endpointHarnesses]);
+	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses, cloudOffering.chatHarnesses), [cloudConnectionsQuery.data, endpointHarnesses, cloudOffering.chatHarnesses]);
 	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,

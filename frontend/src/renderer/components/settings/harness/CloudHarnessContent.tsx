@@ -11,7 +11,7 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, isCloudHarnessConnected, offeredCloudAgentProviders } from "../../../lib/cloud-agents";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
 import { Button } from "../../ui/button";
@@ -55,7 +55,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
-	const { agentAccounts, features } = useCloudOffering();
+	const { agentAccounts, features, chatHarnesses } = useCloudOffering();
 	const takesEndpoint = (agentId: CloudHarness) => features.includes(CUSTOM_MODEL_ENDPOINTS_FEATURE) && Boolean(CLOUD_ENDPOINT_PROTOCOLS[agentId]);
 	// With custom model sessions, a harness whose own endpoint can run a session
 	// is ready without a login, as the New Task picker counts it: it is shown
@@ -79,7 +79,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
-	const rows = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
+	const rows = offeredCloudAgentProviders(chatHarnesses).filter((agentId) =>
 		agentId === targetAgentId || agentId === loginAgent || agentId === pendingLoginAgent || agentLabel(agentId).toLowerCase().includes(search.trim().toLowerCase()),
 	);
 

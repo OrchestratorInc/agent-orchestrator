@@ -70,6 +70,11 @@ describe("cloudAgentInfos", () => {
 		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
 	});
 
+	it("offers Grok only when the control plane lists it in chatHarnesses", () => {
+		expect(cloudAgentInfos([], undefined, ["claude-code", "codex"]).map((agent) => agent.id)).not.toContain("grok");
+		expect(cloudAgentInfos([], undefined, ["claude-code", "grok"]).map((agent) => agent.id)).toContain("grok");
+	});
+
 	it("marks an agent ready only when its connection is valid", () => {
 		const agents = cloudAgentInfos([
 			connection("claude-code"),

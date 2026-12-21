@@ -752,7 +752,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -839,7 +839,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -1952,7 +1952,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -8463,7 +8463,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -14439,7 +14439,10 @@ components:
           minimum: 0
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode, agy]
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -24781,7 +24784,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false
