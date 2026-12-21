@@ -1,8 +1,9 @@
 package github
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
@@ -14,6 +15,7 @@ func TestWatchedPRCurrentChecks(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
 func TestWatchedThreadsCursor(t *testing.T) {
 	page := watchedThreads(map[string]any{"totalCount": float64(101), "nodes": make([]any, 100), "pageInfo": map[string]any{"hasPreviousPage": true, "startCursor": "older"}})
 	if !page.Partial || page.Before != "older" || page.Read != 100 || page.Total != 101 {
