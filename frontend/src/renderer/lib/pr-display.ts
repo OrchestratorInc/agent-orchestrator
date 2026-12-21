@@ -513,9 +513,6 @@ export const prCheckState: Record<PRCheck["status"], PRCheckState> = {
 	skipped: "skipped",
 };
 
-/** Check states from worst to best: the order of the checks row's counts and of its groups. */
-export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "passed", "skipped"];
-
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
  * in words. While checks run, every state but skipped; once they finish, only

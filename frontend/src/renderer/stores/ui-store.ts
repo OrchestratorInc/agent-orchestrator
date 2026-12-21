@@ -810,11 +810,6 @@ export function mergeVisibleInspectorTabOrder(openTabs: InspectorView[], ordered
 	return normalizeInspectorOpenTabs(merged);
 }
 
-export function inspectorOpenTabs(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorView[] {
-	const current = sessions[sessionId];
-	return normalizeInspectorOpenTabs(current?.openTabs, current?.view);
-}
-
 /** Opening a session keeps the inspector closed until the user (or a browser
  *  reveal) opens it; read every open check through here so that default can't drift. */
 export function inspectorIsOpen(sessions: Record<string, InspectorSessionState>, sessionId: string): boolean {
