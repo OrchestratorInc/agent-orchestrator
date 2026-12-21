@@ -385,6 +385,61 @@ func TestSettingsPathHonorsPersistenceDir(t *testing.T) {
 	if got, want := settingsPath(), filepath.Join(dir, "agent_settings.json"); got != want {
 		t.Fatalf("settingsPath = %q, want %q", got, want)
 	}
+	if got, want := cloudAPIKeyPath(), filepath.Join(dir, "cloud", "api_key.txt"); got != want {
+		t.Fatalf("cloudAPIKeyPath = %q, want %q", got, want)
+	}
+}
+
+func TestCloudAPIKeyAuthStatus(t *testing.T) {
+	dir := t.TempDir()
+	write := func(content string) string {
+		path := filepath.Join(t.TempDir(), "api_key.txt")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want ports.AgentAuthStatus
+	}{
+		{"missing", filepath.Join(dir, "missing.txt"), ports.AgentAuthStatusUnauthorized},
+		{"blank", write("  \n\t "), ports.AgentAuthStatusUnauthorized},
+		{"token", write("oh-cloud-token\n"), ports.AgentAuthStatusAuthorized},
+		{"no path", "", ports.AgentAuthStatusUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := cloudAPIKeyAuthStatus(tc.path)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthStatusRecognizesCloudAPIKey(t *testing.T) {
+	clearOpenHandsLLMEnv(t)
+	dir := t.TempDir()
+	t.Setenv("OPENHANDS_PERSISTENCE_DIR", dir)
+
+	status, err := testPlugin().AuthStatus(t.Context())
+	if err != nil || status != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("without cloud token: status = %q, err = %v; want unauthorized", status, err)
+	}
+
+	cloudDir := filepath.Join(dir, "cloud")
+	if err := os.MkdirAll(cloudDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cloudDir, "api_key.txt"), []byte("oh-cloud-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err = testPlugin().AuthStatus(t.Context())
+	if err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("with cloud token: status = %q, err = %v; want authorized", status, err)
+	}
 }
 
 // The flag follows the key the session will see, not the daemon's: a project
