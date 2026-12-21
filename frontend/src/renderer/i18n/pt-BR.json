@@ -4942,6 +4942,8 @@
 	"artifacts.share.pageFiles.reason.library_integrity": "Não passou na verificação de integridade",
 	"artifacts.share.pageFiles.reason.library_limit": "Acima do limite de bibliotecas",
 	"artifacts.share.pageFiles.reason.cloud_session": "Ainda não para páginas de sessões na nuvem",
+	"artifacts.share.pageFiles.reason.script_path": "Criado por um script; nenhum arquivo correspondente encontrado",
+	"artifacts.share.pageFiles.reason.unchecked": "Criado por um script; não foi possível verificar",
 	"artifacts.share.pageFiles.hostOutdated": "Alguns estão em uma máquina com uma versão antiga do Orchestrator: atualize-a para incluí-los.",
 	"artifacts.share.unpublished": "O link deste arquivo foi despublicado. Ao publicar, ele recebe um novo link.",
 	"artifacts.share.upgradeTitle": "Faça upgrade para compartilhar mais",

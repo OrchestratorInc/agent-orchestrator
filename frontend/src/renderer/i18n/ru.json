@@ -4864,6 +4864,8 @@
 	"artifacts.share.pageFiles.reason.library_integrity": "Не прошла проверку целостности",
 	"artifacts.share.pageFiles.reason.library_limit": "Превышен лимит библиотек",
 	"artifacts.share.pageFiles.reason.cloud_session": "Пока не для страниц облачных сессий",
+	"artifacts.share.pageFiles.reason.script_path": "Путь собирается скриптом; подходящий файл не найден",
+	"artifacts.share.pageFiles.reason.unchecked": "Путь собирается скриптом; проверить не удалось",
 	"artifacts.share.pageFiles.hostOutdated": "Некоторые находятся на компьютере со старой версией Orchestrator: обновите её там, чтобы включить их.",
 	"artifacts.share.unpublished": "Ссылка на этот файл снята с публикации. При публикации у него будет новая ссылка.",
 	"artifacts.share.upgradeTitle": "Перейдите на платный план, чтобы делиться больше",
