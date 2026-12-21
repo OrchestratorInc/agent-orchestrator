@@ -67,6 +67,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
+import { CloudChatConnectorsMenu } from "./CloudChatConnectorsMenu";
 import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
@@ -3617,6 +3618,7 @@ export function CloudSessionChatSurface({
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
+			connectorsMenu={cloud ? <CloudChatConnectorsMenu orgId={cloud.orgId} sessionId={session.id} owned={ownSession} /> : undefined}
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}

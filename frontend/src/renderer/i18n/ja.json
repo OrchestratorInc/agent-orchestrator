@@ -7660,5 +7660,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "このリポジトリは {{account}} とは別の GitHub アカウントにあります。オーケストレーターのリポジトリはすべて 1 つのアカウントのものです。",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをオーケストレーターとして表示します。いつでも V1 に戻せ、何も失われません。",
-	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"
+	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。",
+	"settings.connectors.cloud.title": "クラウドセッション",
+	"settings.connectors.cloud.use": "クラウドセッションで使う",
+	"settings.connectors.cloud.useBody": "これらのコネクタをサインインと値とともに Orchestrator Cloud に送り、このワークスペースであなたが開始するセッションで使います。値は Orchestrator Cloud に保持されます。それらのセッションに指示できる人はエージェントにこれらのコネクタを使わせることはできますが、値を読むことはできません。コマンドコネクタの引数はセッション内で読めるため、秘密情報を含めないでください。",
+	"settings.connectors.cloud.unavailable.local_command": "クラウドでは使えません: このコンピュータのプログラムを実行します。クラウドで動くのは npx パッケージだけです",
+	"settings.connectors.cloud.unavailable.command_values": "クラウドでは使えません: 環境変数の値があり、セッション内で読めてしまいます",
+	"settings.connectors.cloud.unavailable.local_address": "クラウドでは使えません: アドレスがこのコンピュータまたはローカルネットワーク上にあります",
+	"settings.connectors.cloud.unavailable.project_scoped": "クラウドでは使えません: 1 つのローカルプロジェクトに限定されています",
+	"settings.connectors.cloud.unavailable.signin_missing": "クラウドでは使えません: 先にサインインしてください",
+	"settings.connectors.cloud.unavailable.signin_expired": "Cloud では使えません: サインインの期限が切れています。可能な場合は AO が開いている間に更新します。できない場合はもう一度サインインしてください",
+	"settings.connectors.cloud.unavailable.too_large": "Cloud では使えません: 値が大きすぎるか、最初の 64 個のコネクタより後にあります",
+	"settings.connectors.cloud.removalPending": "まだ Cloud から削除されていません。AO は再試行を続けます。今すぐ再試行するにはこれをオフにしてください。",
+	"chat.connectors.cloudOwner": "このセッションを開始した人のコネクタ",
+	"chat.connectors.cloudInUse": "使用中",
+	"chat.connectors.cloudUnavailable": "クラウド外"
 }

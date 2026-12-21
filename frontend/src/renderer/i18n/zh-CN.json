@@ -7642,5 +7642,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "此仓库位于 {{account}} 之外的另一个 GitHub 帐户中。一个编排器的所有仓库都来自同一个帐户。",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个编排器。可随时切回 V1,不会丢失任何内容。",
-	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。"
+	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。",
+	"settings.connectors.cloud.title": "云端会话",
+	"settings.connectors.cloud.use": "在云端会话中使用",
+	"settings.connectors.cloud.useBody": "将这些连接器连同其登录信息和值发送到 Orchestrator Cloud，用于你在此工作区中启动的会话。这些值保留在 Orchestrator Cloud 中：任何可以向这些会话发出指令的人都能让其智能体使用这些连接器，但无法读取其值。命令连接器的参数在会话中可读，请不要在其中放入机密。",
+	"settings.connectors.cloud.unavailable.local_command": "云端不可用:会运行这台电脑上的程序;云端只运行 npx 包",
+	"settings.connectors.cloud.unavailable.command_values": "云端不可用:它带有环境变量值，在会话中会被读取到",
+	"settings.connectors.cloud.unavailable.local_address": "云端不可用:地址位于这台电脑或本地网络",
+	"settings.connectors.cloud.unavailable.project_scoped": "云端不可用:仅限一个本地项目",
+	"settings.connectors.cloud.unavailable.signin_missing": "云端不可用:请先登录",
+	"settings.connectors.cloud.unavailable.signin_expired": "不在 Cloud 中：登录已过期；AO 在打开时会尽可能续期，否则请重新登录",
+	"settings.connectors.cloud.unavailable.too_large": "不在 Cloud 中：其值过大，或排在前 64 个连接器之后",
+	"settings.connectors.cloud.removalPending": "尚未从 Cloud 中移除。AO 会持续重试；关闭此项可立即重试。",
+	"chat.connectors.cloudOwner": "启动此会话的人的连接器",
+	"chat.connectors.cloudInUse": "使用中",
+	"chat.connectors.cloudUnavailable": "不在云端"
 }

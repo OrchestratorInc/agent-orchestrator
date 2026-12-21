@@ -7913,5 +7913,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Este repo está en otra cuenta de GitHub distinta de {{account}}. Todos los repos de un orquestador vienen de una cuenta.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Muestra cada proyecto como un orquestador. Puedes volver a V1 en cualquier momento; no se pierde nada.",
-	"settings.orchestratorModeSaveFailed": "No se pudo cambiar el modo de Orchestrator. Inténtalo de nuevo."
+	"settings.orchestratorModeSaveFailed": "No se pudo cambiar el modo de Orchestrator. Inténtalo de nuevo.",
+	"settings.connectors.cloud.title": "Sesiones en la nube",
+	"settings.connectors.cloud.use": "Usar en sesiones en la nube",
+	"settings.connectors.cloud.useBody": "Envía estos conectores con sus inicios de sesión y valores a Orchestrator Cloud para las sesiones que inicias en este espacio de trabajo. Sus valores se quedan en Orchestrator Cloud: cualquiera que pueda dar instrucciones a una de esas sesiones puede hacer que su agente use estos conectores, pero no leer sus valores. Los argumentos de un conector de comando se pueden leer en la sesión, así que no pongas secretos en ellos.",
+	"settings.connectors.cloud.unavailable.local_command": "No en la nube: ejecuta un programa de este equipo; en la nube solo se ejecutan paquetes npx",
+	"settings.connectors.cloud.unavailable.command_values": "No en la nube: tiene valores de entorno, que se podrían leer en la sesión",
+	"settings.connectors.cloud.unavailable.local_address": "No en la nube: su dirección está en este equipo o en la red local",
+	"settings.connectors.cloud.unavailable.project_scoped": "No en la nube: limitado a un proyecto local",
+	"settings.connectors.cloud.unavailable.signin_missing": "No en la nube: inicia sesión primero",
+	"settings.connectors.cloud.unavailable.signin_expired": "No en Cloud: el inicio de sesión caducó; AO lo renueva mientras está abierto si puede; si no, vuelve a iniciar sesión",
+	"settings.connectors.cloud.unavailable.too_large": "No en Cloud: sus valores son demasiado grandes o está después de los primeros 64 conectores",
+	"settings.connectors.cloud.removalPending": "Aún no se ha eliminado de Cloud. AO sigue reintentándolo; desactiva esto para reintentarlo ahora.",
+	"chat.connectors.cloudOwner": "Conectores de la persona que inició esta sesión",
+	"chat.connectors.cloudInUse": "En uso",
+	"chat.connectors.cloudUnavailable": "No en la nube"
 }

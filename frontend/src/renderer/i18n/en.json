@@ -7640,5 +7640,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "This repo is in another GitHub account than {{account}}. An orchestrator's repos all come from one account.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Shows every project as an orchestrator. Switch back to V1 at any time; nothing is lost.",
-	"settings.orchestratorModeSaveFailed": "Couldn't switch Orchestrator mode. Try again."
+	"settings.orchestratorModeSaveFailed": "Couldn't switch Orchestrator mode. Try again.",
+	"settings.connectors.cloud.title": "Cloud sessions",
+	"settings.connectors.cloud.use": "Use in Cloud sessions",
+	"settings.connectors.cloud.useBody": "Sends these connectors with their sign-ins and values to Orchestrator Cloud for the sessions you start in this workspace. Their values stay in Orchestrator Cloud: anyone who can prompt one of those sessions can have its agent use these connectors, but not read their values. A command connector's arguments are readable in the session, so keep secrets out of them.",
+	"settings.connectors.cloud.unavailable.local_command": "Not in Cloud: runs a program from this computer; only npx packages run in Cloud",
+	"settings.connectors.cloud.unavailable.command_values": "Not in Cloud: it has environment values, which would be readable in the session",
+	"settings.connectors.cloud.unavailable.local_address": "Not in Cloud: its address is on this computer or network",
+	"settings.connectors.cloud.unavailable.project_scoped": "Not in Cloud: limited to one local project",
+	"settings.connectors.cloud.unavailable.signin_missing": "Not in Cloud: sign in first",
+	"settings.connectors.cloud.unavailable.signin_expired": "Not in Cloud: the sign-in expired; AO renews it while it is open if it can, otherwise sign in again",
+	"settings.connectors.cloud.unavailable.too_large": "Not in Cloud: its values are too large, or it is past the first 64 connectors",
+	"settings.connectors.cloud.removalPending": "Not removed from Cloud yet. AO keeps retrying; turn this off to retry now.",
+	"chat.connectors.cloudOwner": "Connectors of the person who started this session",
+	"chat.connectors.cloudInUse": "In use",
+	"chat.connectors.cloudUnavailable": "Not in Cloud"
 }

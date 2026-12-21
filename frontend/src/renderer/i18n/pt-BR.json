@@ -7913,5 +7913,19 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Este repo está em outra conta do GitHub, diferente de {{account}}. Todos os repos de um orquestrador vêm de uma conta.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Mostra cada projeto como um orquestrador. Volte ao V1 quando quiser; nada se perde.",
-	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente."
+	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente.",
+	"settings.connectors.cloud.title": "Sessões na nuvem",
+	"settings.connectors.cloud.use": "Usar em sessões na nuvem",
+	"settings.connectors.cloud.useBody": "Envia estes conectores com seus logins e valores ao Orchestrator Cloud para as sessões que você inicia neste espaço de trabalho. Os valores ficam no Orchestrator Cloud: qualquer pessoa que possa dar instruções a uma dessas sessões pode fazer o agente usar estes conectores, mas não ler seus valores. Os argumentos de um conector de comando podem ser lidos na sessão, então não coloque segredos neles.",
+	"settings.connectors.cloud.unavailable.local_command": "Fora da nuvem: executa um programa deste computador; na nuvem só rodam pacotes npx",
+	"settings.connectors.cloud.unavailable.command_values": "Fora da nuvem: tem valores de ambiente, que poderiam ser lidos na sessão",
+	"settings.connectors.cloud.unavailable.local_address": "Fora da nuvem: o endereço está neste computador ou na rede local",
+	"settings.connectors.cloud.unavailable.project_scoped": "Fora da nuvem: limitado a um projeto local",
+	"settings.connectors.cloud.unavailable.signin_missing": "Fora da nuvem: faça login primeiro",
+	"settings.connectors.cloud.unavailable.signin_expired": "Fora do Cloud: o login expirou; o AO o renova enquanto está aberto quando possível; caso contrário, entre novamente",
+	"settings.connectors.cloud.unavailable.too_large": "Fora do Cloud: seus valores são grandes demais ou ele vem depois dos primeiros 64 conectores",
+	"settings.connectors.cloud.removalPending": "Ainda não removido do Cloud. O AO continua tentando; desative isto para tentar agora.",
+	"chat.connectors.cloudOwner": "Conectores de quem iniciou esta sessão",
+	"chat.connectors.cloudInUse": "Em uso",
+	"chat.connectors.cloudUnavailable": "Fora da nuvem"
 }

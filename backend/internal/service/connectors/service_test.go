@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -351,5 +353,166 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 	}
 	if got := importKey("My__Docs  Server"); got != "my-docs-server" {
 		t.Fatalf("a key made from a name = %q", got)
+	}
+}
+
+func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	off := false
+	inputs := []Input{
+		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
+		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
+		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
+		{Name: "several", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e3"}, ProjectIDs: []string{"demo", "other"}},
+		{Name: "excluding", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e4"}, ExcludedProjectIDs: []string{"demo"}},
+		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
+		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
+	}
+	for _, in := range inputs {
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.CloudExport(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]CloudConnector{}
+	for _, one := range got {
+		byKey[one.Key] = one
+	}
+	if len(got) != 6 || byKey["paused"].Key != "" {
+		t.Fatalf("export = %+v", got)
+	}
+	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
+		t.Fatalf("docs = %+v", docs)
+	}
+	// A command's environment would be readable in the sandbox, so only its names go.
+	if files := byKey["files"]; len(files.Env) != 1 || files.Env["TOKEN"] != "" || len(files.Args) != 2 {
+		t.Fatalf("files = %+v", files)
+	}
+	for _, key := range []string{"scoped", "several", "excluding"} {
+		if scoped := byKey[key]; !scoped.ProjectScoped || scoped.Env != nil || scoped.Args != nil {
+			t.Fatalf("%s = %+v", key, scoped)
+		}
+	}
+	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil || strings.Contains(linear.URL, "q1") {
+		t.Fatalf("linear = %+v", linear)
+	}
+}
+
+func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *testing.T) {
+	ctx := context.Background()
+	var refused atomic.Bool
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(5 * time.Minute)
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: soon}
+	svc.mu.Unlock()
+	refused.Store(true)
+	got, err := svc.CloudExport(ctx)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer old" {
+		t.Fatalf("export with renewal down = %+v, %v", got, err)
+	}
+	if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "old" {
+		t.Fatalf("local token after failed renewal = %+v, %v", token, err)
+	}
+	refused.Store(false)
+	got, err = svc.CloudExport(ctx)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer renewed" || !got[0].ExpiresAt.After(soon) {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+	if again, _ := svc.snapshot(created.ID); again.OAuth.AccessToken != "renewed" {
+		t.Fatalf("saved token = %+v", again.OAuth)
+	}
+}
+
+func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	var id string
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		moved := httpInput("linear")
+		moved.URL = "https://elsewhere.example.com/mcp"
+		if _, err := svc.Update(ctx, id, moved); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = created.ID
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx)
+	if err != nil || len(got) != 1 || got[0].Headers != nil || !got[0].SignInMissing {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+}
+
+func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	for i := range 65 {
+		in := Input{Name: fmt.Sprintf("files %02d", i), Key: fmt.Sprintf("files-%02d", i), Transport: TransportStdio, Command: "npx", Args: []string{"server"}, Env: map[string]string{"TOKEN": "e"}}
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 {
+		in := Input{Name: fmt.Sprintf("public %d", i), Key: fmt.Sprintf("b-public-%d", i), Transport: TransportHTTP, URL: "https://public.example.com/mcp", Auth: AuthNone}
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created, err := svc.Create(ctx, Input{Name: "big", Key: "a-big", Transport: TransportHTTP, URL: "https://mcp.example.com/mcp", Auth: AuthOAuth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	i := svc.index(created.ID)
+	svc.records[i].OAuth = &oauthToken{AccessToken: strings.Repeat("t", cloudMaxValueBytes-3), TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx)
+	if err != nil || len(got) != 69 {
+		t.Fatalf("export = %d, %v", len(got), err)
+	}
+	if big := got[0]; big.Key != "a-big" || !big.TooLarge || big.Headers != nil {
+		t.Fatalf("big = %+v", big)
+	}
+	withValues := 0
+	for _, one := range got {
+		switch {
+		case strings.HasPrefix(one.Key, "b-public-"):
+			if one.TooLarge {
+				t.Fatalf("a connector without values used up the quota: %+v", one)
+			}
+		case one.Env != nil:
+			withValues++
+		case !one.TooLarge:
+			t.Fatalf("%s has no values and is not marked too large", one.Key)
+		}
+	}
+	if withValues != cloudMaxWithValues || !got[68].TooLarge {
+		t.Fatalf("with values = %d, last = %+v", withValues, got[68])
 	}
 }
