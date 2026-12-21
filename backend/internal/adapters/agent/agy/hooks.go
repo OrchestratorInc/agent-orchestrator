@@ -18,6 +18,7 @@ const (
 	agyHooksDirName      = ".agents"
 	agyHooksFileName     = "hooks.json"
 	agyManagedHookName   = "agent-orchestrator"
+	agyTeamHookName      = "agent-orchestrator-team"
 	agyHookCommandPrefix = "ao hooks agy "
 	agyHookTimeout       = 30
 )
@@ -34,6 +35,7 @@ type agyMatcherGroup struct {
 }
 
 type agyNamedHook struct {
+	SessionStart  []agyHookEntry    `json:"SessionStart,omitempty"`
 	PreInvocation []agyHookEntry    `json:"PreInvocation"`
 	PostToolUse   []agyMatcherGroup `json:"PostToolUse"`
 	Stop          []agyHookEntry    `json:"Stop"`
@@ -59,6 +61,14 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return fmt.Errorf("agy.GetAgentHooks: encode managed hook: %w", err)
 	}
 	topLevel[agyManagedHookName] = managedJSON
+	delete(topLevel, agyTeamHookName)
+	if cfg.Env["AO_TEAM_MANAGED"] == "1" {
+		teamJSON, err := json.Marshal(agyTeamHook())
+		if err != nil {
+			return fmt.Errorf("agy.GetAgentHooks: encode team hook: %w", err)
+		}
+		topLevel[agyTeamHookName] = teamJSON
+	}
 	if err := writeAgyHooks(hooksPath, topLevel); err != nil {
 		return fmt.Errorf("agy.GetAgentHooks: %w", err)
 	}
@@ -88,6 +98,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		return fmt.Errorf("agy.UninstallHooks: %w", err)
 	}
 	delete(topLevel, agyManagedHookName)
+	delete(topLevel, agyTeamHookName)
 	if err := writeAgyHooks(hooksPath, topLevel); err != nil {
 		return fmt.Errorf("agy.UninstallHooks: %w", err)
 	}
@@ -140,6 +151,19 @@ func managedAgyHook() agyNamedHook {
 			Hooks:   []agyHookEntry{entry("post-tool-use")},
 		}},
 		Stop: []agyHookEntry{entry("stop")},
+	}
+}
+
+func agyTeamHook() agyNamedHook {
+	matcher := "*"
+	entry := func(event string) agyHookEntry {
+		return agyHookEntry{Type: "command", Command: "ao team hook --agy " + event, Timeout: agyHookTimeout}
+	}
+	return agyNamedHook{
+		SessionStart:  []agyHookEntry{entry("SessionStart")},
+		PreInvocation: []agyHookEntry{entry("PreInvocation")},
+		PostToolUse:   []agyMatcherGroup{{Matcher: &matcher, Hooks: []agyHookEntry{entry("PostToolUse")}}},
+		Stop:          []agyHookEntry{entry("Stop")},
 	}
 }
 

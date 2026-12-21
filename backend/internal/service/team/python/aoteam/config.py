@@ -15,8 +15,8 @@ class ContractError(ValueError):
 
 # The harnesses the Principal can choose for any team agent or thread, and the
 # interfaces each one supports. This is the single list; nothing else repeats it.
-HARNESSES = {"claude-code": ("tui", "chat"), "codex": ("tui", "chat"), "gemini": ("tui",), "muse": ("tui",)}
-HARNESS_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse"}
+HARNESSES = {"claude-code": ("tui", "chat"), "codex": ("tui", "chat"), "agy": ("tui", "chat"), "muse": ("tui",)}
+HARNESS_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "agy": "Antigravity", "muse": "Muse"}
 
 
 def agent_choice(provider, mode, model=None):

@@ -94,27 +94,27 @@ class TeamTests(unittest.TestCase):
             self.clear_mail(agent)
             self.assertEqual(self.action("hook", {"event": "Stop"}, agent), {})
             self.assertEqual(self.action("memory-policy", actor=agent)["project_id"], Team(self.request).wiki().project_id)
-        with self.assertRaisesRegex(ContractError, "must be one of claude-code, codex, gemini, muse"):
+        with self.assertRaisesRegex(ContractError, "must be one of agy, claude-code, codex, muse"):
             self.action("agent-add", {"agent": "invalid-provider", "role": "worker", "parent": "chief", "provider": "cursor", "mode": "tui"})
 
-    def test_gemini_workers_use_the_same_mailbox_memory_and_lifecycle_contract(self):
-        self.action("agent-add", {"agent": "gemini-worker", "role": "worker", "parent": "chief", "provider": "gemini", "mode": "tui", "model": "gemini-3-pro"})
-        Team(self.request | {"operation": "attach", "arguments": {"agent": "gemini-worker", "session_id": "session-gemini-worker"}}).execute()
-        dispatch = {row["id"]: row for row in Team(self.request | {"operation": "dispatch", "arguments": {}}).execute()["agents"]}
-        self.assertEqual((dispatch["gemini-worker"]["provider"], dispatch["gemini-worker"]["mode"], dispatch["gemini-worker"]["model"]), ("gemini", "tui", "gemini-3-pro"))
-        # The CLI maps Gemini's BeforeAgent/AfterTool/AfterAgent onto these events.
-        self.assertIn("additionalContext", self.action("hook", {"event": "SessionStart"}, "gemini-worker")["hookSpecificOutput"])
-        self.assertEqual(self.action("hook", {"event": "Stop"}, "gemini-worker")["decision"], "block")
-        self.clear_mail("gemini-worker")
-        self.assertEqual(self.action("hook", {"event": "Stop"}, "gemini-worker"), {})
-        self.assertEqual(self.action("memory-policy", actor="gemini-worker")["project_id"], Team(self.request).wiki().project_id)
-        with self.assertRaisesRegex(ContractError, "Gemini CLI team agents use the terminal interface"):
-            self.action("agent-add", {"agent": "gemini-chat", "role": "worker", "parent": "chief", "provider": "gemini", "mode": "chat"})
-        with self.assertRaisesRegex(ContractError, "Gemini CLI team agents use the terminal interface"):
-            self.action("thread-create", {"thread": "gemini-thread", "prompt": "Try it", "provider": "gemini", "mode": "chat"})
-        self.action("thread-create", {"thread": "gemini-thread", "prompt": "Try it", "provider": "gemini", "mode": "tui"})
-        agent = next(item for item in self.action("status")["agents"] if item["id"] == "gemini-thread")
-        self.assertEqual((agent["provider"], agent["mode"]), ("gemini", "tui"))
+    def test_agy_workers_use_the_same_mailbox_memory_and_lifecycle_contract(self):
+        for mode in ("tui", "chat"):
+            agent = "agy-worker-" + mode
+            self.action("agent-add", {"agent": agent, "role": "worker", "parent": "chief", "provider": "agy", "mode": mode, "model": "gemini-3-pro"})
+            Team(self.request | {"operation": "attach", "arguments": {"agent": agent, "session_id": "session-" + agent}}).execute()
+            dispatch = {row["id"]: row for row in Team(self.request | {"operation": "dispatch", "arguments": {}}).execute()["agents"]}
+            self.assertEqual((dispatch[agent]["provider"], dispatch[agent]["mode"], dispatch[agent]["model"]), ("agy", mode, "gemini-3-pro"))
+            for event in ("SessionStart", "UserPromptSubmit", "PostToolUse"):
+                self.assertIn("additionalContext", self.action("hook", {"event": event}, agent)["hookSpecificOutput"])
+            self.assertEqual(self.action("hook", {"event": "Stop"}, agent)["decision"], "block")
+            self.clear_mail(agent)
+            self.assertEqual(self.action("hook", {"event": "Stop"}, agent), {})
+            self.assertEqual(self.action("memory-policy", actor=agent)["project_id"], Team(self.request).wiki().project_id)
+        self.action("thread-create", {"thread": "agy-thread", "prompt": "Try it", "provider": "agy", "mode": "chat"})
+        agent = next(item for item in self.action("status")["agents"] if item["id"] == "agy-thread")
+        self.assertEqual((agent["provider"], agent["mode"]), ("agy", "chat"))
+        with self.assertRaisesRegex(ContractError, "must be one of agy, claude-code, codex, muse"):
+            self.action("agent-add", {"agent": "gemini-worker", "role": "worker", "parent": "chief", "provider": "gemini", "mode": "tui"})
 
     def second_chief(self):
         self.action("agent-add", {"agent": "chief-two", "role": "chief", "parent": "orch"}, "orch")
@@ -964,7 +964,7 @@ class TeamTests(unittest.TestCase):
         self.assertIsNone(dispatch["worker"]["model"])  # Empty keeps the harness's default model.
         with self.assertRaisesRegex(ContractError, "no spaces"):
             self.action("agent-add", {"agent": "bad-model", "role": "worker", "parent": "chief", "model": "two words"})
-        with self.assertRaisesRegex(ContractError, "must be one of claude-code, codex, gemini, muse"):
+        with self.assertRaisesRegex(ContractError, "must be one of agy, claude-code, codex, muse"):
             self.action("thread-create", {"thread": "ollama", "prompt": "Try it", "provider": "ollama"})
         with self.assertRaisesRegex(ContractError, "terminal interface"):
             self.action("thread-create", {"thread": "muse-chat", "prompt": "Try it", "provider": "muse", "mode": "chat"})

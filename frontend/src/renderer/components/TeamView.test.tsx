@@ -219,13 +219,13 @@ describe("project teams", () => {
 			}),
 		);
 	});
-	it("spawns Gemini CLI workers on a chosen model through the terminal interface", async () => {
+	it("spawns Antigravity workers on a chosen model through the Chat interface", async () => {
 		mount();
 		fireEvent.click(await screen.findByRole("button", { name: "Spawn agent" }));
-		fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "gemini" } });
+		fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "agy" } });
 		expect(screen.getByLabelText("Interface")).toHaveValue("tui");
-		expect(within(screen.getByLabelText("Interface")).queryByRole("option", { name: "Chat" })).not.toBeInTheDocument();
-		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "gemini-worker" } });
+		fireEvent.change(screen.getByLabelText("Interface"), { target: { value: "chat" } });
+		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "agy-worker" } });
 		fireEvent.change(screen.getByLabelText(/^Model/), { target: { value: "gemini-3-pro" } });
 		fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() =>
@@ -233,7 +233,7 @@ describe("project teams", () => {
 				params: { path: { projectId: "project" } },
 				body: {
 					operation: "agent-add",
-					arguments: { agent: "gemini-worker", role: "worker", parent: "chief-one", provider: "gemini", mode: "tui", model: "gemini-3-pro" },
+					arguments: { agent: "agy-worker", role: "worker", parent: "chief-one", provider: "agy", mode: "chat", model: "gemini-3-pro" },
 				},
 			}),
 		);
@@ -1022,17 +1022,17 @@ describe("threads", () => {
 		})));
 	});
 
-	it("starts a Gemini CLI thread in the terminal", async () => {
+	it("starts an Antigravity thread in Chat", async () => {
 		localStorage.clear(); // An earlier test remembers its model choice.
 		serve(structuredClone(initial));
 		mount();
 		fireEvent.change(await screen.findByLabelText("Thread ask"), { target: { value: "Explore export" } });
-		fireEvent.change(screen.getByLabelText("Thread provider"), { target: { value: "gemini" } });
-		expect(screen.getByLabelText("Thread interface")).toHaveValue("tui");
-		expect(screen.getByLabelText("Thread interface")).toBeDisabled();
+		fireEvent.change(screen.getByLabelText("Thread provider"), { target: { value: "agy" } });
+		expect(screen.getByLabelText("Thread interface")).toHaveValue("chat");
+		expect(screen.getByLabelText("Thread interface")).toBeEnabled();
 		fireEvent.click(screen.getByRole("button", { name: "Start thread" }));
 		await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(...teamPost("thread-create", {
-			thread: "explore-export", prompt: "Explore export", title: "Explore export", provider: "gemini", mode: "tui",
+			thread: "explore-export", prompt: "Explore export", title: "Explore export", provider: "agy", mode: "chat",
 		})));
 	});
 
