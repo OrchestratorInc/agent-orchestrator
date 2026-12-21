@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
+import { MediaContextMenu } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -29,12 +30,13 @@ import type { SharedMediaSource } from "../SharedArtifactFrame";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
 import { bufferedRanges, dropQueuedSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
+import { Pressable } from "../ui/pressable";
 
 const percent = (value: number) => `${value * 100}%`;
 const regionStyle = (region: ArtifactCommentRegion) => ({ left: percent(region.x), top: percent(region.y), width: percent(region.w), height: percent(region.h) });
 const pinStyle = (region: ArtifactCommentRegion) => (isPointRegion(region) ? { left: percent(region.x), top: percent(region.y) } : regionStyle(region));
 
-const PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background bg-logo-accent px-1 text-caption leading-none font-semibold text-logo-accent-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+const PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background bg-logo-accent px-1 hover:bg-logo-accent-bright text-caption leading-none font-semibold text-logo-accent-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
 
 /** How long a media URL is used for seeking before a fresh one is fetched (its view token lasts 10 minutes). */
 const URL_FRESH_FOR = 8 * 60_000;
@@ -82,11 +84,12 @@ const ignore = () => undefined;
  * workspace's (without comments), so opening comments keeps the player and
  * the moment it was at.
  */
-export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, positionKey, src, title }: {
+export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onStale, positionKey, src, title }: {
 	/** False while the viewer is mounted but hidden: the video then doesn't start, and pauses if playing. */
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
+	onStale?: () => boolean | void;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -99,6 +102,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 			kind="video"
 			onError={onError}
 			onSelect={ignore}
+			onStale={onStale}
 			onSelection={ignore}
 			picked={null}
 			positionKey={positionKey}
@@ -110,7 +114,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, onStale, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
 	kind: "image" | "video";
 	/** A video: the anchor key of the thread open in the popover; the frame outlines only its box. */
 	focused?: string | null;
@@ -135,6 +139,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	crossOrigin?: "anonymous" | "use-credentials";
 	/** The file failed to load (after a fresh view token, when it has a source). */
 	onError?: () => void;
+	/** Asks for a fresh link after a failed right-click action; without it, a source's own refresh does. */
+	onStale?: () => boolean | void;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**
@@ -450,9 +456,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				const count = group.openCount > 99 ? "99+" : String(group.openCount);
 				const stop = (event: ReactPointerEvent) => event.stopPropagation();
 				const pin = (
-					<button
+					<Pressable
 						aria-label={markerLabel(group)}
-						className={cn(PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+						className={cn("text-center", PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
 						data-selection-target={isSelected && isPointRegion(region) ? "" : undefined}
 						key={group.path}
 						onClick={() => onSelect(group.path)}
@@ -462,7 +468,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						type="button"
 					>
 						{count}
-					</button>
+					</Pressable>
 				);
 				if (isPointRegion(region)) return pin;
 				return (
@@ -491,8 +497,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		</div>
 	) : null;
 
+	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
+	const withMediaMenu = (node: ReactElement) => (
+		<MediaContextMenu canSave={!source} cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale ?? source?.refresh} src={src}>{node}</MediaContextMenu>
+	);
+
 	if (kind === "image") {
-		return (
+		return withMediaMenu(
 			<div className="relative h-full w-full bg-background" ref={rootRef}>
 				<img
 					alt={title}
@@ -565,9 +576,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			const isSelected = !pickedHere && point.groups.some((group) => highlighted.has(group.path));
 			const first = point.groups[0]!;
 			return (
-				<button
+				<Pressable
 					aria-label={t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
-					className={cn(PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+					className={cn("text-center", PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
 					data-selected={isSelected ? "" : undefined}
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
@@ -579,11 +590,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				>
 					{/* Like a text page's marker: how many comments are at this moment. */}
 					{point.count > 99 ? "99+" : point.count}
-				</button>
+				</Pressable>
 			);
 		})
 		: null;
-	return (
+	return withMediaMenu(
 		<div
 			className="@container flex h-full w-full flex-col bg-background"
 			data-video-player=""

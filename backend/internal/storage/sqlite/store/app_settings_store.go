@@ -41,13 +41,20 @@ type AppSettings struct {
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app. Off by default.
-	BotsExperience bool
+	// NotificationsRevamp mirrors the app's Notifications revamp preview
+	// (Developer mode). Off by default.
+	NotificationsRevamp bool
+	// OrchestratorMode is which interface the app shows.
+	OrchestratorMode domain.OrchestratorMode
+	// OrchestratorNotifications is which V2 orchestrator messages notify the user.
+	OrchestratorNotifications domain.OrchestratorNotifications
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// ArchiveOnMerge archives a worker session once all its pull requests merge.
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -64,16 +71,22 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
-		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
-		VersionRefresh:       row.VersionRefresh,
-		ComputerUse:          row.ComputerUse,
-		ClaudeInChrome:       domain.ClaudeInChromeMode(row.ClaudeInChrome),
-		CommitAttribution:    row.CommitAttribution,
-		SkillSharing:         row.SkillSharing,
-		Canvas:               row.Canvas,
-		BotsExperience:       row.BotsExperience,
+		DefaultSessionMode:  domain.NormalizeSessionMode(row.DefaultSessionMode),
+		VersionRefresh:      row.VersionRefresh,
+		ComputerUse:         row.ComputerUse,
+		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
+		CommitAttribution:   row.CommitAttribution,
+		SkillSharing:        row.SkillSharing,
+		Canvas:              row.Canvas,
+		NotificationsRevamp: row.NotificationsRevamp,
+		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
+		OrchestratorNotifications: domain.OrchestratorNotifications{
+			NeedsYou: row.OrchestratorNeedsYouNotifications,
+			Routines: row.OrchestratorRoutineNotifications,
+		},
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
+		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -149,6 +162,19 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 	return nil
 }
 
+// SetArchiveOnMerge persists whether worker sessions archive once their pull requests merge.
+func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetArchiveOnMerge(ctx, gen.SetArchiveOnMergeParams{
+		ArchiveOnMerge: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set archive on merge: %w", err)
+	}
+	return nil
+}
+
 // SetSkillSharing persists whether agents get the user's skills they miss.
 func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
@@ -172,17 +198,62 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 	return nil
 }
 
-// SetBotsExperience persists whether the app shows the bot UI.
-func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+// SetNotificationsRevamp persists the app's Notifications revamp switch.
+// Turning it off also dismisses the session-reply notifications it let in, so
+// no list (the phone's inbox included) keeps showing them.
+func (s *Store) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
-		BotsExperience: enabled,
-		UpdatedAt:      now,
+	return s.inTx(ctx, "set notifications revamp", func(q *gen.Queries) error {
+		if err := q.SetNotificationsRevamp(ctx, gen.SetNotificationsRevampParams{
+			NotificationsRevamp: enabled,
+			UpdatedAt:           now,
+		}); err != nil {
+			return err
+		}
+		if enabled {
+			return nil
+		}
+		_, err := q.DismissNotificationsByType(ctx, domain.NotificationTurnFinished)
+		return err
+	})
+}
+
+// SetOrchestratorMode persists which interface the app shows.
+func (s *Store) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorMode(ctx, gen.SetOrchestratorModeParams{
+		OrchestratorMode: string(mode),
+		UpdatedAt:        now,
 	}); err != nil {
-		return errors.Errorf("set bots experience: %w", err)
+		return errors.Errorf("set orchestrator mode: %w", err)
 	}
 	return nil
+}
+
+// SetOrchestratorNotifications persists the switches the update names.
+func (s *Store) SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "set orchestrator notifications", func(q *gen.Queries) error {
+		row, err := q.GetAppSettings(ctx)
+		if err != nil {
+			return err
+		}
+		params := gen.SetOrchestratorNotificationsParams{
+			OrchestratorNeedsYouNotifications: row.OrchestratorNeedsYouNotifications,
+			OrchestratorRoutineNotifications:  row.OrchestratorRoutineNotifications,
+			UpdatedAt:                         now,
+		}
+		if update.NeedsYou != nil {
+			params.OrchestratorNeedsYouNotifications = *update.NeedsYou
+		}
+		if update.Routines != nil {
+			params.OrchestratorRoutineNotifications = *update.Routines
+		}
+		return q.SetOrchestratorNotifications(ctx, params)
+	})
 }
 
 // SetSessionRetentionDays persists how long archived sessions are kept.

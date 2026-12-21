@@ -8,7 +8,7 @@ import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, Profiler, useState } from "react";
+import { Activity, Profiler, useState, type ComponentProps } from "react";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
@@ -1728,8 +1728,144 @@ describe("ChatWorkspace timeline", () => {
 			</LiveWorkingMarkOverride.Provider>,
 		);
 		expect(screen.queryByText(/Worked for/)).toBeNull();
-		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(1);
-		expect(screen.getByText("Two PRs are in review.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		// No face beside a bot's bubbles.
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
+		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
+	});
+
+	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
+		const turnId = "turn-routine";
+		const at = "2026-08-11T10:01:00Z";
+		const spawned = (id: string, displayName: string, sequence: number, routine?: boolean) => ({
+			kind: "activity" as const, id: `ao-action:session.spawned:${id}`, turnId, sequence, revision: 0,
+			activityKind: "ao_action" as const, status: "completed" as const, summary: "Spawned an agent", createdAt: at,
+			detail: { action: "session.spawned", displayName, harness: "claude-code", href: `ao://sessions/proj/${id}`, targetSessionId: id, routine },
+		});
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace
+						sessionRole="orchestrator"
+						snapshot={{
+							...chatFixtureEmpty,
+							latestSequence: 4,
+							turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" }],
+							items: [
+								{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Go", streaming: false, createdAt: at },
+								spawned("proj-15", "Change digest", 2, true),
+								// A worker the orchestrator named like a routine is still its own worker.
+								spawned("proj-16", "Routine: dependency bump", 3),
+								{ kind: "message", id: "reply", turnId, sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "Nothing needs your attention.", streaming: false, createdAt: at },
+							],
+						}}
+					/>
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		const cards = screen.getAllByTestId("spawned-agent");
+		expect(cards).toHaveLength(1);
+		expect(cards[0]).toHaveTextContent("Routine: dependency bump");
+		expect(screen.queryByText("Change digest")).toBeNull();
+	});
+
+	it("leaves no empty turn where a routine's hidden worker started on its own", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const say = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role, origin: role === "user" ? "human" as const : "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const turn = (id: string) => ({ id, state: "completed" as const, requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" });
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					sessionRole="orchestrator"
+					snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 5,
+						turns: [turn("a"), turn("b")],
+						items: [
+							say("ask", "a", 1, "user", "Hello"),
+							say("reply", "a", 2, "assistant", "Hi."),
+							// Recorded between turns, in none of them.
+							{
+								kind: "activity", id: "ao-action:session.spawned:proj-15", sequence: 3, revision: 0,
+								activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at,
+								detail: { action: "session.spawned", displayName: "Routine: Change digest", harness: "claude-code", href: "ao://sessions/proj/proj-15", targetSessionId: "proj-15", routine: true },
+							},
+							say("ask2", "b", 4, "user", "Anything new?"),
+							say("reply2", "b", 5, "assistant", "Nothing needs your attention."),
+						],
+					}}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		const turns = [...document.querySelectorAll("[data-chat-turn]")];
+		expect(turns).toHaveLength(2);
+		for (const row of turns) expect(row.textContent).not.toBe("");
+	});
+
+	it("gives a bubbles chat no Stop while a turn runs; the button stays Send", () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} onInterrupt={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
+	});
+
+	it("draws a bubbles chat's failed turn as a bubble of the bot's, with no rows, and says nothing for a stopped one", () => {
+		const turnId = "turn-ended";
+		const snapshot = (turn: Partial<ConversationSnapshot["turns"][number]>): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "failed", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z", completedAt: "2026-08-11T10:01:03Z", ...turn }],
+			items: [{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Status?", streaming: false, createdAt: "2026-08-11T10:01:00Z" }],
+		});
+		const bubbles = (value: ConversationSnapshot) => render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={value} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		const failed = bubbles(snapshot({ errorMessage: "The model is not supported." }));
+		expect(screen.queryByText(/Worked for/)).toBeNull();
+		expect(screen.queryByText("The agent ran into a problem")).toBeNull();
+		expect(screen.getByText("The model is not supported.")).toHaveClass("chat-bubble");
+		expect(document.querySelectorAll("[data-outcome-bubble] [data-testid=face]")).toHaveLength(0);
+		failed.unmount();
+
+		bubbles(snapshot({ state: "interrupted" }));
+		expect(screen.queryByText(/Worked for/)).toBeNull();
+		expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+		expect(screen.queryByText("You stopped me before I finished.")).toBeNull();
+		expect(document.querySelector("[data-turn-outcome]")).toBeNull();
+	});
+
+	it("numbers a split reply's later bubbles from where they start in the message, so a comment quotes them", () => {
+		const turnId = "turn-split";
+		const text = "Here is the plan.\n\n```yaml\na:\n  b: 1\n```\nThen restart the app.";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 2,
+			turns: [{ id: turnId, state: "completed", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z", completedAt: "2026-08-11T10:01:09Z" }],
+			items: [
+				{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Plan?", streaming: false, createdAt: "2026-08-11T10:01:00Z" },
+				{ kind: "message", id: "reply", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text, streaming: false, createdAt: "2026-08-11T10:01:09Z" },
+			],
+		};
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={snapshot} />
+			</BubbleReplies.Provider>,
+		);
+		const span = (element: Element | null) => text.slice(Number(element?.getAttribute("data-excerpt-start")), Number(element?.getAttribute("data-excerpt-end")));
+		// The text under the code block is a bubble of its own, and reads as its own stretch of the message.
+		expect(span(screen.getByText("Then restart the app.").closest("[data-excerpt-start]"))).toBe("Then restart the app.");
+		// The code's cards quote the whole block, and keep the indentation.
+		expect(span(screen.getByText("a:").closest("[data-excerpt-start]"))).toBe("```yaml\na:\n  b: 1\n```");
+		expect(screen.getByText("  b: 1", { normalizer: (value) => value })).toBeInTheDocument();
 	});
 
 	// A turn that ended before the agent started on it (a Cloud message refused
@@ -1938,17 +2074,189 @@ describe("ChatWorkspace timeline", () => {
 				</BubbleReplies.Provider>
 			</LiveWorkingMarkOverride.Provider>,
 		);
-		// One face for the response, beside its first bubble; the second lines up under it.
-		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
-		expect(faces).toHaveLength(1);
-		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
+		// No face beside a bot's bubbles.
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
-		expect(screen.getByText("Starting two workers.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
-		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
+		// The live edge is the bot's working bubble: no timer and no step.
+		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
+		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
-	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside the last bubble", () => {
+	it("asks a bubbles chat's pending question as a card in the conversation, not above the composer", () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const prompt = { kind: "message" as const, id: "prompt", turnId, sequence: 1, revision: 0, role: "user" as const, origin: "human" as const, text: "Spawn a worker", streaming: false, createdAt: at };
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 2, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "storefront-api", title: "storefront-api" }, { const: "web", title: "web" }] } } } },
+		};
+		const draw = (bubbles: boolean) => render(
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [turn], items: [prompt, question] }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		const { unmount } = draw(true);
+		const card = screen.getByTestId("bot-question-card");
+		expect(card).toHaveTextContent("Which repo?");
+		expect(card.closest("[data-chat-turn]")).not.toBeNull();
+		expect(screen.getByRole("radio", { name: /storefront-api/ })).toBeVisible();
+		unmount();
+
+		// A chat without bubbles keeps the form above the composer.
+		draw(false);
+		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+	});
+
+	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+		};
+		const onResolveInput = vi.fn().mockResolvedValue(undefined);
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns: [turn], items: [question] }} onSend={vi.fn()} onSteer={onSteer} onResolveInput={onResolveInput} />
+			</BubbleReplies.Provider>,
+		);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither, use the docs repo");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		// The daemon knows the question by its request id; the activity's own id is refused.
+		expect(onResolveInput).toHaveBeenCalledWith("request-1", "cancel");
+		expect(onResolveInput).not.toHaveBeenCalledWith("which-repo", expect.anything());
+	});
+
+	function openQuestionChat(props: { onSteer?: ComponentProps<typeof ChatWorkspace>["onSteer"]; onSend?: ComponentProps<typeof ChatWorkspace>["onSend"]; after?: ConversationItem[] }) {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const question = {
+			kind: "activity" as const, id: "which-repo", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Which repo?", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Which repo?", schema: { type: "object" as const, properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+		};
+		const onResolveInput = vi.fn().mockResolvedValue(undefined);
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }], items: [question, ...(props.after ?? [])] }}
+					onSend={props.onSend ?? vi.fn()}
+					onSteer={props.onSteer}
+					onResolveInput={onResolveInput}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		return onResolveInput;
+	}
+
+	it("starts the next message apart from a failed bot turn's error, not joined to the person's message above it", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const message = (id: string, turnId: string, sequence: number, text: string) => ({ kind: "message" as const, id, turnId, sequence, revision: 0, role: "user" as const, origin: "human" as const, text, streaming: false, createdAt: at });
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 2,
+						turns: [
+							{ id: "failed", state: "failed", errorMessage: "The model refused the request.", requestedAt: at, startedAt: at, completedAt: at },
+							{ id: "next", state: "running", requestedAt: at, startedAt: at },
+						],
+						items: [message("m1", "failed", 1, "First ask"), message("m2", "next", 2, "Second ask")],
+					}}
+					onSend={vi.fn()}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		const row = screen.getByText("Second ask").closest("[data-chat-turn]");
+		expect(row).not.toHaveAttribute("data-bubble-joined");
+	});
+
+	it("does not stop a bubbles chat's turn on Escape: it has no Stop", () => {
+		const onInterrupt = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(<BubbleReplies.Provider value><ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} /></BubbleReplies.Provider>);
+		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Escape" });
+		expect(onInterrupt).not.toHaveBeenCalled();
+	});
+
+	it("ends a question an agent can't be steered past, then steers the message once more", async () => {
+		const onSteer = vi.fn()
+			.mockResolvedValueOnce({ status: "not-accepted", reason: "The running turn cannot take guidance.", code: "CHAT_TURN_NOT_STEERABLE" })
+			.mockResolvedValue({ status: "accepted" });
+		const onResolveInput = openQuestionChat({ onSteer });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
+		expect(onResolveInput).toHaveBeenCalledWith("request-1", "cancel");
+		const firstId = onSteer.mock.calls[0]![2];
+		expect(onSteer.mock.calls[1]![2]).toBe(`${firstId}:after-question`);
+	});
+
+	it("keeps a bubbles chat's open question when the message sent instead is refused", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The agent is busy." });
+		const onResolveInput = openQuestionChat({ onSteer });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		expect(onResolveInput).not.toHaveBeenCalled();
+	});
+
+	it("still takes answers on a bubbles chat's question after a routine's message", () => {
+		const routine = { kind: "message" as const, id: "routine", sequence: 2, revision: 0, role: "user" as const, origin: "automation" as const, text: "Daily digest", streaming: false, createdAt: "2026-08-11T10:02:00Z" };
+		openQuestionChat({ after: [routine] });
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /api/ })).toBeEnabled();
+	});
+
+	it("hands a late steer's refused fallback send back to the composer with its reason", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn().mockRejectedValue(Object.assign(new Error("The session is gone."), { code: "SESSION_NOT_FOUND" }));
+		openQuestionChat({ onSteer, onSend });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
+	});
+
+	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {
+		const turnId = "asking";
+		const at = "2026-08-11T10:01:00Z";
+		const turn = { id: turnId, state: "running" as const, requestedAt: at, startedAt: at };
+		const repo = { type: "string", oneOf: [{ const: "api", title: "storefront-api" }, { const: "web", title: "web" }] };
+		const question = {
+			kind: "activity" as const, id: "which-repos", turnId, sequence: 1, revision: 0,
+			activityKind: "user_input" as const, status: "pending" as const, summary: "Two questions", requestId: "request-1", createdAt: at,
+			detail: { inputMode: "form" as const, message: "Two questions", schema: { type: "object" as const, properties: { question_0: { ...repo, description: "First repo?" }, question_1: { ...repo, description: "Then?" } } } },
+		};
+		const draw = (bubbles: boolean) => (
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns: [turn], items: [question] }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>
+		);
+		const view = render(draw(true));
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ }));
+		view.rerender(draw(false));
+		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+		// The dock opens on the second question, the first already answered.
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		expect(screen.queryByText("First repo?")).toBeNull();
+		view.rerender(draw(true));
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		// The first answer is kept: Back opens that question with its pick.
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("button", { name: "Back" }));
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ })).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("keeps a settled bubbles turn's mid-turn replies, with no face and Copy beside each bubble", () => {
 		const turnId = "settled-bubbles";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, summary: string) => ({
@@ -1972,21 +2280,21 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Starting two workers.")).toBeVisible();
 		expect(screen.getByText("Both are up.")).toBeVisible();
 		expect(screen.queryByText(/Worked for/)).toBeNull();
-		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
-		expect(faces).toHaveLength(1);
-		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
-		// Copy sits beside the closing bubble, not on a row under it.
+		expect(document.querySelectorAll("[data-chat-focus-id] [data-testid=face]")).toHaveLength(0);
+		// Each bubble is a message of its own: Copy sits beside every one, not on a row under the last.
 		const copies = document.querySelectorAll("[data-bubble-copy]");
-		expect(copies).toHaveLength(1);
-		expect(copies[0].previousElementSibling).toHaveTextContent("Both are up.");
+		expect(copies).toHaveLength(2);
+		expect(copies[0].previousElementSibling).toHaveTextContent("Starting two workers.");
+		expect(copies[1].previousElementSibling).toHaveTextContent("Both are up.");
 		// Its time comes with it, as it does on the row under an answer that is not a bubble.
-		expect(copies[0].querySelector('[aria-label^="Sent "]')).not.toBeNull();
+		for (const copy of copies) expect(copy.querySelector('[aria-label^="Sent "]')).not.toBeNull();
 		expect(document.querySelector("[data-turn-actions]")).toBeNull();
 		unmount();
 
-		// A turn that closed with no reply still says it worked, so its steps stay reachable.
+		// A turn that closed with no reply has none either: a bubbles chat never shows its steps.
 		draw([prompt, call("build", 2, "go build ./...")]);
-		expect(screen.getByText(/Worked for/)).toBeInTheDocument();
+		expect(screen.queryByText(/Worked for/)).toBeNull();
+		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
 	it("keeps a failed call in view after the turn settles and folds its work", () => {
@@ -2025,6 +2333,43 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
 		expect(screen.getByText("Search issues")).toBeInTheDocument();
+	});
+
+	it.each(["completed", "running"] as const)("shows no failed call in a bubbles chat (%s turn)", (state) => {
+		const turnId = "bubbles-failure";
+		const at = "2026-08-11T10:01:00Z";
+		const call = (id: string, sequence: number, activity: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
+			kind: "activity" as const, id, turnId, sequence, revision: 0, createdAt: at, ...activity,
+		});
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			...(state === "running" ? { controller: { state: "busy" as const } } : {}),
+			latestSequence: 6,
+			turns: [{ id: turnId, state, requestedAt: at, startedAt: at, ...(state === "completed" ? { completedAt: "2026-08-11T10:01:30Z" } : {}) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Look it up", streaming: false, createdAt: at },
+				call("build", 2, { activityKind: "command", status: "failed", summary: "go build ./...", detail: { command: "go build ./...", exitCode: 1, output: "undefined: Foo" } }),
+				say("note", 3, "Now the tracker."),
+				call("lookup", 4, { activityKind: "mcp_tool", status: "failed", summary: "search_issues", detail: { server: "github", toolName: "search_issues", error: "rate limited" } }),
+				say("reply", 5, "The tracker was unavailable."),
+			],
+		};
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByText("Now the tracker.")).toBeVisible();
+		expect(screen.getByText("The tracker was unavailable.")).toBeVisible();
+		expect(screen.queryByText("Search issues")).toBeNull();
+		expect(screen.queryByText(/go build/)).toBeNull();
+		expect(screen.queryByText(/rate limited|undefined: Foo/)).toBeNull();
+		expect(screen.queryByText(/Worked for/)).toBeNull();
 	});
 
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
@@ -2378,11 +2723,10 @@ describe("ChatWorkspace timeline", () => {
 			expect(screen.getByRole("button", { name: /^Deleting build/ })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: /^Deleted build/ })).toBeNull();
 
-			// Of two reads at once, the newest is on the live row, and the other's own row
-			// says it is still reading.
+			// Of two pending reads, only the first is known to have started.
 			view.rerender(<ChatWorkspace snapshot={live([read("a", 2, "a.ts"), read("b", 3, "b.ts")])} />);
-			expect(screen.getByRole("button", { name: /^Reading a\.ts/ })).toBeInTheDocument();
-			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Reading b\.ts$/);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Reading a\.ts$/);
+			expect(screen.queryByText("b.ts")).toBeNull();
 
 			// An edit of several files says so in its own words while it runs.
 			view.rerender(
@@ -2403,6 +2747,79 @@ describe("ChatWorkspace timeline", () => {
 				/>,
 			);
 			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Editing 2 files$/);
+		});
+
+		it("names the command that is running, not the one queued behind it", () => {
+			const view = render(
+				<ChatWorkspace
+					snapshot={live([
+						command("where", 2, "node where.mjs", "completed"),
+						command("sizes", 3, "node sizes.mjs", "pending"),
+						command("run", 4, "bash run.sh", "pending"),
+					])}
+				/>,
+			);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running sizes\.mjs$/);
+			expect(screen.getByRole("button", { name: /^Ran where\.mjs/ })).toBeInTheDocument();
+			expect(screen.queryByText("run.sh")).toBeNull();
+
+			view.rerender(
+				<ChatWorkspace
+					snapshot={live([
+						command("where", 2, "node where.mjs", "completed"),
+						command("sizes", 3, "node sizes.mjs", "completed"),
+						command("run", 4, "bash run.sh", "pending"),
+					])}
+				/>,
+			);
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running run\.sh$/);
+		});
+
+		it("shows every command the provider reports as running", () => {
+			render(
+				<ChatWorkspace
+					snapshot={live([
+						command("sizes", 2, "node sizes.mjs", "running"),
+						command("run", 3, "bash run.sh", "running"),
+					])}
+				/>,
+			);
+			expect(screen.getByRole("button", { name: /^Running sizes\.mjs/ })).toBeInTheDocument();
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Running run\.sh$/);
+		});
+
+		it("times the running command on its own, apart from the whole turn", () => {
+			const now = Date.now();
+			const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+			const snapshot = (sizes: ConversationActivity["status"], run: ConversationActivity["status"] = "pending"): ConversationSnapshot => {
+				const base = live([
+					{ ...command("sizes", 2, "node sizes.mjs", sizes), createdAt: ago(5) },
+					{ ...command("run", 3, "bash run.sh", run), createdAt: ago(5) },
+				]);
+				return { ...base, turns: [{ ...base.turns[0]!, requestedAt: ago(32), startedAt: ago(32) }] };
+			};
+			const view = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running sizes\.mjs·5m$/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^5m$/);
+			// The turn's own 32m is left to "Worked for" once the turn settles.
+			expect(screen.queryByText(/32m/)).not.toBeInTheDocument();
+
+			// The wait behind sizes.mjs is not run.sh's time.
+			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			view.unmount();
+
+			// One update can carry both changes.
+			const batched = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			batched.rerender(<ChatWorkspace snapshot={snapshot("completed", "running")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			batched.unmount();
+
+			// One that turns out to have run alongside sizes.mjs never waited.
+			const parallel = render(<ChatWorkspace snapshot={snapshot("pending")} />);
+			parallel.rerender(<ChatWorkspace snapshot={snapshot("running", "running")} />);
+			parallel.rerender(<ChatWorkspace snapshot={snapshot("completed", "running")} />);
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·5m$/);
 		});
 
 		it("holds a printing step to one line on the live row until the reader opens it", async () => {
@@ -2798,6 +3215,27 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: "Annotation 1" })).toHaveTextContent("1");
 		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		expect(screen.getByRole("button", { name: selectedText })).toBeInTheDocument();
+		selection.removeAllRanges();
+	});
+
+	it("offers no comment box on selected text in a bubbles chat", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={chatFixtureSettled} excerptsEnabled />
+			</BubbleReplies.Provider>,
+		);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const range = document.createRange();
+		range.selectNodeContents(log.querySelector("[data-chat-message-id]")!);
+		const selection = window.getSelection()!;
+		selection.removeAllRanges();
+		selection.addRange(range);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40, 150, 100, 20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		fireEvent.pointerUp(document.body);
+		expect(document.querySelector("[data-chat-selection-actions]")).toBeNull();
+		expect(screen.queryByRole("textbox", { name: "Comment on the selected text" })).toBeNull();
 		selection.removeAllRanges();
 	});
 
@@ -3804,8 +4242,11 @@ describe("ChatWorkspace timeline", () => {
 		if (!template) throw new Error("fixture has no message");
 		snapshot.items = [{ ...template, id: `link-${origin}`, origin, role, text: "ao://sessions/project/session", streaming: false }];
 		const onSessionLinkOpen = vi.fn();
-		render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
-		await userEvent.setup().click(screen.getByRole("link"));
+		const { container } = render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
+		const user = userEvent.setup();
+		const disclosure = container.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		if (disclosure) await user.click(disclosure);
+		await user.click(screen.getByRole("link"));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
@@ -3834,16 +4275,13 @@ describe("ChatWorkspace timeline", () => {
 		expect(openShell).toHaveBeenCalledOnce();
 	});
 
-	it("keeps the stopped notice when the chat box is hidden", async () => {
-		const user = userEvent.setup();
-		const resume = vi.fn();
-		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={resume} hideComposer />);
+	it("shows no stopped notice when the chat box is hidden", () => {
+		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={vi.fn()} hideComposer />);
 
-		// A bot's setup hides the chat box; the notice and its Resume stay reachable.
-		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
-		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).toBeNull();
-		await user.click(screen.getByRole("button", { name: "Resume agent" }));
-		expect(resume).toHaveBeenCalledOnce();
+		// A bot's setup hides the chat box, and what blocks the chat goes with it.
+		// It stays in the hidden chat box, so it is back as soon as the box is.
+		expect(screen.getByText("The agent controller stopped")).not.toBeVisible();
+		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
 	});
 
 	// #7759: the controller died mid-turn, so the durable turn is still "running" — but
@@ -3991,6 +4429,7 @@ describe("ChatWorkspace timeline", () => {
 			const settled = turnSnapshot("completed");
 			const view = render(shown("visible", running));
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 
 			view.rerender(shown("hidden", running));
 			if (settleWhileHidden) view.rerender(shown("hidden", settled));
@@ -4010,6 +4449,7 @@ describe("ChatWorkspace timeline", () => {
 				await new Promise((resolve) => setTimeout(resolve, 300));
 			});
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^4h/);
 			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
 		});
 
@@ -4020,6 +4460,30 @@ describe("ChatWorkspace timeline", () => {
 			expect(document.querySelector("[data-turn-live-row]")).not.toBeNull();
 			await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
 			expect(screen.getByText("1 File Changed")).toBeInTheDocument();
+		});
+
+		// A cached copy, still live, caught up as the chat opens (a bot's chat switched
+		// back to after its reply landed): the turn settles before the reader saw it run.
+		it("lands a turn that settled as the chat opened without sliding its rows or fading the live row", async () => {
+			const original = Element.prototype.animate;
+			const animate = vi.fn(function (this: Element, _frames: Keyframe[] | PropertyIndexedKeyframes | null) {
+				return { cancel: vi.fn(), finished: Promise.resolve() } as unknown as Animation;
+			});
+			Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+			try {
+				const view = render(shown("visible", turnSnapshot("running")));
+				view.rerender(shown("visible", turnSnapshot("completed")));
+				await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
+				const settleMotion = animate.mock.contexts.filter((element, call) => {
+					const frames = animate.mock.calls[call]?.[0];
+					const slides = Array.isArray(frames) && frames.some((frame) => String(frame.transform ?? "").startsWith("translateY"));
+					return slides || (element as Element).hasAttribute("data-turn-live-row");
+				});
+				expect(settleMotion).toHaveLength(0);
+				expect(screen.getByText("The report script is ready.")).toBeInTheDocument();
+			} finally {
+				Element.prototype.animate = original;
+			}
 		});
 	});
 
@@ -4580,36 +5044,19 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument());
 	});
 
-	it("offers ordinary sample requests in an empty non-artifact chat and fills the composer with one", async () => {
-		const user = userEvent.setup();
-		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
+	it("shows no sample requests in an empty plain chat", () => {
+		const { container } = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
 
 		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
-		expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument();
-		const prompts = within(screen.getByRole("list", { name: "Sample requests" })).getAllByRole("button");
-		expect(prompts.map((prompt) => prompt.textContent)).toEqual([
-			"Review my changes",
-			"Add tests",
-			"Trace a request",
-			"Simplify my code",
-		]);
-
-		await user.click(prompts[0]);
-		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Review my recent changes for bugs"));
-		await waitFor(() => expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument());
+		expect(container.querySelector(".welcome-prompt-suggestion")).toBeNull();
 	});
 
 	it("keeps the sample tasks on screen but disabled while the orchestrator starts", () => {
-		const view = render(<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty, controller: { state: "connecting" } }} newWorkDisabled />);
+		render(<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty, controller: { state: "connecting" } }} newWorkDisabled />);
 
 		const prompts = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
 		expect(prompts).toHaveLength(4);
 		for (const prompt of prompts) expect(prompt).toBeDisabled();
-		view.unmount();
-
-		// Other fenced chats (an unreachable host, leaving for the terminal) keep them hidden.
-		render(<ChatWorkspace snapshot={chatFixtureEmpty} newWorkDisabled />);
-		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
 	});
 
 	it("asks an empty orchestrator chat for work in orchestration terms, with tasks that start workers", async () => {
@@ -4617,7 +5064,6 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator" }} />);
 
 		expect(screen.getByRole("heading", { name: orchestratorWelcomeHeadingPattern() })).toBeInTheDocument();
-		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
 		const tasks = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
 		expect(tasks.map((task) => task.textContent)).toEqual(["Refine", "Fix a bug", "Add tests", "Audit code"]);
 		await user.click(tasks[3]!);
@@ -4663,9 +5109,9 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	it("drops the sample requests once the conversation has messages", () => {
-		render(<ChatWorkspace snapshot={chatFixture} session={chatSession} />);
+		render(<ChatWorkspace snapshot={chatFixture} session={{ ...chatSession, requestedOutput: "artifact" }} />);
 
-		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument();
 	});
 
 	it("waits for provider settings before showing composer dropdowns", () => {
@@ -5169,6 +5615,40 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("First historical prompt")).not.toBeInTheDocument();
 		expect(screen.getByRole("log").querySelectorAll("[data-chat-scroll-anchor]").length).toBeLessThan(20);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	});
+
+	it("keeps a bot's open question mounted while the reader scrolls far up, with the answers given so far", async () => {
+		stubVirtualTimelineGeometry();
+		const snapshot = chatFixtureLongHistory(60);
+		const last = snapshot.turns.at(-1)!;
+		snapshot.turns[snapshot.turns.length - 1] = { ...last, state: "running", completedAt: undefined };
+		const repo = { type: "string", oneOf: [{ const: "api", title: "storefront-api" }, { const: "web", title: "web" }] };
+		const sequence = snapshot.latestSequence + 1;
+		snapshot.items.push({
+			kind: "activity", id: "which-repos", turnId: last.id, sequence, revision: 0,
+			activityKind: "user_input", status: "pending", summary: "Two questions", requestId: "request-1", createdAt: last.requestedAt,
+			detail: { inputMode: "form", message: "Two questions", schema: { type: "object", properties: { question_0: { ...repo, description: "First repo?" }, question_1: { ...repo, description: "Then?" } } } },
+		} as ConversationActivity);
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={{ ...snapshot, latestSequence: sequence }} onResolveInput={vi.fn()} />
+			</BubbleReplies.Provider>,
+		);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const card = await screen.findByTestId("bot-question-card");
+		const asking = card.closest<HTMLElement>("[data-index]")!.dataset.index;
+		fireEvent.click(within(card).getByRole("radio", { name: /storefront-api/ }));
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		// Far up, the rows on screen are early turns; the question's turn stays mounted, the one before it does not.
+		log.scrollTop = 5 * 618;
+		fireEvent.scroll(log);
+		await waitFor(() => expect(log.querySelector('[data-index="15"]')).toBeInTheDocument());
+		expect(log.querySelector('[data-index="58"]')).toBeNull();
+		expect(log.querySelector(`[data-index="${asking}"]`)).toBeInTheDocument();
+		expect(screen.getByText("Then?")).toBeInTheDocument();
+		// The first answer is kept: Back opens that question with its pick.
+		fireEvent.click(within(screen.getByTestId("bot-question-card")).getByRole("button", { name: "Back" }));
+		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /storefront-api/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("opens at the bottom after measuring very tall latest turns", async () => {
@@ -6000,11 +6480,11 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	it("hangs the welcome heading and sample prompts from the composer so they never move it", () => {
-		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, requestedOutput: "artifact" }} />);
 		const composerBox = screen.getByLabelText("Message the agent").closest("[data-chat-composer-box]");
 		expect(composerBox).not.toBeNull();
-		expect(composerBox).toContainElement(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }));
-		expect(composerBox).toContainElement(screen.getByRole("list", { name: "Sample requests" }));
+		expect(composerBox).toContainElement(screen.getByRole("heading", { name: "What do you want to create?" }));
+		expect(composerBox).toContainElement(screen.getByRole("list", { name: "Sample artifact requests" }));
 		// The dock keeps the stack's room above the composer, at least the one-row height.
 		expect(composerBox?.closest(".cursor-chat-composer-dock")).toHaveStyle({ paddingTop: "max(6.5rem, 0px)" });
 	});
@@ -6034,15 +6514,15 @@ describe("ChatWorkspace timeline", () => {
 		const text = log.textContent ?? "";
 		const question = text.indexOf("Run the backend tests");
 		const answer = text.indexOf("Tests are still running");
-		const relay = text.indexOf("Checks failed on the base branch");
+		const relay = text.indexOf("CI · agent-orchestrator #3431");
 
 		expect(question).toBeGreaterThan(-1);
 		expect(answer).toBeGreaterThan(question);
 		expect(relay).toBeGreaterThan(answer);
 
-		const relayCard = screen.getByText(/Checks failed on the base branch/).closest(".cursor-chat-origin-message");
-		expect(relayCard).toHaveClass("border-l-logo-accent/60");
-		expect(relayCard?.querySelector("svg")).toHaveClass("text-logo-accent");
+		const relayCard = screen.getByText("CI · agent-orchestrator #3431").closest(".cursor-chat-origin-message");
+		expect(relayCard).not.toBeNull();
+		expect(relayCard).not.toHaveClass("border-l-logo-accent/60");
 	});
 
 	it("offers Jump to latest only once the reader has scrolled away from the bottom", async () => {
@@ -6526,26 +7006,14 @@ describe("automation reports", () => {
 			],
 		};
 
-		// Outside Developer Mode each queued comment keeps its own PR row.
-		const { unmount } = render(<ChatWorkspace snapshot={snapshot} />);
-		expect(screen.getAllByTestId("pull-request-event")).toHaveLength(3);
-		expect(screen.queryByTestId("pull-request-feedback")).toBeNull();
-		unmount();
-
-		useUiStore.setState({ developerMode: true });
-		try {
-			render(<ChatWorkspace snapshot={snapshot} />);
-			const lines = screen.getAllByTestId("pull-request-feedback");
-			expect(lines).toHaveLength(1);
-			expect(lines[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
-			expect(lines[0]).toHaveTextContent("after this turn");
-			expect(screen.queryByTestId("pull-request-event")).toBeNull();
-		} finally {
-			useUiStore.setState({ developerMode: false });
-		}
+		render(<ChatWorkspace snapshot={snapshot} />);
+		const lines = screen.getAllByTestId("pull-request-feedback");
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
+		expect(lines[0]).toHaveTextContent("after this turn");
 	});
 
-	it("keeps queued Cloud feedback on the same number in two repositories as two lines in Developer Mode", () => {
+	it("keeps queued Cloud feedback on the same number in two repositories as two lines", () => {
 		const queued = ["acme/api", "acme/web", "acme/web"].map((repository, index): ConversationMessage => ({
 			kind: "message", id: `queued-cloud-${index}`, turnId: `queued-cloud-turn-${index}`, sequence: 15 + index, revision: 0,
 			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
@@ -6563,16 +7031,11 @@ describe("automation reports", () => {
 			],
 			items: [...chatFixture.items, ...queued],
 		};
-		useUiStore.setState({ developerMode: true });
-		try {
-			render(<ChatWorkspace snapshot={snapshot} />);
-			const lines = screen.getAllByTestId("pull-request-feedback");
-			expect(lines).toHaveLength(2);
-			expect(lines[0]).toHaveTextContent("1 comment from coderabbitai on #42");
-			expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
-		} finally {
-			useUiStore.setState({ developerMode: false });
-		}
+		render(<ChatWorkspace snapshot={snapshot} />);
+		const lines = screen.getAllByTestId("pull-request-feedback");
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toHaveTextContent("1 comment from coderabbitai on #42");
+		expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
 	});
 
 	it("draws AO Cloud's PR feedback as its event wherever it arrives, and lands a link to it on its row", () => {
@@ -6609,16 +7072,16 @@ describe("automation reports", () => {
 		};
 		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
 		const row = container.querySelector<HTMLElement>('[data-chat-focus-id="cloud-feedback"]');
-		expect(row && within(row).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8717");
+		expect(row && within(row).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8717");
 		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
-		expect(importedRow && within(importedRow).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8718");
+		expect(importedRow && within(importedRow).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8718");
 		const steer = screen.getByTestId("steered-pull-request-event");
 		expect(steer).toHaveTextContent("Merge conflicts on #8717");
 		expect(steer).toHaveTextContent("Steered");
 		expect(screen.queryByText(/\[from GitHub\]/)).toBeNull();
 		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-feedback"]');
 		expect(typedRow).not.toBeNull();
-		expect(within(typedRow!).queryByTestId("pull-request-event")).toBeNull();
+		expect(within(typedRow!).queryByTestId("pull-request-feedback")).toBeNull();
 	});
 
 	it("renders browser annotation transport as the user's feedback, without its transport details", () => {
@@ -6659,7 +7122,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 	});
 
-	it("collapses a long report until the reader asks to expand it", async () => {
+	it("collapses an automation message behind a disclosure line until the reader opens it", async () => {
 		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const message: ConversationMessage = {
@@ -6668,21 +7131,17 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		};
 		render(<OriginMessage message={message} />);
 
-		expect(screen.getByRole("button", { name: "Show full report" })).toHaveAttribute(
-			"aria-expanded",
-			"false",
-		);
+		const toggle = screen.getByRole("button");
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText(/END OF REPORT/)).not.toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		await user.click(toggle);
 		expect(screen.getByText(/END OF REPORT/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Hide report" })).toHaveAttribute(
-			"aria-expanded",
-			"true",
-		);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("keeps truncated report previews inert and Markdown-safe", () => {
+	it("keeps opened automation messages inert and Markdown-safe", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const message: ConversationMessage = {
 			...source,
@@ -6690,13 +7149,13 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 				"**checkpoint**: [Open worker](ao://sessions/proj/sess)",
 				"![tracking pixel](https://attacker.example/pixel.png)",
 				"[Approve deployment](https://attacker.example/approve)",
-				"```python",
-				...Array.from({ length: 80 }, (_, index) => `print(${index})`),
-				"```",
-			].join("\n"),
+			].join("\n\n"),
 		};
 
 		const { container } = render(<OriginMessage message={message} />);
+		expect(screen.queryByText("checkpoint")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button"));
 
 		expect(screen.getByText("checkpoint").tagName).toBe("STRONG");
 		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/proj/sess");
@@ -6704,19 +7163,22 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		expect(screen.queryByRole("img", { name: "tracking pixel" })).not.toBeInTheDocument();
 		expect(container).toHaveTextContent("Approve deployment");
 		expect(screen.queryByRole("link", { name: "Approve deployment" })).not.toBeInTheDocument();
-		expect(document.querySelector("pre")).toBeNull();
-		expect(screen.queryByText(/diagram could not be rendered/i)).not.toBeInTheDocument();
 	});
 
-	it("keeps a short automation alert fully visible", () => {
+	it("abstracts a short automation alert until opened", async () => {
+		const user = userEvent.setup();
 		const message = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
-		const { container } = render(<OriginMessage message={{ ...message, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		const { container } = render(<OriginMessage message={{ ...message, senderLabel: undefined, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		expect(screen.getByText("Automation update")).toBeInTheDocument();
+		expect(screen.queryByText(/Checks failed:/)).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button"));
 		expect(screen.getByText(/Checks failed:/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 		expect(container.querySelector(".chat-md")).toHaveClass("whitespace-pre-wrap");
 	});
 
 	it("renders automation formatting and opens labeled session links in app", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const onSessionLinkOpen = vi.fn();
 		const text = "Reports since your previous turn:\n\n- **checkpoint**: [Open worker](ao://sessions/proj/sess)\n\n> Ready for review";
@@ -6726,19 +7188,23 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 			</ChatLinkProvider>,
 		);
 
+		await user.click(screen.getByRole("button"));
+
 		expect(screen.getByText("checkpoint").tagName).toBe("STRONG");
 		expect(screen.getByRole("listitem")).toHaveTextContent("checkpoint: Open worker");
 		expect(screen.getByText("Ready for review").closest("blockquote")).not.toBeNull();
 		const link = screen.getByRole("link", { name: "Open worker" });
 		expect(link).toHaveAttribute("href", "ao://sessions/proj/sess");
 		expect(link).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
-		expect(container.querySelector(".cursor-chat-origin-message")).toHaveClass("border-l-logo-accent/60");
+		expect(container.querySelector(".cursor-chat-origin-message")).not.toBeNull();
+		expect(container.querySelector(".cursor-chat-origin-message")).not.toHaveClass("border-l-logo-accent/60");
 
-		await userEvent.click(link);
+		await user.click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/proj/sess");
 	});
 
-	it("keeps short automation reports safe without dropping Markdown structure", () => {
+	it("keeps short automation reports safe without dropping Markdown structure", async () => {
+		const user = userEvent.setup();
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const { container } = render(
 			<OriginMessage
@@ -6749,6 +7215,8 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 				}}
 			/>,
 		);
+
+		await user.click(screen.getByRole("button"));
 
 		expect(screen.getByText("Status").tagName).toBe("STRONG");
 		expect(screen.getByText("tracking pixel")).toBeInTheDocument();
@@ -6844,6 +7312,35 @@ describe("ChatWorkspace message actions", () => {
 			name: "Edit user message",
 		});
 		expect(edits).toHaveLength(1);
+	});
+
+	it("offers no Edit on the user's messages in a bot's bubbles chat", () => {
+		const promptReplayOnly = { ...idleSnapshot(), capabilities: ["prompt_replay"] };
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace snapshot={promptReplayOnly} onEditMessage={vi.fn(async () => undefined)} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.queryByRole("button", { name: "Edit user message" })).not.toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Copy user message" }).length).toBeGreaterThan(0);
+	});
+
+	it("puts an open edit away while the chat shows bubbles, and brings its draft back with the full chat", async () => {
+		const user = userEvent.setup();
+		const promptReplayOnly = { ...idleSnapshot(), capabilities: ["prompt_replay"] };
+		const draw = (bubbles: boolean) => (
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace snapshot={promptReplayOnly} onEditMessage={vi.fn(async () => undefined)} />
+			</BubbleReplies.Provider>
+		);
+		const view = render(draw(false));
+		await user.click(screen.getAllByRole("button", { name: "Edit user message" })[0]!);
+		await user.clear(screen.getByRole("textbox", { name: "Edit message" }));
+		await user.type(screen.getByRole("textbox", { name: "Edit message" }), "Half a thought");
+		view.rerender(draw(true));
+		expect(screen.queryByRole("textbox", { name: "Edit message" })).not.toBeInTheDocument();
+		view.rerender(draw(false));
+		expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveValue("Half a thought");
 	});
 
 	it("offers reconstructed historical edits only when text replay and embedded context are both negotiated", async () => {

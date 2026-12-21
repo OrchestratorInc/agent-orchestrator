@@ -121,10 +121,14 @@ func renderedExcerptTextWithMarkers(markdown string, native bool) string {
 			}
 			return ast.WalkSkipChildren, nil
 		case *ast.RawHTML:
-			// React Markdown escapes raw HTML, leaving the markup selectable as text.
-			for i := 0; i < n.Segments.Len(); i++ {
-				segment := n.Segments.At(i)
-				visible.Write(segment.Value(source))
+			// React Markdown escapes raw HTML, leaving the markup selectable as text,
+			// except a bare <br>, which the desktop renders as a line break. The
+			// native surface still shows the tag.
+			raw := rawHTMLValue(n, source)
+			if !native && bareBreakTag.Match(raw) {
+				visible.WriteByte(' ')
+			} else {
+				visible.Write(raw)
 			}
 			return ast.WalkSkipChildren, nil
 		case *ast.HTMLBlock:

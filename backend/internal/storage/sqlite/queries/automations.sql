@@ -2,20 +2,20 @@
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE id = ?;
 
 -- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
   AND (sqlc.arg(enabled_filter) < 0 OR enabled = sqlc.arg(enabled_filter))
@@ -25,7 +25,7 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- name: GetAutomationByHookKey :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE hook_key = ?;
 
@@ -37,10 +37,12 @@ WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
 
 -- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?
-WHERE id = ?;
+SET display_name = sqlc.arg(display_name), prompt = sqlc.arg(prompt), kind = sqlc.arg(kind), harness = sqlc.arg(harness), model = sqlc.arg(model), mode = sqlc.arg(mode), effort = sqlc.arg(effort), rrule_text = sqlc.arg(rrule_text),
+    timezone = sqlc.arg(timezone), enabled = sqlc.arg(enabled), next_run_at = sqlc.arg(next_run_at), last_run_at = sqlc.arg(last_run_at), updated_at = sqlc.arg(updated_at), use_case = sqlc.arg(use_case),
+    hook_secret = sqlc.arg(hook_secret), hook_signature_header = sqlc.arg(hook_signature_header), hook_filters = sqlc.arg(hook_filters), hook_dedupe_key = sqlc.arg(hook_dedupe_key), continue_session = sqlc.arg(continue_session),
+    owner_id = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_id) ELSE owner_id END,
+    owner_name = CASE WHEN CAST(sqlc.arg(owner_id) AS TEXT) <> '' THEN sqlc.arg(owner_name) ELSE owner_name END
+WHERE id = sqlc.arg(id);
 
 -- name: DeleteAutomation :execrows
 DELETE FROM automations WHERE id = ?;
@@ -53,7 +55,7 @@ WHERE id = ? AND enabled = 1 AND next_run_at = ?;
 -- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
@@ -249,7 +251,7 @@ SELECT EXISTS (
       AND (CAST(sqlc.arg(turn_only) AS BOOLEAN) OR (NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-            AND r.state IN ('needs_input', 'stuck')
+            AND r.state IN ('needs_input', 'stuck', 'blocked')
       )
       AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))))
       AND NOT EXISTS (

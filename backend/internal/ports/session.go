@@ -26,7 +26,9 @@ type SpawnConfig struct {
 	AutomationRunID *domain.AutomationRunID
 	// AutomationID is the schedule behind AutomationRunID. It keeps one
 	// automation's failures from pausing another's automatic starts.
-	AutomationID domain.AutomationID
+	AutomationID        domain.AutomationID
+	AutomationOwnerID   string
+	AutomationOwnerName string
 	// ManualStart marks an automation run a person started just now (Run
 	// now). The automatic-start pause neither refuses it nor counts its
 	// failure, as for any other manual start, and telemetry reports it as
@@ -39,10 +41,6 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
-	// BotID binds the spawn to a local bot. Callers never choose it: the bot
-	// service sets it for a bot's home session, and Spawn derives it from a
-	// bot-owned parent session for everything a bot starts.
-	BotID domain.BotID
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any

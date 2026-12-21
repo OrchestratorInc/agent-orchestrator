@@ -177,6 +177,15 @@ jobs:
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
 
+      # Design lint (@shadcn/lint on Oxlint, scripts/design-lint.mjs). Raw
+      # colours and unknown classes allow none; off-scale values, restyled
+      # primitives, inline styles and dynamic classes are ratcheted per file
+      # against design-lint-baseline.json, which can only go down.
+      # --warn-only while PRs opened before the lint catch up: findings show as
+      # warnings on the PR and do not fail. Drop the flag to make it blocking.
+      - name: Design lint
+        run: npm run lint:design -- --warn-only
+
   vitest:
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest

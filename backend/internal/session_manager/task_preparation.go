@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -86,7 +87,7 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 
 func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparation) {
 	releaseWorkspaceGate := m.acquireWorkspaceGate(domain.ProjectID(prep.project.ID))
-	baseRefs := m.refreshDefaultBranchesBestEffort(ctx, prep.project)
+	baseRefs := m.refreshDefaultBranchesBestEffort(ctx, prep.project, false)
 	ws, workspaceProject, err := m.createSessionWorkspace(ctx, prep.project, ports.SpawnConfig{
 		ProjectID:       domain.ProjectID(prep.project.ID),
 		Kind:            domain.KindWorker,
@@ -134,6 +135,13 @@ func (m *Manager) createTaskPreparation(ctx context.Context, prep *taskPreparati
 	prep.workspaceProject = workspaceProject
 	prep.err = err
 	releaseWorkspaceGate()
+	if err == nil && ws.Path != "" && workspaceProject == nil {
+		precomputeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if snapErr := filesnapshot.PrecomputeClean(precomputeCtx, ws.Path); snapErr != nil && ctx.Err() == nil {
+			m.logger.Debug("task preparation: precompute clean snapshot skipped", "sessionID", prep.record.ID, "error", snapErr)
+		}
+	}
 	close(prep.done)
 }
 
@@ -321,7 +329,7 @@ func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.S
 	if err != nil {
 		return err
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -390,6 +398,7 @@ func (m *Manager) requireCompletePreparedWorkspaceProject(ctx context.Context, p
 
 func (m *Manager) destroyPreparedWorkspace(ctx context.Context, ws ports.WorkspaceInfo, project *ports.WorkspaceProjectInfo) error {
 	if project == nil {
+		filesnapshot.InvalidatePreparedClean(ws.Path)
 		return m.workspace.Destroy(ctx, ws)
 	}
 	for i := len(project.Worktrees) - 1; i >= 0; i-- {

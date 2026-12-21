@@ -309,7 +309,7 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				<Pressable
-					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums"
+					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums hover:bg-logo-accent-bright"
 					key={pin.id}
 					onClick={() => setShown({ key: queueKey, id: pin.id })}
 					style={{ top: pin.top }}
@@ -454,8 +454,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 										<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform duration-normal motion-reduce:transition-none", open && "rotate-180")} />
 									</Button>
 								) : null}
-								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
-									{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
+								<Button loading={sending} loadingLabel={t("browser.sending")} className="px-2.5" disabled={count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
 									{status === "error" ? t("artifactComments.local.retry") : t("artifactComments.local.send")}
 								</Button>
 							</>

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -86,6 +87,10 @@ type conn struct {
 	mu      sync.Mutex
 	pending map[int64]chan frame
 	closed  bool
+	// fileChanges holds each live file-change item's target paths, recorded as
+	// the frames are read so an approval for the item, read after them, can be
+	// checked against them.
+	fileChanges map[string][]string
 
 	// notificationInput decouples provider reads from notification consumption.
 	// The relay owns an ordered queue so a replay burst cannot block response
@@ -117,6 +122,7 @@ func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequ
 		w:                 w,
 		log:               log,
 		pending:           make(map[int64]chan frame),
+		fileChanges:       map[string][]string{},
 		notificationInput: make(chan notification),
 		notifications:     make(chan notification),
 		onServerRequest:   onReq,
@@ -230,9 +236,68 @@ func (c *conn) readLoop(r io.Reader) {
 		case f.ID != nil:
 			c.deliver(f)
 		case f.Method != "":
+			c.recordFileChange(f.Method, f.Params)
 			c.notificationInput <- notification{Method: f.Method, Params: f.Params}
 		}
 	}
+}
+
+// maxTrackedFileChanges bounds fileChanges; an item is normally dropped when it completes.
+const maxTrackedFileChanges = 256
+
+// recordFileChange keeps the paths a file-change item writes: its changes and
+// any move destination, from item/started and item/fileChange/patchUpdated.
+func (c *conn) recordFileChange(method string, params json.RawMessage) {
+	var itemID string
+	var changes []codexproto.FileUpdateChange
+	switch method {
+	case codexproto.MethodItemStarted, codexproto.MethodItemCompleted:
+		var p struct {
+			Item codexproto.ThreadItem `json:"item"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Item.Type != codexproto.ThreadItemTypeFileChange {
+			return
+		}
+		itemID = deref(p.Item.ID)
+		if method == codexproto.MethodItemCompleted {
+			c.mu.Lock()
+			delete(c.fileChanges, itemID)
+			c.mu.Unlock()
+			return
+		}
+		changes = p.Item.Changes
+	case codexproto.MethodItemFileChangePatchUpdated:
+		var p codexproto.FileChangePatchUpdatedNotification
+		if json.Unmarshal(params, &p) != nil {
+			return
+		}
+		itemID, changes = p.ItemID, p.Changes
+	default:
+		return
+	}
+	if itemID == "" {
+		return
+	}
+	var paths []string
+	for _, change := range changes {
+		paths = append(paths, change.Path)
+		if change.Kind.MovePath != nil && *change.Kind.MovePath != "" {
+			paths = append(paths, *change.Kind.MovePath)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, known := c.fileChanges[itemID]; !known && len(c.fileChanges) >= maxTrackedFileChanges {
+		return
+	}
+	c.fileChanges[itemID] = append(c.fileChanges[itemID], paths...)
+}
+
+// fileChangePaths is what a file-change item writes, as read so far.
+func (c *conn) fileChangePaths(itemID string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.fileChanges[itemID]...)
 }
 
 // readFrame reads one newline-delimited frame with no length cap, so a large
@@ -283,6 +348,13 @@ func (c *conn) deliver(f frame) {
 	ch <- f
 }
 
+// replyAck is a handler result that needs the outcome of writing its reply.
+// answer unwraps payload for the JSON reply and reports the write result.
+type replyAck interface {
+	payload() any
+	replyWritten(error)
+}
+
 // answer runs the server-request handler and writes the reply. It runs on its
 // own goroutine so a slow decision (a user staring at an approval card) does not
 // stall the read loop and starve streaming deltas.
@@ -300,13 +372,21 @@ func (c *conn) answer(req serverRequest) {
 	close(finished)
 	cancel()
 
+	ack, _ := result.(replyAck)
+	if ack != nil {
+		result = ack.payload()
+	}
 	reply := map[string]any{"id": req.ID}
 	if err != nil {
 		reply["error"] = rpcError{Code: -32000, Message: err.Error()}
 	} else {
 		reply["result"] = result
 	}
-	if werr := c.write(reply); werr != nil {
+	werr := c.write(reply)
+	if ack != nil {
+		ack.replyWritten(werr)
+	}
+	if werr != nil {
 		c.log.Error("failed to answer app-server request", "method", req.Method, "error", werr)
 	}
 }

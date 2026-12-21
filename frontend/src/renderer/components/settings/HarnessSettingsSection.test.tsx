@@ -11,6 +11,7 @@ import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } f
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
+import { harnessAutoUpdateStorageKey, useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 
@@ -503,6 +504,30 @@ describe("HarnessSettingsSection", () => {
 		expect(await within(page).findByRole("region", { name: "Sign in to Codex" })).toBeVisible();
 	});
 
+	it("turns automatic agent updates on and off from the toolbar, and remembers the choice", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: false });
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Update agents automatically" });
+		expect(toggle.closest("label")?.parentElement).toContainElement(screen.getByRole("textbox", { name: "Search agents" }));
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(toggle).toBeChecked();
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		expect(localStorage.getItem(harnessAutoUpdateStorageKey)).toBe("true");
+		await userEvent.click(toggle);
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+	});
+
+	it("updates agents automatically until the user turns it off", async () => {
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		localStorage.setItem(harnessAutoUpdateStorageKey, "false");
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
+	});
+
 	it("lists names with a status and update mark, then opens one harness page with its actions", async () => {
 		mockInstalledOperations("npm");
 		renderSection();
@@ -897,6 +922,9 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Health" }));
+		expect(within(page).getByText("Sign-in check timed out")).toBeInTheDocument();
+		expect(within(page).getByText(/does not mean you are signed out/)).toBeInTheDocument();
+		expect(within(page).getByText("Last attempted")).toBeInTheDocument();
 		expect(within(page).queryByText("Authentication check timed out.")).toBeNull();
 		expect(within(page).queryByText("Last completed auth check")).toBeNull();
 		expect(within(page).queryByText("Latest auth attempt")).toBeNull();
@@ -1455,7 +1483,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		renderSection();
 		await userEvent.click(await within(await findAgentRow("codex")).findByRole("button", { name: "Update" }));
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating…" })).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Updating", busy: true })).toBeNull());
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: "codex" }, query: { refresh: true } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 	});
@@ -1496,7 +1524,7 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(await within(row).findByRole("button", { name: "Update" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", { params: { path: { agent: "codex" } }, body: { method: "npm", operation: "update", expectedVersion: "1.3.0" } });
 		expect(within(row).getByRole("status")).toHaveTextContent("Updating");
-		expect(within(row).getByRole("button", { name: "Updating…" })).toBeDisabled();
+		expect(within(row).getByRole("button", { name: "Updating", busy: true })).toBeDisabled();
 		expect(within(row).queryByRole("button", { name: "Show diagnostics" })).toBeNull();
 		backToList();
 		expect(within(await findListRow("codex")).getByRole("status")).toHaveTextContent("Updating…");
@@ -2843,7 +2871,7 @@ describe("HarnessSettingsSection", () => {
 			params: { path: { agent: "cursor" } },
 			body: { method: "official-installer", operation: "install" },
 		}));
-		expect(row).toHaveTextContent("Installing…");
+		expect(row).toHaveTextContent("Installing");
 	});
 
 	it("shows the official Goose installer", async () => {
@@ -3065,7 +3093,7 @@ describe("HarnessSettingsSection", () => {
 		await user.dblClick(button);
 		expect(installCalls).toBe(1);
 		resolveInstall({ data: { target: "codex", status: "installing", method: "homebrew" } });
-		await waitFor(() => expect(row).toHaveTextContent("Installing…"));
+		await waitFor(() => expect(row).toHaveTextContent("Installing"));
 	});
 
 	it("keeps concurrent installs independent with only one spinner status per row", async () => {
@@ -3081,10 +3109,10 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		await waitFor(() => expect(within(codexPage).getByRole("button", { name: "Install" })).toBeEnabled());
 		await user.click(within(codexPage).getByRole("button", { name: "Install" }));
-		expect(await within(codexPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(codexPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		const aiderPage = await findAgentRow("aider");
 		await user.click(within(aiderPage).getByRole("button", { name: "Install" }));
-		expect(await within(aiderPage).findByRole("status")).toHaveTextContent("Installing…");
+		expect(await within(aiderPage).findByRole("status")).toHaveTextContent(/^Installing$/);
 		backToList();
 
 		const codexRow = await findListRow("codex");
@@ -3136,7 +3164,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		// No phase named, so the label stays the generic one for a job this page did not start.
-		expect(await within(page).findByRole("status")).toHaveTextContent("Working…");
+		expect(await within(page).findByRole("status")).toHaveTextContent(/^Working$/);
 		const bar = within(page).getByRole("progressbar", { name: "Working…" });
 		expect(bar).toHaveAttribute("aria-valuenow", "45");
 		expect(bar.firstElementChild).toHaveStyle({ width: "45%" });
@@ -3160,7 +3188,7 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(row).toHaveTextContent("Interrupted"));
 		await user.click(within(row).getByRole("button", { name: "Verify again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "codex" } } });
-		await waitFor(() => expect(row).toHaveTextContent("Verifying…"));
+		await waitFor(() => expect(row).toHaveTextContent("Verifying"));
 	});
 
 	it("does not show Done when readiness cannot be refreshed after a job succeeds", async () => {

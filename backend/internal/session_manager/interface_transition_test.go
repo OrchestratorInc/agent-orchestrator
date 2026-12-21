@@ -2855,6 +2855,24 @@ func TestInterfaceTransitionChatToTUIPreflightFailureReopensArmedSource(t *testi
 	}
 }
 
+func TestBotAutomationDoesNotQueueAcrossInterfaceTransition(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	store.transitions["switch"] = domain.SessionInterfaceTransition{ID: "switch", SessionID: "session-1", Phase: domain.SessionInterfaceTransitionDraining}
+	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); !errors.Is(err, ErrInterfaceTransitionInProgress) {
+		t.Fatalf("send during transition: %v", err)
+	}
+	if len(store.messages) != 0 || len(chat.relayIDs) != 0 {
+		t.Fatal("prompt escaped ownership check")
+	}
+	delete(store.transitions, "switch")
+	if err := manager.SendBotAutomationPrompt(t.Context(), "session-1", "check", "run", "bot"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(chat.relayIDs) != "[run]" {
+		t.Fatalf("relay ids: %v", chat.relayIDs)
+	}
+}
+
 func TestSendQueuesDuringInterfaceTransition(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	now := time.Now()

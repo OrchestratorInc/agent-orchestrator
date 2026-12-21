@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
 import type { WorkspaceSession } from "../../types/workspace";
-import { CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
+import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
 import { RemoteDraft, SharedComposerNotice } from "./SharedComposerNotice";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	sendSessionMessage: vi.fn(),
 	steerTurn: vi.fn(),
 	listChatModels: vi.fn(),
+	listUserAgentModels: vi.fn(),
 	resumeSession: vi.fn(),
 	acquireComposer: vi.fn(),
 	renewComposer: vi.fn(),
@@ -167,6 +168,90 @@ describe("shared session chat", () => {
 		expect(props.settingsLocked).toBe(false);
 		props.onChooseSettings({ model: "opus", reasoningEffort: "high" }, "model");
 		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", reasoningEffort: "high" }));
+	});
+
+	it("shares Fast mode only on a model the session lists with it, keeping the saved choice", async () => {
+		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
+		localStorage.setItem(key, JSON.stringify({ model: "sonnet", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface();
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "sonnet" }));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ fastMode: true });
+	});
+
+	it("shares Fast mode on a model the session lists with it", async () => {
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }], model: "opus" });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, runtimeConnected: true });
+		await waitFor(() => expect(mocks.listChatModels).toHaveBeenCalled());
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalled());
+		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void };
+		props.onChooseSettings({ model: "opus", fastMode: true }, "model");
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+	});
+
+	it("shares Fast mode on the model a turn runs when none is picked", async () => {
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "hi", model: "opus" }, createdAt: "2026-10-22T00:00:00Z" },
+		], hasMore: false, nextAfter: 1 });
+		mocks.listUserAgentModels.mockResolvedValue({ models: [
+			{ id: "sonnet", displayName: "Sonnet", default: true },
+			{ id: "opus", displayName: "Opus", supportsFast: true },
+		] });
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.listUserAgentModels).toHaveBeenCalled());
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { configOptions?: { id: string }[] }).configOptions?.some((option) => option.id === "fast")).toBe(true));
+		const props = mocks.chatProps.mock.lastCall?.[0] as { onChooseConfigOption: (id: string, choice: { enabled: boolean }) => void };
+		act(() => props.onChooseConfigOption("fast", { enabled: true }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { fastMode: true }));
+	});
+
+	it("shares a saved Fast choice once the list says the model has it", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		let answer: (value: unknown) => void = () => {};
+		mocks.listUserAgentModels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { model: "opus" }));
+		await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true }));
+		expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
+	});
+
+	it("leaves settings another device shared alone when Fast was never left out", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listUserAgentModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] });
+		mocks.live = liveState({}, [me, alice], true, "user-me", { model: "sonnet", reasoningEffort: "low" }, true);
+		renderSurface({ ...session, provider: "claude-code" });
+		await waitFor(() => expect(mocks.listUserAgentModels).toHaveBeenCalled());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("tries a late Fast share again after it fails", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", fastMode: true }));
+			mocks.setSessionChatSettings.mockResolvedValueOnce({ chatSettings: {} }).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ chatSettings: {} });
+			let answer: (value: unknown) => void = () => {};
+			mocks.listUserAgentModels.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+			mocks.live = liveState({}, [me, alice], true, "user-me", {}, true);
+			renderSurface({ ...session, provider: "claude-code" });
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(1));
+			await act(async () => answer({ models: [{ id: "opus", displayName: "Opus", default: true, supportsFast: true }] }));
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(2));
+			await act(async () => { vi.advanceTimersByTime(CLOUD_SETTINGS_SHARE_RETRY_MS); });
+			await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalledTimes(3));
+			expect(mocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "opus", fastMode: true });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("shares the worker's model with the session when it replaces the owner's choice", async () => {

@@ -1,26 +1,24 @@
-import { ApprovalOverlay } from "../approvals/ApprovalOverlay";
-import { decideCloudApproval, listCloudApprovals } from "../approvals/cloudApprovals";
-import { APPROVAL_POLL_MS } from "../approvals/localApprovals";
-import type { ApprovalCard, ApprovalDecision } from "../approvals/types";
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
 import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
 import { ConversationTitle } from "../chat/ConversationTitle";
-import { KeyboardFollower } from "../chat/KeyboardFollower";
-import { KeyboardMotionScope } from "../chat/keyboardMotion";
+import { FloatingComposerLayout } from "../chat/FloatingComposerLayout";
 import { MessageFileSourceContext } from "../chat/messageFiles";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
@@ -51,7 +49,7 @@ import {
 } from "../session/useInterfaceTransition";
 import { Spinner } from "../Spinner";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
-import { useApp } from "../store";
+import { useAppSnapshot } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -61,7 +59,7 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { cloudAgentLabel } from "./agents";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
-import { agentModelCatalog } from "./modelCatalog";
+import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
@@ -71,12 +69,17 @@ import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
 import { cloudErrorMessage } from "./errors";
+import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
+import { useCreditOverflow, useWakeOnCredits } from "./credits";
+import { useCloudPlan } from "./planStore";
+import { useCloudPlanWatch } from "./useCloudPlanWatch";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
+import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
@@ -88,6 +91,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
 type SessionView = "chat" | "agent";
@@ -130,7 +134,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	const openPage = useOpenPage();
 	const focused = useIsFocused();
 	const cloud = useCloud();
-	const { kill, restore: restoreWorker, setWorkerPinned } = useApp();
+	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
 	const where = useCloudSessionOrg(sessionId, routeOrgId);
 	const orgId = where.orgId;
@@ -142,7 +146,14 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		() => sessions.find((item) => item.id === sessionId) ?? sharedProject?.sessions.find((item) => item.id === sessionId),
 		[sessionId, sessions, sharedProject],
 	);
-	const conversation = useCloudConversation({ client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id });
+	// The free first hour, for a session of the organization the phone works
+	// in (a shared one runs on its owner's plan).
+	const ownOrgId = !isShared && orgId && orgId === org?.id ? orgId : undefined;
+	const ownPlan = useCloudPlan(client, ownOrgId);
+	const conversation = useCloudConversation({
+		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		entitled: ownPlan?.summary?.entitled === true,
+	});
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
 	const live = conversation.live;
@@ -182,6 +193,32 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
 	} : undefined, [me, others, present]);
 	const session = conversation.session ?? listed ?? null;
+	// The minutes left in the bar while the hour runs, on a sandbox the plan
+	// bills (not the organization's own Coder), and why the session is paused
+	// once the hour is used.
+	const billed = Boolean(session) && cloudSessionBilled(projects.find((item) => item.id === session?.projectId)?.config.sandboxProvider, org?.offering);
+	const freeHour = ownOrgId && session && !session.isTerminated && billed ? freeHourRunning(ownPlan?.summary) : undefined;
+	const freeHourPaused = Boolean(ownOrgId && session && !session.isTerminated && (
+		session.pausedReason === FREE_HOUR_PAUSED_REASON
+		|| (conversation.wake.phase === "refused" && conversation.wake.code === FREE_HOUR_USED_CODE)
+	));
+	// The minutes only count while an agent works, so they are read again now
+	// and then rather than counted down here; a session waiting on the hour
+	// reads the plan too, so a plan chosen on the desktop wakes it.
+	// A wake the plan's usage limit refused, on an organization with credits,
+	// reads the plan too: credits turned on anywhere (here, the plan sheet,
+	// Settings or the desktop) wake it again, and a limit that lifted brings
+	// back Try again.
+	const limitRefused = Boolean(ownOrgId) && conversation.wake.phase === "refused"
+		&& (conversation.wake.code === "WINDOW_LIMIT_REACHED" || conversation.wake.code === "WEEKLY_LIMIT_REACHED");
+	const watchPlan = focused && Boolean(ownOrgId) && (Boolean(freeHour) || freeHourPaused || (limitRefused && cloudCredits(ownPlan?.summary) !== undefined));
+	// Still past the limit, with credits that could run past it: an owner or
+	// admin turns running on credits on.
+	const creditOverflow = useCreditOverflow(client, ownOrgId);
+	const wakeOnCredits = limitRefused && planLimitReached(ownPlan?.summary) !== undefined
+		&& canContinueOnCredits(ownPlan?.summary) && canManageCredits(org?.role);
+	useWakeOnCredits(runsOnCredits(ownPlan?.summary), limitRefused, conversation.retryWake);
+	useCloudPlanWatch(client, ownOrgId, watchPlan);
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
 	// Which message runs (the only one Stop acts on) and which the worker takes next, from the control plane's record.
@@ -270,10 +307,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	}, []);
 	const restore = useCallback(() => {
 		void runAction("restore", async () => {
-			await restoreWorker(sessionId, CLOUD_HOST_ID);
+			await getAppState().restore(sessionId, CLOUD_HOST_ID);
 			await conversation.refresh();
 		});
-	}, [conversation, restoreWorker, runAction, sessionId]);
+	}, [conversation, getAppState, runAction, sessionId]);
 	const retryStart = useCallback(() => {
 		// The list is read again whether or not the retry worked, so it never
 		// keeps the state from before the retry.
@@ -293,6 +330,20 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		await Promise.all([refreshConversation(), refreshSessions()]);
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
+	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
+	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
+		limitedTurnId: usageLimitedTurn(snapshot)?.id,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -413,7 +464,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	);
 	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
 		try {
-			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model: requestedSwitchModel(pick.model) });
+			const model = requestedSwitchModel(pick.model);
+			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
+			if (unavailable) throw new Error(unavailable);
+			await interfaceSwitch.start("chat", "drain", { targetHarness: pick.harness, model });
 			setSwitchedTo(pick.harness);
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
@@ -421,7 +476,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		} finally {
 			setChosenSwitch(undefined);
 		}
-	}, [interfaceSwitch]);
+	}, [client, interfaceSwitch, orgId]);
 	// A finished switch reads the session again: its agent, and that agent's models.
 	const runningSwitchId = agentSwitchRunning?.id;
 	const watchedSwitch = useRef<string | undefined>(undefined);
@@ -470,6 +525,27 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
+	const promoteQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await steerQueued(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [steerQueued]);
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		try {
+			await deleteQueued(turnId);
+		} catch (error) {
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
 		// A picked agent takes the next message, so it starts the switch as a send does.
 		if (pendingSwitch) return send(text);
@@ -486,14 +562,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		id: PLAN_OPTION_ID,
 		name: "Plan mode",
 		description: "The agent plans first and changes nothing",
-		type: "boolean",
+		type: "boolean" as const,
 		currentBoolean: planOn,
 		choices: [],
 	}] : undefined, [conversation.planAvailable, planOn]);
 	const { chooseSettings, settings } = conversation;
 	const chooseOption = useCallback(async (id: string, value: { value: string } | { enabled: boolean }) => {
-		if (id === PLAN_OPTION_ID && "enabled" in value) await chooseSettings({ ...settings, plan: value.enabled });
-		return (configOptions ?? []).map((option) => option.id === PLAN_OPTION_ID && "enabled" in value ? { ...option, currentBoolean: value.enabled } : option);
+		if (!("enabled" in value)) return configOptions ?? [];
+		if (id === PLAN_OPTION_ID) await chooseSettings({ ...settings, plan: value.enabled });
+		return (configOptions ?? []).map((option) => option.id === id ? { ...option, currentBoolean: value.enabled } : option);
 	}, [chooseSettings, configOptions, settings]);
 	const chooseTurnSettings = useCallback((next: TurnSettings) => chooseSettings({ ...settings, ...next }), [chooseSettings, settings]);
 
@@ -521,6 +598,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, navigation]);
 
+	// "41 free min left", the desktop's chip beside the title, short enough for the bar.
+	const freeHourLeft = freeHour && !freeHourPaused ? freeHourShortLabel(freeHour.minutesLeft) : undefined;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => (
@@ -530,13 +609,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// and the dot its state (the sandbox's own steps are banners below).
 					// A shared session also says what this person may do in it, as the
 					// desktop's access tag does ("Can watch · via Platform").
-					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel].filter(Boolean).join(" · ")}
+					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
 				/>
 			),
 		});
-	}, [accessLabel, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, freeHourLeft, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -600,10 +679,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			// Leave first, as a local chat does: the board is where its row goes.
 			{ text: ARCHIVE_CLOUD_SESSION_CONFIRM.confirm, style: "destructive", onPress: () => {
 				backOr(router);
-				void kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
+				void getAppState().kill(sessionId, CLOUD_HOST_ID).catch((error: unknown) => Alert.alert("Couldn't archive this session", cloudErrorMessage(error)));
 			} },
 		]);
-	}, [kill, router, sessionId]);
+	}, [getAppState, router, sessionId]);
 
 	// Each item's work, read when it is chosen.
 	const menuActions: Partial<Record<ConversationMenuAction, () => void>> = {
@@ -618,7 +697,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			if (!project) return;
 			router.push({ pathname: "/project/[id]", params: { id: project.id, hostId: CLOUD_HOST_ID, ...(isShared ? { orgId: project.orgId } : {}) } });
 		},
-		pin: () => void setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
+		pin: () => void getAppState().setWorkerPinned(sessionId, !pinned, CLOUD_HOST_ID).then(() => haptics.success(), (error: unknown) => {
 			haptics.error();
 			Alert.alert("Couldn't update pin", cloudErrorMessage(error));
 		}),
@@ -717,23 +796,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		},
 	}), [bareFiles, fileOpenStillHere, filesBackend, router, sessionId, title, workspaceLive]);
 	const changeSummary = useBackendChangeSummary(workspaceLive ? filesBackend : null, sessionId, changeSignal);
-	// Agent browser actions waiting for approval; read-only for a non-decider.
-	const { approval: openedApproval } = useLocalSearchParams<{ approval?: string }>();
-	const approvalOrgId = orgId;
-	const subscribeBrowserApprovals = useCallback((onChange: (cards: ApprovalCard[]) => void) => {
-		if (!approvalOrgId || !focused) return () => {};
-		let stopped = false;
-		let last = "";
-		const read = () => void listCloudApprovals(client, approvalOrgId, sessionId).then((cards) => {
-			const key = JSON.stringify(cards);
-			if (!stopped && key !== last) { last = key; onChange(cards); }
-		}).catch(() => {});
-		read();
-		const timer = setInterval(read, APPROVAL_POLL_MS);
-		return () => { stopped = true; clearInterval(timer); };
-	}, [client, focused, approvalOrgId, sessionId]);
-	const decideBrowserApproval = useCallback((id: string, decision: ApprovalDecision) =>
-		approvalOrgId ? decideCloudApproval(client, approvalOrgId, sessionId, id, decision) : Promise.reject(new AoError("BROWSER_APPROVAL_NO_ORG", "No organization")), [client, approvalOrgId, sessionId]);
 	const nameOfSession = useCallback((id: string) => {
 		const named = sessions.find((item) => item.id === id) ?? sharedProject?.sessions.find((item) => item.id === id);
 		return named?.displayName?.trim() || (named ? cloudAgentLabel(named.harness) : undefined);
@@ -784,20 +846,30 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 
 	const banners = (
 		<>
-			<ApprovalOverlay subscribe={subscribeBrowserApprovals} decide={decideBrowserApproval} openedFor={openedApproval} />
 			{sessionNotice?.kind === "archived" && isShared ? (
 				// Only the sharer's organization can restore it, as the composer says.
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" />
 			) : sessionNotice?.kind === "archived" ? (
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Restore it to continue where it left off." action={busyAction === "restore" ? "Restoring…" : "Restore"} onPress={busyAction ? undefined : restore} />
-			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" ? (
+			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" && !(freeHourPaused && wake.code === FREE_HOUR_USED_CODE) ? (
 				// The plan refused the wake: say so and when it lifts, rather than spin.
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached"
 					// A shared session runs on its owner's plan, which only they can change, as the desktop says.
-					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [wake.message, wake.reset].filter(Boolean).join(" ")}
-					action="Try again" onPress={conversation.retryWake} />
+					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [(wakeOnCredits ? creditOverflow.error : null) ?? wake.message, wake.reset].filter(Boolean).join(" ")}
+					// Past the limit, Try again can't succeed before it resets: credits are the way on, and wake it again.
+					{...(wakeOnCredits
+						? { action: creditOverflow.pending ? "Turning on credits…" : "Continue on credits", onPress: creditOverflow.pending ? undefined : () => void creditOverflow.set(true) }
+						: { action: "Try again", onPress: conversation.retryWake })} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
+			) : freeHourPaused ? (
+				// The free hour ran out: the work is kept, and it resumes once the
+				// organization has a plan. A failed wake, or another
+				// refusal, shows above it with its Retry. Facts only, no way to buy here (see plan.ts).
+				// A wake it refused can be asked again (a plan chosen on the desktop
+				// that this phone hasn't read yet).
+				<InlineBanner tone="warning" icon="timer" title="Your free hour is used" body={FREE_HOUR_PAUSED_BODY}
+					{...(wake.phase === "refused" && wake.code === FREE_HOUR_USED_CODE ? { action: "Try again", onPress: conversation.retryWake } : {})} />
 			) : sessionNotice?.kind === "waking" && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (
@@ -915,10 +987,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
-		<KeyboardMotionScope>
-		<View style={styles.screen}>
-			{/* Not padded for the keyboard: the timeline makes its own room, as a local chat's does. */}
-			<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
+		// Not padded for the keyboard: the timeline makes its own room, and the
+		// composer floats and rides the keys, as a local chat's do (FloatingComposerLayout).
+		<FloatingComposerLayout
+			keyboard={chatKeyboard}
+			style={styles.screen}
+			onComposerLayout={measureComposer}
+			content={<>
 				{headerItems}
 				{CLEAR_HEADER ? null : banners}
 				<View style={styles.conversation}>
@@ -926,9 +1001,12 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
+								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
 								approvalPending={deciding}
 								inputPending={false}
@@ -948,6 +1026,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</CloudChatScope>
+							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>
@@ -961,9 +1041,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 						</View>
 					) : null}
 				</View>
-			</View>
-			{/* The composer floats over the conversation and rides the keyboard, as a local chat's does. */}
-			<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>
+			</>}
+			composer={
 				<ChatComposer
 					key={session.id}
 					onExpandedChange={composerOpen.set}
@@ -971,6 +1050,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// Keys the unsent draft and attachments, as a machine's does, so a
 					// cloud chat keeps what was typed across leaving it.
 					machine={CLOUD_HOST_ID}
+					// Desktop offers Ultracode on a machine's own chats only.
+					cloud
 					config={null}
 					snapshot={shownSnapshot ?? snapshot}
 					// The starting session's brief, else the message the worker takes
@@ -1012,8 +1093,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId}
-					// Cloud can't steer with or delete a queued message, so the
-					// queue beside the composer offers neither.
+					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
 					onInterrupt={turnLifecycle?.runningTurnId && !readOnly ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
@@ -1034,10 +1115,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, CLOUD_HOST_ID))}
 					pullRequestListRequest={pullRequestList.request}
 				/>
-			</KeyboardFollower>
-			{switchCard}
-		</View>
-		</KeyboardMotionScope>
+			}
+			overlay={switchCard}
+		/>
 	);
 }
 
@@ -1058,7 +1138,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, justifyContent: "center", backgroundColor: t.bgBase },
 	conversation: { flex: 1 },
-	floatingComposer: { position: "absolute", left: 0, right: 0, bottom: 0 },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.

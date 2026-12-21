@@ -368,7 +368,10 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						data-turning={turning ? "" : undefined}
 					/>
 				</g>
-				{/* Done: a soft filled disc whose tick draws itself in as the step finishes. */}
+				{/* Done: a soft filled disc whose tick draws itself in as the step finishes.
+				    The tick is the light end in both themes: the page colour on light's
+				    mid-grey disc (the near-black text colour vanished into it), the text
+				    colour on dark's. */}
 				<g className={shown("completed")}>
 					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-passive" />
 					<path
@@ -381,7 +384,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinejoin="round"
 						strokeDasharray={1}
 						strokeDashoffset={status === "completed" ? 0 : 1}
-						className="text-foreground transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
+						className="text-background dark:text-foreground transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
 					/>
 				</g>
 			</svg>

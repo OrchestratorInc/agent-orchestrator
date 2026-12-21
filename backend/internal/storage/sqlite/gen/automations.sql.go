@@ -70,7 +70,7 @@ SELECT EXISTS (
       AND (CAST(?2 AS BOOLEAN) OR (NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-            AND r.state IN ('needs_input', 'stuck')
+            AND r.state IN ('needs_input', 'stuck', 'blocked')
       )
       AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))))
       AND NOT EXISTS (
@@ -325,7 +325,7 @@ func (q *Queries) FailPendingAutomationRuns(ctx context.Context, arg FailPending
 const getAutomation = `-- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE id = ?
 `
@@ -359,6 +359,8 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.HookFilters,
 		&i.HookDedupeKey,
 		&i.ContinueSession,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -366,7 +368,7 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 const getAutomationByHookKey = `-- name: GetAutomationByHookKey :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE hook_key = ?
 `
@@ -400,6 +402,8 @@ func (q *Queries) GetAutomationByHookKey(ctx context.Context, hookKey sql.NullSt
 		&i.HookFilters,
 		&i.HookDedupeKey,
 		&i.ContinueSession,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -567,8 +571,8 @@ const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAutomationParams struct {
@@ -597,6 +601,8 @@ type InsertAutomationParams struct {
 	HookFilters         string
 	HookDedupeKey       string
 	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 }
 
 func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationParams) error {
@@ -626,6 +632,8 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 		arg.HookFilters,
 		arg.HookDedupeKey,
 		arg.ContinueSession,
+		arg.OwnerID,
+		arg.OwnerName,
 	)
 	return err
 }
@@ -798,7 +806,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 const listAutomations = `-- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE (?1 = '' OR project_id = ?1)
   AND (?2 < 0 OR enabled = ?2)
@@ -853,6 +861,8 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.HookFilters,
 			&i.HookDedupeKey,
 			&i.ContinueSession,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -870,7 +880,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 const listDueAutomations = `-- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session, owner_id, owner_name
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
@@ -918,6 +928,8 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.HookFilters,
 			&i.HookDedupeKey,
 			&i.ContinueSession,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1115,10 +1127,12 @@ func (q *Queries) SupersedePendingAutomationRuns(ctx context.Context, now sql.Nu
 
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?
-WHERE id = ?
+SET display_name = ?1, prompt = ?2, kind = ?3, harness = ?4, model = ?5, mode = ?6, effort = ?7, rrule_text = ?8,
+    timezone = ?9, enabled = ?10, next_run_at = ?11, last_run_at = ?12, updated_at = ?13, use_case = ?14,
+    hook_secret = ?15, hook_signature_header = ?16, hook_filters = ?17, hook_dedupe_key = ?18, continue_session = ?19,
+    owner_id = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?20 ELSE owner_id END,
+    owner_name = CASE WHEN CAST(?20 AS TEXT) <> '' THEN ?21 ELSE owner_name END
+WHERE id = ?22
 `
 
 type UpdateAutomationParams struct {
@@ -1141,6 +1155,8 @@ type UpdateAutomationParams struct {
 	HookFilters         string
 	HookDedupeKey       string
 	ContinueSession     bool
+	OwnerID             string
+	OwnerName           string
 	ID                  domain.AutomationID
 }
 
@@ -1165,6 +1181,8 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		arg.HookFilters,
 		arg.HookDedupeKey,
 		arg.ContinueSession,
+		arg.OwnerID,
+		arg.OwnerName,
 		arg.ID,
 	)
 	if err != nil {

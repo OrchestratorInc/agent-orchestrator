@@ -136,6 +136,8 @@ export type ComposerEditorHandle = {
 	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
+	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
+	insertChip(reference: ComposerReference): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -221,7 +223,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
 			>
 				<PullRequestChipContent href={href} number={pullRequest.number} />
 			</AppLink>
@@ -261,26 +263,14 @@ type SerializedComposerTokenNode = Spread<
 	SerializedLexicalNode
 >;
 
-/** How long a dictated letter takes to fade in (the `stream-char` animation in styles.css). */
-const DICTATION_FADE_MS = 300;
-/** Letters that arrive together fade in this far apart, left to right. */
-const DICTATION_LETTER_STAGGER_MS = 14;
-
-/** The draft's text sits this far inside the composer's padding on both sides. */
-const COMPOSER_TEXT_INSET = "px-[7px]";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
 /**
- * One letter of a dictation in progress. A letter fades in once, when it first
- * appears (the streamed-prose `stream-char` fade), after a delay that staggers
- * the letters of a word. Revisions change the letter in place, and copies
- * Lexical makes later (clone, split) never fade, so nothing flashes. The run
- * becomes plain text once the last fade has finished.
+ * One letter of a dictation in progress, kept apart from the draft's own text
+ * until recording ends, when the run becomes plain text.
  */
 class DictationLetterNode extends TextNode {
-	__fadeDelay: number | undefined;
-
 	static getType(): string {
 		return "dictation-letter";
 	}
@@ -291,22 +281,6 @@ class DictationLetterNode extends TextNode {
 
 	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
 		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
-	}
-
-	constructor(text: string, key?: NodeKey, fadeDelay?: number) {
-		super(text, key);
-		this.__fadeDelay = fadeDelay;
-	}
-
-	createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
-		const dom = super.createDOM(config, editor);
-		if (this.__fadeDelay !== undefined) {
-			dom.classList.add("stream-char");
-			// Hidden until its turn, then fades in like the rest.
-			dom.style.animationDelay = `${this.__fadeDelay}ms`;
-			dom.style.animationFillMode = "backwards";
-		}
-		return dom;
 	}
 }
 
@@ -385,7 +359,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
-					className="align-middle select-none"
+					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
 					data-value={this.__value}
@@ -514,6 +488,21 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	}
 	if (!$isRangeSelection(selection)) return;
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
+}
+
+function $insertComposerChip(reference: ComposerReference): void {
+	let selection = $getSelection();
+	if (!$isRangeSelection(selection)) {
+		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return;
+	// A chip reads as its name only on its own, so it is kept off the word before it.
+	const { anchor } = selection;
+	const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
+	const nodes: LexicalNode[] = [$createTokenNode("file", reference), $createTextNode(" ")];
+	if (before && !/\s$/.test(before)) nodes.unshift($createTextNode(" "));
+	selection.insertNodes(nodes);
 }
 
 function $serializeComposer(): string {
@@ -703,6 +692,19 @@ function $selectionLineContext(selection: RangeSelection): { beforeInLine: strin
 	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
 }
 
+function $afterSelectionStartsWithSpace(selection: RangeSelection): boolean {
+	const end = selection.isBackward() ? selection.anchor : selection.focus;
+	const node = end.getNode();
+	let nextText = "";
+	if (end.type === "text" && $isTextNode(node)) {
+		nextText = node.getTextContent().slice(end.offset);
+		if (!nextText) nextText = node.getNextSibling()?.getTextContent() ?? "";
+	} else if ($isElementNode(node)) {
+		nextText = node.getChildAtIndex(end.offset)?.getTextContent() ?? "";
+	}
+	return /^[ \t]/.test(nextText);
+}
+
 function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
@@ -799,6 +801,14 @@ function $reserveImages(): string | undefined {
 	if (!$isRangeSelection(selection)) {
 		// A drop or the file picker can leave no selection; the end is the natural place.
 		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return undefined;
+	if (!selection.isCollapsed()) {
+		const { focus } = selection;
+		const node = focus.getNode();
+		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
+		else $getRoot().selectEnd();
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
@@ -987,8 +997,8 @@ const EditorBridge = forwardRef<
 	}
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
-	/** The dictated letters, after an empty anchor node, and when the last fade ends. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; settled: number } | null>(null);
+	/** The dictated letters, after an empty anchor node. */
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 
@@ -1126,9 +1136,18 @@ const EditorBridge = forwardRef<
 		}
 		if (!hasLink) return false;
 
+		const lastNode = nodes[nodes.length - 1];
+		const trailingChip = lastNode instanceof ComposerTokenNode ? lastNode : undefined;
+		const spaceAfter = Boolean(trailingChip && $afterSelectionStartsWithSpace(selection));
+		if (trailingChip && !spaceAfter) nodes.push($createTextNode(" "));
+
 		event.preventDefault();
 		$addUpdateTag(HISTORY_PUSH_TAG);
 		selection.insertNodes(nodes);
+		if (trailingChip && spaceAfter) {
+			const next = trailingChip.getNextSibling();
+			if ($isTextNode(next) && /^[ \t]/.test(next.getTextContent())) next.select(1, 1);
+		}
 		return true;
 	}, COMMAND_PRIORITY_LOW), [editor]);
 
@@ -1308,6 +1327,7 @@ const EditorBridge = forwardRef<
 			},
 			dictate: (text) => {
 				const continuing = dictation.current !== null;
+				const original = editor.getEditorState();
 				editor.update(() => {
 					let run = dictation.current;
 					if (!run) {
@@ -1323,7 +1343,7 @@ const EditorBridge = forwardRef<
 						// Holds the run's place; it stays empty.
 						const anchorNode = new DictationLetterNode("");
 						selection.insertNodes([anchorNode]);
-						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", settled: 0 };
+						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
 						dictation.current = run;
 					}
 					const letters = Array.from(run.prefix + text);
@@ -1331,17 +1351,13 @@ const EditorBridge = forwardRef<
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
 					if (!last) return;
 					const keys: NodeKey[] = [];
-					let arriving = 0;
 					letters.forEach((letter, index) => {
 						let node = nodes[index];
 						if (node) {
-							// A revised letter changes in place, so it does not flash.
 							if (node.getTextContent() !== letter) node.setTextContent(letter);
 						} else {
-							const delay = arriving++ * DICTATION_LETTER_STAGGER_MS;
-							node = new DictationLetterNode(letter, undefined, delay);
+							node = new DictationLetterNode(letter);
 							last!.insertAfter(node);
-							run!.settled = Math.max(run!.settled, performance.now() + delay + DICTATION_FADE_MS);
 						}
 						last = node;
 						keys.push(node.getKey());
@@ -1355,7 +1371,11 @@ const EditorBridge = forwardRef<
 				const run = dictation.current;
 				dictation.current = null;
 				if (!run) return;
-				const finish = () => editor.update(() => {
+				const editable = editor.isEditable();
+				// Reconcile the DOM caret too; read-only updates leave its old position behind.
+				editor.setEditable(true);
+				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); return; }
+				editor.update(() => {
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
@@ -1366,13 +1386,16 @@ const EditorBridge = forwardRef<
 					}
 					for (const node of [anchor, ...letters]) node?.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
-				// Kept letters become plain text after their fades, so none is cut short.
-				if (keep) window.setTimeout(finish, Math.max(run.settled - performance.now(), 0));
-				else finish();
+				editor.setEditable(editable);
 			},
 			insertReference: (path, display, wire) => {
 				editor.update(() => {
 					$insertComposerReference(path, display, wire);
+				}, { discrete: true });
+			},
+			insertChip: (reference) => {
+				editor.update(() => {
+					$insertComposerChip(reference);
 				}, { discrete: true });
 			},
 			insertText: (text) => {
@@ -1578,6 +1601,7 @@ function FadingPlaceholder({ text }: { text: string }) {
 	}, [text, shown]);
 	return (
 		<span
+			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
@@ -1595,8 +1619,10 @@ export const ComposerEditor = forwardRef<
 		enterSends: boolean;
 		/** Hides the text while a send is in flight; the draft is still held for recovery. */
 		concealed?: boolean;
-		/** While dictating, the words arrive on their own: no caret, placeholder or suggestion. */
+		/** While dictating, the words arrive on their own: no caret or suggestion, and a placeholder says what is happening. */
 		dictating?: boolean;
+		/** Dictation has stopped listening and the final words are still being worked out. */
+		finishing?: boolean;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -1622,6 +1648,7 @@ export const ComposerEditor = forwardRef<
 		enterSends,
 		concealed,
 		dictating,
+		finishing,
 		label,
 		placeholder,
 		promptSuggestion,
@@ -1673,31 +1700,28 @@ export const ComposerEditor = forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
+	const restingHeight = compact ? "min-h-9" : "min-h-14";
+	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				"py-1 leading-relaxed text-muted-foreground",
-				compact ? "text-sm!" : "text-base!",
-				COMPOSER_TEXT_INSET,
+				composerText,
+				"text-muted-foreground",
 				suggestion
-					? "min-h-[4.5rem] whitespace-pre-wrap break-words"
+					? cn("whitespace-pre-wrap break-words", restingHeight)
 					// Same gutter as the field below, so the first typed character lands where the placeholder began.
 					: cn("pointer-events-none absolute inset-x-0 top-0 overflow-hidden", COMPOSER_SCROLL_GUTTER),
 			)}>
-				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
-					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
-					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
-						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
-							<FadingPlaceholder text={placeholder} />
-						</span>
-						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
-							{t("chat.dictation.placeholder")}
-						</span>
-					</span>
+				{suggestion ? (
+					<span data-testid="prompt-suggestion">{suggestion.text}</span>
+				) : dictating ? (
+					<span>{t(finishing ? "chat.dictation.transcribing" : "chat.dictation.placeholder")}</span>
+				) : (
+					<FadingPlaceholder text={placeholder} />
 				)}
 			</div>
 		),
-		[compact, dictating, placeholder, suggestion, t],
+		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -1730,9 +1754,9 @@ export const ComposerEditor = forwardRef<
 								if (event.defaultPrevented) event.stopPropagation();
 							}}
 							className={cn(
-								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent py-1 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
-								compact ? "min-h-9 text-sm!" : "min-h-[4.5rem]",
-								COMPOSER_TEXT_INSET,
+								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
+								restingHeight,
+								composerText,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								dictating && "caret-transparent",
