@@ -161,6 +161,7 @@ export function ArtifactSelectionAsk({
 		const onKeyDown = (event: KeyboardEvent) => {
 			// Esc closes an open comment first (its box handles that), then leaves comment mode.
 			if (event.key !== "Escape" || event.defaultPrevented || targetRef.current) return;
+			event.preventDefault();
 			stopPickingRef.current?.();
 		};
 		container.addEventListener("pointermove", onMove);

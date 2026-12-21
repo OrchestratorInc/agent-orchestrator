@@ -49,12 +49,13 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
 }
 
 /** Comments on an unpublished image or video: a point or a box (on a video, at its moment). */
-export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigin, kind, onError, onStale, positionKey, queue, src, title }: {
+export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigin, kind, onDraftOpenChange, onError, onStale, positionKey, queue, src, title }: {
 	active?: boolean;
 	/** Where the comment box goes when the view around this zooms it; its own stage otherwise. */
 	boxLayer?: HTMLElement | null;
 	crossOrigin?: "anonymous" | "use-credentials";
 	kind: "image" | "video";
+	onDraftOpenChange?: (open: boolean) => void;
 	onError?: () => void;
 	onStale?: () => void;
 	positionKey?: string;
@@ -75,6 +76,12 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 	useLayoutEffect(() => {
 		pickedRef.current = picked;
 	}, [picked]);
+	useEffect(() => {
+		onDraftOpenChange?.(Boolean(picked));
+	}, [onDraftOpenChange, picked]);
+	useEffect(() => () => {
+		onDraftOpenChange?.(false);
+	}, [onDraftOpenChange]);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
 	const toggleShown = useArtifactCommentsStore((state) => state.toggleShown);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
@@ -83,6 +90,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		if (!picking || picked) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
+			event.preventDefault();
 			useArtifactCommentsStore.getState().setPicking(null);
 		};
 		document.addEventListener("keydown", onKeyDown);

@@ -64,7 +64,8 @@ describe("LocalArtifactMediaComments", () => {
 		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.place)).toMatchObject([{ kind: "media", anchor: { kind: "image" } }]);
 		expect(screen.queryByTestId("artifact-note-box")).not.toBeInTheDocument();
 
-		await userEvent.keyboard("{Escape}");
+		// Claimed, so full screen around it stays open.
+		expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
 	});
 

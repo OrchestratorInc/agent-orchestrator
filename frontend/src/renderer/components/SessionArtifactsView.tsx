@@ -3,7 +3,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutE
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
@@ -51,8 +51,6 @@ import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { Button } from "./ui/button";
-import { CloseButton } from "./ui/close-button";
-import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
@@ -364,79 +362,11 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 	));
 }
 
-const VIEWER_FRAME_CLASS = "flex h-full min-h-0 flex-1 flex-col outline-none";
-
+const FULLSCREEN_FRAME_CLASS = "fixed inset-0 z-overlay flex flex-col bg-background outline-none";
+const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
 /** Editors that take Escape themselves. */
-const MODAL_ESCAPE_OWNERS = "[data-artifact-comment-ui] :is(form, textarea), [data-artifact-note-box], .cm-search, .cm-tooltip-autocomplete";
-const BACKDROP_DRAG_THRESHOLD_PX = 4;
-
-function isArtifactModalPortalTarget(target: EventTarget | null): boolean {
-	return target instanceof Element && Boolean(target.closest("[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']"));
-}
-
-function ArtifactModalOverlay({ onDismiss }: { onDismiss: () => void }) {
-	const startRef = useRef<{ dragging: boolean; id: number; inTopbar: boolean; x: number; y: number } | null>(null);
-	useEffect(() => () => {
-		if (startRef.current?.dragging && startRef.current.inTopbar) aoBridge.window.dragEnd();
-		startRef.current = null;
-	}, []);
-	return (
-		<div
-			aria-hidden="true"
-			className="dialog-overlay dialog-overlay-no-drag animate-overlay-in motion-reduce:animate-none"
-			data-slot="dialog-overlay"
-			data-state="open"
-			onPointerCancel={() => {
-				if (startRef.current?.dragging && startRef.current.inTopbar) aoBridge.window.dragEnd();
-				startRef.current = null;
-			}}
-			onPointerDown={(event) => {
-				if (event.button !== 0 || document.querySelector('[role="menu"][data-state="open"]')) {
-					startRef.current = null;
-					return;
-				}
-				const topbar = document.querySelector<HTMLElement>('[data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar');
-				const topbarBottom = topbar?.getBoundingClientRect().bottom || 48;
-				startRef.current = { dragging: false, id: event.pointerId, inTopbar: event.clientY <= topbarBottom, x: event.clientX, y: event.clientY };
-				try {
-					event.currentTarget.setPointerCapture?.(event.pointerId);
-				} catch {
-					// Synthetic events in tests have no active pointer to capture.
-				}
-			}}
-			onPointerMove={(event) => {
-				const start = startRef.current;
-				if (!start || start.id !== event.pointerId) return;
-				if (!start.dragging) {
-					if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= BACKDROP_DRAG_THRESHOLD_PX) return;
-					start.dragging = true;
-					if (start.inTopbar) {
-						aoBridge.window.dragStart();
-						aoBridge.window.dragMove();
-					}
-					return;
-				}
-				if (start.inTopbar) aoBridge.window.dragMove();
-			}}
-			onPointerUp={(event) => {
-				const start = startRef.current;
-				startRef.current = null;
-				try {
-					event.currentTarget.releasePointerCapture?.(event.pointerId);
-				} catch {
-					// Ignore if capture was not acquired.
-				}
-				if (!start || start.id !== event.pointerId) return;
-				if (start.dragging) {
-					if (start.inTopbar) aoBridge.window.dragEnd();
-					return;
-				}
-				if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > BACKDROP_DRAG_THRESHOLD_PX) return;
-				onDismiss();
-			}}
-		/>
-	);
-}
+const FULLSCREEN_ESCAPE_OWNERS = "[data-artifact-comment-ui] :is(form, textarea), [data-artifact-note-box], .cm-search, .cm-tooltip-autocomplete";
+const FULLSCREEN_PORTAL_TARGETS = "[data-artifact-comment-ui], [data-radix-popper-content-wrapper], [role='menu'], [role='dialog'], [role='alertdialog'], [data-slot='dialog-overlay']";
 
 function ArtifactViewerFrame({
 	children,
@@ -459,26 +389,12 @@ function ArtifactViewerFrame({
 	const [frame] = useState(() => {
 		const element = document.createElement("div");
 		element.tabIndex = -1;
-		element.className = VIEWER_FRAME_CLASS;
 		return element;
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
-	const modalSlotRef = useRef<HTMLDivElement | null>(null);
 	const switchedRef = useRef(false);
-	// Comment boxes go inside the dialog, placed from its corner, as its transform moves fixed boxes.
-	const [dialog, setDialog] = useState<HTMLElement | null>(null);
-	const overlay = useMemo(() => (dialog ? overlayInside(frame, dialog) : null), [dialog, frame]);
-	const setModalSlot = useCallback((node: HTMLDivElement | null) => {
-		modalSlotRef.current = node;
-		setDialog(node?.closest<HTMLElement>("[role='dialog']") ?? null);
-		if (node) {
-			moveElement(node, frame);
-			commitArtifactFramesInside(frame);
-		} else if (slotRef.current) {
-			moveElement(slotRef.current, frame);
-			commitArtifactFramesInside(frame);
-		}
-	}, [frame]);
+	// Boxes go inside full screen, so they show over it and move with it.
+	const overlay = useMemo(() => (fullscreen ? overlayInside(frame, frame) : null), [frame, fullscreen]);
 	useLayoutEffect(() => () => {
 		parkArtifactFramesInside(frame);
 		frame.remove();
@@ -522,64 +438,51 @@ function ArtifactViewerFrame({
 		};
 	}, [frame, onEngagedChange]);
 	useLayoutEffect(() => {
+		frame.className = fullscreen ? FULLSCREEN_FRAME_CLASS : INLINE_FRAME_CLASS;
 		if (fullscreen) {
-			if (modalSlotRef.current) {
-				moveElement(modalSlotRef.current, frame);
-				commitArtifactFramesInside(frame);
-			}
-		} else if (slotRef.current) {
-			moveElement(slotRef.current, frame);
-			commitArtifactFramesInside(frame);
+			frame.setAttribute("role", "dialog");
+			frame.setAttribute("aria-modal", "true");
+			frame.setAttribute("aria-label", label);
+			frame.dataset.state = "open";
+			frame.dataset.artifactFullscreen = "";
+			moveElement(document.body, frame);
+		} else {
+			for (const name of ["role", "aria-modal", "aria-label", "data-state", "data-artifact-fullscreen"]) frame.removeAttribute(name);
+			if (slotRef.current) moveElement(slotRef.current, frame);
 		}
+		commitArtifactFramesInside(frame);
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
-	}, [frame, fullscreen]);
+	}, [frame, fullscreen, label]);
+	useEffect(() => {
+		if (!fullscreen) return;
+		const onEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest(FULLSCREEN_ESCAPE_OWNERS)) return;
+			const closed = closeOneNoteLayer(frame, notesKey);
+			if (!closed && target?.closest("[data-artifact-comment-ui]")) return;
+			event.preventDefault();
+			if (!closed) onExitFullscreen();
+		};
+		const onFocusIn = (event: FocusEvent) => {
+			const target = event.target;
+			if (!(target instanceof Node) || frame.contains(target)) return;
+			if (target instanceof Element && target.closest(FULLSCREEN_PORTAL_TARGETS)) return;
+			frame.focus({ preventScroll: true });
+		};
+		document.addEventListener("keydown", onEscape);
+		document.addEventListener("focusin", onFocusIn);
+		return () => {
+			document.removeEventListener("keydown", onEscape);
+			document.removeEventListener("focusin", onFocusIn);
+		};
+	}, [frame, fullscreen, notesKey, onExitFullscreen]);
 	useArtifactFrameEscape(fullscreen, () => frame, onExitFullscreen);
 	return (
-		<>
-			<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
-				{createPortal(<ArtifactOverlayContext.Provider value={overlay}>{children}</ArtifactOverlayContext.Provider>, frame)}
-			</div>
-			<Dialog modal={false} open={fullscreen} onOpenChange={(open) => { if (!open) onExitFullscreen(); }}>
-				{fullscreen ? (
-					<DialogContent
-						aria-describedby={undefined}
-						aria-modal="true"
-						onCloseAutoFocus={(event) => {
-							event.preventDefault();
-							frame.focus({ preventScroll: true });
-						}}
-						onEscapeKeyDown={(event) => {
-							// Prevented, the dialog stays open; a focused editor still gets the key and closes itself.
-							const target = event.target instanceof Element ? event.target : null;
-							if (target?.closest(MODAL_ESCAPE_OWNERS) || closeOneNoteLayer(target?.closest("[role='dialog']") ?? null, notesKey)) event.preventDefault();
-						}}
-						onFocusOutside={(event) => {
-							event.preventDefault();
-							if (!isArtifactModalPortalTarget(event.target)) {
-								frame.focus({ preventScroll: true });
-							}
-						}}
-						onInteractOutside={(event) => {
-							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
-						}}
-						onOpenAutoFocus={(event) => {
-							event.preventDefault();
-							frame.focus({ preventScroll: true });
-						}}
-						onPointerDownOutside={(event) => {
-							if (isArtifactModalPortalTarget(event.target)) event.preventDefault();
-						}}
-						overlay={<ArtifactModalOverlay onDismiss={onExitFullscreen} />}
-						showCloseButton={false}
-						size="artifact"
-					>
-						<DialogTitle className="sr-only">{label}</DialogTitle>
-						<div className="flex min-h-0 flex-1 flex-col" ref={setModalSlot} />
-					</DialogContent>
-				) : null}
-			</Dialog>
-		</>
+		<div className="h-full min-h-0" ref={slotRef} role="tabpanel">
+			{createPortal(<ArtifactOverlayContext.Provider value={overlay}>{children}</ArtifactOverlayContext.Provider>, frame)}
+		</div>
 	);
 }
 
@@ -1171,7 +1074,10 @@ export function SessionArtifactsView({
 			<ArtifactBarContext.Provider value={bar}>
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} notesKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
-				<div className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1">
+				<div
+					className="flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1"
+					data-artifact-fullscreen-header={fullscreen ? "" : undefined}
+				>
 					{fullscreen ? null : (
 						<Button
 							aria-label={t("artifacts.back")}
@@ -1240,33 +1146,21 @@ export function SessionArtifactsView({
 							// Not published: comments wait here, for this session's agent, until sent.
 							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId, selected.id)} />
 						) : null}
-						{fullscreen ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<CloseButton
-										aria-label={t("common.close")}
-										onClick={exitFullscreen}
-										size="icon-sm"
-									/>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">{t("common.close")}</TooltipContent>
-							</Tooltip>
-						) : (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										aria-label={t("common.maximize")}
-										onClick={() => { if (cloud) pinned.refresh(); setFullscreen(true); }}
-										size="icon-sm"
-										type="button"
-										variant="quiet"
-									>
-										<Maximize2 aria-hidden="true" className="size-icon-sm" />
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">{t("common.maximize")}</TooltipContent>
-							</Tooltip>
-						)}
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									aria-label={t(fullscreen ? "common.returnToPanel" : "common.maximize")}
+									aria-pressed={fullscreen}
+									onClick={() => { if (cloud && !fullscreen) pinned.refresh(); setFullscreen((current) => !current); }}
+									size="icon-sm"
+									type="button"
+									variant="quiet"
+								>
+									{fullscreen ? <Minimize2 aria-hidden="true" className="size-icon-sm" /> : <Maximize2 aria-hidden="true" className="size-icon-sm" />}
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">{t(fullscreen ? "common.returnToPanel" : "common.maximize")}</TooltipContent>
+						</Tooltip>
 					</div>
 				</div>
 				<div className="relative min-h-0 flex-1" ref={setContent}>
