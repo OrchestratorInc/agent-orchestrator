@@ -15,6 +15,7 @@ vi.mock("./useCloudCp", () => ({
 		ready: true,
 		client: {
 			me: async () => ({ user: { id: "me" } }),
+			getProject: async (_org: string, id: string) => ({ project: (cloud.projects as CloudCpProject[]).find((project) => project.id === id) }),
 			setOrchestratorMode: async (_org: string, id: string, mode: string) => {
 				if (mode === "v2") await new Promise<void>((resolve, reject) => { cloud.release = (error) => (error ? reject(error) : resolve()); });
 				cloud.calls.push(`${id}:${mode}`);
@@ -85,6 +86,14 @@ describe("switching my Cloud projects", () => {
 			act(() => settings.result.current("v1"));
 			await act(async () => cloud.release?.());
 			await vi.waitFor(() => expect(cloud.calls).toEqual(["mine:v2", "mine:v1"]));
+		});
+
+		it("leaves someone else's project alone, even for an admin the control plane would let switch it", async () => {
+			cloud.projects = [project("theirs", { createdByUserId: "other" })];
+			const { result } = open();
+			await act(() => result.current("org", "theirs"));
+			expect(cloud.calls).toEqual([]);
+			expect(cloud.release).toBeUndefined();
 		});
 
 		it("does nothing once the desktop is back on V1", async () => {

@@ -61,8 +61,8 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 /**
  * Switches one Cloud project to V2 as its creator opens it there, for everyone
  * in it. It waits its turn behind a switch made in Settings and does nothing once
- * this desktop is back on V1. Anyone but the creator is refused, which is no
- * failure: their own V2 only changes what they see. A switch says so, since it
+ * this desktop is back on V1. Anyone else's opening leaves it alone: their own
+ * V2 only changes what they see. A switch says so, since it
  * changes the project for everyone in it. Any other failure shows as a toast,
  * and the next opening tries again.
  */
@@ -76,6 +76,10 @@ export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: st
 		networkMode: "always",
 		mutationFn: async ({ orgId, projectId }: { orgId: string; projectId: string }): Promise<boolean> => {
 			if (queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return false;
+			// Only its creator's opening switches it: an organization admin may switch
+			// someone else's project too, but only by choosing to.
+			const [{ user }, { project }] = await Promise.all([client.me(), client.getProject(orgId, projectId)]);
+			if (cloudProjectsToSwitch([project], user.id, "v2").length === 0) return false;
 			try {
 				await client.setOrchestratorMode(orgId, projectId, "v2");
 				return true;
