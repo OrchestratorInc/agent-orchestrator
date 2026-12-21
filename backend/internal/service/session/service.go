@@ -777,8 +777,9 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		}
 		s.finishFirstSession(exempt, firstSession, false)
 		elapsed := answeredMs
-		harness := trace.Facts().Harness
-		if harness == "" {
+		facts := trace.Facts()
+		harness := facts.Harness
+		if !facts.HarnessResolved {
 			harness = autoSpawnHarness(cfg, project)
 		}
 		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
