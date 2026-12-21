@@ -23,6 +23,7 @@ export function useSharedArtifacts(enabled = true) {
 		// Per account, so one account's list never shows for another signed in after it.
 		queryKey: [...sharedArtifactsQueryKey, baseUrl, userId],
 		enabled: enabled && ready,
+		subscribed: enabled,
 		staleTime: SHARED_ARTIFACTS_REFRESH_MS,
 		refetchInterval: (query) => (query.state.data === NOT_OFFERED ? false : SHARED_ARTIFACTS_REFRESH_MS),
 		retry: 1,

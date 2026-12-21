@@ -8,6 +8,8 @@ import {
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
+	showsWhileLooking,
+	allowedWhileNotificationsOff,
 	toastSilent,
 	type NotificationType,
 } from "./notification-signals";
@@ -124,6 +126,31 @@ describe("dockBounceType", () => {
 	it("bounces once for unknown or missing types", () => {
 		expect(dockBounceType("some_future_type")).toBe("informational");
 		expect(dockBounceType(undefined)).toBe("informational");
+	});
+});
+
+describe("allowedWhileNotificationsOff", () => {
+	it("still tells the person when another computer uses this one with notifications off", () => {
+		expect(allowedWhileNotificationsOff("computer_use_remote", false)).toBe(true);
+	});
+
+	it("silences every other type with notifications off", () => {
+		for (const type of ALL_TYPES) {
+			expect(allowedWhileNotificationsOff(type, false)).toBe(false);
+			expect(allowedWhileNotificationsOff(type, true)).toBe(true);
+		}
+		expect(allowedWhileNotificationsOff(undefined, false)).toBe(false);
+	});
+});
+
+describe("showsWhileLooking", () => {
+	it("shows another computer's use of this one even while Orchestrator has focus", () => {
+		expect(showsWhileLooking("computer_use_remote")).toBe(true);
+	});
+
+	it("keeps every other type quiet while the user is looking", () => {
+		for (const type of ALL_TYPES) expect(showsWhileLooking(type)).toBe(false);
+		expect(showsWhileLooking(undefined)).toBe(false);
 	});
 });
 

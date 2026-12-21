@@ -2,7 +2,7 @@ import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
 import Constants from "expo-constants";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
@@ -11,6 +11,9 @@ import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_APPEARANCE, CLOUD_HOST_ID } from "../../lib/cloud/mapping";
+import { freeHourOffer } from "../../lib/cloud/plan";
+import { useCloudPlan } from "../../lib/cloud/planStore";
+import { useCloudPlanWatch } from "../../lib/cloud/useCloudPlanWatch";
 import { cloudSettingsStatus } from "../../lib/cloud/settingsStatus";
 import { formatVersionLine, type BuildInfo } from "../../lib/appInfo";
 import { bugReportClipboard, bugReportOpenUrl, bugReportUrl } from "../../lib/bugReport";
@@ -21,12 +24,13 @@ import { discordFeatureRequestURL } from "../../lib/discord";
 import { isEmulatedHost, setEmulatedMachines, useEmulatedMachines } from "../../lib/emulatedMachines";
 import { takeEnvironmentNotice } from "../../lib/environmentNotice";
 import { environmentStatus } from "../../lib/environmentView";
+import { useExperimentsState } from "../../lib/experiments/store";
 import { haptics } from "../../lib/haptics";
 import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts";
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
 import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
-import { machineRouteId } from "../../lib/machineRoute";
+import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
 import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
@@ -94,6 +98,11 @@ export default function SettingsScreen() {
 	useEffect(() => { if (signedOut) signInRun.current++; }, [signedOut]);
 	const [signingOut, setSigningOut] = useState(false);
 	const cloud = useCloud();
+	const cloudPlan = useCloudPlan(cloud.client, cloud.status === "ready" ? cloud.org?.id : undefined);
+	const cloudFreeHour = freeHourOffer(cloudPlan?.summary);
+	// Read again while it is offered here, so an hour used elsewhere stops showing.
+	const pageFocused = useIsFocused();
+	useCloudPlanWatch(cloud.client, cloud.status === "ready" ? cloud.org?.id : undefined, pageFocused && Boolean(cloudFreeHour));
 	// Signed in (a token refresh under way changes nothing here), and the person
 	// shown: also the one whose session expired, or who is signing in again.
 	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;
@@ -265,7 +274,7 @@ export default function SettingsScreen() {
 							host={host}
 							status={connectionStatus(host.id)}
 							isDefault={machineCount > 1 && host.id === selectedHostId}
-							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: machineRouteId(host.id) } })}
+							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: machineRouteParams(host) })}
 						/>
 					))}
 					{/* Nothing behind them to open: a fake has no page. */}
@@ -295,7 +304,7 @@ export default function SettingsScreen() {
 					{account && cloud.status !== "signed-out" ? (
 						<MachineRow
 							host={{ id: CLOUD_HOST_ID, name: "Orchestrator Cloud", appearance: CLOUD_APPEARANCE }}
-							status={cloudSettingsStatus(cloud)}
+							status={cloudSettingsStatus(cloud, cloudFreeHour)}
 							isDefault={false}
 							onPress={() => router.push("/settings/cloud")}
 						/>
@@ -318,6 +327,7 @@ export default function SettingsScreen() {
 					<AppearanceRow />
 					<ColorThemeRow />
 					{notificationsRow}
+					<ExperimentalRow />
 				</SettingsSection>
 
 				<SettingsSection title="Updates">
@@ -399,6 +409,24 @@ function ColorThemeRow() {
 			value={getThemeDefinition(style).label}
 			onPress={() => router.push("/settings/theme")}
 			testID="settings-theme"
+		/>
+	);
+}
+
+/**
+ * The row that opens Settings › Experimental. Everyone sees it; nothing
+ * experimental runs until they turn the master switch on there.
+ */
+function ExperimentalRow() {
+	const router = useRouter();
+	const { enabled } = useExperimentsState();
+	return (
+		<SettingsLinkRow
+			icon="experimental"
+			label="Experimental"
+			value={enabled ? "On" : "Off"}
+			onPress={() => router.push("/settings/experimental")}
+			testID="settings-experimental"
 		/>
 	);
 }

@@ -516,3 +516,10 @@ describe("QueuedMessageDock uploading row", () => {
 		expect(screen.getByTestId("queued-message-images")).toHaveTextContent("Image 3");
 	});
 });
+
+it("does not offer steering for a message that must start a fresh session", () => {
+	const onPromoteQueuedTurn = vi.fn();
+	render(<QueuedMessageDock messages={queuedMessages(["fresh request"]).map(message => ({ ...message, resetContext: true }))} canSteer onPromoteQueuedTurn={onPromoteQueuedTurn} />);
+	expect(screen.queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
+	expect(screen.getByTestId("queued-message-queued-1")).toHaveTextContent("fresh request");
+});

@@ -134,6 +134,9 @@ if "$tunnel"; then
 fi
 bash "$installer" "${args[@]}"
 
-printf '\nDay-two commands: %s\n' "$HOME/.ao/host/current/resources/daemon/ao remote-host status"
+ao="$HOME/.ao/host/current/resources/daemon/ao"
+status="remote-host status"
+"$ao" remote --help >/dev/null 2>&1 && status=remote
+printf '\nDay-two commands: %s\n' "$ao $status"
 printf 'Service logs: journalctl --user -u ao-self-hosted.service -n 100 --no-pager\n'
 }

@@ -94,10 +94,21 @@ async function writeStored(hosts: StoredHost[]): Promise<void> {
 // Several hosts can reconnect together. Serialize read-modify-write so one
 // host's endpoint refresh cannot overwrite another's update.
 let pendingWrite: Promise<void> = Promise.resolve();
-function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>, afterWrite?: () => void): Promise<void> {
+function mutateStored(
+	change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>,
+	afterWrite?: () => void | Promise<void>,
+	// Undoes what `change` did outside the list (credentials) when `change`
+	// itself or the list write fails, still inside the serialized step.
+	onWriteFailed?: () => Promise<void>,
+): Promise<void> {
 	const write = pendingWrite.then(async () => {
-		await writeStored(await change(await readStored()));
-		afterWrite?.();
+		try {
+			await writeStored(await change(await readStored()));
+		} catch (error) {
+			await onWriteFailed?.();
+			throw error;
+		}
+		await afterWrite?.();
 	});
 	pendingWrite = write.then(() => {}, () => {});
 	return write;
@@ -152,9 +163,15 @@ export async function saveHost(host: Host): Promise<void> {
 	pairSavedChatMachines(savedConversationMachines(host));
 }
 
-export async function updateHostToken(id: string, token: string, fallbackToken?: string): Promise<void> {
-	await writeSecret(tokenKey(id), token);
-	await writeSecret(fallbackTokenKey(id), fallbackToken);
+/** Queued with the other credential writes: an edit rolling back its own
+ * credentials can't restore an older token over this one. */
+export function updateHostToken(id: string, token: string, fallbackToken?: string): Promise<void> {
+	const write = pendingWrite.then(async () => {
+		await writeSecret(tokenKey(id), token);
+		await writeSecret(fallbackTokenKey(id), fallbackToken);
+	});
+	pendingWrite = write.then(() => {}, () => {});
+	return write;
 }
 
 /** Rename a pairing without rewriting its credential or discovered endpoints. */
@@ -403,11 +420,30 @@ async function changeHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, change
  */
 export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, edited: Host): Promise<string | null> {
 	const { token, fallbackToken, ...fields } = edited;
-	const id = await changeHeldHost(held, (host) => ({ ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey }));
+	let id: string | null = null;
+	let previous: [string | undefined, string | undefined] | undefined;
+	// The credentials are written in the same serialized step that resolves the
+	// machine's id: adoptHostIdentity moves them in its own step, so it can't
+	// move the old token over these or delete them half-way. If the record write
+	// fails, the old credentials go back with the old record.
+	await mutateStored(async (stored) => {
+		const found = followHostId(held, stored);
+		if (found === null || !stored.some((host) => host.id === found)) return stored;
+		id = found;
+		previous = [
+			(await SecureStore.getItemAsync(tokenKey(found))) ?? undefined,
+			(await SecureStore.getItemAsync(fallbackTokenKey(found))) ?? undefined,
+		];
+		await writeSecret(tokenKey(found), token);
+		await writeSecret(fallbackTokenKey(found), fallbackToken);
+		return stored.map((host) => host.id === found ? { ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey } : host);
+	}, undefined, async () => {
+		if (id === null || !previous) return;
+		await writeSecret(tokenKey(id), previous[0]);
+		await writeSecret(fallbackTokenKey(id), previous[1]);
+	});
 	if (id === null) return null;
 	endpointRevisions.set(id, hostEndpointRevision(id) + 1);
-	await writeSecret(tokenKey(id), token);
-	await writeSecret(fallbackTokenKey(id), fallbackToken);
 	pairSavedChatMachines(savedConversationMachines({ ...edited, id }));
 	return id;
 }
@@ -442,20 +478,22 @@ export async function updateHeldHostAppearance(held: Pick<Host, "id" | "unidenti
 export async function adoptHostIdentity(oldId: string, hostId: string): Promise<void> {
 	if (oldId !== "" || hostId === "") return;
 
-	const token = (await SecureStore.getItemAsync(tokenKey(""))) ?? "";
-	let adopted = false;
-	await mutateStored((stored) => {
-		adopted = stored.some((h) => h.id === "");
+	// Moved inside the serialized step, so a save of the same machine
+	// (saveHeldHost) lands entirely before or after the move. The credentials
+	// are copied before the record takes the new id and removed from the empty
+	// id only once it has: a failed write leaves the record and its credentials
+	// where they were.
+	const moved: string[] = [];
+	await mutateStored(async (stored) => {
+		if (!stored.some((h) => h.id === "")) return stored;
+		for (const key of [tokenKey, fallbackTokenKey]) {
+			const value = await SecureStore.getItemAsync(key(""));
+			if (!value) continue;
+			await SecureStore.setItemAsync(key(hostId), value);
+			moved.push(key(""));
+		}
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
+	}, async () => {
+		for (const key of moved) await SecureStore.deleteItemAsync(key);
 	});
-	if (!adopted) return;
-	if (token) {
-		await SecureStore.setItemAsync(tokenKey(hostId), token);
-		await SecureStore.deleteItemAsync(tokenKey(""));
-	}
-	const fallbackToken = await SecureStore.getItemAsync(fallbackTokenKey(""));
-	if (fallbackToken) {
-		await SecureStore.setItemAsync(fallbackTokenKey(hostId), fallbackToken);
-		await SecureStore.deleteItemAsync(fallbackTokenKey(""));
-	}
 }

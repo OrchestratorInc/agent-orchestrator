@@ -3,8 +3,6 @@ package copilot
 import (
 	"bufio"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -62,7 +61,7 @@ func (p *Plugin) NativeConversationExists(
 	if home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return false, fmt.Errorf("copilot: resolve session-state root: %w", err)
+			return false, errors.Errorf("copilot: resolve session-state root: %w", err)
 		}
 		home = copilotHomeDir(userHome)
 	}
@@ -72,7 +71,7 @@ func (p *Plugin) NativeConversationExists(
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("copilot: open %s: %w", events, err)
+		return false, errors.Errorf("copilot: open %s: %w", events, err)
 	}
 	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
@@ -83,7 +82,7 @@ func (p *Plugin) NativeConversationExists(
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return false, fmt.Errorf("copilot: read %s: %w", events, err)
+		return false, errors.Errorf("copilot: read %s: %w", events, err)
 	}
 	return false, nil
 }

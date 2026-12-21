@@ -5,13 +5,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -26,31 +26,75 @@ import (
 // A turn is written to one of the two stores only, so merging never repeats it.
 // A session that has never been in Chat simply has no conversation.
 func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
+	turns, _, err := s.sessionTurns(ctx, id, false, time.Time{})
+	return turns, err
+}
+
+func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, currentContext bool, upTo time.Time) ([]domain.HandoffTurn, bool, error) {
 	var turns []domain.HandoffTurn
+	var resetAt time.Time
+	var resetSequence int64
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case s.reader != nil:
 		rows, readErr := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		if readErr != nil {
-			return nil, fmt.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
+			return nil, false, errors.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
+		}
+		if currentContext {
+			for _, activity := range rows.Activities {
+				var detail providerSwitchActivityDetail
+				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && (upTo.IsZero() || !activity.CreatedAt.After(upTo)) {
+					resetSequence, resetAt = activity.Sequence, activity.CreatedAt
+				}
+			}
+			if resetSequence > 0 {
+				rows.Messages = messagesAfterContextReset(rows.Messages, rows.Turns, resetSequence)
+			}
 		}
 		turns = chatHandoffTurns(rows.Turns, rows.Messages, rows.Activities)
 	}
 	stored, err := s.store.ListTerminalTurns(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	turns = append(turns, stored...)
+	for _, turn := range stored {
+		if resetSequence == 0 || turn.At.After(resetAt) {
+			turns = append(turns, turn)
+		}
+	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].At.Before(turns[j].At) })
-	return turns, nil
+	return turns, resetSequence > 0, nil
 }
 
-// chatHandoffTurns reduces a conversation to one request and one final response
-// per completed turn. A request is what a person typed or what was sent to the
-// session through AO; the daemon's own messages are not requests.
+func messagesAfterContextReset(messages []domain.ConversationMessage, turns []domain.ConversationTurn, sequence int64) []domain.ConversationMessage {
+	released := make(map[string]int64, len(turns))
+	for _, turn := range turns {
+		released[turn.ID] = turn.ReleasedAfterSequence
+	}
+	visible := messages[:0]
+	for _, message := range messages {
+		if message.Sequence > sequence || released[message.TurnID] >= sequence {
+			visible = append(visible, message)
+		}
+	}
+	return visible
+}
+
+// chatHandoffTurns reduces a conversation to one request and its latest response
+// per turn the agent took up. A request is what a person typed or what was sent
+// to the session through AO; the daemon's own messages are not requests.
+//
+// A turn that ended before the agent finished it (interrupted or failed) is kept
+// and marked unfinished, with or without a response: it is often the very
+// request the next agent is asked to continue. A failed turn's error follows
+// its response, so a request the provider rejected reads as failed. A recovered turn's outcome is
+// unknown, so it is marked unfinished only when it has no response. Queued, running,
+// and withdrawn turns are left out, as are queued messages Stop swept to
+// interrupted before they reached the provider (see continuationRelevantTurn).
 //
 // Each turn is credited to the provider that answered it: the one the newest
 // switch marker before it brought in. Turns before the first marker were the
@@ -65,7 +109,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	var firstSource domain.AgentHarness
 	for _, activity := range activities {
 		var detail providerSwitchActivityDetail
-		if activity.Kind != domain.ActivityKindSystem || json.Unmarshal(activity.Detail, &detail) != nil || detail.Event != "provider_switch" {
+		if activity.Kind != domain.ActivityKindSystem || json.Unmarshal(activity.Detail, &detail) != nil || (detail.Event != "provider_switch" && detail.Event != "context_reset") {
 			continue
 		}
 		if len(markers) == 0 {
@@ -85,11 +129,21 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
+		state           domain.TurnState
+		// failure is a failed turn's error, if it recorded one, shown after its response.
+		failure string
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
-		if turn.State == domain.TurnStateCompleted && turn.RolledBackAt == nil {
-			exchanges[turn.ID] = &exchange{}
+		if !continuationRelevantTurn(turn) {
+			continue
+		}
+		switch turn.State {
+		case domain.TurnStateCompleted, domain.TurnStateInterrupted, domain.TurnStateFailed, domain.TurnStateRecovered:
+			exchanges[turn.ID] = &exchange{state: turn.State}
+			if turn.State == domain.TurnStateFailed {
+				exchanges[turn.ID].failure = strings.TrimSpace(turn.ErrorMessage)
+			}
 		}
 	}
 	for index := range messages {
@@ -112,14 +166,23 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	complete := make([]*exchange, 0, len(exchanges))
 	for _, pair := range exchanges {
-		if pair.user != nil && pair.assistant != nil && strings.TrimSpace(pair.user.Text) != "" {
+		if pair.user != nil && (pair.assistant != nil || pair.state != domain.TurnStateCompleted) && strings.TrimSpace(pair.user.Text) != "" {
 			complete = append(complete, pair)
 		}
 	}
 	sort.Slice(complete, func(i, j int) bool { return complete[i].user.Sequence < complete[j].user.Sequence })
 	out := make([]domain.HandoffTurn, 0, len(complete))
 	for _, pair := range complete {
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: pair.assistant.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
+		var response string
+		if pair.assistant != nil {
+			response = pair.assistant.Text
+		}
+		if pair.failure != "" {
+			response = strings.TrimSpace(response + "\n\n(turn failed: " + pair.failure + ")")
+		}
+		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
+			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
+		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
 	}
 	return out
 }
@@ -128,7 +191,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 // session. It reads AO's own stores and the workspace only: no provider is
 // asked to summarise, and nothing is written.
 func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, target, switchID)
+	input, err := s.handoffNoteInput(ctx, record, target, switchID, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -142,7 +205,7 @@ func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, 
 // terminal screen, for a terminal session. A non-zero upTo leaves out turns
 // asked after it, so the note stops at the turn the fork copies.
 func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionRecord, target ports.ForkTarget, terminalOutput string, upTo time.Time) (string, error) {
-	input, err := s.handoffNoteInput(ctx, source, source.Harness, "")
+	input, err := s.handoffNoteInput(ctx, source, source.Harness, "", upTo)
 	if err != nil {
 		return "", err
 	}
@@ -171,11 +234,11 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
 	case err != nil:
-		return "", fmt.Errorf("read conversation of %s: %w", source.ID, err)
+		return "", errors.Errorf("read conversation of %s: %w", source.ID, err)
 	default:
 		branch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 		if err != nil {
-			return "", fmt.Errorf("read conversation branch of %s: %w", source.ID, err)
+			return "", errors.Errorf("read conversation branch of %s: %w", source.ID, err)
 		}
 		input.Inherited = branch.HandoffNote
 	}
@@ -192,7 +255,7 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
 func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, maxBytes int) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, record.Harness, "")
+	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -209,13 +272,13 @@ func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, mov
 
 // handoffNoteInput is the note's input without the changed files, which need
 // git and can run while the outgoing provider stops.
-func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (domain.HandoffNoteInput, error) {
-	turns, err := s.SessionTurns(ctx, record.ID)
+func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time) (domain.HandoffNoteInput, error) {
+	turns, reset, err := s.sessionTurns(ctx, record.ID, true, upTo)
 	if err != nil {
 		return domain.HandoffNoteInput{}, err
 	}
 	artifactDir, artifacts := s.handoffArtifacts(ctx, record)
-	return domain.HandoffNoteInput{
+	input := domain.HandoffNoteInput{
 		SwitchID:      switchID,
 		SourceHarness: record.Harness,
 		TargetHarness: target,
@@ -230,7 +293,13 @@ func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRec
 		Turns:         turns,
 		Terminal:      domain.NormalizeSessionMode(record.Mode) == domain.SessionModeTUI,
 		HistoryFiles:  s.handoffHistoryFiles(record, turns),
-	}, nil
+	}
+	if reset {
+		input.SessionTitle = ""
+		input.OriginalTask = ""
+		input.HistoryFiles = nil
+	}
+	return input, nil
 }
 
 // handoffArtifacts returns the session's artifact directory and its files,

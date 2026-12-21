@@ -50,6 +50,9 @@ test("home board route: brand clears the macOS titlebar cluster and stays readab
 });
 
 test("project board route: brand clears the macOS titlebar cluster and stays readable", async ({ page }) => {
+	await page.addInitScript(() => {
+		window.localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+	});
 	await page.goto("/");
 	await expect(page.getByText("Projects", { exact: true })).toBeVisible();
 

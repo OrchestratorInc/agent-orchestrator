@@ -3,12 +3,13 @@ package sessionimport
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	_ "modernc.org/sqlite" // read-only SQLite driver for KiloCode's session store
 

@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,13 +19,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
 // consumer falls this far behind; lifecycle events are not.
-const eventBuffer = 4096
+const eventBuffer = 512
 
 // approvalWait bounds how long the provider is left blocked on an unanswered
 // approval. Codex holds its turn until the client replies, so an approval nobody
@@ -54,6 +58,9 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
+	shared          bool
+	workspace       string
+	shellEnv        map[string]string
 	threadID        string
 	historyParentID string
 	// launchIndexes are the launches read back from each parent thread after a
@@ -63,9 +70,18 @@ type conversation struct {
 	providerScopeID string
 	// codexHome is the CODEX_HOME the app-server runs under, naming the Codex
 	// account its refusals belong to. Empty is the computer's own.
-	codexHome      string
-	readOnly       bool
-	disableNetwork bool
+	codexHome string
+	// asyncCompaction turns on async_compaction for the thread.
+	asyncCompaction bool
+	readOnly        bool
+	disableNetwork  bool
+	// noFileEdits pins the read-only sandbox for an orchestrator that writes only
+	// its artifacts: patches inside writableDir follow the user's mode, others
+	// are declined.
+	noFileEdits bool
+	writableDir string
+	// turnMode is the approval mode the latest turn asked for, if any.
+	turnMode ports.PermissionMode
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode
@@ -79,10 +95,11 @@ type conversation struct {
 	tierUnknown, planUnknown bool
 	fastTiers                map[string]string
 
-	mu            sync.Mutex
-	pending       map[string]*parkedRequest
-	pendingInputs map[string]*parkedInput
-	closed        bool
+	mu             sync.Mutex
+	pending        map[string]*parkedRequest
+	pendingInputs  map[string]*parkedInput
+	activeChildren map[string]bool
+	closed         bool
 	// backgroundStopping holds the terminals AO asked the app-server to
 	// terminate, so their completion reads as stopped, not failed.
 	backgroundStopping map[string]bool
@@ -90,6 +107,7 @@ type conversation struct {
 	backgroundCommands map[string]backgroundCommand
 	// A surviving host reconnect needs launch evidence without transcript replay.
 	backgroundHistoryPending bool
+	terminalsUnsupported     atomic.Bool
 	// backgroundRuns maps a terminal's process ID to the exec item its output
 	// streams on, oldest first in backgroundRunOrder.
 	backgroundRuns     map[string]string
@@ -107,7 +125,9 @@ type conversation struct {
 
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
-	activeTurn string
+	activeTurn        string
+	lastCompletedTurn string
+	reloadAfterTurn   bool
 
 	// contextTokens is the conversation's latest position in the model's context,
 	// and contextWindow the size of that context. Both come from the provider's
@@ -247,6 +267,7 @@ func (c *conversation) pump() {
 		// batch has to be able to read it.
 		c.trackContext(n)
 		c.observeBackgroundNotification(n)
+		c.observeMCPSignIn(n)
 		now := time.Now()
 		usageLimits.observe(n, c.threadID, now)
 		// Some normalized output events omit their thread ID. Read the native
@@ -255,6 +276,21 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
+		if c.shared && scope.ThreadID != "" && scope.ThreadID != c.threadID {
+			switch n.Method {
+			case codexproto.MethodTurnStarted:
+				c.mu.Lock()
+				if c.activeChildren == nil {
+					c.activeChildren = make(map[string]bool)
+				}
+				c.activeChildren[scope.ThreadID] = true
+				c.mu.Unlock()
+			case codexproto.MethodTurnCompleted, codexproto.MethodThreadClosed:
+				c.mu.Lock()
+				delete(c.activeChildren, scope.ThreadID)
+				c.mu.Unlock()
+			}
+		}
 		citations.observeNotification(n, c.threadID)
 		subagents.observe(n, c.threadID)
 		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.placed(scope.ThreadID) &&
@@ -332,8 +368,13 @@ func (c *conversation) pump() {
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
+				c.lastCompletedTurn = ev.ProviderTurnID
 				if c.activeTurn == ev.ProviderTurnID {
 					c.activeTurn = ""
+				}
+				reload := c.reloadAfterTurn && c.activeTurn == ""
+				if reload {
+					c.reloadAfterTurn = false
 				}
 				unreported, from, window := c.compactingItem, c.compactingFrom, c.contextWindow
 				c.compactingItem = ""
@@ -342,6 +383,9 @@ func (c *conversation) pump() {
 					c.endedTurn, c.endedItem, c.endedFrom = ev.ProviderTurnID, unreported, from
 				}
 				c.mu.Unlock()
+				if reload {
+					go c.reloadSignedInServers()
+				}
 				if unreported != "" && ev.Err == nil && ev.TurnState == domain.TurnStateCompleted {
 					// A compaction still under way when its turn ended never said how it
 					// went. A stopped or failed turn settles its row as such; one that
@@ -465,17 +509,38 @@ func (c *conversation) deliver(ev ports.ChatEvent, droppable bool) {
 // configuredServiceTier is the service_tier the user's Codex config sets, or
 // "" for none or when it cannot be read.
 func (c *conversation) configuredServiceTier(ctx context.Context) string {
-	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	var resp struct {
 		Config struct {
 			ServiceTier string `json:"service_tier"`
 		} `json:"config"`
 	}
-	if err := c.conn.request(readCtx, "config/read", map[string]any{}, &resp); err != nil {
+	if err := c.readConfig(ctx, &resp); err != nil {
 		return ""
 	}
 	return resp.Config.ServiceTier
+}
+
+// configLeavesUnset reports whether the user's Codex config was read and no
+// layer of it, such as config.toml, sets key.
+func (c *conversation) configLeavesUnset(ctx context.Context, key string) bool {
+	var resp struct {
+		Origins map[string]json.RawMessage `json:"origins"`
+	}
+	if err := c.readConfig(ctx, &resp); err != nil {
+		return false
+	}
+	_, set := resp.Origins[key]
+	return !set
+}
+
+func (c *conversation) readConfig(ctx context.Context, out any) error {
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	params := codexproto.ConfigReadParams{}
+	if c.workspace != "" {
+		params.Cwd = &c.workspace
+	}
+	return c.conn.request(readCtx, "config/read", params, out)
 }
 
 // codexFastServiceTier is the fast tier's id before a model list is read.
@@ -483,7 +548,23 @@ const codexFastServiceTier = "priority"
 
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	if strings.TrimSpace(msg.Text) == "" {
+	input := make([]any, 0, 1+len(msg.Content))
+	if strings.TrimSpace(msg.Text) != "" {
+		input = append(input, map[string]any{"type": "text", "text": msg.Text})
+	}
+	for _, item := range msg.Content {
+		if item.Type != "image" {
+			continue
+		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return ports.ChatTurnRef{}, errors.New("image content requires data and image MIME type")
+		}
+		input = append(input, map[string]any{
+			"type": "image",
+			"url":  "data:" + item.MIMEType + ";base64," + item.Data,
+		})
+	}
+	if len(input) == 0 {
 		// There is no keystroke concept here: an empty message is a caller bug,
 		// not a way to nudge the agent.
 		return ports.ChatTurnRef{}, errors.New("chat message text is empty")
@@ -494,14 +575,19 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	params := map[string]any{
 		"threadId": c.threadID,
-		"input":    []any{map[string]any{"type": "text", "text": msg.Text}},
+		"input":    input,
 	}
 	if msg.ClientMessageID != "" {
 		// The provider's own idempotency handle: a retry carrying the same id
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
-	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
+	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
+	if msg.Settings.Approval != "" {
+		c.mu.Lock()
+		c.turnMode = msg.Settings.Approval
+		c.mu.Unlock()
+	}
 	// A service tier sticks to the thread once set, so leaving the fast tier
 	// has to be said: an explicit null returns the thread to its default.
 	if msg.Settings.Fast {
@@ -533,17 +619,23 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		} `json:"turn"`
 	}
 	if err := c.conn.request(ctx, "turn/start", params, &resp); err != nil {
-		return ports.ChatTurnRef{}, fmt.Errorf("turn/start: %w", err)
+		return ports.ChatTurnRef{}, errors.Errorf("turn/start: %w", err)
 	}
 	c.fastTier = msg.Settings.Fast
 	c.planMode = planMode
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
-	c.mu.Lock()
-	c.activeTurn = resp.Turn.ID
-	c.mu.Unlock()
-
+	c.recordTurnReply(resp.Turn.ID)
 	return ports.ChatTurnRef{ProviderTurnID: c.scopedID(resp.Turn.ID)}, nil
+}
+
+func (c *conversation) recordTurnReply(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The notification pump can finish a turn before its start or steer call resumes.
+	if id != c.lastCompletedTurn {
+		c.activeTurn = id
+	}
 }
 
 // applyTurnSettings folds the caller's per-turn choices into a turn/start payload.
@@ -551,7 +643,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 // Only fields the caller actually chose are sent. An omitted field lets the
 // provider fall back to what the thread was started with, which is why a caller
 // that chooses nothing behaves exactly as it did before per-turn settings existed.
-func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, readOnly, disableNetwork bool) {
+func applyTurnSettings(
+	params map[string]any, settings ports.ChatTurnSettings, readOnly, noFileEdits, disableNetwork bool,
+) {
 	if settings.Model != "" {
 		params["model"] = settings.Model
 	}
@@ -569,6 +663,14 @@ func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, r
 		params["approvalPolicy"] = policy
 		params["approvalsReviewer"] = approvalReviewer(settings.Approval)
 		params["sandboxPolicy"] = turnSandboxPolicy(sandbox)
+	}
+	if noFileEdits && !readOnly {
+		// Every turn restates the no-edit posture, so no approval mode can reopen
+		// workspace writes or skip AO's patch check; network stays on for ao and gh.
+		policy, _, reviewer := noFileEditsApproval()
+		params["approvalPolicy"] = policy
+		params["approvalsReviewer"] = reviewer
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": !disableNetwork}
 	}
 	if readOnly {
 		// Reviewers need gh and ao review submit; text-only background calls
@@ -657,7 +759,7 @@ func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error
 		}
 		var resp modelListResponse
 		if err := connection.request(ctx, "model/list", params, &resp); err != nil {
-			return nil, fmt.Errorf("model/list: %w", err)
+			return nil, errors.Errorf("model/list: %w", err)
 		}
 		for _, entry := range resp.Data {
 			if entry.Hidden {
@@ -714,7 +816,7 @@ func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error
 func (c *conversation) ReadRateLimits(ctx context.Context) (ports.ChatRateLimits, error) {
 	var resp capacityReadEnvelope
 	if err := c.conn.request(ctx, "account/rateLimits/read", map[string]any{}, &resp); err != nil {
-		return ports.ChatRateLimits{}, fmt.Errorf("account/rateLimits/read: %w", err)
+		return ports.ChatRateLimits{}, errors.Errorf("account/rateLimits/read: %w", err)
 	}
 	observedAt := time.Now().UTC()
 	return chatRateLimitsFromCapacity(capacityObservationFromEnvelope(resp, observedAt, false), observedAt), nil
@@ -747,7 +849,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	if err := c.conn.request(ctx, "thread/compact/start", map[string]any{
 		"threadId": c.threadID,
 	}, nil); err != nil {
-		return ports.ChatCompactionResult{}, fmt.Errorf("thread/compact/start: %w", err)
+		return ports.ChatCompactionResult{}, errors.Errorf("thread/compact/start: %w", err)
 	}
 
 	return ports.ChatCompactionResult{TokensBefore: before}, nil
@@ -894,7 +996,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		if isNoActiveTurn(err) {
 			return ports.ErrChatNoActiveTurn
 		}
-		return fmt.Errorf("turn/interrupt: %w", err)
+		return errors.Errorf("turn/interrupt: %w", err)
 	}
 	return nil
 }
@@ -939,7 +1041,7 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 		}
 		// Already resolved, superseded, or from a previous controller. Refusing is
 		// required: a stale card must never resolve a newer request.
-		return fmt.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
+		return errors.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
 	}
 	reply, err := parked.reply(decision)
 	if err != nil {
@@ -973,7 +1075,7 @@ type parkedRequest struct {
 func (p *parkedRequest) reply(decision ports.ChatDecision) (ports.ChatDecision, error) {
 	raw, ok := p.offered[decision.ID]
 	if !ok {
-		return ports.ChatDecision{}, fmt.Errorf("%w: %q (offered: %s)",
+		return ports.ChatDecision{}, errors.Errorf("%w: %q (offered: %s)",
 			ports.ErrChatDecisionNotOffered, decision.ID, strings.Join(p.offeredIDs(), ", "))
 	}
 	// The provider's own encoding of the decision wins over whatever the client
@@ -1007,9 +1109,14 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	}
 
 	kind, known := approvalMethods[req.Method]
+	var tool *toolApproval
+	if req.Method == codexproto.MethodMcpServerElicitationRequest {
+		tool = parseToolApproval(req.Params)
+		kind, known = domain.ActivityKindApproval, tool != nil
+	}
 	if !known {
 		c.log.Warn("refusing unmodelled app-server request", "method", req.Method)
-		return nil, fmt.Errorf("unsupported request %s", req.Method)
+		return nil, errors.Errorf("unsupported request %s", req.Method)
 	}
 	if c.disableNetwork {
 		return nil, errors.New("background task does not permit approval or input requests")
@@ -1019,8 +1126,35 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
+	if req.Method == codexproto.MethodItemCommandExecutionRequestApproval && c.noFileEdits {
+		// An orchestrator runs only ao and read-only commands, or writes into its
+		// artifacts or a temp folder; anything else is declined, not put to the user.
+		// A request whose command cannot be read is declined like a refused one.
+		var p approvalPayload
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Command == "" {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		return map[string]any{"decision": "accept"}, nil
+	}
+	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
+		// An orchestrator writes only its artifacts: any other patch is declined,
+		// and an artifact patch follows the user's mode.
+		if !c.patchOnlyInside(req.Params) {
+			return map[string]any{"decision": "decline"}, nil
+		}
+		if c.acceptsEdits() {
+			return map[string]any{"decision": "accept"}, nil
+		}
+	}
 
 	decisions, summary, detail, turnID := parseApproval(req.Method, req.Params)
+	if tool != nil {
+		decisions, summary, detail, turnID = tool.decisions(), tool.summary(), tool.detail(req.Method), tool.TurnID
+	}
 
 	offered := make(map[string]json.RawMessage, len(decisions))
 	for _, option := range decisions {
@@ -1054,6 +1188,9 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 
 	select {
 	case decision := <-ch:
+		if tool != nil {
+			return tool.reply(decision), nil
+		}
 		return approvalReply(decision), nil
 
 	case <-time.After(approvalWait):
@@ -1096,8 +1233,40 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 			ReauthReason:   reason,
 		},
 	})
-	return fmt.Errorf("%w: this client does not supply ChatGPT auth tokens (reason: %s)",
+	return errors.Errorf("%w: this client does not supply ChatGPT auth tokens (reason: %s)",
 		ports.ErrChatAuthRequired, reason)
+}
+
+// patchOnlyInside reports a file-change approval whose patch writes only inside
+// the writable folder. The paths come from the item, read before the request; a
+// request that asks for a broader write root is never inside.
+func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
+	var p codexproto.FileChangeRequestApprovalParams
+	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {
+		return false
+	}
+	if p.GrantRoot != nil && *p.GrantRoot != "" {
+		return false
+	}
+	paths := c.conn.fileChangePaths(p.ItemID)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// acceptsEdits reports whether the user's mode for this turn accepts edits
+// without asking. For Codex only ask mode asks (see approvalSettings).
+func (c *conversation) acceptsEdits() bool {
+	c.mu.Lock()
+	mode := cmp.Or(c.turnMode, c.launchMode)
+	c.mu.Unlock()
+	return ports.NormalizePermissionMode(mode) != ports.PermissionModeAsk
 }
 
 // refuseDynamicToolCall declines a request to run a tool AO never offered.
@@ -1111,7 +1280,62 @@ func (c *conversation) refuseDynamicToolCall(params json.RawMessage) error {
 	_ = json.Unmarshal(params, &p)
 	c.log.Warn("refusing dynamic tool call: AO declares no client-side tools",
 		"tool", p.Tool, "callId", p.CallID)
-	return fmt.Errorf("client declares no tools; %q is not available", p.Tool)
+	return errors.Errorf("client declares no tools; %q is not available", p.Tool)
+}
+
+const (
+	mcpNeedsSignIn   = "needs-auth"
+	mcpSignInFailed  = "signInFailed"
+	mcpSignInWait    = 10 * time.Minute
+	mcpSignInNoCause = "The sign-in did not complete."
+)
+
+// SignInMCPServer starts Codex's own sign-in for one of its tool servers and returns the page to open.
+func (c *conversation) SignInMCPServer(ctx context.Context, name string) (string, error) {
+	threadID := c.threadID
+	wait := int64(mcpSignInWait / time.Second)
+	var resp codexproto.McpServerOauthLoginResponse
+	params := codexproto.McpServerOauthLoginParams{Name: name, ThreadID: &threadID, TimeoutSecs: &wait}
+	if err := c.conn.request(ctx, codexproto.MethodMcpServerOauthLogin, params, &resp); err != nil {
+		return "", errors.Errorf("%s: %w", codexproto.MethodMcpServerOauthLogin, err)
+	}
+	c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{{Name: name, Status: mcpNeedsSignIn}}})
+	return resp.AuthorizationURL, nil
+}
+
+func (c *conversation) observeMCPSignIn(n notification) {
+	if n.Method != codexproto.MethodMcpServerOauthLoginCompleted {
+		return
+	}
+	var p codexproto.McpServerOauthLoginCompletedNotification
+	if err := json.Unmarshal(n.Params, &p); err != nil || p.Name == "" {
+		return
+	}
+	if !p.Success {
+		cause := mcpSignInNoCause
+		if p.Error != nil && *p.Error != "" {
+			cause = *p.Error
+		}
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: []ports.ChatMCPServer{
+			{Name: p.Name, Status: mcpNeedsSignIn, Error: cause, FailureReason: mcpSignInFailed},
+		}})
+		return
+	}
+	c.mu.Lock()
+	busy := c.activeTurn != ""
+	c.reloadAfterTurn = busy
+	c.mu.Unlock()
+	if !busy {
+		go c.reloadSignedInServers()
+	}
+}
+
+func (c *conversation) reloadSignedInServers() {
+	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	defer cancel()
+	if err := c.conn.request(ctx, codexproto.MethodConfigMcpServerReload, map[string]any{}, nil); err != nil {
+		c.log.Warn("tool servers did not reload after a sign-in", "error", err)
+	}
 }
 
 // ReloadMCPServers restarts the provider's tool servers and reports their state.
@@ -1125,7 +1349,7 @@ func (c *conversation) refuseDynamicToolCall(params json.RawMessage) error {
 func (c *conversation) ReloadMCPServers(ctx context.Context) (ports.ChatMCPReloadResult, error) {
 	// config/mcpServer/reload takes no params, verified against a live app-server.
 	if err := c.conn.request(ctx, codexproto.MethodConfigMcpServerReload, map[string]any{}, nil); err != nil {
-		return ports.ChatMCPReloadResult{}, fmt.Errorf("%s: %w", codexproto.MethodConfigMcpServerReload, err)
+		return ports.ChatMCPReloadResult{}, errors.Errorf("%s: %w", codexproto.MethodConfigMcpServerReload, err)
 	}
 
 	// toolsAndAuthOnly avoids the resource schemas from the full response while
@@ -1200,6 +1424,7 @@ func (c *conversation) failPendingApprovals() {
 		delete(c.pendingInputs, id)
 		if !input.resolved {
 			input.result <- inputResult{err: errConversationClosed}
+			input.written <- errConversationClosed
 		}
 	}
 	c.mu.Unlock()
@@ -1238,6 +1463,12 @@ func (c *conversation) Terminate() error {
 // CanHibernate reads Codex's live exec registry, since a settled turn can leave
 // a terminal running and terminating app-server also terminates those commands.
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.mu.Lock()
+	busy := len(c.activeChildren) > 0 || len(c.pending) > 0 || len(c.pendingInputs) > 0 || c.activeTurn != ""
+	c.mu.Unlock()
+	if busy {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	// Subset of Codex 0.160.1's experimental background-terminal response.
@@ -1258,7 +1489,14 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	return len(resp.Data) == 0 && (resp.NextCursor == nil || *resp.NextCursor == ""), nil
 }
 
-// Hibernate stops the app-server but leaves its native thread on disk for Resume.
+func (c *conversation) IdleTimeout() time.Duration {
+	if c.shared {
+		return 2 * time.Minute
+	}
+	return 0
+}
+
+// The host unsubscribes this thread and exits after the last session leaves.
 func (c *conversation) Hibernate() error { return c.Terminate() }
 
 // approvalPayload is the subset of an approval request AO renders.
@@ -1382,6 +1620,83 @@ func decisionLabel(id string) string {
 	default:
 		return id
 	}
+}
+
+type toolApproval struct {
+	Mode string `json:"mode"`
+	Meta struct {
+		Kind    string          `json:"codex_approval_kind"`
+		Persist json.RawMessage `json:"persist"`
+	} `json:"_meta"`
+	Message         string          `json:"message"`
+	RequestedSchema json.RawMessage `json:"requestedSchema"`
+	ServerName      string          `json:"serverName"`
+	TurnID          string          `json:"turnId"`
+}
+
+func parseToolApproval(params json.RawMessage) *toolApproval {
+	var p toolApproval
+	if json.Unmarshal(params, &p) != nil || p.Meta.Kind != "mcp_tool_call" || (p.Mode != "" && p.Mode != "form") {
+		return nil
+	}
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if len(p.RequestedSchema) > 0 && (json.Unmarshal(p.RequestedSchema, &schema) != nil || len(schema.Properties) > 0) {
+		return nil
+	}
+	return &p
+}
+
+func (t *toolApproval) decisions() []ports.ChatDecisionOption {
+	ids := []string{"accept", "cancel"}
+	var one string
+	var many []string
+	_ = json.Unmarshal(t.Meta.Persist, &one)
+	_ = json.Unmarshal(t.Meta.Persist, &many)
+	if one == "session" || slices.Contains(many, "session") {
+		ids = []string{"accept", "acceptForSession", "cancel"}
+	}
+	out := make([]ports.ChatDecisionOption, 0, len(ids))
+	for _, id := range ids {
+		raw, _ := json.Marshal(id)
+		out = append(out, ports.ChatDecisionOption{ID: id, Label: decisionLabel(id), Kind: codexDecisionKind(id), Raw: raw})
+	}
+	return out
+}
+
+func (t *toolApproval) summary() string {
+	switch {
+	case strings.TrimSpace(t.Message) != "":
+		return strings.TrimSpace(t.Message)
+	case t.ServerName != "":
+		return "Use a tool of " + t.ServerName
+	default:
+		return "Approval required"
+	}
+}
+
+func (t *toolApproval) detail(method string) []byte {
+	detail := map[string]any{"method": method, "subjectKind": string(domain.ActivityKindMCPTool)}
+	if t.ServerName != "" {
+		detail["server"] = t.ServerName
+	}
+	encoded, _ := json.Marshal(detail)
+	return encoded
+}
+
+func (t *toolApproval) reply(decision ports.ChatDecision) any {
+	if decision.ID != "accept" && decision.ID != "acceptForSession" {
+		return map[string]any{"action": "cancel"}
+	}
+	reply := map[string]any{"action": "accept"}
+	if decision.ID == "acceptForSession" {
+		reply["_meta"] = map[string]any{"persist": "session"}
+	}
+	if len(t.RequestedSchema) > 0 && string(t.RequestedSchema) != "null" {
+		reply["content"] = map[string]any{}
+	}
+	return reply
 }
 
 // approvalReply builds the provider response for a decision. A decision carrying

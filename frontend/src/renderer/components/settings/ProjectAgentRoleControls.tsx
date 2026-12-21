@@ -32,6 +32,7 @@ export function AgentModelField({
 	onModelChange,
 	onModeChange,
 	onEffortChange,
+	onEffortReset,
 	onValidityChange,
 	allowCustomFallback = false,
 	supportedEfforts,
@@ -56,6 +57,8 @@ export function AgentModelField({
 	onModelChange: (value: string) => void;
 	onModeChange: (value: string) => void;
 	onEffortChange: (value: string) => void;
+	/** The task picker clearing an effort its model does not offer, apart from a person's pick. */
+	onEffortReset?: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	allowCustomFallback?: boolean;
 	/** Cloud accepts custom model IDs and validates effort at the harness boundary. */
@@ -137,7 +140,7 @@ export function AgentModelField({
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}
-				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange}
+				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
 				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
 				warning={warning}
@@ -299,6 +302,12 @@ export function ProjectAutoReviewToggle({ checked, onCheckedChange, description 
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+/** Orchestrator V2: whether what it handled without you waits in the chat under "While you were away". */
+export function OrchestratorSummaryToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="orchestrator-summary" label={t("settings.orchestrator.summary")} description={t("settings.orchestrator.summaryDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 /** Where this project's sessions start: the default browser profile or a temporary browser. */

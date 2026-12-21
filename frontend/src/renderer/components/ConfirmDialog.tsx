@@ -101,7 +101,7 @@ export function ConfirmDialog({
 				overlay={<DialogOverlay onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} />}
 			>
 
-				<div data-slot="dialog-header" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0 p-5")}>
 					<DialogTitle className="settings-dialog-title text-base">{title}</DialogTitle>
 					<DialogDescription asChild>
 						<div className="text-control leading-5 text-settings-muted">{description}</div>
@@ -130,7 +130,9 @@ export function ConfirmDialog({
 						aria-label={confirmAriaLabel}
 						type="button"
 						variant={destructive ? "destructive" : "primary"}
-						disabled={busy || confirmDisabled}
+						loading={busy}
+						loadingLabel={busyLabel}
+						disabled={confirmDisabled}
 						onClick={onConfirm}
 					>
 						{confirmLabel}

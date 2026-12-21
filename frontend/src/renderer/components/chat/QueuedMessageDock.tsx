@@ -32,6 +32,7 @@ import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from 
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
 export type QueuedMessage = {
+	resetContext?: boolean;
 	turnId: string;
 	message: ConversationMessage;
 	/** Sent but not yet confirmed by the daemon: shown at once, with no actions until it has a turn id. */
@@ -262,7 +263,7 @@ function QueuedMessageRowContent({
 		<div className="queue-dock-row-content flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden px-3">
 			<Circle
 				aria-hidden="true"
-				className="size-3 shrink-0 text-muted-foreground/60"
+				className="size-icon-xs shrink-0 text-passive"
 			/>
 			<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
 				{rowImages.length > 0 ? (
@@ -353,7 +354,7 @@ function QueuedMessageRowContent({
 							)}
 							data-enter-steers={enterSteers ? "true" : undefined}
 						>
-							<CornerDownLeft aria-hidden="true" className="size-3.5 shrink-0" />
+							<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
 						</span>
 						Steer
 					</Button>
@@ -369,7 +370,7 @@ function QueuedMessageRowContent({
 						aria-label="Edit queued message"
 						title="Edit"
 					>
-						<Pencil aria-hidden="true" className="size-3.5 shrink-0" />
+						<Pencil aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Button>
 				) : null}
 				{onCancelQueuedTurn && (canCancelMessage?.(message) ?? true) ? (
@@ -385,7 +386,7 @@ function QueuedMessageRowContent({
 						aria-label="Delete queued message"
 						title="Delete"
 					>
-						<Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
+						<Trash2 aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Button>
 				) : null}
 				{showGrip ? (
@@ -397,7 +398,7 @@ function QueuedMessageRowContent({
 						aria-label="Drag to reorder queued message"
 						title="Drag to reorder"
 					>
-						<GripVertical aria-hidden="true" className="size-3.5 shrink-0" />
+						<GripVertical aria-hidden="true" className="size-icon-sm shrink-0" />
 					</Pressable>
 				) : null}
 			</div>
@@ -692,14 +693,20 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 
 	useEffect(() => {
 		if (steerNextRequest === undefined || steerNextRequest <= handledSteerNextRequest) return;
+		if (steerNextInFlight.current) return;
 		if (!canSteerNext || !onPromoteQueuedTurn) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (steerNextInFlight.current) return;
+		if (sending) return;
 
 		const next = displayMessages.find((message) => message.turnId === nextQueuedTurnId);
 		if (!next) {
+			if (pendingMessages.length > 0) return;
+			setHandledSteerNextRequest(steerNextRequest);
+			return;
+		}
+		if (next.resetContext) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -714,7 +721,9 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		handledSteerNextRequest,
 		nextQueuedTurnId,
 		onPromoteQueuedTurn,
+		pendingMessages.length,
 		runAction,
+		sending,
 		steerNextRequest,
 	]);
 
@@ -792,11 +801,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			<Pressable
 				onClick={() => hasMore && setExpanded((open) => !open)}
 				disabled={!hasMore}
-				className={cn(
-					"queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none",
-					hasMore && "cursor-pointer",
-					!hasMore && "cursor-default",
-				)}
+				className="queue-dock-toggle relative z-[1] flex w-full items-center gap-2 bg-surface px-3 py-2 text-left transition-none"
 				aria-expanded={hasMore ? expanded : undefined}
 				data-testid="queued-message-toggle"
 			>
@@ -809,7 +814,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 				>
 					<ChevronDown
 						className={cn(
-							"size-3.5 shrink-0 text-muted-foreground",
+							"size-icon-sm shrink-0 text-muted-foreground",
 							expanded ? "rotate-0" : "-rotate-90",
 						)}
 					/>
@@ -851,7 +856,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
-								{displayMessages.map(({ turnId, message, pending, uploadingImages }, index) => {
+								{displayMessages.map(({ turnId, message, pending, uploadingImages, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;
 									// A steering row keeps its Delete: deleting it withdraws the steer.
@@ -875,7 +880,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											enterSteers={Boolean(canSteer && isNextQueuedTurn)}
 											busy={busy}
 											steady={busy && !rowBusy}
-											dragSnapshot={dragSnapshot}
+											dragSnapshot={resetContext ? undefined : dragSnapshot}
 											error={errors[turnId] ?? steerErrors?.[turnId]}
 											status={deleting ? "Deleting…" : steering ? "Steering into the running turn…" : undefined}
 											isReordering={isReordering}
@@ -883,7 +888,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering ? { onPromoteQueuedTurn: undefined, showPersistentSteer: false, enterSteers: false } : null)}
+											{...(steering || resetContext ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}

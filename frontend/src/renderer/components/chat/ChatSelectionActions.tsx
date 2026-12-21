@@ -1,5 +1,5 @@
 import { isMacPlatform } from "../../lib/platform";
-import { effectiveShortcutBindings, matchesAppShortcut, shortcutBindingLabel } from "../../../shared/shortcuts";
+import { matchesAppShortcut } from "../../../shared/shortcuts";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { useLatestCallback } from "../../hooks/useStable";
@@ -16,7 +16,8 @@ import { cn } from "../../lib/utils";
 import { Check, MessageSquare, MessageSquarePlus, Trash2, WandSparkles } from "@/components/app-icons";
 import { CommentMarkersContext, commentDraftForSelection } from "./AsideMarker";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
+import { shortcutKeysDescription } from "../ShortcutKeys";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 
 export const ANNOTATION_COMMENT_MAX_LENGTH = 1000;
@@ -36,6 +37,7 @@ export function ChatSelectionActions({
 	onRemove,
 	commentRef,
 	canAskAgent = true,
+	onHeldChange,
 }: {
 	selection: { excerpt: ChatDraftExcerptReference; range: Range; frame?: ChatSelectionFrame };
 	viewportRef: RefObject<HTMLDivElement | null>;
@@ -50,13 +52,18 @@ export function ChatSelectionActions({
 	 * guest without prompt rights) is offered no way to ask it: only Comment.
 	 */
 	canAskAgent?: boolean;
+	/**
+	 * Told whether the box holds a note the person would lose: unsaved text on a
+	 * new quote, or a change to an existing one. The workspace keeps the source
+	 * row mounted while it does, so scrolling away cannot discard the note.
+	 */
+	onHeldChange?: (held: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const overrides = useKeybindingsStore((state) => state.overrides);
-	const shortcutHint = effectiveShortcutBindings("add-selection-to-chat", isMacPlatform(), overrides)
-		.map((binding) => shortcutBindingLabel(binding, isMacPlatform())).join(" / ");
 	const translateDraft = useChatDraftTranslation();
 	const editing = Boolean(onRemove);
+	// The tooltip draws the keys for the eye only; this names them for screen readers.
+	const addKeys = useShortcutKeys(editing ? undefined : "add-selection-to-chat");
 	// In a shared Cloud session with comments, a passage of one message can
 	// start a comment for people; the box below then asks the agent.
 	const commentMarkers = useContext(CommentMarkersContext);
@@ -116,9 +123,38 @@ export function ChatSelectionActions({
 			if (registry.get(DRAFT_HIGHLIGHT) === highlight) registry.delete(DRAFT_HIGHLIGHT);
 		};
 	}, [pinned, selection.range, selection.frame]);
+	const savedComment = (selection.excerpt.comment ?? "").trim();
+	const held = agentBox && (editing ? comment.trim() !== savedComment : comment.trim() !== "");
+	const reportHeld = useLatestCallback((value: boolean) => onHeldChange?.(value));
+	useEffect(() => { reportHeld(held); }, [held, reportHeld]);
+	useEffect(() => () => reportHeld(false), [reportHeld]);
+	const heldRef = useRef(held);
+	heldRef.current = held;
+	const shown = useRef(false);
+	const chose = useRef(false);
 	useEffect(() => {
-		if (!(editing || askingAgent) || !position?.visible) return;
-		textareaRef.current?.focus({ preventScroll: true });
+		if (position && !position.visible) {
+			// Hidden while its source is off screen: let go of focus, so typing
+			// never goes into a box the person cannot see.
+			if (textareaRef.current && document.activeElement === textareaRef.current) textareaRef.current.blur();
+			return;
+		}
+		if (!position?.visible) return;
+		const first = !shown.current;
+		shown.current = true;
+		// Choosing "Ask the agent" is a request for the box: it takes focus once.
+		const justChose = askingAgent && !chose.current;
+		chose.current = askingAgent;
+		const textarea = textareaRef.current;
+		if (!textarea) return;
+		// An editor opened from a marker takes focus when it first shows. After
+		// that (its source left the screen and came back, the box lost focus on
+		// the way) it takes focus back only when no other field has it, so the
+		// person's typing never jumps into the note.
+		const active = document.activeElement;
+		const free = !active || active === document.body || Boolean(buttonRef.current?.contains(active));
+		if ((editing && first) || justChose || ((editing || askingAgent || heldRef.current) && free))
+			textarea.focus({ preventScroll: true });
 	}, [askingAgent, editing, position?.visible]);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
@@ -230,7 +266,7 @@ export function ChatSelectionActions({
 						data-selection-comment=""
 						onClick={() => startComment()}
 					>
-						<MessageSquare aria-hidden="true" className="size-3.5" />
+						<MessageSquare aria-hidden="true" className="size-icon-sm" />
 						{t("comment.action")}
 					</Button>
 				) : null}
@@ -244,7 +280,7 @@ export function ChatSelectionActions({
 						data-selection-ask-agent=""
 						onClick={() => setAskingAgent(true)}
 					>
-						<WandSparkles aria-hidden="true" className="size-3.5" />
+						<WandSparkles aria-hidden="true" className="size-icon-sm" />
 						{t("comment.askAgent")}
 					</Button>
 				) : null}
@@ -282,7 +318,7 @@ export function ChatSelectionActions({
 								disabled={pending || checkingSide}
 								onClick={() => void activate(true)}
 							>
-								<MessageSquarePlus aria-hidden="true" className="size-3.5" />
+								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
@@ -299,7 +335,7 @@ export function ChatSelectionActions({
 								disabled={pending}
 								onClick={() => void run(onRemove, true)}
 							>
-								<Trash2 aria-hidden="true" className="size-3.5" />
+								<Trash2 aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
@@ -316,10 +352,13 @@ export function ChatSelectionActions({
 							disabled={pending}
 							onClick={() => void activate(false)}
 						>
-							<Check aria-hidden="true" className="size-3.5" />
+							<Check aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="top">{editing ? addLabel : `${addLabel}${shortcutHint ? ` (${shortcutHint})` : ""}`}</TooltipContent>
+					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>
+							{addLabel}
+							{addKeys ? <span className="sr-only">{` (${shortcutKeysDescription(addKeys)})`}</span> : null}
+						</TooltipContent>
 				</Tooltip>
 				</>}
 				{error ? (

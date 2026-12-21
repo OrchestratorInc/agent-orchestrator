@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	eventStreamBaseUrl,
+	mediaBaseUrl,
 	apiClient,
 	apiErrorDetails,
-	apiErrorId,
 	apiErrorMessage,
 	CLIENT_TIME_ZONE_HEADER,
 	getApiBaseUrl,
@@ -613,18 +613,18 @@ describe("apiErrorDetails", () => {
 	);
 });
 
-describe("apiErrorId", () => {
-	it("reads the error ID from the daemon's error body", () => {
-		expect(apiErrorId({ error: "conflict", code: "WORKSPACE_CREATE_FAILED", message: "x", errorId: "1418000121" })).toBe("1418000121");
+// Chat media loads at low priority; on the API host it queued behind every request.
+describe("mediaBaseUrl", () => {
+	afterEach(() => setApiDaemonStatus({ state: "stopped" }));
+
+	it("moves the loopback daemon to its own media host while it serves [::1]", () => {
+		expect(mediaBaseUrl("http://127.0.0.1:3001/", true)).toBe("http://ao-media.localhost:3001");
+		expect(mediaBaseUrl("http://127.0.0.1:3001", false)).toBe("http://127.0.0.1:3001");
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		expect(mediaBaseUrl("http://127.0.0.1:3001")).toBe("http://ao-media.localhost:3001");
 	});
 
-	it("reads it from an error thrown with the body as its cause", () => {
-		expect(apiErrorId(new Error("x", { cause: { code: "WORKSPACE_CREATE_FAILED", errorId: "1418000121" } }))).toBe("1418000121");
-	});
-
-	it("is undefined for a body with no ID, as an older daemon sends", () => {
-		expect(apiErrorId({ error: "conflict", code: "WORKSPACE_CREATE_FAILED", message: "x" })).toBeUndefined();
-		expect(apiErrorId({ errorId: "not-an-id" })).toBeUndefined();
-		expect(apiErrorId(undefined)).toBeUndefined();
+	it("leaves remote hosts alone", () => {
+		expect(mediaBaseUrl("https://box-a.example.ts.net:8443/", true)).toBe("https://box-a.example.ts.net:8443");
 	});
 });

@@ -49,6 +49,25 @@ export function isCloudPaused(session: CloudSession): boolean {
 	return cloudLifecycleStage(session) === "paused";
 }
 
+/**
+ * What opening a session asks of its sandbox, as the desktop does
+ * (SessionView and CloudSessionChatSurface resume every session they open):
+ * - "wake": a paused sandbox, woken with the Waking up notice;
+ * - "nudge": one that is meant to run but has no agent connected yet (waking,
+ *   being created, starting, or retrying a failed start). The control plane
+ *   takes a resume as "someone is here now" and reconciles it at once, instead
+ *   of after its retry backoff (15 s, doubling to 5 min), so the agent is back
+ *   sooner. Nothing to show: the stage banner already says what it is doing.
+ * - none: a connected or archived session.
+ */
+export function cloudWakeOnOpen(session: CloudSession): "wake" | "nudge" | undefined {
+	if (session.isTerminated) return undefined;
+	const stage = cloudLifecycleStage(session);
+	if (stage === "paused") return "wake";
+	if (stage === "connected" || stage === "archived") return undefined;
+	return session.runtimeConnected ? undefined : "nudge";
+}
+
 export type CloudStatusTone = "working" | "attention" | "done" | "idle" | "failed";
 
 /**

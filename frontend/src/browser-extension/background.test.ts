@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { Bridge } from "./background";
 import type { ChromeApi, Port } from "./chrome-api";

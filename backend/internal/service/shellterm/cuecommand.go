@@ -2,11 +2,12 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -34,11 +35,11 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 	}
 	root := filepath.Join(dataDir, "cue-commands")
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue command: %w", err)
+		return result, errors.Errorf("prepare cue command: %w", err)
 	}
 	dir, err := newCueCommandDirectory(root)
 	if err != nil {
-		return result, fmt.Errorf("prepare cue command: %w", err)
+		return result, errors.Errorf("prepare cue command: %w", err)
 	}
 	result.file = filepath.Join(dir, "command")
 	result.cleanup = func() { _ = os.RemoveAll(dir) }
@@ -76,7 +77,7 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 	}
 	if err := os.WriteFile(result.file, []byte(script+evaluation), 0o600); err != nil {
 		result.cleanup()
-		return cueCommandDelivery{}, fmt.Errorf("prepare cue command: %w", err)
+		return cueCommandDelivery{}, errors.Errorf("prepare cue command: %w", err)
 	}
 	return result, nil
 }

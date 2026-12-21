@@ -1,8 +1,8 @@
-import { useNavigation, type NativeStackNavigationProp } from "expo-router";
+import { useIsFocused, useNavigation, type NativeStackNavigationProp } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
-import { ChatAttachmentMenu } from "./chat/ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./chat/ChatAttachmentMenu";
 import { ComposerGlass } from "./chat/composer-glass";
 import { ComposerSuggestionPanel } from "./chat/ComposerSuggestionPanel";
 import { findComposerSuggestion, rankComposerSkills, replaceComposerSuggestion } from "./chat/composerSuggestions";
@@ -10,20 +10,26 @@ import { createRequestGate } from "./chat/requestGate";
 import type { ChatSkill } from "./chat/types";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./chat/composerStyles";
+import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./chat/useComposerEditor";
 import { usePressFeedback } from "./pressFeedback";
 import type { SpawnComposerVoice } from "./spawn-composer-controls.types";
 import { useImagePaste } from "./chat/useImagePaste";
+import { useSettledField } from "./chat/useSettledField";
 import { DictationField } from "./voice/DictationField";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { textSelectionColors } from "./textSelection";
 import { iconSize, radius, space, stateOpacity, touchTarget } from "./tokens";
+import type { EffortSliderSwitch } from "./useEffortSlider";
+import { useKeysWithPickers } from "./useKeysWithPickers";
 
 // The chat composer's numbers, so the two pills sit alike.
 const CORNER_CONTROL = touchTarget + space.xxs;
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 
 export type SpawnComposerProps = {
+	/** The composer's pickers: opening one with the keyboard down brings it up (useKeysWithPickers). */
+	pickers?: readonly EffortSliderSwitch[];
 	prompt: string;
 	onChangePrompt: (value: string) => void;
 	/** Names who will answer, as a conversation's field does: "Ask Codex". */
@@ -36,13 +42,15 @@ export type SpawnComposerProps = {
 	onChooseFile: () => void;
 	/** Takes images pasted into the field; null while they can't be attached. */
 	onPasteImages?: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null;
+	/** Attaching is off where the task's target can't take files. */
+	attachDisabled?: boolean;
 	voice: SpawnComposerVoice;
 	/**
 	 * The agent's skills for a `/` at the start of the prompt, read when the list
 	 * opens; absent where the task's agent has none to offer (Cloud).
 	 */
 	onLoadSkills?: () => Promise<ChatSkill[]>;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };
@@ -64,15 +72,21 @@ export const SpawnSuggestionHost = createContext<((overlay: SpawnSuggestionOverl
  * page is for choosing who runs the task, so the model, effort and approval
  * stay in sight while the field is empty and unfocused.
  */
-export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, voice, onLoadSkills, onSpawn, busy, disabled }: SpawnComposerProps) {
+const NO_PICKERS: readonly EffortSliderSwitch[] = [];
+
+export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS }: SpawnComposerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
-	const field = useRef<TextInput>(null);
+	const field = useRef<TextInputInstance>(null);
+	// A picker opened with the keyboard down brings it up with it, as in chat.
+	useKeysWithPickers(field, pickers);
+	const pill = useRef<ViewInstance>(null);
 	const pasteLayout = useImagePaste(onPasteImages ?? null);
 	// The field's heights at the reader's text size, as the chat's: in points
-	// alone, the largest sizes cut the placeholder off top and bottom.
-	const fieldSize = useComposerFieldSize();
+	// alone, the largest sizes cut the placeholder off top and bottom. Its cap
+	// follows the window, as the chat's does, so a long task gets the room.
+	const fieldSize = useComposerFieldSize({ followWindow: true });
 	const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
 	// A new task is for typing into, so the page opens with the keyboard up, as
 	// a new chat does. iOS focuses
@@ -100,6 +114,24 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	useEffect(() => { overlayHost?.(skills.panel ? { panel: skills.panel, composerHeight } : null); }, [composerHeight, overlayHost, skills.panel]);
 	useEffect(() => () => overlayHost?.(null), [overlayHost]);
 
+	// A long prompt opens full screen, as the chat's draft does (see
+	// `useComposerEditor`). The editor starts the task long after it opened, so
+	// it reads the page's prompt and start as they are then.
+	const [draftLong, onFieldLayout] = useComposerDraftLong(fieldSize.field.minHeight);
+	// A sheet opened over the page (a model, an account) closes it.
+	const pageFocused = useIsFocused();
+	// The editor places the field's caret without a selection event, so it says
+	// where: a `/` list read from the old caret came back on a collapse.
+	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
+	const latest = useRef({ prompt, onChangePrompt, onSpawn });
+	latest.current = { prompt, onChangePrompt, onSpawn };
+	const changePrompt = (value: string) => { latest.current.prompt = value; latest.current.onChangePrompt(value); };
+	const start = () => latest.current.onSpawn(latest.current.prompt);
+	const { settle, blurred } = useSettledField(field);
+	// The expand column is cleared from the first word, so the button showing rewraps nothing.
+	const expandColumn = !promptEmpty && !dictating;
+	const showExpand = draftLong && expandColumn;
+
 	// One round button that follows the prompt, as the chat's: it stops the mic
 	// while it is open, starts the task once there is something written, and
 	// otherwise dictates; a device with no recogniser keeps Start, which says
@@ -117,7 +149,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 			accessibilityState={{ disabled, busy }}
 			disabled={disabled}
 			android_ripple={sendFeedback.android_ripple}
-			onPress={onSpawn}
+			onPress={() => settle(start)}
 			testID="spawn-submit"
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, disabled && !busy && styles.inactive]}
 		>
@@ -143,22 +175,28 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	return (
 		<>
 		{overlayHost ? null : skills.panel}
-		<View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
+		<View style={styles.composer} ref={pill} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
+			<ComposerMenuAnchor>
 			{attachments}
-			<View style={[styles.composerRow, dictating ? styles.dictationInsets : styles.fieldInsets]}>
+			<View style={[styles.composerRow, fieldSize.row, dictating ? styles.dictationInsets : styles.fieldInsets, expandColumn && styles.expandInsets]}>
 				{/* While the mic is open the dictation takes the field's place, as
 				    in the chat's composer; the field waits hidden with the prompt. */}
 				{dictating ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}
+				{/* The padding is this frame's on iOS, as in the chat's composer
+				    (COMPOSER_FIELD_FRAMED); a tap on it still lands in the field. */}
+				<Pressable accessible={false} onPress={() => field.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
 				<TextInput
 					ref={field}
-					onLayout={pasteLayout}
+					onLayout={(event) => { pasteLayout(event); onFieldLayout(event); }}
 					accessibilityLabel="Task prompt"
 					value={prompt}
-					onChangeText={onChangePrompt}
-					onSelectionChange={skills.onSelectionChange}
+					onChangeText={changePrompt}
+					// Hidden under the open editor, the field still reports a caret as the
+					// editor's typing updates its text: the editor's caret is the draft's.
+					onSelectionChange={(event) => { if (!editor.editorOpen.current) skills.onSelectionChange(event); }}
 					onFocus={skills.onFocus}
-					onBlur={skills.onBlur}
+					onBlur={() => { skills.onBlur(); blurred(); }}
 					placeholder={placeholder}
 					placeholderTextColor={t.textFaint}
 					maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
@@ -166,22 +204,40 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					// Grows on its own between the style's min and max height, as the
 					// chat's field does: a height set from the content-size event lagged
 					// a line behind and scrolled the top line out of view.
-					style={[styles.input, fieldSize.field, dictating && styles.hiddenField]}
+					style={[styles.input, styles.framedInput, fieldSize.input]}
 					multiline
 					// Android focuses once the push has finished (see above).
 					autoFocus={Platform.OS === "ios"}
 				/>
+				</Pressable>
+				{showExpand ? <ComposerExpandButton
+					disabled={busy}
+					onPress={() => {
+						void editor.openEditor({
+							initialText: latest.current.prompt,
+							placeholder,
+							fieldLabel: "Task prompt",
+							sendLabel: "Start task",
+							onChange: changePrompt,
+							onSend: start,
+						});
+					}}
+				/> : null}
 			</View>
 			{dictating ? null : <>
 				<View pointerEvents="box-none" style={styles.controlsRow}>
 					<View style={styles.settingsSlot}>{settings}</View>
 				</View>
 				<View style={[styles.corner, styles.cornerLeading]}>
-					<ChatAttachmentMenu disabled={busy} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
+					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
 				</View>
 			</>}
 			<View style={[styles.corner, styles.cornerTrailing]}>{roundButton}</View>
+			</ComposerMenuAnchor>
 		</View>
+		{/* The editor's Start waits on what the round button's does, and on
+		    written text: a task of attachments alone starts from the page. */}
+		{editor.overlay({ text: prompt, sendBlocked: disabled, canSendEmpty: false })}
 		</>
 	);
 }
@@ -248,6 +304,7 @@ function useSkillSuggestions({ prompt, onChangePrompt, onLoadSkills, enabled }: 
 	return {
 		panel,
 		onSelectionChange: (event: { nativeEvent: { selection: { start: number } } }) => setCursor(event.nativeEvent.selection.start),
+		onCursor: setCursor,
 		onFocus: () => setFocused(true),
 		onBlur: () => setFocused(false),
 	};
@@ -264,6 +321,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// Out of the layout while dictating, but still mounted with the prompt.
 	hiddenField: { display: "none" },
 	fieldInsets: { paddingHorizontal: space.sm },
+	// The expand button takes the round button's column over the field.
+	expandInsets: { paddingRight: CORNER_CONTROL },
 	// The stop button sits in the trailing corner on the field's own row.
 	dictationInsets: { paddingLeft: space.md, paddingRight: CORNER_CONTROL },
 	controlsRow: { width: "100%", height: touchTarget, paddingHorizontal: CORNER_CONTROL, flexDirection: "row", alignItems: "center", gap: space.xxs, overflow: "hidden" },

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildChatSearchCommands,
+	buildArtifactCommands,
 	buildCommands,
+	PALETTE_ARTIFACT_ROWS,
 	buildFileSessionCommands,
 	bestMatch,
 	buildProjectActions,
@@ -578,7 +580,7 @@ describe("result caps", () => {
 		expect(total).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
 	});
 
-	it("keeps search hits under category headings, sessions before projects, the best match picked", () => {
+	it("keeps search hits under category headings, putting the best match's group on top", () => {
 		const workspaces: WorkspaceSummary[] = [
 			{
 				id: "alpha",
@@ -592,9 +594,9 @@ describe("result caps", () => {
 		const ids = groups.map((g) => g.id);
 		expect(ids).toContain("attention");
 		expect(ids).toContain("projects");
-		// A search lists sessions before projects; Enter still takes the best
-		// match, the exact project title.
-		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("projects"));
+		// The best match's group sits at the top so the selected row is first.
+		expect(ids[0]).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("project:alpha");
 		expect(bestMatch(groups.flatMap((g) => g.items), "alpha")?.id).toBe("project:alpha");
 		expect(groups.find((g) => g.id === "attention")?.items.some((item) => item.id === "attention:s-attn")).toBe(
 			true,
@@ -618,13 +620,24 @@ describe("result caps", () => {
 		expect(groups.find((g) => g.id === "attention")?.items.map((item) => item.id)).toContain("attention:s-attn");
 	});
 
-	it("lists general commands first, then sessions, then projects and PRs", () => {
-		// "app" is the project title and a weaker hit on General (Appearance) and the session rows.
+	it("ranks groups by best match score and breaks ties by category order", () => {
+		// "app" is the exact project title (1100), a whole-word subtitle/keyword match
+		// on attention/sessions/PRs (600), and a prefix keyword hit on General (500).
 		const ids = displayGroups(buildCommands({ workspaces: workspaces() }), "app").map((g) => g.id);
-		expect(ids[0]).toBe("global");
+		expect(ids[0]).toBe("projects");
 		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("sessions"));
-		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("projects"));
-		expect(ids.indexOf("projects")).toBeLessThan(ids.indexOf("prs"));
+		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("prs"));
+		expect(ids.indexOf("prs")).toBeLessThan(ids.indexOf("global"));
+	});
+
+	it("puts enabled matches ahead of disabled ones when ranking search groups", () => {
+		const items: CommandItem[] = [
+			{ id: "c-disabled", group: "current", title: "deploy", disabled: true },
+			{ id: "p-enabled", group: "projects", title: "deploy" },
+		];
+		const groups = displayGroups(items, "deploy");
+		expect(groups[0]?.id).toBe("projects");
+		expect(groups[0]?.items[0]?.id).toBe("p-enabled");
 	});
 
 	it("keeps a lower-scoring attention match visible past the ordinary-result cap", () => {
@@ -977,6 +990,16 @@ describe("the blank palette", () => {
 		expect(filterCommands(items, "42").some((item) => item.id === "pr:w-pr:42")).toBe(true);
 	});
 
+	it("names projects as orchestrators in Orchestrator V2", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), orchestrators: true }));
+		expect(items.get("global-go-to-project")?.title).toBe("Go to orchestrator");
+		expect(items.get("global-go-to-project")?.action).toMatchObject({ view: { title: "Go to orchestrator" } });
+		expect(items.get("global-new-project")?.title).toBe("New orchestrator");
+		const v1 = byId(buildCommands({ workspaces: workspaces() }));
+		expect(v1.get("global-go-to-project")?.title).toBe("Go to project");
+		expect(v1.get("global-new-project")?.title).toBe("New project");
+	});
+
 	it("lists every project and session from Go to project and Go to session", () => {
 		const items = buildCommands({ workspaces: workspaces() });
 		expect(byId(items).get("global-go-to-project")?.action).toMatchObject({ kind: "open-view", view: { mode: "go-to", target: "projects" } });
@@ -1088,5 +1111,116 @@ describe("chat search rows", () => {
 		const [row] = buildChatSearchCommands([hit("m1", "s1", "line one\n\n  line \x02two\x03")]);
 		expect(row?.snippet?.text).toBe("line one line two");
 		expect(row?.snippet?.highlights).toEqual([{ start: 14, end: 17 }]);
+	});
+});
+
+describe("buildArtifactCommands", () => {
+	const item = (name: string, extra: Partial<import("./artifacts").ArtifactRow> = {}): import("./artifact-picker").PickerArtifact => ({
+		key: `k:${name}`,
+		row: { path: `out/${name}`, name, kind: "file", updatedAt: "2026-12-01T00:00:00Z", sessionId: "s1", sessionTitle: "Pricing", ...extra },
+		groupName: "app",
+		shared: Boolean(extra.shared),
+		updatedAt: 0,
+	});
+
+	it("lists at most a few search-only rows that open the artifact", () => {
+		const rows = buildArtifactCommands(Array.from({ length: 9 }, (_, index) => item(`a${index}.md`)));
+		expect(rows).toHaveLength(PALETTE_ARTIFACT_ROWS);
+		expect(rows[0]).toMatchObject({ group: "artifacts", title: "a0.md", subtitle: "Pricing · app", searchOnly: true, action: { kind: "open-artifact", projectName: "app" } });
+	});
+
+	it("names a shared link by its sharer line only", () => {
+		const [row] = buildArtifactCommands([{ ...item("q4.html", { shared: { linkId: "l1", access: "restricted" }, sessionTitle: "Design team" }), groupName: "Design team" }]);
+		expect(row?.subtitle).toBe("Design team");
+	});
+
+	it("never shows artifacts in the blank palette and groups them under Artifacts while searching", () => {
+		const rows = buildArtifactCommands([item("pricing.md")]);
+		expect(filterCommands(rows, "")).toEqual([]);
+		expect(displayGroups(rows, "pricing").map((group) => group.id)).toEqual(["artifacts"]);
+	});
+});
+
+describe("session search recency", () => {
+	it("ranks session tiers before recency and title position", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "old", title: "Keep the full archive extension when numbering duplicate browser downloads", lastInteractionAt: "2026-06-01T00:00:00Z" }),
+			session({ id: "recent", title: "Use singular and plural day labels for local archived session retention", lastUserMessageAt: "2026-12-16T00:00:00Z" }),
+			session({ id: "weak", title: "Hide the live artifact's comment chip while viewing an older version", lastInteractionAt: "2026-12-16T01:00:00Z" }),
+			session({ id: "missing", title: "Fix archive retention", updatedAt: "2026-12-16T02:00:00Z" }),
+			session({ id: "prefix", title: "Archive sessions", lastInteractionAt: "2026-01-01T00:00:00Z" }),
+			session({ id: "exact", title: "archive", lastInteractionAt: "2026-01-01T00:00:00Z" }),
+		];
+		const items = buildCommands({ workspaces: rows }).filter((item) => item.group === "sessions");
+		const expected = ["session:exact", "session:prefix", "session:recent", "session:old", "session:missing", "session:weak"];
+		for (const group of ["sessions", "attention"] as const) {
+			const grouped = items.map((item) => ({ ...item, group }));
+			expect(filterCommands(grouped, "archive").map((item) => item.id)).toEqual(expected);
+			expect(displayGroups(grouped, "archive")[0].items.map((item) => item.id)).toEqual(expected);
+		}
+		const wordMatches = items.filter((item) => ["session:old", "session:recent", "session:weak"].includes(item.id));
+		expect(bestMatch(wordMatches, "archive")?.id).toBe("session:recent");
+		const projects = wordMatches.map((item) => ({ ...item, group: "projects" as const }));
+		expect(filterCommands(projects, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+		expect(bestMatch(projects, "archive")?.id).toBe("session:old");
+		const equalDates = wordMatches.map((item) => ({ ...item, lastInteractionAt: "2026-12-16T00:00:00Z" }));
+		expect(filterCommands(equalDates, "archive").map((item) => item.id)).toEqual(["session:old", "session:recent", "session:weak"]);
+	});
+
+	it("ranks sessions consistently around non-session rows in every input order", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "Fix quasar bug", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "project", group: "projects", title: "Review quasar project" },
+			{ id: "recent", group: "sessions", title: "Investigate quasar bug", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const input = order.map((index) => items[index]);
+			expect(filterCommands(input, "quasar").map((item) => item.id)).toEqual(["recent", "project", "old"]);
+			expect(bestMatch(input, "quasar")?.id).toBe("recent");
+			const groups = displayGroups(input, "quasar");
+			expect(groups[0].id).toBe("sessions");
+			expect(groups[0].items.map((item) => item.id)).toEqual(["recent", "old"]);
+		}
+	});
+
+	it("uses recency before position for matches inside title words", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "sessions", title: "unarchive old", lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "recent", group: "sessions", title: "Please unarchive recent", lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		expect(filterCommands(items, "archive").map((item) => item.id)).toEqual(["recent", "old"]);
+		expect(bestMatch(items, "archive")?.id).toBe("recent");
+	});
+
+	it("keeps equal-coverage daemon order across dated and undated rows", () => {
+		const items: CommandItem[] = [
+			{ id: "old", group: "messages", title: "Old result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-06-01T00:00:00Z" },
+			{ id: "undated", group: "messages", title: "Undated result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] } },
+			{ id: "recent", group: "messages", title: "Recent result", contentMatch: true, snippet: { text: "archive", highlights: [{ start: 0, end: 7 }] }, lastInteractionAt: "2026-12-16T00:00:00Z" },
+		];
+		for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+			const ranked = order.map((index) => items[index]);
+			expect(displayGroups(ranked, "archive")[0].items).toEqual(ranked);
+			expect(filterCommands(ranked, "archive")).toEqual(ranked);
+			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
+		}
+	});
+
+	it("falls back to updatedAt/createdAt for cloud sessions and createdAt for unmessaged local sessions", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "cloud", title: "Cloud session", updatedAt: "2026-12-15T00:00:00Z", createdAt: "2026-12-10T00:00:00Z", cloud: { orgId: "org-1" } }),
+			session({ id: "local-created", title: "Fresh local session", updatedAt: "2026-12-16T00:00:00Z", createdAt: "2026-12-12T00:00:00Z" }),
+			session({ id: "local-updated-only", title: "Updated only local session", updatedAt: "2026-12-16T00:00:00Z" }),
+		];
+		const byId = new Map(
+			buildCommands({ workspaces: rows })
+				.filter((item) => item.group === "sessions")
+				.map((item) => [item.id, { at: item.lastInteractionAt, source: item.lastInteractionSource }]),
+		);
+		expect(byId.get("session:cloud")).toEqual({ at: "2026-12-15T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-created")).toEqual({ at: "2026-12-12T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-updated-only")).toEqual({ at: undefined, source: undefined });
 	});
 });

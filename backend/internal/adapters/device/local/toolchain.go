@@ -4,12 +4,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -57,11 +58,11 @@ func ensureTool(ctx context.Context, root, npm string, t tool) error {
 	}
 	dir := t.dir(root)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
-		return fmt.Errorf("create %s tool dir: %w", t.pkg, err)
+		return errors.Errorf("create %s tool dir: %w", t.pkg, err)
 	}
 	staging, err := os.MkdirTemp(filepath.Dir(dir), ".install-*")
 	if err != nil {
-		return fmt.Errorf("stage %s install: %w", t.pkg, err)
+		return errors.Errorf("stage %s install: %w", t.pkg, err)
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	// Installed from a lockfile shipped with AO (npm ci), so every machine gets
@@ -76,16 +77,16 @@ func ensureTool(ctx context.Context, root, npm string, t tool) error {
 	cmd.Dir = staging
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false")
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return fmt.Errorf("npm ci %s@%s: %w: %s", t.pkg, t.version, runErr, lastLines(string(out), 6))
+		return errors.Errorf("npm ci %s@%s: %w: %s", t.pkg, t.version, runErr, lastLines(string(out), 6))
 	}
 	if err := os.WriteFile(filepath.Join(staging, installedSentinel), []byte(t.version+"\n"), 0o600); err != nil {
-		return fmt.Errorf("mark %s installed: %w", t.pkg, err)
+		return errors.Errorf("mark %s installed: %w", t.pkg, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("replace %s install: %w", t.pkg, err)
+		return errors.Errorf("replace %s install: %w", t.pkg, err)
 	}
 	if err := os.Rename(staging, dir); err != nil {
-		return fmt.Errorf("publish %s install: %w", t.pkg, err)
+		return errors.Errorf("publish %s install: %w", t.pkg, err)
 	}
 	return nil
 }
@@ -103,7 +104,7 @@ const toolManifestName = "ao-device-tool"
 func writeToolManifest(dir string, t tool) error {
 	lock, err := toolLocks.ReadFile("locks/" + t.pkg + ".package-lock.json")
 	if err != nil {
-		return fmt.Errorf("no lockfile for %s: %w", t.pkg, err)
+		return errors.Errorf("no lockfile for %s: %w", t.pkg, err)
 	}
 	manifest, err := json.MarshalIndent(map[string]any{
 		"name":         toolManifestName,
@@ -114,10 +115,10 @@ func writeToolManifest(dir string, t tool) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), append(manifest, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write %s manifest: %w", t.pkg, err)
+		return errors.Errorf("write %s manifest: %w", t.pkg, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), lock, 0o600); err != nil {
-		return fmt.Errorf("write %s lockfile: %w", t.pkg, err)
+		return errors.Errorf("write %s lockfile: %w", t.pkg, err)
 	}
 	return nil
 }
@@ -130,7 +131,7 @@ func writeAgentDeviceShim(path, nodePath, entryPath, stateDir string) error {
 		return errors.New("agent-device shim paths must not contain quotes or newlines")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("create agent-device shim dir: %w", err)
+		return errors.Errorf("create agent-device shim dir: %w", err)
 	}
 	script := "#!/bin/sh\n" +
 		"# Written by AO: runs the pinned agent-device with AO's device state.\n" +
@@ -159,6 +160,32 @@ func writeRevokedWrapper(path string) error {
 	return writeExecutable(path, script)
 }
 
+// writeSessionWrapper writes a session's session-wide command over its
+// per-platform ones (see Provider.BindSessionCommand).
+func writeSessionWrapper(path string, commands map[ports.DevicePlatform]string) error {
+	for _, c := range commands {
+		if strings.ContainsRune(c, '\n') {
+			return errors.New("lease wrapper arguments must not contain newlines")
+		}
+	}
+	if len(commands) == 1 {
+		for _, c := range commands {
+			return writeExecutable(path, "#!/bin/sh\n# Written by AO: this session's only device's command.\nexec "+shellQuote(c)+" \"$@\"\n")
+		}
+	}
+	platforms := make([]string, 0, len(commands))
+	for platform := range commands {
+		platforms = append(platforms, string(platform))
+	}
+	sort.Strings(platforms)
+	script := "#!/bin/sh\n# Written by AO: this session holds a device per platform.\n" +
+		"echo 'This session has an iOS and an Android device. Run the command of the one you mean:' >&2\n"
+	for _, platform := range platforms {
+		script += "echo " + shellQuote("  "+platform+": "+commands[ports.DevicePlatform(platform)]) + " >&2\n"
+	}
+	return writeExecutable(path, script+"exit 2\n")
+}
+
 // Files next to a lease's command: the command touches leaseUsedFile on every
 // run, and leaseAsleepFile marks a device shut down for going unused.
 const (
@@ -174,15 +201,15 @@ const (
 // down for going unused: the command starts it again with `ao device open`
 // and then runs itself afresh, since a restarted emulator comes back under a
 // new serial and the open rewrites this command for it.
-func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID string) error {
+func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID string, platform ports.DevicePlatform) error {
 	dir := filepath.Dir(path)
-	for _, part := range append([]string{shim, path, aoCommand, sessionID}, flags...) {
+	for _, part := range append([]string{shim, path, aoCommand, sessionID, string(platform)}, flags...) {
 		if strings.ContainsRune(part, '\n') {
 			return errors.New("lease wrapper arguments must not contain newlines")
 		}
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create lease dir: %w", err)
+		return errors.Errorf("create lease dir: %w", err)
 	}
 	quoted := make([]string, len(flags))
 	for i, f := range flags {
@@ -197,11 +224,11 @@ func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID s
 		": > " + shellQuote(used) + " 2>/dev/null\n" +
 		"if [ -e " + shellQuote(asleep) + " ]; then\n" +
 		"  if [ -n \"$AO_DEVICE_WOKEN\" ]; then\n" +
-		"    echo \"This session's device did not start again. Run \\`ao device open\\` to start it.\" >&2\n" +
+		"    echo \"This session's device did not start again. Run \\`ao device open --platform " + string(platform) + "\\` to start it.\" >&2\n" +
 		"    exit 1\n" +
 		"  fi\n" +
 		"  echo \"Starting this session's device again: it was shut down while unused.\" >&2\n" +
-		"  AO_SESSION_ID=" + shellQuote(sessionID) + " " + shellQuote(aoCommand) + " device open >/dev/null || exit 1\n" +
+		"  AO_SESSION_ID=" + shellQuote(sessionID) + " " + shellQuote(aoCommand) + " device open --platform " + shellQuote(string(platform)) + " >/dev/null || exit 1\n" +
 		"  AO_DEVICE_WOKEN=1 exec " + shellQuote(path) + " \"$@\"\n" +
 		"fi\n" +
 		"exec " + shellQuote(shim) + " \"$@\" " + strings.Join(quoted, " ") + "\n"

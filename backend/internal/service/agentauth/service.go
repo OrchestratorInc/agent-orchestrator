@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
@@ -129,12 +131,39 @@ type Plan struct {
 	// sign-in.
 	signedInScreens []string
 	signOutSteps    []guidedStep
-	// codePrompt is the text a guided login's CLI shows when it waits for the
-	// authorization code the browser page displays; while it shows, the panel
-	// offers its code box and SubmitLoginCode types the code into the CLI.
-	// codeRejected is the text the CLI shows when it rejects that code.
-	codePrompt   string
+	// codePrompts are the texts, in lower case, a guided login's CLI shows
+	// when it waits for the authorization code the browser page displays;
+	// they match the screen without regard to case. While one shows, the
+	// panel offers its code box and SubmitLoginCode types the code into the
+	// CLI. codeRejected is the text the CLI shows when it rejects that code.
+	codePrompts  []string
 	codeRejected string
+	// unsupportedScreens are texts of CLI screens a guided login has no
+	// reviewed step for. The hidden terminal offers no way to answer them, so
+	// a login that reaches one fails at once instead of waiting out its
+	// deadline. methodUnsupportedScreens are such screens for one guided
+	// method only, matched like a step's screen (readyText without
+	// unlessText); their other step fields are unused.
+	unsupportedScreens       []string
+	methodUnsupportedScreens map[string][]guidedStep
+	// loginCommand is a login subcommand and flags that sign in by printing
+	// the sign-in link and waiting for its code, without opening a browser;
+	// loginCommandMethod is the guided method it replaces. When the CLI's
+	// help for the subcommand lists every flag, that method runs it instead
+	// of walking its menu steps, and the panel opens the link.
+	// loginCommandDone is the text the command prints once it has signed in;
+	// it must show when the command exits for the login to succeed.
+	loginCommand       []string
+	loginCommandMethod string
+	loginCommandDone   string
+	// accountFolders lets a guided method add an agent account: it runs in
+	// the account folder the account catalog describes, with that folder's
+	// arguments, and finishes on that folder's sign-in check (the CLI's own
+	// auth probe reads the computer's login, not the folder's).
+	accountFolders bool
+	// accountEnv is the account folder's environment a guided account login's
+	// terminal runs with.
+	accountEnv map[string]string
 }
 
 // currentGOOS is the platform guidedPlatforms is checked against; tests
@@ -187,6 +216,10 @@ type Service struct {
 	closed         bool
 	commandContext func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout   time.Duration
+	// loginCommands caches hasLoginCommand's answer per binary file, so a
+	// sign-in does not wait for the CLI's help each time it starts.
+	loginCommandsMu sync.Mutex
+	loginCommands   map[loginCommandKey]bool
 }
 
 // New creates an authentication-plan service.
@@ -390,6 +423,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
 	}
 	argv := plan.command
+	if plan.AgentID == "opencode-v2" {
+		plan.launcher = "opencode-v2-auth"
+		plan.launcherArgs = []string{string(plan.Action)}
+	}
 	if plan.launcher != "" {
 		self, err := s.selfExecutable()
 		if err != nil || strings.TrimSpace(self) == "" {
@@ -430,7 +467,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
@@ -440,6 +477,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in
 		// must not write the user's own agy login in the keychain.
 		omp.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	// A guided account login points the CLI at the account's own folder.
+	for key, value := range plan.accountEnv {
+		env[key] = value
 	}
 	if len(env) > 0 {
 		input.Env = env
@@ -477,10 +518,10 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 	}
 	dir := filepath.Join(s.dataDir, authWorkspaceRootName, plan.AgentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create authentication workspace: %w", err)
+		return "", errors.Errorf("create authentication workspace: %w", err)
 	}
 	if err := plan.prepareWorkspace(ctx, dir); err != nil {
-		return "", fmt.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
+		return "", errors.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
 	}
 	return dir, nil
 }

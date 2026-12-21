@@ -25,7 +25,20 @@ export type ActivityKind =
 	| "ao_action";
 
 export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
-export type TurnSettings = { model?: string; reasoningEffort?: string; approvalMode?: ApprovalMode };
+export type TurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	approvalMode?: ApprovalMode;
+	/** The agent runs the model in its fast mode, where the model offers one (`ChatModel.supportsFast`). */
+	fastMode?: boolean;
+	/**
+	 * Settings the phone does not show but must carry: the daemon replaces the
+	 * whole set on each save, so leaving them out of a save turned desktop's
+	 * Plan mode off and reset its auto-compact window.
+	 */
+	planMode?: boolean;
+	autoCompactWindow?: string;
+};
 
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 export type ConversationPlan = {
@@ -67,13 +80,17 @@ export type ConversationTurn = {
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
 	hasRetryAttempt?: boolean;
+	/** A queued message being steered into the running turn, until the agent answers. */
+	steering?: boolean;
 	/** The turn answers a person's prompt, not an automation's. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
 	/**
 	 * Where the turn sorts when its prompt is above the loaded history (a Cloud
 	 * chat read newest first): just before the loaded events, which its first
-	 * loaded item would otherwise place it among.
+	 * loaded item would otherwise place it among. The daemon sets it for a message
+	 * a provider switch released from a held queue: its prompt was recorded before
+	 * the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 };
@@ -107,6 +124,8 @@ export type ConversationMessage = {
 	streaming: boolean;
 	delivery?: DeliveryState;
 	senderLabel?: string;
+	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
+	authorName?: string;
 	/** The AO session that sent this message (`ao send`), when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -201,6 +220,9 @@ export type ActivityDetail = {
 	targetModel?: string;
 	targetEffort?: string;
 	targetAutoCompactWindow?: string;
+	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
+	permissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -316,12 +338,15 @@ export type ConversationSnapshot = {
 };
 
 export type ChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;
 	default: boolean;
 	efforts?: string[];
 	defaultEffort?: string;
+	/** The model has a fast mode the chat can turn on (`TurnSettings.fastMode`). */
+	supportsFast?: boolean;
 };
 export type ChatConfigChoice = {
 	value: string;
@@ -363,6 +388,25 @@ export function activeTurn(snapshot: ConversationSnapshot): ConversationTurn | u
  */
 export function sendWaitsInQueue(snapshot: ConversationSnapshot | undefined): boolean {
 	return snapshot?.controller.state === "busy" || Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+}
+
+/**
+ * Whether queued messages wait only because a failed turn (a usage limit, an
+ * outage) holds the queue: nothing runs, the agent is not busy, and the latest
+ * settled turn failed. That is not the agent working, so the agent picker stays
+ * open to move off the agent that failed; the daemon keeps the queued messages
+ * through the switch (desktop's `queueHeldByFailure`, #9387).
+ */
+export function queueHeldByFailure(snapshot: ConversationSnapshot | undefined): boolean {
+	if (!snapshot || snapshot.controller.state === "busy") return false;
+	if (!snapshot.turns.some((turn) => turn.state === "queued")) return false;
+	if (snapshot.turns.some((turn) => turn.state === "running")) return false;
+	for (let index = snapshot.turns.length - 1; index >= 0; index -= 1) {
+		const turn = snapshot.turns[index]!;
+		if (turn.rolledBack || turn.state === "queued" || turn.state === "cancelled") continue;
+		return turn.state === "failed";
+	}
+	return false;
 }
 
 export function can(snapshot: ConversationSnapshot | undefined, capability: string): boolean {

@@ -115,7 +115,9 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
 	const inspector = files ? await openFilesTab(page, chatSession, projectId, selectedPath) : page.locator("#inspector");
 	if (!files) await page.goto(`${origin}/#/projects/${projectId}/sessions/${chatSession}`, { waitUntil: "domcontentloaded" });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(composer).toBeVisible();
+	// The shard's first spec compiles the chat surface cold in the dev server,
+	// which can take longer than the default 5 s on a loaded CI runner.
+	await expect(composer).toBeVisible({ timeout: 20_000 });
 	return { inspector, composer, sentToChat };
 }
 
@@ -227,7 +229,10 @@ test.describe("Add to chat from highlighted code", () => {
 		const add = toolbar.getByRole("button", { name: "Add to chat", exact: true });
 		if (mode === "chat") {
 			await add.hover();
-			await expect(page.getByRole("tooltip")).toHaveText(hint);
+			// The chat tooltip draws the keys beside the label and spells them out
+			// in hidden text for screen readers; both are in its accessible copy.
+			const tooltip = mac ? "Add to chat (Control + Option + Shift + J)⌃⌥⇧J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ";
+			await expect(page.getByRole("tooltip")).toHaveText(tooltip);
 		} else await expect(add).toHaveAttribute("title", hint);
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toHaveCount(0);
@@ -787,8 +792,7 @@ test("sent file annotations retain their captured preview after restoring conver
  await expect.poll(()=>sentToChat.length).toBe(1);
  await expect(composer).toHaveText("");
  await page.reload();
- await page.getByRole("button",{name:"1 annotation"}).click();
- await expect(page.locator("pre").filter({hasText:"const value4 = 4;"}).last()).toBeVisible();
+ await expect(page.locator("[data-sent-annotation] pre").filter({hasText:"const value4 = 4;"})).toBeVisible();
  expect(sentToChat[0].text).toBe("explain captured code");
  expect(sentToChat[0].fileReferences[0].lines.some(row=>row.text==="const value4 = 4;")).toBe(true);
 });

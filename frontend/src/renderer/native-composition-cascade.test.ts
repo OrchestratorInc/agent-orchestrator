@@ -66,6 +66,19 @@ describe("native-composition transparency cascade", () => {
 		).toBe(true);
 	});
 
+	it("clears the split-panel inspector plate in the new desktop UI", () => {
+		// Interface v2 paints the open inspector's fill on `[data-settled="false"]::before`.
+		// Leaving it opaque blanks the live browser page whenever an overlay raises the shell.
+		expect(
+			clearsBackgroundFor(
+				(selector) =>
+					selector.includes('[data-slot="inspector-container"][data-settled="false"]') &&
+					selector.includes(LIVE_PAGE) &&
+					selector.endsWith("::before"),
+			),
+		).toBe(true);
+	});
+
 	it("clears the app shell root on every platform, not just Windows/Linux", () => {
 		// _shell.tsx's shell wrapper carries an opaque `bg-sidebar`. It was only
 		// ever reachable through the `.platform-windows` / `.platform-linux`
@@ -74,6 +87,16 @@ describe("native-composition transparency cascade", () => {
 		expect(
 			clearsBackgroundFor((selector) => selector.includes(".app-shell-root") && selector.includes(DOCKED_LIVE)),
 		).toBe(true);
+	});
+
+	it("paints the chrome around the docked and popped-out page", () => {
+		// With every fill above cleared, unpainted pixels of the transparent shell
+		// keep their old content (ghost tabs and chat text after a layout change).
+		const fill = rules().find(
+			(rule) => rule.selector.endsWith(".app-shell-root::before") && /box-shadow:[^;]*var\(--color-bg-sidebar\)/.test(rule.body),
+		);
+		expect(fill?.selector).toContain(DOCKED_LIVE);
+		expect(fill?.selector).toContain(POPOUT_OPEN);
 	});
 
 	it("clears the browser panel's own viewport", () => {

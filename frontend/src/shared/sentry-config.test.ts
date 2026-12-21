@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_DAEMON_SENTRY_DSN, daemonSentryDsn, isPublishedSentryBuild, safeSentryExceptionType, sentryEnvironment } from "./sentry-config";
+import { DEFAULT_DAEMON_SENTRY_DSN, NIGHTLY_DAEMON_SENTRY_DSN, daemonSentryDsn, isPublishedSentryBuild, safeSentryExceptionType, sentryEnvironment } from "./sentry-config";
 
 import { sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
 
@@ -25,6 +26,16 @@ describe("daemon Sentry handoff", () => {
 		expect(daemonSentryDsn("https://custom.example/1", "0.14.10", false)).toBe("https://custom.example/1");
 		expect(daemonSentryDsn("https://custom.example/1", "development", true)).toBe("https://custom.example/1");
 		expect(daemonSentryDsn("", "0.14.10", false)).toBe("");
+	});
+
+	it("sends a published nightly to the limited nightly key and leaves other channels on the default", () => {
+		expect(NIGHTLY_DAEMON_SENTRY_DSN).not.toBe(DEFAULT_DAEMON_SENTRY_DSN);
+		expect(daemonSentryDsn(undefined, "0.15.10-nightly.202612022056", false)).toBe(NIGHTLY_DAEMON_SENTRY_DSN);
+		expect(daemonSentryDsn(undefined, "0.15.9", false)).toBe(DEFAULT_DAEMON_SENTRY_DSN);
+		expect(daemonSentryDsn(undefined, "0.15.9-rc.1", false)).toBe(DEFAULT_DAEMON_SENTRY_DSN);
+		expect(daemonSentryDsn(undefined, "0.15.9-pr.12", false)).toBe("");
+		expect(daemonSentryDsn(undefined, "0.15.10-nightly.202612022056", true)).toBe("");
+		expect(daemonSentryDsn("https://custom.example/1", "0.15.10-nightly.202612022056", false)).toBe("https://custom.example/1");
 	});
 });
 

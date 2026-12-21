@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const bridge = vi.hoisted(() => ({ getPolicy: vi.fn(), setEventsEnabled: vi.fn(), onPolicy: vi.fn() }));
 vi.mock("../lib/bridge", () => ({ aoBridge: { telemetry: { ...bridge, capture: vi.fn(), getBootstrap: vi.fn() } } }));

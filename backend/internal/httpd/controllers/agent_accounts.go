@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,6 +21,7 @@ import (
 // subscription accounts AO launches agents with.
 type AgentAccountService interface {
 	List(context.Context, bool) ([]agentaccounts.AccountView, error)
+	ListDisplay(context.Context, bool) ([]agentaccounts.AccountView, error)
 	StartLogin(context.Context, domain.AgentAccountProvider, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error)
 	StartSignInAgain(context.Context, string, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error)
 	VerifyLogin(context.Context, string) (agentaccounts.LoginStatus, *agentaccounts.AccountView, error)
@@ -70,11 +71,21 @@ func (c *AgentAccountsController) list(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/agents/accounts")
 		return
 	}
-	c.writeAccounts(w, r, r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1")
+	refresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
+	if r.URL.Query().Get("cached") == "true" || r.URL.Query().Get("cached") == "1" {
+		views, err := c.Svc.ListDisplay(r.Context(), refresh)
+		c.writeAccountViews(w, r, views, err)
+		return
+	}
+	c.writeAccounts(w, r, refresh)
 }
 
 func (c *AgentAccountsController) writeAccounts(w http.ResponseWriter, r *http.Request, refresh bool) {
 	views, err := c.Svc.List(r.Context(), refresh)
+	c.writeAccountViews(w, r, views, err)
+}
+
+func (c *AgentAccountsController) writeAccountViews(w http.ResponseWriter, r *http.Request, views []agentaccounts.AccountView, err error) {
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return
@@ -94,8 +105,9 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 	out := AgentAccountResponse{
 		ID: view.Account.ID, Provider: view.Account.Provider, Device: view.Account.Device(), Kind: kind, Name: view.Account.Name, KeyHint: view.Account.KeyHint, Color: view.Account.Color,
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
-		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
+		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName, Refreshing: view.Refreshing,
 	}
+	out.Harness, _ = domain.AgentHarnessFor(view.Account.Provider)
 	if out.Problem == "" && view.SignedIn {
 		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem
 	}
@@ -319,7 +331,9 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude], Codex: accounts[domain.AgentAccountProviderCodex],
+		Claude: accounts[domain.AgentAccountProviderClaude],
+		Codex:  accounts[domain.AgentAccountProviderCodex],
+		Agy:    accounts[domain.AgentAccountProviderAgy],
 	})
 }
 
@@ -358,7 +372,7 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ports.ErrAgentAccountLoginUnknown):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_ACCOUNT_LOGIN_NOT_FOUND", "Unknown or finished sign-in", nil)
 	case errors.Is(err, ports.ErrAgentAccountProviderMismatch):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code and Codex only", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code, Codex and AGY only", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_COLOR_INVALID", "The color is not one of the account palette ids", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorTaken):

@@ -1,6 +1,6 @@
-// Developer Mode only. Links the global ao command to the CLI shipped inside the
-// installed app. It never edits shell startup files and never replaces a
-// command AO did not create.
+// Links the global ao command to the CLI shipped inside the installed app. It
+// never replaces a command Orchestrator did not create, and it edits a shell
+// startup file only when the user chooses Add to PATH.
 
 import { randomUUID } from "node:crypto";
 
@@ -11,7 +11,6 @@ export const CLI_LINK_MARKER_FILE = "cli-link.json";
 const SYSTEM_LINK_DIRECTORIES = new Set(["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]);
 
 export type CliLinkCode =
-	| "developer-mode"
 	| "unsupported"
 	| "missing-app"
 	| "permission"
@@ -22,7 +21,7 @@ export type CliLinkCode =
 
 export type CliLinkCurrent =
 	| { kind: "missing" }
-	| { kind: "linked"; target: string; version: string }
+	| { kind: "linked"; target: string; version: string; managed?: boolean }
 	| { kind: "stale"; target: string | null }
 	| { kind: "foreign"; target: string | null };
 
@@ -32,7 +31,10 @@ export type CliLinkStatus = {
 	proposedVersion: string | null;
 	current: CliLinkCurrent;
 	message?: string;
-	pathIssue?: string;
+	onPath: boolean;
+	shadowedBy?: string;
+	pathSetup?: { file: string; line: string; added: boolean };
+	home?: string;
 };
 
 export type CliLinkFailure = {
@@ -42,6 +44,7 @@ export type CliLinkFailure = {
 	linkPath?: string;
 	currentTarget?: string | null;
 	proposedTarget?: string | null;
+	hidden?: boolean;
 };
 
 export type CliLinkSuccess = {
@@ -63,6 +66,8 @@ export type CliLinkIo = {
 	remove(path: string): Promise<void>;
 	symlink(target: string, path: string): Promise<void>;
 	rename(from: string, to: string): Promise<void>;
+	mkdir(path: string): Promise<void>;
+	appendText(path: string, text: string): Promise<void>;
 	canWrite(path: string): Promise<boolean>;
 	canExecute(path: string): Promise<boolean>;
 	version(executable: string): Promise<string>;
@@ -73,7 +78,6 @@ export type CliLinkIo = {
 };
 
 export type CliLinkRequest = {
-	developerMode: boolean;
 	platform: NodeJS.Platform;
 	isPackaged: boolean;
 	appImage?: string;
@@ -85,6 +89,8 @@ export type CliLinkRequest = {
 	expectedTarget?: string | null;
 	appVersion?: string;
 	shellPath?: string;
+	home?: string;
+	shellEnv?: { SHELL?: string; ZDOTDIR?: string; XDG_CONFIG_HOME?: string };
 };
 
 type Marker = { version: 1; linkPath: string; targetPath: string };
@@ -100,10 +106,11 @@ export function cliLinkSupport(input: {
 	isPackaged: boolean;
 	appImage?: string;
 	appCliPath?: string;
-}): { ok: true } | { ok: false; message: string } {
+}): { ok: true } | { ok: false; message: string; hidden?: true } {
 	if (input.platform === "win32") {
 		return {
 			ok: false,
+			hidden: true,
 			message:
 				"Windows is not supported. Orchestrator does not add ao to PATH, and this action will not create an elevated symlink or edit shell configuration.",
 		};
@@ -111,17 +118,18 @@ export function cliLinkSupport(input: {
 	if (input.appImage) {
 		return {
 			ok: false,
+			hidden: true,
 			message:
 				"AppImage is not supported. The bundled CLI is on a temporary mount that changes every launch, so a global link would go stale. Use a deb or rpm install, or run the AppImage directly.",
 		};
 	}
 	if (input.platform === "darwin" && (input.appCliPath?.includes("/AppTranslocation/") || input.appCliPath?.startsWith("/Volumes/"))) {
-		return { ok: false, message: "Move Orchestrator to Applications before linking the global ao command." };
+		return { ok: false, message: "Move Orchestrator to Applications before installing the ao command." };
 	}
 	if (!input.isPackaged) {
 		return {
 			ok: false,
-			message: "This checkout is not an installed app. Link the global ao command from the installed Orchestrator app.",
+			message: "This checkout is not an installed app. Install the ao command from the installed Orchestrator app.",
 		};
 	}
 	if (input.platform !== "darwin" && input.platform !== "linux") {
@@ -134,15 +142,12 @@ export function cliLinkSupport(input: {
 }
 
 function guard(io: CliLinkIo, request: CliLinkRequest): CliLinkFailure | ReadyLink {
-	if (!request.developerMode) {
-		return failure("developer-mode", "Turn on Developer mode to link the global ao command.");
-	}
 	const resolvedDir = io.resolve(request.linkDirectory);
 	if (!request.allowSystemLinkDir && SYSTEM_LINK_DIRECTORIES.has(resolvedDir)) {
 		throw new Error("refusing to inspect or change a real global CLI directory");
 	}
 	const support = cliLinkSupport(request);
-	if (!support.ok) return failure("unsupported", support.message, { linkPath: io.join(resolvedDir, CLI_LINK_NAME) });
+	if (!support.ok) return failure("unsupported", support.message, { linkPath: io.join(resolvedDir, CLI_LINK_NAME), hidden: support.hidden });
 	return { ok: true, linkPath: io.join(resolvedDir, CLI_LINK_NAME) };
 }
 
@@ -163,6 +168,7 @@ export async function selectCliLinkDirectory(
 	dataDir: string,
 	shellPath: string | undefined,
 	candidates: string[],
+	appCliPath?: string,
 ): Promise<string> {
 	const allowed = new Set(candidates.map((directory) => io.resolve(directory)));
 	const marker = await readMarker(io, dataDir);
@@ -175,26 +181,46 @@ export async function selectCliLinkDirectory(
 			}
 		}
 	}
-	for (const entry of shellPath?.split(":") ?? []) {
-		if (!entry || !entry.startsWith("/")) continue;
-		const directory = io.resolve(entry);
-		if (!allowed.has(directory)) continue;
+	const onPath = (shellPath?.split(":") ?? [])
+		.filter((entry) => entry.startsWith("/"))
+		.map((entry) => io.resolve(entry))
+		.filter((directory) => allowed.has(directory));
+	const appReal = appCliPath ? await io.realpath(appCliPath) : null;
+	for (const directory of appReal ? onPath : []) {
+		if (await io.realpath(io.join(directory, CLI_LINK_NAME)) === appReal) return directory;
+	}
+	for (const directory of onPath) {
 		if (await io.canWrite(directory)) return directory;
 	}
 	return io.resolve(candidates[0] ?? CLI_LINK_DIRECTORY);
 }
 
-async function freshShellPathIssue(io: CliLinkIo, shellPath: string | undefined, linkPath: string): Promise<string | undefined> {
-	if (!shellPath) return undefined;
-	const directories = shellPath.split(":").filter((directory) => directory && directory.startsWith("/"));
-	const linkDirectory = io.parent(linkPath);
-	const position = directories.findIndex((directory) => io.resolve(directory) === linkDirectory);
-	if (position < 0) return `${linkDirectory} is not on the login shell PATH. Add it to PATH before linking.`;
-	for (const directory of directories.slice(0, position)) {
+async function shellPathState(io: CliLinkIo, shellPath: string | undefined, linkPath: string): Promise<{ onPath: boolean; shadowedBy?: string }> {
+	if (!shellPath) return { onPath: true };
+	const directories = shellPath.split(":").filter((directory) => directory.startsWith("/"));
+	const position = directories.findIndex((directory) => io.resolve(directory) === io.parent(linkPath));
+	for (const directory of position < 0 ? directories : directories.slice(0, position)) {
 		const candidate = io.join(directory, CLI_LINK_NAME);
-		if (await io.canExecute(candidate)) return `A fresh shell finds ${candidate} before ${linkPath}. Choose an earlier writable PATH directory or remove that command before linking.`;
+		if (await io.canExecute(candidate)) return { onPath: position >= 0, shadowedBy: candidate };
 	}
-	return undefined;
+	return { onPath: position >= 0 };
+}
+
+export function cliLinkPathSetup(
+	directory: string,
+	home: string,
+	env: NonNullable<CliLinkRequest["shellEnv"]>,
+	platform: NodeJS.Platform,
+): { file: string; line: string } | undefined {
+	const shown = directory === home || directory.startsWith(`${home}/`) ? `$HOME${directory.slice(home.length)}` : directory;
+	if (!directory.startsWith("/") || !/^(\$HOME)?[\w./-]*$/.test(shown)) return undefined;
+	const shell = env.SHELL?.split("/").pop();
+	const exportLine = `export PATH="$PATH:${shown}"`;
+	const setup = shell === "zsh" ? { file: `${env.ZDOTDIR || home}/.zshrc`, line: exportLine }
+		: shell === "fish" ? { file: `${env.XDG_CONFIG_HOME || `${home}/.config`}/fish/config.fish`, line: `fish_add_path --append --path ${shown}` }
+		: shell === "bash" && platform !== "darwin" ? { file: `${home}/.bashrc`, line: exportLine }
+		: undefined;
+	return setup?.file.startsWith("/") ? setup : undefined;
 }
 
 async function classify(io: CliLinkIo, linkPath: string, appCliPath: string, marker: Marker | null): Promise<CliLinkCurrent & { managed: boolean }> {
@@ -212,7 +238,11 @@ async function classify(io: CliLinkIo, linkPath: string, appCliPath: string, mar
 	const appReal = await io.realpath(appCliPath);
 	const linkReal = await io.realpath(linkPath);
 	const sameAsApp = Boolean(appReal && linkReal && appReal === linkReal) || absolute === io.resolve(appCliPath);
-	if (!markerOwns) return { kind: "foreign", target: absolute, managed: false };
+	if (!markerOwns) {
+		return linkReal && sameAsApp
+			? { kind: "linked", target: absolute, version: "", managed: false }
+			: { kind: "foreign", target: absolute, managed: false };
+	}
 	if (!linkReal || !sameAsApp) return { kind: "stale", target: absolute, managed: true };
 	return { kind: "linked", target: absolute, version: "", managed: true };
 }
@@ -225,7 +255,9 @@ export async function inspectCliLink(io: CliLinkIo, request: CliLinkRequest): Pr
 	let proposedTarget: string | null = null;
 	let proposedVersion: string | null = null;
 	let message: string | undefined;
-	const pathIssue = await freshShellPathIssue(io, request.shellPath, gated.linkPath);
+	const { onPath, shadowedBy } = await shellPathState(io, request.shellPath, gated.linkPath);
+	const setup = onPath || !request.home ? undefined : cliLinkPathSetup(io.parent(gated.linkPath), request.home, request.shellEnv ?? {}, request.platform);
+	const pathSetup = setup && { ...setup, added: ((await io.readText(setup.file).catch(() => null)) ?? "").split("\n").some((line) => line.trim() === setup.line) };
 	if (await io.canExecute(request.appCliPath)) {
 		proposedTarget = io.resolve(request.appCliPath);
 		try {
@@ -244,15 +276,9 @@ export async function inspectCliLink(io: CliLinkIo, request: CliLinkRequest): Pr
 			message = error instanceof Error ? error.message : "The linked command did not report a version.";
 		}
 	}
-	if (current.kind === "foreign") {
-		message = `The command at ${gated.linkPath} is not an Orchestrator link. It was left unchanged.`;
+	if (current.kind === "missing" && (await io.lstat(io.parent(gated.linkPath))) && !(await io.canWrite(io.parent(gated.linkPath)))) {
+		message = `Cannot write ${io.parent(gated.linkPath)}. This action will not change ownership or ask for a password.`;
 	}
-	if (current.kind === "missing" && !(await io.canWrite(io.parent(gated.linkPath)))) {
-		message = await io.lstat(io.parent(gated.linkPath))
-			? `Cannot write ${io.parent(gated.linkPath)}. This action will not change ownership or ask for a password.`
-			: `The link directory ${io.parent(gated.linkPath)} does not exist.`;
-	}
-	if (pathIssue) message = [message, pathIssue].filter(Boolean).join(" ");
 	return {
 		ok: true,
 		status: {
@@ -261,7 +287,10 @@ export async function inspectCliLink(io: CliLinkIo, request: CliLinkRequest): Pr
 			proposedVersion,
 			current,
 			message,
-			pathIssue,
+			onPath,
+			shadowedBy,
+			pathSetup,
+			home: request.home,
 		},
 	};
 }
@@ -293,8 +322,10 @@ export async function linkCli(io: CliLinkIo, request: CliLinkRequest): Promise<C
 			proposedTarget: status.proposedTarget,
 		});
 	}
-	if (status.pathIssue) {
-		return failure("unsupported", status.pathIssue, { linkPath: status.linkPath, proposedTarget: status.proposedTarget });
+	if (status.shadowedBy) {
+		return failure("unsupported", `Another ao at ${status.shadowedBy} runs first. It was left unchanged.`, {
+			linkPath: status.linkPath, proposedTarget: status.proposedTarget,
+		});
 	}
 	if (status.current.kind === "linked") {
 		return {
@@ -317,6 +348,7 @@ export async function linkCli(io: CliLinkIo, request: CliLinkRequest): Promise<C
 			linkPath: status.linkPath, currentTarget: status.current.target, proposedTarget: status.proposedTarget,
 		});
 	}
+	if (!(await io.lstat(io.parent(status.linkPath)))) await io.mkdir(io.parent(status.linkPath)).catch(() => undefined);
 	if (!(await io.canWrite(io.parent(status.linkPath)))) {
 		const exists = await io.lstat(io.parent(status.linkPath));
 		return failure(exists ? "permission" : "io", exists
@@ -365,12 +397,49 @@ export async function linkCli(io: CliLinkIo, request: CliLinkRequest): Promise<C
 	return { ok: true, changed: true, linkPath: status.linkPath, targetPath: status.proposedTarget, version: status.proposedVersion };
 }
 
+export type CliLinkFirstLaunch = { pending(): Promise<boolean>; spend(): Promise<unknown> };
+
+export async function linkCliOnFirstLaunch(io: CliLinkIo, request: CliLinkRequest, attempt: CliLinkFirstLaunch): Promise<CliLinkResult | null> {
+	const directories = (request.shellPath?.split(":") ?? []).filter((directory) => directory.startsWith("/"));
+	if (!directories.length || !cliLinkSupport(request).ok || !(await attempt.pending())) return null;
+	let taken = false;
+	for (const directory of directories) {
+		taken = Boolean(await io.lstat(io.join(directory, CLI_LINK_NAME)).catch((error: { code?: string }) => error?.code !== "ENOTDIR"));
+		if (taken) break;
+	}
+	const onPath = directories.some((directory) => io.resolve(directory) === io.resolve(request.linkDirectory));
+	const result = taken || !onPath ? null : await linkCli(io, { ...request, confirmReplacement: false });
+	if (!result || result.ok || result.code !== "version") await attempt.spend();
+	return result;
+}
+
+export async function addCliLinkToPath(io: CliLinkIo, request: CliLinkRequest): Promise<CliLinkView> {
+	const view = await inspectCliLink(io, request);
+	if (!view.ok) return view;
+	const { current, pathSetup, shadowedBy, linkPath } = view.status;
+	if (current.kind !== "linked" || shadowedBy || !pathSetup) {
+		return failure("unsupported", `Orchestrator cannot add ${io.parent(linkPath)} to PATH here.`, { linkPath });
+	}
+	if (pathSetup.added) return view;
+	try {
+		await io.appendText(pathSetup.file, `\n# Added by Orchestrator\n${pathSetup.line}\n`);
+	} catch (error) {
+		return failure("io", error instanceof Error ? error.message : `Could not change ${pathSetup.file}.`, { linkPath });
+	}
+	return inspectCliLink(io, request);
+}
+
 export async function unlinkCli(io: CliLinkIo, request: CliLinkRequest): Promise<CliLinkResult> {
 	const view = await inspectCliLink(io, request);
 	if (!view.ok) return view;
 	const { status } = view;
 	if (status.current.kind === "foreign") {
-		return failure("foreign", status.message ?? "The existing command is not an Orchestrator link.", {
+		return failure("foreign", `The command at ${status.linkPath} is not an Orchestrator link. It was left unchanged.`, {
+			linkPath: status.linkPath, currentTarget: status.current.target,
+		});
+	}
+	if (status.current.kind === "linked" && status.current.managed === false) {
+		return failure("foreign", `The command at ${status.linkPath} was not linked by Orchestrator. It was left unchanged.`, {
 			linkPath: status.linkPath, currentTarget: status.current.target,
 		});
 	}
@@ -384,7 +453,7 @@ export async function unlinkCli(io: CliLinkIo, request: CliLinkRequest): Promise
 		return failure("io", `No ao command exists at ${status.linkPath}.`, { linkPath: status.linkPath });
 	}
 	const latest = await classify(io, status.linkPath, request.appCliPath, await readMarker(io, request.dataDir));
-	if (latest.kind === "foreign" || latest.kind === "missing" || latest.target !== status.current.target) {
+	if (latest.kind === "foreign" || latest.kind === "missing" || !latest.managed || latest.target !== status.current.target) {
 		return failure("foreign", `The command at ${status.linkPath} is not an Orchestrator link. It was left unchanged.`, {
 			linkPath: status.linkPath,
 		});

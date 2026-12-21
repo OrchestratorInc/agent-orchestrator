@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
 import { CloudCpAuthError, CloudCpError } from "./errors";
@@ -76,6 +77,31 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.decideChatApproval("org", "session", "request", "allow-once");
 		expect(fetchImpl.mock.calls[0]?.[0]).toContain("/orgs/org/sessions/session/approvals/request/decide");
 		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ decisionId: "allow-once" });
+	});
+	it("routes the answer to an agent's question to the session request", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.resolveChatInput("org", "session", "request", { action: "accept", content: { db: "Postgres" } });
+		expect(String(fetchImpl.mock.calls[0]?.[0])).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/inputs/request/resolve");
+		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ action: "accept", content: { db: "Postgres" } });
+	});
+	// A member who may not direct the turn, or a viewer writing to a PR, is
+	// refused that one thing: their organization access is unchanged.
+	it("does not treat a refused answer or PR write as lost organization access", async () => {
+		const refused = () => new Response(JSON.stringify({ error: { code: "forbidden", message: "no" } }), { status: 403, headers: { "Content-Type": "application/json" } });
+		const fetchImpl = vi.fn().mockImplementation(async () => refused());
+		const onForbidden = vi.fn();
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		const pr = "https://github.com/acme/app/pull/7";
+		for (const write of [
+			() => client.resolveChatInput("org", "session", "request", { action: "decline" }),
+			() => client.postPullRequestComment("org", "session", 7, { prUrl: pr, body: "Thanks" }),
+			() => client.resolvePullRequestThread("org", "session", 7, "PRRT_1", pr),
+			() => client.changePullRequestState("org", "session", 7, { prUrl: pr, action: "close" }),
+			() => client.mergeSessionPullRequest("org", "session", 7, { prUrl: pr, expectedHeadSha: "abc" }),
+		]) await expect(write()).rejects.toBeTruthy();
+		expect(fetchImpl).toHaveBeenCalledTimes(5);
+		expect(onForbidden).not.toHaveBeenCalled();
 	});
 
 	it("cancels an active interface transition through the Cloud API", async () => {
@@ -182,6 +208,16 @@ describe("cloud control-plane data retention", () => {
 		const [url, init] = fetchImpl.mock.calls[0];
 		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/data-retention");
 		expect(init).toMatchObject({ method: "GET" });
+	});
+
+	it("records the default worker session interface", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ interfaceMode: "chat" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+		const [url, init] = fetchImpl.mock.calls[0];
+		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/default-interface");
+		expect(init).toMatchObject({ method: "PUT" });
+		expect(JSON.parse(String(init.body))).toEqual({ interfaceMode: "chat" });
 	});
 
 	it("counts with a dry run, then changes the period", async () => {
@@ -378,6 +414,10 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1");
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/settings");
 		expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH", body: JSON.stringify({ config: { autoReview: false } }) }));
+		const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+		expect(headers.get("X-AO-Client-Agents")).toBe("claude-code,codex,cursor,opencode,agy");
+		expect(headers.get("Authorization")).toBe("Bearer token");
+		expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-AO-Client-Agents")).toBe(false);
 	});
 	it("reads an organization's members from its encoded members route", async () => {
 		const members = [{ userId: "u-1", email: "asha@acme.dev", displayName: "Asha Rao", role: "owner", createdAt: "2026-11-01T00:00:00Z" }];
@@ -981,6 +1021,12 @@ describe("Cloud control-plane artifact share comments", () => {
 		await expect(client.markArtifactShareThreadSent("link", "t")).rejects.toMatchObject({ status: 403 });
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
+
+	it("does not treat a link that is not shared with this person (403) as a stale organization", async () => {
+		const { client, onForbidden } = commentsClient(() => json({ code: "artifact_access_denied", message: "Not shared with you" }, 403));
+		await expect(client.viewArtifactShare("link")).rejects.toMatchObject({ status: 403, code: "artifact_access_denied" });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
 });
 
 describe("move export", () => {
@@ -1011,5 +1057,90 @@ describe("move export", () => {
 		const error = await client.getSessionMoveExport("org", "s", "exp-1").catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(CloudCpError);
 		expect(error).toMatchObject({ status: 504, code: "MOVE_EXPORT_TIMED_OUT", details: { moveId: "exp-1", branchMayBePushed: true } });
+	});
+});
+
+describe("Cloud bring-your-own compute routes", () => {
+	it("call the org's compute routes, and a 403 there does not re-resolve the org", async () => {
+		const onForbidden = vi.fn();
+		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+		const answers = [
+			json({ error: "forbidden", code: "ORG_ADMIN_REQUIRED", message: "admins only", requestId: "r" }, 403),
+			json({ providers: [] }),
+			json({ connections: [] }),
+			json({ id: "c-1" }),
+			json({ id: "c-1" }),
+			json({ id: "c-1" }, 202),
+			new Response(null, { status: 204 }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift()!);
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.createComputeConnection("o", { provider: "daytona", label: "D", config: {}, secrets: { apiKey: "k" } })).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(onForbidden).not.toHaveBeenCalled();
+		await client.listComputeProviders("o");
+		await client.listComputeConnections("o");
+		await client.updateComputeConnection("o", "c-1", { label: "D2" });
+		await client.validateComputeConnection("o", "c-1");
+		await client.prepareComputeConnection("o", "c-1");
+		await client.deleteComputeConnection("o", "c-1");
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		const base = "https://cloud.example.test/api/cloud/v1/orgs/o/compute";
+		expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+			`POST ${base}/connections`,
+			`GET ${base}/providers`,
+			`GET ${base}/connections`,
+			`PATCH ${base}/connections/c-1`,
+			`POST ${base}/connections/c-1/validate`,
+			`POST ${base}/connections/c-1/prepare`,
+			`DELETE ${base}/connections/c-1`,
+		]);
+	});
+
+	// Review 2026-12-05: the contract's force=true was unreachable from the app.
+	it("deletes with force when asked", async () => {
+		const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.deleteComputeConnection("o", "c-1", { force: true });
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+			"DELETE https://cloud.example.test/api/cloud/v1/orgs/o/compute/connections/c-1?force=true",
+		]);
+	});
+});
+
+describe("Cloud usage credits routes", () => {
+	// Review 2026-12-05: only owners and admins change running on credits; a
+	// member's 403 is the role's answer, not a stale org to re-resolve.
+	it("does not re-resolve the org on a refused change of running on credits", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: "Forbidden", code: "forbidden", message: "no", requestId: "r" }), {
+			status: 403, headers: { "Content-Type": "application/json" },
+		}));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.setCreditOverflow("o", true)).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/billing/credits/overflow");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ enabled: true }));
+	});
+});
+
+describe("the org's default cloud sandbox", () => {
+	// Bring-your-own compute follows the Coder flow: a connection is made the
+	// org's default through the same route, and a member's 403 is the role's.
+	it("makes a compute connection the default with defaultProvider byo, without re-resolving the org on a 403", async () => {
+		const onForbidden = vi.fn();
+		const answers = [
+			new Response(JSON.stringify({ providers: ["freestyle"], defaultProvider: "freestyle", defaultComputeConnectionId: "c-1" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+			new Response(JSON.stringify({ error: "Forbidden", code: "ORG_ADMIN_REQUIRED", message: "admins", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift()!);
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).resolves.toMatchObject({ defaultComputeConnectionId: "c-1" });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/sandbox-provider");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
 	});
 });

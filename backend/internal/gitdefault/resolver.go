@@ -4,7 +4,6 @@ package gitdefault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,8 +11,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const (
@@ -85,14 +85,14 @@ func New(binary string, run Runner) *Resolver {
 func (r *Resolver) RecordInitialBranch(ctx context.Context, repo string) error {
 	out, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
-		return atPlace(errid.GitdefaultInitialBranchReadCauses, fmt.Errorf("determine initial branch: %w", err))
+		return errors.Errorf("determine initial branch: %w", err)
 	}
 	branch := strings.TrimSpace(string(out))
 	if branch == "" {
-		return errid.New(errid.GitdefaultInitialBranchRead, "determine initial branch: empty symbolic HEAD")
+		return errors.New("determine initial branch: empty symbolic HEAD")
 	}
 	if _, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", ManagedDefaultConfigKey, branch); err != nil {
-		return atPlace(errid.GitdefaultInitialBranchRecordCauses, fmt.Errorf("record initial branch: %w", err))
+		return errors.Errorf("record initial branch: %w", err)
 	}
 	return nil
 }
@@ -113,9 +113,9 @@ func (r *Resolver) Inspect(ctx context.Context, repo string) (Resolution, error)
 	if initialized, ok := r.initializedBeforeFirstPush(ctx, repo, remote); ok {
 		return initialized, nil
 	}
-	return Resolution{}, atCause(errid.GitdefaultCachedDefaultResolveCauses, errid.GitdefaultCauseNoCachedHead, unresolvedf(
+	return Resolution{}, unresolvedf(
 		"remote %q in repository %q has no cached HEAD", remote, repo,
-	))
+	)
 }
 
 // FindCachedRemoteBranch returns a fetched branch from the repository's
@@ -124,7 +124,7 @@ func (r *Resolver) Inspect(ctx context.Context, repo string) (Resolution, error)
 // even when the repository default itself is unavailable.
 func (r *Resolver) FindCachedRemoteBranch(ctx context.Context, repo, branch string) (remote, ref string, ok bool, err error) {
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return "", "", false, atCause(errid.GitdefaultRequestedBranchValidateCauses, invalidBranchCause(ctx, err), err)
+		return "", "", false, err
 	}
 	remote, remotes, err := r.selectRemote(ctx, repo)
 	if err != nil {
@@ -157,10 +157,9 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 	}
 
 	branch, authArgs, liveErr := r.liveRemoteHeadWithAuth(ctx, remoteCtx, repo, remote)
-	var liveCause errid.Cause
 	if liveErr == nil {
 		if err := r.validateBranch(ctx, repo, branch); err != nil {
-			liveErr, liveCause = err, invalidBranchCause(ctx, err)
+			liveErr = err
 		} else {
 			ref := remoteBranchRef(remote, branch)
 			_, fetchErr := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch, authArgs...)...)
@@ -170,7 +169,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 				}
 				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceLiveRemoteHead}, nil
 			}
-			liveErr = fmt.Errorf("fetch remote default %q from %q: %w", branch, remote, fetchErr)
+			liveErr = errors.Errorf("fetch remote default %q from %q: %w", branch, remote, fetchErr)
 			// The live lookup still authoritatively named the branch. If that
 			// remote-tracking ref already exists, it is the best offline cache.
 			if r.refExists(ctx, repo, ref) {
@@ -182,7 +181,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return Resolution{}, atPlace(errid.GitdefaultLiveDefaultResolveCauses, err)
+		return Resolution{}, err
 	}
 	if cached, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
 		return cached, nil
@@ -198,20 +197,11 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 		}
 	}
 	if liveErr == nil {
-		liveErr = errNoSymbolicHead
+		liveErr = errors.New("remote did not advertise a symbolic HEAD")
 	}
-	// The live error goes into the text only, so its cause is read here.
-	if liveCause == 0 {
-		liveCause = gitCause(liveErr)
-	}
-	// A remote budget that ran out or was cancelled killed the lookup: its own
-	// cause applies. ctx is checked above, after the cached fallbacks.
-	if remoteErr := remoteCtx.Err(); remoteErr != nil && liveCause == errid.CauseKilled {
-		liveCause = errid.SharedCause(remoteErr)
-	}
-	return Resolution{}, atCause(errid.GitdefaultLiveDefaultResolveCauses, liveCause, unresolvedf(
+	return Resolution{}, unresolvedf(
 		"could not resolve remote %q HEAD for repository %q (%v)", remote, repo, liveErr,
-	))
+	)
 }
 
 // RefreshRemoteHead asks the selected remote for its HEAD and records it as
@@ -233,14 +223,14 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 	}
 	branch, authArgs, err := r.liveRemoteHeadWithAuth(ctx, remoteCtx, repo, remote)
 	if err != nil {
-		return atPlace(errid.GitdefaultRefreshHeadLookupCauses, err)
+		return err
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return atCause(errid.GitdefaultRefreshBranchValidateCauses, invalidBranchCause(ctx, err), err)
+		return err
 	}
 	if cached, ok := r.cachedRemoteHead(ctx, repo, remote); !ok || cached.Branch != branch {
 		if _, err := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch, authArgs...)...); err != nil {
-			return atPlace(errid.GitdefaultRefreshFetchCauses, fmt.Errorf("fetch remote default %q from %q: %w", branch, remote, err))
+			return errors.Errorf("fetch remote default %q from %q: %w", branch, remote, err)
 		}
 	}
 	return r.setCachedRemoteHead(ctx, repo, remote, branch)
@@ -261,7 +251,7 @@ func (r *Resolver) initializedBeforeFirstPush(ctx context.Context, repo, remote 
 func (r *Resolver) selectRemote(ctx context.Context, repo string) (string, []string, error) {
 	out, err := r.run(ctx, r.binary, "-C", repo, "remote")
 	if err != nil {
-		return "", nil, atPlace(errid.GitdefaultRemoteSelectCauses, fmt.Errorf("list remotes for repository %q: %w", repo, err))
+		return "", nil, errors.Errorf("list remotes for repository %q: %w", repo, err)
 	}
 	remotes := nonEmptyLines(string(out))
 	sort.Strings(remotes)
@@ -275,10 +265,10 @@ func (r *Resolver) selectRemote(ctx context.Context, repo string) (string, []str
 			if contains(remotes, configured) {
 				return configured, remotes, nil
 			}
-			return "", remotes, atCause(errid.GitdefaultRemoteSelectCauses, errid.GitdefaultCauseDefaultRemoteMissing, unresolvedf(
+			return "", remotes, unresolvedf(
 				"repository %q configures checkout.defaultRemote=%q, but available remotes are %s",
 				repo, configured, strings.Join(remotes, ", "),
-			))
+			)
 		}
 	}
 	if contains(remotes, "origin") {
@@ -287,10 +277,10 @@ func (r *Resolver) selectRemote(ctx context.Context, repo string) (string, []str
 	if len(remotes) == 1 {
 		return remotes[0], remotes, nil
 	}
-	return "", remotes, atCause(errid.GitdefaultRemoteSelectCauses, errid.GitdefaultCauseNoPrimaryRemote, unresolvedf(
+	return "", remotes, unresolvedf(
 		"repository %q has multiple remotes (%s) and no primary remote; set checkout.defaultRemote or configure defaultBranch explicitly",
 		repo, strings.Join(remotes, ", "),
-	))
+	)
 }
 
 func (r *Resolver) liveRemoteHead(ctx context.Context, repo, remote string, extraGitArgs ...string) (string, error) {
@@ -319,7 +309,7 @@ func (r *Resolver) liveRemoteHeadWithAuth(ctx, remoteCtx context.Context, repo, 
 	if err == nil {
 		return branch, nil, nil
 	}
-	if remoteCtx.Err() != nil || gitCause(err) != errid.CauseNotSignedIn {
+	if remoteCtx.Err() != nil || !gitAuthFailed(err) {
 		return "", nil, err
 	}
 	if !r.isGitHubHTTPSRemote(ctx, repo, remote) || !r.hasGH() {
@@ -437,24 +427,22 @@ func (r *Resolver) resolveAOInitialized(ctx context.Context, repo string) (Resol
 		var ok bool
 		branch, ok = r.legacyAOInitializedBranch(ctx, repo)
 		if !ok {
-			return Resolution{}, atCause(errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultCauseNoRecordedDefault, unresolvedf(
+			return Resolution{}, unresolvedf(
 				"repository %q has no remote or Orchestrator-recorded default", repo,
-			))
+			)
 		}
 		if _, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", ManagedDefaultConfigKey, branch); err != nil {
-			return Resolution{}, atPlace(errid.GitdefaultRecordedDefaultBackfillCauses,
-				fmt.Errorf("backfill %s for repository %q: %w", ManagedDefaultConfigKey, repo, err))
+			return Resolution{}, errors.Errorf("backfill %s for repository %q: %w", ManagedDefaultConfigKey, repo, err)
 		}
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return Resolution{}, atCause(errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultCauseInvalidBranch,
-			unresolvedf("repository %q has invalid %s=%q", repo, ManagedDefaultConfigKey, branch))
+		return Resolution{}, unresolvedf("repository %q has invalid %s=%q", repo, ManagedDefaultConfigKey, branch)
 	}
 	ref := "refs/heads/" + branch
 	if !r.refExists(ctx, repo, ref) {
-		return Resolution{}, atCause(errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultCauseRefMissing, unresolvedf(
+		return Resolution{}, unresolvedf(
 			"repository %q records %s=%q, but that local branch does not exist", repo, ManagedDefaultConfigKey, branch,
-		))
+		)
 	}
 	return Resolution{Branch: branch, Ref: ref, Source: SourceAOInitialized}, nil
 }
@@ -495,7 +483,7 @@ func (r *Resolver) legacyAOInitializedBranch(ctx context.Context, repo string) (
 
 func (r *Resolver) validateBranch(ctx context.Context, repo, branch string) error {
 	if _, err := r.run(ctx, r.binary, "-C", repo, "check-ref-format", "--branch", branch); err != nil {
-		return fmt.Errorf("invalid default branch %q: %w", branch, err)
+		return errors.Errorf("invalid default branch %q: %w", branch, err)
 	}
 	return nil
 }
@@ -507,7 +495,7 @@ func (r *Resolver) refExists(ctx context.Context, repo, ref string) bool {
 
 func (r *Resolver) setCachedRemoteHead(ctx context.Context, repo, remote, branch string) error {
 	if _, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", remoteHeadRef(remote), remoteBranchRef(remote, branch)); err != nil {
-		return atPlace(errid.GitdefaultCachedHeadRecordCauses, fmt.Errorf("cache remote %q HEAD for repository %q: %w", remote, repo, err))
+		return errors.Errorf("cache remote %q HEAD for repository %q: %w", remote, repo, err)
 	}
 	return nil
 }
@@ -522,7 +510,7 @@ func parseRemoteHEAD(output string) (string, error) {
 			}
 		}
 	}
-	return "", errNoSymbolicHead
+	return "", errors.New("remote did not advertise a symbolic HEAD")
 }
 
 func fetchBranchArgs(repo, remote, branch string, extraGitArgs ...string) []string {
@@ -562,7 +550,7 @@ func contains(values []string, want string) bool {
 }
 
 func unresolvedf(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrUnresolved, fmt.Sprintf(format, args...))
+	return errors.Errorf("%w: %s", ErrUnresolved, fmt.Sprintf(format, args...))
 }
 
 func runCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
@@ -575,13 +563,32 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	return out, nil
 }
 
-// commandError is a failed git command. Its text names the command, so causes
-// are read from Output, git's own words, never from the arguments.
+// commandError is a failed git command. Its text names the command and its
+// arguments, so git's own words are kept apart in output.
 type commandError struct {
 	command, output string
 	err             error
 }
 
-func (e commandError) Error() string  { return fmt.Sprintf("%s: %v: %s", e.command, e.err, e.output) }
-func (e commandError) Unwrap() error  { return e.err }
-func (e commandError) Output() string { return e.output }
+func (e commandError) Error() string { return fmt.Sprintf("%s: %v: %s", e.command, e.err, e.output) }
+func (e commandError) Unwrap() error { return e.err }
+
+// gitAuthFailed reports whether git failed because it had no usable
+// credentials and could not ask for them. It reads git's own output only: the
+// command line can hold a repository path that looks like a message.
+func gitAuthFailed(err error) bool {
+	var command commandError
+	if !errors.As(err, &command) {
+		return false
+	}
+	text := strings.ToLower(command.output)
+	for _, fragment := range []string{
+		"authentication failed", "could not read username", "could not read password", "permission denied (publickey)",
+		"terminal prompts disabled", "invalid username or password", "host key verification failed",
+	} {
+		if strings.Contains(text, fragment) {
+			return true
+		}
+	}
+	return false
+}

@@ -162,6 +162,33 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	expect(localPost).not.toHaveBeenCalled();
 });
 
+it("waits for the next list read before calling a session that just moved here missing", async () => {
+	localGet.mockReset();
+	localPost.mockReset();
+	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+		const path = new URL((input instanceof Request ? input : new Request(input)).url).pathname;
+		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
+		if (path.endsWith("/sessions")) {
+			await gate;
+			return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [] }] });
+		}
+		if (path.endsWith("/conversation")) return Response.json(conversationBody());
+		return Response.json({});
+	}));
+	await connectHost("http://box-a:3001");
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	queryClient.setQueryData(remoteWorkspaceQueryKey("box-a"), [], { updatedAt: 0 });
+	renderRemoteSession(queryClient);
+	await waitFor(() => expect(queryClient.isFetching({ queryKey: remoteWorkspaceQueryKey("box-a") })).toBe(1));
+	expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+	await act(async () => { release(); });
+	expect(await screen.findByTestId("session-detail")).toBeInTheDocument();
+	expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+});
+
 it.each(["disconnected", "upstream unavailable"])("pauses provider polling while the host is %s and resumes after reconnect", async (outage) => {
 	localGet.mockReset();
 	localPost.mockReset();
@@ -236,7 +263,8 @@ it("hides the stale stopped-agent banner while the host is away and brings it ba
 	expect(screen.getByRole("button", { name: "Open shell" })).toBeInTheDocument();
 	await act(async () => { await disconnectHost("box-a"); });
 	expect(await screen.findByText(HOST_AWAY)).toBeInTheDocument();
-	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	// The band slides down behind the chat box before it goes.
+	await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 	expect(screen.queryByRole("button", { name: "Open shell" })).not.toBeInTheDocument();
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	expect(await screen.findByRole("button", { name: "Open shell" })).toBeInTheDocument();
@@ -817,9 +845,11 @@ it("opens the frontend file from an absolute remote turn diff without a cwd", as
 });
 
 it.each([
-	["a daemon that places the path outside the session", () => Response.json({ sessionId: "session-1", kind: "outside", path: "" })],
-	["an older daemon without the resolve route", () => Response.json({ error: "Not found" }, { status: 404 })],
-])("does not open a same-named workspace file for an absolute Markdown link on %s", async (_name, resolveResponse) => {
+	// A daemon that knows the file is outside says so without leaving a tab that
+	// can only repeat it; an older one cannot say, so the file pane does.
+	["a daemon that places the path outside the session", () => Response.json({ sessionId: "session-1", kind: "outside", path: "" }), "toast"],
+	["an older daemon without the resolve route", () => Response.json({ error: "Not found" }, { status: 404 }), "tab"],
+] as const)("does not open a same-named workspace file for an absolute Markdown link on %s", async (_name, resolveResponse, notice) => {
 	HTMLElement.prototype.scrollTo = vi.fn();
 	localGet.mockReset();
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
@@ -850,7 +880,14 @@ it.each([
 	await connectHost("http://box-a:3001");
 	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
 	await userEvent.click(await screen.findByRole("link", { name: "the other readme" }));
-	expect(await screen.findByText("This file is outside the session's workspace, so it can't be opened here.")).toBeInTheDocument();
+	const outsideMessage = "This file is outside the session's workspace, so it can't be opened here.";
+	if (notice === "toast") {
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe(outsideMessage));
+		expect(useUiStore.getState().globalToast?.body).toBe("/other-repo/README.md");
+		expect(screen.queryByText(outsideMessage)).not.toBeInTheDocument();
+	} else {
+		expect(await screen.findByText(outsideMessage)).toBeInTheDocument();
+	}
 	expect(resolveRequests).toEqual(["/other-repo/README.md"]);
 	expect(fileRequests).toEqual([]);
 	expect(localGet).not.toHaveBeenCalled();

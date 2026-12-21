@@ -10,7 +10,6 @@ package systeminstall
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -345,6 +346,10 @@ const otherHarnessHoldWait = 10 * time.Second
 const defaultPersistenceTimeout = 2 * time.Second
 
 var devinInstalledLine = regexp.MustCompile(`Installed devin v\S+ to [^\r\n]+/devin\.`)
+
+// homebrewFormulaBuiltLine is Homebrew's warning after only its post-install
+// relinking failed.
+var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you may encounter issues using it`)
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
@@ -706,7 +711,7 @@ func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	if IsAgentTarget(target) {
 		return s.StartAgent(ctx, target, "")
@@ -788,7 +793,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, err
 	}
 	if !operation.valid() {
-		return Job{}, fmt.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
+		return Job{}, errors.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
 	}
 	if expected != "" {
 		if _, ok := parseUpdateVersion(expected); !ok || operation != AgentOperationUpdate {
@@ -796,7 +801,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		}
 	}
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
 	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
@@ -1097,7 +1102,7 @@ func (s *Service) Status(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	s.mu.Lock()
 	inMemory, ok := s.jobs[target]
@@ -1208,7 +1213,7 @@ func (s *Service) Recover(ctx context.Context) error {
 // Verify starts adapter-backed verification without rerunning an installer.
 func (s *Service) Verify(ctx context.Context, target Target) (Job, error) {
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	s.mu.Lock()
 	if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {
@@ -1295,7 +1300,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("systeminstall: drain workers: %w", ctx.Err())
+		return errors.Errorf("systeminstall: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -1431,10 +1436,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
-	var devinOutput *devinInstallOutput
+	var devinOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
-		devinOutput = &devinInstallOutput{dst: out, maxPending: maxOutputBytes}
+		devinOutput = &markedOutput{dst: out, marker: devinInstalledLine, maxPending: maxOutputBytes}
 		outputWriter = devinOutput
+	}
+	if operation == AgentOperationUpdate && plan.Method == "homebrew" {
+		homebrewOutput = &markedOutput{dst: out, marker: homebrewFormulaBuiltLine, maxPending: maxOutputBytes}
+		outputWriter = homebrewOutput
 	}
 	env := []string{
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
@@ -1448,6 +1457,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
+	cleanupFailed := false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1489,8 +1499,9 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			cancelCleanup()
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
+				cleanupFailed = true
 				if runErr == nil && ctx.Err() == nil {
-					runErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					runErr = errors.Errorf("%s: %w", strings.Join(argv, " "), err)
 				}
 			}
 		}
@@ -1515,7 +1526,16 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	if autohandCLIInstalled {
 		_, _ = io.WriteString(out, "\nAutohand CLI install will be verified. Computer control needs a separate repair: autohand computer install\n")
 	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled {
+	// Homebrew exits 1 when only its post-install relinking of a bundled
+	// dylib fails, after the formula is built and linked.
+	homebrewBuilt := runErr != nil && !cleanupFailed && homebrewOutput != nil && homebrewOutput.Confirmed()
+	if homebrewBuilt {
+		if baseline != nil {
+			baseline.commandFailed = true
+		}
+		_, _ = io.WriteString(out, "\nHomebrew built the formula but could not finish relinking it; the installed CLI will be verified.\n")
+	}
+	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt {
 		message := failureSummary(runErr, out)
 		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
 			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
@@ -1737,7 +1757,7 @@ func (s *Service) persistJob(ctx context.Context, job Job) error {
 		return nil
 	}
 	if job.StartedAt == nil {
-		return fmt.Errorf("systeminstall: persist job without startedAt")
+		return errors.Errorf("systeminstall: persist job without startedAt")
 	}
 	updatedAt := *job.StartedAt
 	if job.UpdatedAt != nil {
@@ -1839,17 +1859,19 @@ func (c *capturedOutput) String() string {
 	return c.buf.String()
 }
 
-// devinInstallOutput remembers whether Devin reported a completed binary
-// install, even after the bounded destination evicts that line from diagnostics.
-type devinInstallOutput struct {
+// markedOutput remembers whether a command printed marker, such as Devin's
+// completed binary install, even after the bounded destination evicts that
+// line from diagnostics.
+type markedOutput struct {
 	mu         sync.Mutex
 	dst        io.Writer
+	marker     *regexp.Regexp
 	pending    []byte
 	maxPending int
 	confirmed  bool
 }
 
-func (w *devinInstallOutput) Write(p []byte) (int, error) {
+func (w *markedOutput) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1858,7 +1880,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 		return n, err
 	}
 	w.pending = append(w.pending, p...)
-	if devinInstalledLine.Match(w.pending) {
+	if w.marker.Match(w.pending) {
 		w.confirmed = true
 		w.pending = nil
 		return n, err
@@ -1872,7 +1894,7 @@ func (w *devinInstallOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *devinInstallOutput) Confirmed() bool {
+func (w *markedOutput) Confirmed() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.confirmed

@@ -5,12 +5,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	ActivityRow,
 	AdaptiveStreamPacingContext,
+	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
 	HumanMessage,
+	BubbleReplies,
 	LiveResponseStatus,
+	SteerMessage,
 	liveTaskLabel,
+	markdownPreview,
 	ProviderSwitchMarker,
+	TurnActions,
+	TurnActionsCopyOnly,
 	TurnOutcome,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
@@ -86,6 +92,46 @@ function drain(from = 0, limitMs = 5000) {
 	return now - from;
 }
 
+describe("A bot's reply while it streams", () => {
+	it("marks only the bubble still being written, so it wraps plainly until it lands", () => {
+		const text = "Run this first.\n\n```sh\nnpm test\n```\n\nThen tell me what fails";
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const bubbles = (ui: ReactNode) => <QueryClientProvider client={client}><BubbleReplies.Provider value>{ui}</BubbleReplies.Provider></QueryClientProvider>;
+		const view = render(bubbles(<AssistantMessage message={message({ text, streaming: false })} />));
+		expect(document.querySelector("[data-bubble-streaming]")).toBeNull();
+		view.rerender(bubbles(<AssistantMessage message={message({ text, streaming: true, revision: 2 })} />));
+		const parts = [...document.querySelectorAll("[data-bubble-part]")];
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.map((part) => part.hasAttribute("data-bubble-streaming"))).toEqual([...parts.slice(1).map(() => false), true]);
+	});
+});
+
+describe("SteerMessage in a bubbles chat", () => {
+	const steer = (createdAt: string) => ({
+		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,
+		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
+	});
+
+	it("shows no Steered mark and no Delivered or Read, just sent or not", () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		expect(screen.getByText("go left")).toBeInTheDocument();
+		expect(screen.queryByText("Steered")).toBeNull();
+		expect(screen.queryByText("Delivered")).toBeNull();
+		expect(screen.queryByText("Read")).toBeNull();
+	});
+
+	it("offers Copy on right-click, as the other bubbles do", async () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		fireEvent.contextMenu(screen.getByText("go left"));
+		expect(await screen.findByRole("menuitem", { name: "Copy" })).toBeInTheDocument();
+	});
+
+	it("keeps Steered in any other chat", () => {
+		render(<SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} />);
+		expect(screen.getByText("Steered")).toBeInTheDocument();
+	});
+});
+
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
 		render(<TurnOutcome state="recovered" />);
@@ -157,6 +203,19 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
 	});
 
+	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
+		const retry = screen.getByTestId("retry-turn");
+		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
+		const rollback = screen.getByRole("button", { name: "Roll back to here" });
+		// No word beside the icon; its name is for screen readers and the tooltip.
+		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveAccessibleName("Retry this turn");
+		expect(retry).not.toHaveAttribute("title");
+		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
+		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
+	});
+
 	it("shows a refused login with no way to log in as the plain failure", () => {
 		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
@@ -206,13 +265,13 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
-	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
+	it.each([["Working", { pending: true }], ["Resume", { disabled: true }]] as const)("keeps limited-prompt retry errors visible while recovery is unavailable: %s", (name, control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name }));
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
@@ -1061,12 +1120,12 @@ describe("ProviderSwitchMarker", () => {
 		expect(to).toHaveAttribute("src", codexLogo);
 		// Marks are decorative: the separator still names the switch in words.
 		expect(screen.getByRole("separator", { name: "Switched from Claude Code to Codex" })).toBeInTheDocument();
-		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base')).toHaveLength(2);
+		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md')).toHaveLength(2);
 	});
 
 	it("keeps the mark beside a recorded model's name", () => {
 		const { container } = render(switched("claude-code", "codex", { targetModel: "gpt-6", targetEffort: "high" }));
-		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base');
+		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md');
 		expect(marks).toHaveLength(2);
 		expect(marks[1]).toHaveAttribute("src", codexLogo);
 		expect(marks[1]?.nextElementSibling).toHaveTextContent("GPT Six");
@@ -1123,22 +1182,111 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("Invalid render: the page is empty")).toBeInTheDocument();
 	});
 
-	it("titles another server's tool as tool · server and shows Claude Code's arguments", () => {
+	it("humanizes another server's tool and server chip and shows Claude Code's arguments", () => {
 		render(
 			<ActivityRow activity={{
 				...base, id: "guide", status: "completed", summary: "mcp__claude_ai_Claude_Docs__guide",
 				detail: { providerToolName: "mcp__claude_ai_Claude_Docs__guide", input: { items: ["topic.index"] }, content: content("index") },
 			}} />,
 		);
-		const row = screen.getByRole("button", { name: /guide/ });
-		expect(row).toHaveTextContent("guide· claude_ai_Claude_Docs");
+		const row = screen.getByRole("button", { name: /Guide/ });
+		expect(row).toHaveTextContent("Guide Claude Docs");
+		expect(row.querySelector('[data-step-chip="server"]')).toHaveTextContent("Claude Docs");
 		fireEvent.click(row);
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText(/topic\.index/)).toBeInTheDocument();
 	});
 
-	it("says what a running AO call is doing on the live line", () => {
+	it("says what a running AO or external MCP call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
-		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { title: "Fix login" } } })).toBe("Create issue Fix login");
+		expect(liveTaskLabel({
+			...base, id: "alt", activityKind: "command", status: "running", summary: "rg",
+			detail: { command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+		})).toBe("Searching for ActivityRow +3");
+	});
+
+	it("classifies camelCase MCP tools semantically and ignores inherited prototype keys on server names", () => {
+		const { container, unmount } = render(
+			<ActivityRow activity={{
+				...base, id: "camel", status: "completed", summary: "Called __proto__/getPullRequest",
+				detail: { server: "__proto__", toolName: "getPullRequest", arguments: { pullNumber: 42 } },
+			}} />,
+		);
+		expect(container.querySelector(".icon-git-pull-request")).not.toBeNull();
+		expect(container.querySelector('[data-step-chip="server"]')).toHaveTextContent("Proto");
+		unmount();
+	});
+});
+
+describe("TurnActions", () => {
+	it("draws no row in a copy-only chat for a turn that offers only Roll back", () => {
+		const { container } = rtlRender(
+			<TooltipProvider>
+				<TurnActionsCopyOnly.Provider value>
+					<TurnActions onRollback={() => undefined} />
+				</TurnActionsCopyOnly.Provider>
+			</TooltipProvider>,
+		);
+		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("markdownPreview", () => {
+	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
+		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
+		const preview = markdownPreview(text);
+		expect(preview.match(/^\`\`\`/gm)).toHaveLength(2);
+		expect(preview.endsWith("\n\`\`\`")).toBe(true);
+	});
+
+	it("leaves a preview with no open fence as it was cut", () => {
+		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
+	});
+
+	it("closes only on a matching fence, and with the opener's own marker", () => {
+		const text = `~~~~\n\`\`\`\n~~~ not a closer\n${"x".repeat(400)}`;
+		expect(markdownPreview(text).endsWith("\n~~~~")).toBe(true);
+		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
+		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
+	});
+
+	it("keeps the ellipsis off a fence the cut ends on", () => {
+		// The first 240 characters end on the block's closing fence.
+		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
+		expect(head).toHaveLength(240);
+		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
+	});
+});
+
+describe("ApprovalCard outside the composer", () => {
+	it("shows a plan exit's plan, not the request's title as a command", () => {
+		render(
+			<ApprovalCard
+				activity={{
+					kind: "activity",
+					id: "approval-plan",
+					turnId: "turn-1",
+					sequence: 1,
+					revision: 0,
+					activityKind: "approval",
+					status: "pending",
+					summary: "Ready to code?",
+					requestId: "plan-request",
+					decisions: [
+						{ id: "default", label: "Yes, and manually approve edits", kind: "allow_once" },
+						{ id: "plan", label: "No, keep planning", kind: "reject_once" },
+					],
+					detail: { toolKind: "switch_mode", input: { plan: "1. Update the approval card" } },
+					createdAt: "2026-08-08T00:00:00Z",
+				}}
+			/>,
+		);
+		expect(screen.getByText("Ready to code?")).toBeInTheDocument();
+		expect(screen.getByText("Plan")).toBeInTheDocument();
+		expect(screen.getByText("Update the approval card")).toBeInTheDocument();
+		expect(screen.queryByText("Command")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
 	});
 });

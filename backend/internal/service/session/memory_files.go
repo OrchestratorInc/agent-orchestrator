@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -16,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -303,7 +302,7 @@ func atomicReplaceMemoryFileInRoot(rootDir, relPath, expected string, content []
 		if errors.Is(err, fs.ErrNotExist) {
 			return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
 		}
-		return fmt.Errorf("read memory file: %w", err)
+		return errors.Errorf("read memory file: %w", err)
 	}
 	if string(latest) != expected {
 		return apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
@@ -326,13 +325,13 @@ func atomicReplaceMemoryFileInRoot(rootDir, relPath, expected string, content []
 		if errors.Is(err, fs.ErrNotExist) {
 			return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
 		}
-		return fmt.Errorf("read memory file: %w", err)
+		return errors.Errorf("read memory file: %w", err)
 	}
 	if string(latest) != expected {
 		return apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
 	}
 	if err := root.Rename(tmpRel, name); err != nil {
-		return fmt.Errorf("replace memory file: %w", err)
+		return errors.Errorf("replace memory file: %w", err)
 	}
 	cleanup = false
 	return nil
@@ -342,7 +341,7 @@ func writeMemoryTempInRoot(root *os.Root, relPath string, mode os.FileMode, cont
 	dir := path.Dir(relPath)
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
-		return "", fmt.Errorf("generate memory temp name: %w", err)
+		return "", errors.Errorf("generate memory temp name: %w", err)
 	}
 	tmpBase := ".ao-memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
 	tmpRel := tmpBase
@@ -351,21 +350,21 @@ func writeMemoryTempInRoot(root *os.Root, relPath string, mode os.FileMode, cont
 	}
 	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
-		return "", fmt.Errorf("create memory temp file: %w", err)
+		return "", errors.Errorf("create memory temp file: %w", err)
 	}
 	if err := f.Chmod(mode); err != nil {
 		_ = f.Close()
 		_ = root.Remove(tmpRel)
-		return "", fmt.Errorf("chmod memory temp file: %w", err)
+		return "", errors.Errorf("chmod memory temp file: %w", err)
 	}
 	if _, err := f.Write(content); err != nil {
 		_ = f.Close()
 		_ = root.Remove(tmpRel)
-		return "", fmt.Errorf("write memory temp file: %w", err)
+		return "", errors.Errorf("write memory temp file: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = root.Remove(tmpRel)
-		return "", fmt.Errorf("close memory temp file: %w", err)
+		return "", errors.Errorf("close memory temp file: %w", err)
 	}
 	return tmpRel, nil
 }

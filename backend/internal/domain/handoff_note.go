@@ -32,6 +32,9 @@ type HandoffTurn struct {
 	AgentResponse string       `json:"agentResponse"`
 	At            time.Time    `json:"at"`
 	Harness       AgentHarness `json:"harness,omitempty"`
+	// Unfinished marks a turn that ended before the agent finished it: it was
+	// interrupted, failed, or lost in a crash. Its request may still be open.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // HandoffNoteInput is everything a handoff note is rendered from. Turns holds
@@ -53,6 +56,9 @@ type HandoffNoteInput struct {
 	Artifacts   []SessionArtifactFile
 	Turns       []HandoffTurn
 	Terminal    bool
+	// UnfinishedRequest is the request that hit the source agent's usage limit and
+	// went unanswered, so no turn holds it. See handoffnote.Input.
+	UnfinishedRequest string
 	// HistoryFiles point at the agent's own record for an agent whose answers
 	// AO did not record, because it reports no turns through hooks.
 	HistoryFiles []HandoffHistoryFile
@@ -127,7 +133,7 @@ const (
 func BuildHandoffNote(in HandoffNoteInput) string {
 	turns := make([]handoffnote.Turn, len(in.Turns))
 	for index, turn := range in.Turns {
-		turns[index] = handoffnote.Turn{UserRequest: turn.UserRequest, AgentResponse: turn.AgentResponse, At: turn.At, Harness: string(turn.Harness)}
+		turns[index] = handoffnote.Turn{UserRequest: turn.UserRequest, AgentResponse: turn.AgentResponse, At: turn.At, Harness: string(turn.Harness), Unfinished: turn.Unfinished}
 	}
 	artifacts := make([]handoffnote.Artifact, len(in.Artifacts))
 	for index, file := range in.Artifacts {
@@ -151,7 +157,8 @@ func BuildHandoffNote(in HandoffNoteInput) string {
 		SessionTitle: in.SessionTitle, Project: in.Project, WorkspacePath: in.WorkspacePath, Branch: in.Branch,
 		At: in.At, OriginalTask: in.OriginalTask, ChangedFiles: in.ChangedFiles,
 		ArtifactDir: in.ArtifactDir, Artifacts: artifacts, Turns: turns, Terminal: in.Terminal,
-		HistoryFiles: history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
+		UnfinishedRequest: in.UnfinishedRequest,
+		HistoryFiles:      history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
 		FullHistory: fullHistory, MaxChars: handoffNoteMaxChars,
 		MovedFrom: in.MovedFrom, MovedWIP: in.MovedWIP, MovedWIPCommit: in.MovedWIPCommit, MovedWIPSHA: in.MovedWIPSHA, HomeDir: in.HomeDir, MaxBytes: in.MaxBytes,
 	})

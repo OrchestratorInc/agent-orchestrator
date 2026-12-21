@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
-
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -156,12 +156,35 @@ func TestSessionPreambleCarriesStandingInstructionsAsText(t *testing.T) {
 	if got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "  "}); got != nil {
 		t.Fatalf("blank prompt preamble = %v", got)
 	}
+	if got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Return only JSON.", DisableTools: true}); got != nil {
+		t.Fatalf("background DisableTools preamble = %v, want nil", got)
+	}
 	blocks := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Follow AO worker rules."})
 	if len(blocks) != 1 || blocks[0].Text == nil {
 		t.Fatalf("preamble = %#v, want one text block", blocks)
 	}
 	if !strings.Contains(blocks[0].Text.Text, "<ao_standing_instructions>\nFollow AO worker rules.\n</ao_standing_instructions>") {
 		t.Fatalf("preamble text = %q", blocks[0].Text.Text)
+	}
+}
+
+func TestOptionalDirectoriesSkippedWhenToolsDisabled(t *testing.T) {
+	cfg := buildConfig(nil, resolver{}, nil)
+	dataDir := t.TempDir()
+	skillDir := filepath.Join(dataDir, "skill-bridge", "agy", "background-1")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, ".orchestrator-skill-bridge.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launch := acpdriver.LaunchConfig{SessionID: "background-1", DataDir: dataDir, DisableTools: true}
+	if got := cfg.OptionalDirectories(launch); got != nil {
+		t.Fatalf("OptionalDirectories(DisableTools=true) = %v, want nil", got)
+	}
+	launch.DisableTools = false
+	if got := cfg.OptionalDirectories(launch); len(got) != 1 {
+		t.Fatalf("OptionalDirectories(DisableTools=false) = %v, want one skill directory", got)
 	}
 }
 
@@ -627,7 +650,48 @@ func TestCLISignedInFollowsAgyModelsExitStatus(t *testing.T) {
 	if check(script("out", "echo 'Please sign in' >&2; exit 1")) {
 		t.Error("a failing agy models is no sign-in")
 	}
+	// An account session's folder is checked through agy's own flag.
+	inFolder := script("folder", `[ "$1" = --gemini_dir=/accounts/a1 ] && [ "$2" = models ]`)
+	if !cliSignedIn(func(context.Context) (string, error) { return inFolder, nil })(context.Background(), map[string]string{"GEMINI_HOME": "/accounts/a1"}) {
+		t.Error("the session's GEMINI_HOME was not passed as agy's folder flag")
+	}
 	if cliSignedIn(nil)(context.Background(), nil) {
 		t.Error("no CLI is no sign-in")
 	}
+}
+
+func TestPromptErrorFailureExtractsUsageLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"direct message", &acpsdk.RequestError{Code: -32603, Message: "You have exhausted your quota on this model."}, "You have exhausted your quota on this model."},
+		{"wrapped internal error", &acpsdk.RequestError{Code: -32603, Message: "Internal error: You've reached your weekly quota limit. Resets Dec 20, 3:22 AM."}, "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM."},
+		{"relay data details", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"details": "5-hour third-party usage limit reached"}}}, "5-hour third-party usage limit reached"},
+		{"relay data error", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"error": "rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model."}}}, "You have exhausted your quota on this model."},
+		{"non-quota error stays nil", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "connection reset"}}, ""},
+		{"auth error stays nil", &acpsdk.RequestError{Code: -32000, Message: "You have exhausted your quota on this model."}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := promptErrorFailure(tc.err, false)
+			if tc.want == "" {
+				if got != nil {
+					t.Fatalf("promptErrorFailure = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Error() != tc.want {
+				t.Fatalf("promptErrorFailure = %v, want %q", got, tc.want)
+			}
+			if !errors.Is(got, tc.err) {
+				t.Fatalf("promptErrorFailure did not wrap original error")
+			}
+		})
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateInitialize(acpsdk.InitializeResponse{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/agyacp")
 }

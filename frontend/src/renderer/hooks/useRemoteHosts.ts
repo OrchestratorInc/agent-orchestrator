@@ -26,6 +26,37 @@ function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
 	return undefined;
 }
 
+/**
+ * The reason a connect failed, without Electron's "Error invoking remote
+ * method '…': Error: " wrapper, so it can be shown to the user.
+ */
+export function connectErrorMessage(error: unknown): string {
+	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	return raw.replace(/^Error invoking remote method '[^']*':\s*/, "").replace(/^(?:[A-Za-z]*Error:\s*)+/, "").trim();
+}
+
+function sameHost(a: RemoteHost, b: RemoteHost): boolean {
+	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason
+		&& a.unreachable === b.unreachable && a.error === b.error;
+}
+
+/**
+ * `next`, keeping each host and the list itself from `previous` where nothing
+ * changed. An offline machine is retried every few seconds and every attempt
+ * rebuilt the list, so the shell, the sidebar and every reader of its context
+ * re-rendered each time although the machine was still offline.
+ */
+export function keepUnchangedHosts(previous: RemoteHost[], next: RemoteHost[]): RemoteHost[] {
+	let changed = previous.length !== next.length;
+	const kept = next.map((host, index) => {
+		const before = previous[index];
+		if (before && sameHost(before, host)) return before;
+		changed = true;
+		return host;
+	});
+	return changed ? kept : previous;
+}
+
 export function retryDelayMs(attempt: number, random = Math.random()): number {
 	const ceiling = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** attempt);
 	return Math.round(ceiling / 2 + (ceiling / 2) * random);
@@ -52,6 +83,10 @@ export type RemoteHost = {
 	url: string;
 	status: "connecting" | "connected" | "offline";
 	failureReason?: "unauthorized" | "incompatible";
+	/** The last connect found nothing answering at the host's address. */
+	unreachable?: boolean;
+	/** Why the last connect failed, when it failed for another reason. */
+	error?: string;
 };
 
 type SavedHost = Pick<RemoteHost, "hostId" | "url">;
@@ -100,8 +135,12 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
-		const settle = (change: Partial<RemoteHost>) => setHosts((list) => list.map((host) =>
-			host.hostId === saved.hostId && host.url === saved.url ? { ...host, failureReason: undefined, ...change } : host));
+		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) => {
+			if (host.hostId !== saved.hostId || host.url !== saved.url) return host;
+			// The last attempt's reasons go; only this attempt's stay.
+			const { failureReason: _reason, unreachable: _unreachable, error: _error, ...rest } = host;
+			return { ...rest, ...change };
+		})));
 		try {
 			const connected = await connectHost(saved.url, saved.hostId, shouldAdopt);
 			if (!shouldAdopt()) {
@@ -118,7 +157,9 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			try { await disconnectHost(saved.hostId); } catch { /* Keep the offline state visible. */ }
 			if (!current()) return;
 			const failureReason = failureReasonOf(error);
-			settle({ status: "offline", ...(failureReason ? { failureReason } : {}) });
+			const offline = isOfflineError(error);
+			const message = failureReason || offline ? "" : connectErrorMessage(error);
+			settle({ status: "offline", ...(failureReason ? { failureReason } : {}), ...(offline ? { unreachable: true } : {}), ...(message ? { error: message } : {}) });
 		}
 	}, []);
 
@@ -144,14 +185,19 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (!current()) return;
 		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
 		setListed(true);
-		setHosts((previous) => saved.map((host): RemoteHost => {
+		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
 			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
 			if (before?.status === "connected") return { ...host, status: "connected" };
 			if (quiet && before?.status === "offline") {
-				return { ...host, status: "offline", ...(before.failureReason ? { failureReason: before.failureReason } : {}) };
+				return {
+					...host, status: "offline",
+					...(before.failureReason ? { failureReason: before.failureReason } : {}),
+					...(before.unreachable ? { unreachable: true } : {}),
+					...(before.error ? { error: before.error } : {}),
+				};
 			}
 			return { ...host, status: "connecting" };
-		}));
+		})));
 		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
 	}, [attempt, cloudBaseUrl, accountId]);
 

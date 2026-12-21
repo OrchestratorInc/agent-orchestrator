@@ -81,6 +81,38 @@ describe("cloud funnel event allowlist", () => {
 		});
 	});
 
+	it("records where Plans was opened from, from a fixed list", async () => {
+		const event = "ao.renderer.cloud_upgrade_viewed";
+		for (const source of ["settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return"]) {
+			expect(await sanitizeRendererProperties(event, { source })).toEqual({ source });
+		}
+		expect(await sanitizeRendererProperties(event, { source: "/Users/me/plan.md" })).toEqual({ source: "other" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_started", { plan: "starter", source: "free_cloud_used" })).toEqual({ plan: "starter", source: "free_cloud_used" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "starter", source: "an email" })).toEqual({ plan: "starter", source: "other" });
+	});
+
+	it("keeps the free hour's events to their fixed values", async () => {
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_free_card_shown", { reason: "paused", manager: true, move_here: false, org: "Acme" })).toEqual({
+			reason: "paused", manager: true, move_here: false,
+		});
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_free_card_shown", { reason: "because", manager: "yes" })).toEqual({ reason: "other" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_trial_started_from_free", { plan: "starter", interval: "month", duration_ms: 42.4, email: "a@b.c" })).toEqual({
+			plan: "starter", interval: "month", duration_ms: 42,
+		});
+	});
+
+	it("keeps the placement step's variant, badge and choice", async () => {
+		const context = { variant: "benefit", badge: "free", signed_in: false };
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_shown", { ...context, path: "/Users/me/repo" })).toEqual(context);
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_chosen", { ...context, placement: "cloud" })).toEqual({ ...context, placement: "cloud" });
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_backed_out", { variant: "control", badge: "none", signed_in: true })).toEqual({
+			variant: "control", badge: "none", signed_in: true,
+		});
+		expect(await sanitizeRendererProperties("ao.renderer.project_placement_chosen", { variant: "x", badge: "pro", placement: "mars" })).toEqual({
+			variant: "other", badge: "other", placement: "other",
+		});
+	});
+
 	it("keeps only a well-formed website visitor id on the visit link event", async () => {
 		const event = "ao.renderer.cloud_web_visitor_link_requested";
 		const visitor = "019a3f5e-8c2b-7d41-b6f0-3e2d1c0b9a87";

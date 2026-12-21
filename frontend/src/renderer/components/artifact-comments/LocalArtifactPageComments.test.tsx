@@ -6,7 +6,7 @@ import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { fileAnnotationKey, type ActiveFileAnnotationTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
-import { LocalArtifactPageComments } from "./LocalArtifactPageComments";
+import { frameScale, LocalArtifactPageComments } from "./LocalArtifactPageComments";
 
 const key = artifactCommentsKey("sess-page", "page.html");
 
@@ -118,10 +118,14 @@ describe("LocalArtifactPageComments", () => {
 			);
 		}
 		render(<Stateful />);
+		const post = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		const pending = () => (post.mock.calls.at(-1)?.[0] as { params: { comments: { pending?: string | null } } }).params.comments.pending;
 		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(pending()).toBeNull();
 		const heading = { path: "page.html", side: "file" as const, surface: "focused" as const, quote: "What happened" };
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
 		expect(begin).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(pending()).toBe("What happened"));
 		drafts[fileAnnotationKey(heading)] = "Rename it";
 		// The same element again: its written box stays open, not toggled shut.
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
@@ -139,5 +143,52 @@ describe("LocalArtifactPageComments", () => {
 		const before = box().style.top;
 		fromPage("ao/commentPickRect", { rect: { x: 10, y: 100, w: 200, h: 24 } });
 		await waitFor(() => expect(box().style.top).not.toBe(before));
+
+		// Picking an earlier written box's text again brings that box back, so the page tints what the box is on; both drafts stay.
+		drafts[fileAnnotationKey({ ...heading, quote: "Next steps" })] = "Add owners";
+		fromPage("ao/commentPick", { text: "Open questions", tag: "h2", rect: { x: 10, y: 500, w: 200, h: 24 } });
+		await waitFor(() => expect(pending()).toBe("Open questions"));
+		await userEvent.type(screen.getAllByRole("textbox").at(-1)!, "Who decides?");
+		const calls = begin.mock.calls.length;
+		fromPage("ao/commentPick", { text: "Next steps", tag: "h2", rect: { x: 10, y: 400, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(calls);
+		await waitFor(() => expect(pending()).toBe("Next steps"));
+		expect(drafts[fileAnnotationKey({ ...heading, quote: "Open questions" })]).toBe("Who decides?");
+		// The box brought back takes the caret.
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+
+		// An image's box shown again after another image's box closes stays put: the page still follows the other image.
+		await userEvent.keyboard("{Escape}");
+		fromPage("ao/commentPick", { text: "", name: "Chart A", tag: "img", rect: { x: 10, y: 600, w: 200, h: 100 } });
+		await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+		await userEvent.type(screen.getByRole("textbox"), "Axis");
+		act(() => screen.getByRole("textbox").blur());
+		fromPage("ao/commentPick", { text: "", name: "Chart B", tag: "img", rect: { x: 10, y: 900, w: 200, h: 100 } });
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+		expect(screen.getByRole("textbox")).toHaveValue("");
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("Axis"));
+		const shown = box().style.top;
+		fromPage("ao/commentPickRect", { rect: { x: 10, y: 50, w: 200, h: 100 } });
+		expect(box().style.top).toBe(shown);
+	});
+});
+
+describe("frameScale", () => {
+	const frameOf = (offsetWidth: number) => {
+		const frame = document.createElement("iframe");
+		Object.defineProperty(frame, "offsetWidth", { configurable: true, value: offsetWidth });
+		return frame;
+	};
+
+	it("is the frame's drawn width over its layout width, as a Cloud page's zoomed frame is drawn", () => {
+		expect(frameScale(frameOf(500), new DOMRect(0, 0, 750, 400))).toBe(1.5);
+		expect(frameScale(frameOf(800), new DOMRect(0, 0, 400, 300))).toBe(0.5);
+	});
+
+	it("is 1 for an unscaled or unlaid-out frame", () => {
+		expect(frameScale(frameOf(600), new DOMRect(0, 0, 600, 400))).toBe(1);
+		expect(frameScale(frameOf(0), new DOMRect(0, 0, 600, 400))).toBe(1);
+		expect(frameScale(frameOf(600), new DOMRect(0, 0, 0, 0))).toBe(1);
 	});
 });

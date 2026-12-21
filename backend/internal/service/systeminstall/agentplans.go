@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -168,7 +170,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			}
 			plans = []Plan{plan}
 		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")}
+			plan := s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")
+			if plan.Script != nil {
+				plan.Script.Env = []string{"CONFIGURE=false"}
+			}
+			plans = []Plan{plan}
 		default:
 			plans = []Plan{manualPlan(target, "Goose publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
 		}
@@ -368,11 +374,11 @@ func (s requestPlanner) resolveAgentMethod(target Target, method string, operati
 			continue
 		}
 		if plan.Unsupported {
-			return Plan{}, fmt.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
+			return Plan{}, errors.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
 		}
 		return plan, nil
 	}
-	return Plan{}, fmt.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
+	return Plan{}, errors.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
 }
 
 func (s requestPlanner) planPiOfficialInstaller() Plan {

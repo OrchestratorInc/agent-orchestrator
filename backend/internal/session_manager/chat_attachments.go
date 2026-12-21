@@ -4,11 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -49,7 +48,7 @@ func (m *Manager) stageAttachments(
 
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", id, err)
+		return nil, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return nil, ports.ErrSessionNotFound
@@ -60,12 +59,12 @@ func (m *Manager) stageAttachments(
 	// completeAsyncChatSpawn materializes it as soon as the worktree exists.
 	provisioning := rec.ProvisionState.IsProvisioning()
 	if rec.Metadata.WorkspacePath == "" && !provisioning {
-		return nil, fmt.Errorf("session %s has no workspace", id)
+		return nil, errors.Errorf("session %s has no workspace", id)
 	}
 	if rec.Metadata.WorkspacePath != "" {
 		// Establish the git guard before any attachment becomes visible to git.
 		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
-			return nil, fmt.Errorf("exclude attachments: %w", err)
+			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
 	}
 
@@ -79,7 +78,7 @@ func (m *Manager) stageAttachments(
 		for attempt := 0; attempt < 8; attempt++ {
 			suffix, err := m.attachmentSuffix()
 			if err != nil {
-				return nil, fmt.Errorf("name attachment %d: %w", i+1, err)
+				return nil, errors.Errorf("name attachment %d: %w", i+1, err)
 			}
 			name = "attachment-" + suffix + ext
 			if rec.Metadata.WorkspacePath == "" {
@@ -91,19 +90,19 @@ func (m *Manager) stageAttachments(
 				break
 			}
 			if !errors.Is(err, attachmentstore.ErrExists) {
-				return nil, fmt.Errorf("write attachment %d: %w", i+1, err)
+				return nil, errors.Errorf("write attachment %d: %w", i+1, err)
 			}
 			name = ""
 		}
 		if name == "" {
-			return nil, fmt.Errorf("write attachment %d: could not allocate a unique name", i+1)
+			return nil, errors.Errorf("write attachment %d: could not allocate a unique name", i+1)
 		}
 		if draft {
 			if leases, ok := m.chatAttachmentLeases(); ok {
 				if err := leases.LeaseChatAttachment(ctx, id, name, m.clock()); err != nil {
 					// Unleased, the file would outlive the draft that dropped it.
 					m.rollbackUnleasedAttachment(ctx, leases, id, rec.Metadata.WorkspacePath, name)
-					return nil, fmt.Errorf("lease attachment %d: %w", i+1, err)
+					return nil, errors.Errorf("lease attachment %d: %w", i+1, err)
 				}
 			}
 		}
@@ -115,17 +114,17 @@ func (m *Manager) stageAttachments(
 		// these files now; otherwise the spawn's post-publication replay will.
 		latest, ok, err := m.store.GetSession(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("get %s after staging: %w", id, err)
+			return nil, errors.Errorf("get %s after staging: %w", id, err)
 		}
 		if !ok || latest.Metadata.WorkspacePath == "" {
 			return refs, nil
 		}
 		rec = latest
 		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
-			return nil, fmt.Errorf("exclude attachments: %w", err)
+			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
 		if _, err := m.attachments.MaterializeWorkspace(ctx, id, rec.Metadata.WorkspacePath, nil); err != nil {
-			return nil, fmt.Errorf("materialize staged attachments: %w", err)
+			return nil, errors.Errorf("materialize staged attachments: %w", err)
 		}
 	}
 	return refs, nil

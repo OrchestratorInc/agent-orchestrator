@@ -1,11 +1,12 @@
 package agyacp
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // serverAgentName is the agentInfo.name Google's Antigravity ACP server reports.
@@ -35,7 +36,7 @@ func validateInitialize(init acpsdk.InitializeResponse) error {
 	if isCLIServer(init) {
 		installed, ok := parseVersion(init.AgentInfo.Version)
 		if !ok || installed.less(mustVersion(minimumCLIACPVersion)) {
-			return fmt.Errorf("agy acp %q is older than AO's tested minimum %s",
+			return errors.Errorf("agy acp %q is older than AO's tested minimum %s",
 				init.AgentInfo.Version, minimumCLIACPVersion)
 		}
 		return nil
@@ -45,16 +46,16 @@ func validateInitialize(init acpsdk.InitializeResponse) error {
 		if init.AgentInfo != nil {
 			name = init.AgentInfo.Name
 		}
-		return fmt.Errorf("expected the %s server or agy acp, got agent %q", serverAgentName, name)
+		return errors.Errorf("expected the %s server or agy acp, got agent %q", serverAgentName, name)
 	}
 	installed, ok := parseVersion(init.AgentInfo.Version)
 	if !ok {
-		return fmt.Errorf("unrecognized %s version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized %s version %q (Orchestrator requires %s or newer)",
 			serverAgentName, init.AgentInfo.Version, minimumServerVersion)
 	}
 	minimum, _ := parseVersion(minimumServerVersion)
 	if installed.less(minimum) {
-		return fmt.Errorf("%s %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("%s %s is older than Orchestrator's tested minimum %s",
 			serverAgentName, init.AgentInfo.Version, minimumServerVersion)
 	}
 	return nil
