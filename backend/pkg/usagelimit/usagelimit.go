@@ -310,7 +310,7 @@ func isQuotedProse(text string) bool {
 	return strings.HasPrefix(lower, "the tool says ") || strings.HasPrefix(lower, "i hit ")
 }
 
-func stopLimitWithReset(reason, text string, parsed *time.Time, failedAt *time.Time) StopLimit {
+func stopLimitWithReset(reason, text string, parsed, failedAt *time.Time) StopLimit {
 	out := StopLimit{Reason: reason, ResetsAt: parsed}
 	if out.ResetsAt == nil {
 		out.ResetsAt = resetAt(text, failedAt)

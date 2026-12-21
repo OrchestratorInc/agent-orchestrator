@@ -87,7 +87,7 @@ func (p *Plugin) DetectTerminalUsageLimit(output string, observedAt time.Time) (
 }
 
 func isComposerRule(line string) bool {
-	if len(line) == 0 {
+	if line == "" {
 		return false
 	}
 	count := 0
