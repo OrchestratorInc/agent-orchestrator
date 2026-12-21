@@ -1445,14 +1445,6 @@ function AttachedTerminal({
 		};
 	}, [terminal, handleId, attach, attachSession?.id]);
 
-	if (initFailed) {
-		return (
-			<div className="terminal-surface grid h-full place-items-center p-4 font-mono text-xs text-muted-foreground">
-				{t("terminal.initFailed")}
-			</div>
-		);
-	}
-
 	// A cloud pane that hit the connect-failure breaker (ticket minted but the
 	// WebSocket kept failing) shows a dedicated retryable overlay instead of the
 	// generic banner. Any other error (PTY crash, pane error) keeps the banner.
@@ -1558,6 +1550,14 @@ function AttachedTerminal({
 	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" &&
 		(sessionAgentExited(session) || (!isSessionActive && !sharedCloudSession));
 	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+
+	if (initFailed) {
+		return (
+			<div className="terminal-surface grid h-full place-items-center p-4 font-mono text-xs text-muted-foreground">
+				{t("terminal.initFailed")}
+			</div>
+		);
+	}
 
 	return (
 		<div className="terminal-surface flex h-full min-h-0 flex-col" data-telemetry-surface="terminal" data-testid="session-terminal">
