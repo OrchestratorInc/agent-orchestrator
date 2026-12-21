@@ -39,11 +39,11 @@ type FollowUps struct {
 	now     func() time.Time
 	created func()
 	// prWatching is set while something looks at watched PRs; without it a PR watch would never fire, so none is set.
-	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef) (string, error)]
+	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)]
 }
 
 // SetPRWatching says whether watched PRs are looked at.
-func (s *FollowUps) SetPRWatching(baseline func(context.Context, domain.PRWatchRef) (string, error)) {
+func (s *FollowUps) SetPRWatching(baseline func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)) {
 	s.prWatching.Store(&baseline)
 }
 
@@ -189,8 +189,9 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 	if baseline == nil || *baseline == nil {
 		return apierr.Conflict("PR_WATCH_UNAVAILABLE", "PRs can't be watched now: Orchestrator is not connected to GitHub on this computer, or PR watching is off. Use a timer instead", nil)
 	}
-	if event == domain.PRWatchNewCommits || event == domain.PRWatchAddressed {
-		f.PRSeen, err = (*baseline)(ctx, ref)
+	// What the PR looks like now is what the watch compares with, so a change made before the first look still counts.
+	if event == domain.PRWatchNewCommits || event == domain.PRWatchAddressed || event == domain.PRWatchReviewRequested {
+		f.PRSeen, err = (*baseline)(ctx, ref, event)
 		if err != nil {
 			return apierr.Conflict("PR_WATCH_UNAVAILABLE", "Could not read the initial PR state. Try again later. "+err.Error(), nil)
 		}

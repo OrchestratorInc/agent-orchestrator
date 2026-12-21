@@ -372,7 +372,9 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 		if _, err := svc.Create(f.ctx, in); !errors.As(err, &api) || api.Code != "PR_WATCH_UNAVAILABLE" {
 			t.Fatalf("watcher unavailable: %v", err)
 		}
-		svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return `{"looked":true}`, nil })
+		svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) {
+			return `{"looked":true}`, nil
+		})
 		watch, err := svc.Create(f.ctx, in)
 		if err != nil {
 			t.Fatal(err)
@@ -422,7 +424,7 @@ func TestPRWatchConcurrentAdmission(t *testing.T) {
 		c.Identity = &domain.OrchestratorIdentity{PRWatch: true, PRWatchLimit: domain.MaxWatchedPRs}
 	})
 	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
 	in := CreateFollowUpInput{SessionID: f.orchestratorID(), State: "closed", Instruction: "Check merge"}
 	create := func(pr string) error { req := in; req.PR = pr; _, err := svc.Create(f.ctx, req); return err }
 	race := func(a, b, code string) {
@@ -452,7 +454,7 @@ func TestPRWatchOrchestratorLimit(t *testing.T) {
 	f := newFlow(t)
 	f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &domain.OrchestratorIdentity{PRWatch: true} })
 	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
 	create := func(pr, state string) error {
 		_, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: pr, State: state, Instruction: "Check it"})
 		return err
@@ -496,7 +498,7 @@ func TestPRWatchLimitsCountWatchesThatFiredButAreNotDelivered(t *testing.T) {
 		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true, PRWatchLimit: 1}
 	})
 	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
 	in := CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"}
 	watch, err := svc.Create(f.ctx, in)
 	if err != nil {
@@ -522,7 +524,7 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 	identity := domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
 	f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
 	svc := f.followUps()
-	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
 	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"})
 	if err != nil {
 		t.Fatal(err)
@@ -550,5 +552,35 @@ func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
 	}
 	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
 		t.Fatalf("watch = %s after PR Watch was turned off, want canceled", got.Status)
+	}
+}
+
+func TestANewObjectiveOrArchivingEndsTheWatches(t *testing.T) {
+	for _, how := range []string{"new objective", "archive"} {
+		t.Run(how, func(t *testing.T) {
+			f := newFlow(t)
+			identity := domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+			f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
+			svc := f.followUps()
+			svc.SetPRWatching(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error) { return "", nil })
+			watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if how == "archive" {
+				if ok, err := f.store.ArchiveProject(f.ctx, "proj", f.now); err != nil || !ok {
+					t.Fatalf("archive = %v, %v", ok, err)
+				}
+			} else {
+				// One change that keeps PR Watch on but is for another objective.
+				identity.Objective = "Cut cloud costs"
+				if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
+				t.Fatalf("watch = %s, want canceled", got.Status)
+			}
+		})
 	}
 }

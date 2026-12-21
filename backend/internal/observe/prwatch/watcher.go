@@ -93,6 +93,9 @@ type seen struct {
 	Misses     int       `json:"misses,omitempty"`
 	// Looked is set once the PR was read, so the rest is something to compare with.
 	Looked bool `json:"looked,omitempty"`
+	// SawOpen is set once one of the user's threads was seen unanswered after the watch was set. Until then threads
+	// answered before it cannot end an addressed watch.
+	SawOpen bool `json:"sawOpen,omitempty"`
 	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
 	NoChecks   string    `json:"noChecks,omitempty"`
 	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
@@ -146,8 +149,9 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// Baseline snapshots change-sensitive fields before a watch is accepted.
-func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, error) {
+// Baseline snapshots change-sensitive fields before a watch is accepted. For an addressed watch it also reads the first
+// page of review threads, so comments the user just left count even if the author answers them before the first look.
+func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event domain.FollowUpEvent) (string, error) {
 	now := w.d.Now().UTC()
 	if !w.allowed(ctx, now, 1) {
 		return "", errors.New("PR watching is temporarily paused")
@@ -166,7 +170,17 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, 
 	if pr.Read != ports.WatchedPRFound || pr.HeadSHA == "" {
 		return "", errors.New("GitHub did not return the PR head")
 	}
-	data, err := json.Marshal(seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID})
+	base := seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID}
+	if event == domain.PRWatchAddressed && w.allowed(ctx, now, 1) {
+		// Without this read the watch still works: it waits until a poll sees an unanswered thread.
+		if threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, ""); err != nil {
+			w.pause(err, now)
+		} else {
+			w.count(cost, now)
+			base.SawOpen = threads[ref.Key()].Open() > 0
+		}
+	}
+	data, err := json.Marshal(base)
 	return string(data), err
 }
 
@@ -441,6 +455,9 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 	}
 	// A request that was withdrawn and made again counts as new, so its absence is stored too.
 	f.seen.Looked, f.seen.ReviewRequest = true, pr.ReviewRequestID
+	if threadsRead && threads.Open() > 0 {
+		f.seen.SawOpen = true
+	}
 	if threadsRead && !threads.Partial {
 		f.seen.ThreadsFor, f.seen.ThreadsAt = pr.UpdatedAt, now
 	}
@@ -471,7 +488,9 @@ func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threa
 		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
 			return "The user's review was requested again."
 		}
-		if threadsRead && !threads.Partial && threads.Mine > 0 && threads.Open() == 0 {
+		// Only threads seen open since the watch was set can be answered for it: a review without new line comments on
+		// a PR whose earlier threads are answered waits for the next request.
+		if before.SawOpen && threadsRead && !threads.Partial && threads.Mine > 0 && threads.Open() == 0 {
 			var how []string
 			for _, part := range []struct {
 				count int

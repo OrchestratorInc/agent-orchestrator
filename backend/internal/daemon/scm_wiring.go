@@ -81,7 +81,7 @@ type prWatchWiring struct {
 	enabled func(context.Context) bool
 	matched func()
 	// watching is told that watched PRs are looked at from now on.
-	watching func(func(context.Context, domain.PRWatchRef) (string, error))
+	watching func(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error))
 }
 
 func newGitHubSCMProvider(logger *slog.Logger) (*scmgithub.Provider, error) {

@@ -1226,7 +1226,11 @@ func (s *Service) spawnOrchestratorLocked(
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
 	}
-	s.greetOrchestrator(ctx, project, sess, greet)
+	// Only a new orchestrator's first chat is greeted here; a clean start or a
+	// replacement chat already has its objective in the prompt.
+	if greet {
+		s.greetOrchestrator(ctx, project, sess, true)
+	}
 	return sess, nil
 }
 

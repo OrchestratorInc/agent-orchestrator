@@ -78,8 +78,9 @@ user's GitHub account can see. `<pr-event>` is:
 
 - `addressed`: every review comment the user started is replied to, resolved or
   outdated, or their review is requested again. Set it after a review was
-  posted. For a review without line comments only the new request counts, so
-  use `new_commits` there if you want to look at the next push.
+  posted. Only comments still open when you set it, or opened later, count:
+  for a review without line comments only the new request counts, so use
+  `new_commits` there if you want to look at the next push.
 - `review_requested`: the user's own review is requested (not a team's) after
   you set the watch. A request already open then does not count; check for one
   yourself first.

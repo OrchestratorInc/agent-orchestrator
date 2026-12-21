@@ -262,10 +262,11 @@ func TestWatchingGivesWayToWorkers(t *testing.T) {
 
 func TestPRWatchCreationBaseline(t *testing.T) {
 	ref, _ := domain.ParsePRWatchRef("acme/web#1")
-	for _, event := range []domain.FollowUpEvent{domain.PRWatchNewCommits, domain.PRWatchAddressed} {
+	// Each change lands between creating the watch and its first look.
+	for _, event := range []domain.FollowUpEvent{domain.PRWatchNewCommits, domain.PRWatchAddressed, domain.PRWatchReviewRequested} {
 		f := newFixture(t)
 		f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "old", ReviewRequestID: "old"}
-		baseline, err := f.watcher.Baseline(t.Context(), ref)
+		baseline, err := f.watcher.Baseline(t.Context(), ref, event)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,6 +284,8 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	const key = "acme/web#1"
 	f := newFixture(t)
 	f.watch("w", key, domain.PRWatchAddressed)
+	// The user's comments were open when the watch was set.
+	f.store.find("w").PRSeen = `{"looked":true,"head":"a","sawOpen":true}`
 	f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
 	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
 	f.provider.earlier = ports.WatchedPRThreads{key: {Read: 1, Total: 101, Mine: 1, Replied: 1}}
@@ -290,7 +293,7 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	f.pass(0)
 	f.pass(Interval)
 	ref, _ := domain.ParsePRWatchRef(key)
-	if _, err := f.watcher.Baseline(t.Context(), ref); err == nil {
+	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err == nil {
 		t.Fatal("accepted baseline beyond budget")
 	}
 	if len(f.provider.batches) != 1 || f.provider.threadReads != 1 || f.matched != 0 {
@@ -307,6 +310,8 @@ func TestPRWatchMultiPageThreadsMustAgreeTwice(t *testing.T) {
 	const key = "acme/web#1"
 	f := newFixture(t)
 	f.watch("w", key, domain.PRWatchAddressed)
+	// The user's comments were open when the watch was set.
+	f.store.find("w").PRSeen = `{"looked":true,"head":"a","sawOpen":true}`
 	f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
 	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
 	f.provider.earlier = ports.WatchedPRThreads{key: {Read: 1, Total: 101, Mine: 1, Replied: 1}}
@@ -334,7 +339,7 @@ func TestPRWatchKeepsWhatWasReadWhenACheckPageFails(t *testing.T) {
 	f := newFixture(t)
 	f.provider.pageErr = errors.New("502 on a check page")
 	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "head", ReviewRequestID: "req"}
-	baseline, err := f.watcher.Baseline(t.Context(), ref)
+	baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits)
 	if err != nil || !strings.Contains(baseline, `"head":"head"`) {
 		t.Fatalf("baseline = %q, %v; want the head read before the failed page", baseline, err)
 	}
@@ -377,7 +382,7 @@ func TestABaselineDoesNotWaitForAPass(t *testing.T) {
 	f.watcher.passMu.Lock()
 	defer f.watcher.passMu.Unlock()
 	done := make(chan error, 1)
-	go func() { _, err := f.watcher.Baseline(t.Context(), ref); done <- err }()
+	go func() { _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); done <- err }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -386,4 +391,50 @@ func TestABaselineDoesNotWaitForAPass(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("a new watch waited for a running pass")
 	}
+}
+
+func TestAddressedFiresOnlyForThreadsOpenSinceTheWatch(t *testing.T) {
+	const key = "acme/web#1"
+	ref, _ := domain.ParsePRWatchRef(key)
+	answered := ports.WatchedThreads{Read: 2, Total: 2, Mine: 2, Resolved: 2}
+	t.Run("earlier threads already answered", func(t *testing.T) {
+		// A second review without line comments, on a PR whose first-round threads are resolved.
+		f := newFixture(t)
+		f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+		f.provider.threads[key] = answered
+		baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.watch("w", key, domain.PRWatchAddressed)
+		f.store.find("w").PRSeen = baseline
+		f.pass(0)
+		f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "2"}
+		f.pass(Interval)
+		if f.matched != 0 {
+			t.Fatalf("woken for a review nobody answered: %q", f.store.find("w").Outcome)
+		}
+		f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "3", ReviewRequestID: "again"}
+		f.pass(Interval)
+		if f.matched != 1 || f.store.find("w").Outcome != "The user's review was requested again." {
+			t.Fatalf("outcome = %q", f.store.find("w").Outcome)
+		}
+	})
+	t.Run("answered before the first look", func(t *testing.T) {
+		f := newFixture(t)
+		f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+		f.provider.threads[key] = ports.WatchedThreads{Read: 2, Total: 2, Mine: 2}
+		baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.watch("w", key, domain.PRWatchAddressed)
+		f.store.find("w").PRSeen = baseline
+		f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "2"}
+		f.provider.threads[key] = answered
+		f.pass(0)
+		if f.matched != 1 || !strings.Contains(f.store.find("w").Outcome, "2 resolved") {
+			t.Fatalf("missed comments answered before the first look: %q", f.store.find("w").Outcome)
+		}
+	})
 }
