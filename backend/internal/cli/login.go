@@ -23,7 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
-// The AuthKit client the desktop signs in with. It is public configuration.
+// The production AuthKit client. It is public configuration.
 // Release builds stamp the desktop's VITE_WORKOS_CLIENT_ID here (see
 // frontend/scripts/build-daemon.mjs) so the CLI signs in to the same WorkOS
 // environment, and so the same AO account, as the desktop it ships with.
