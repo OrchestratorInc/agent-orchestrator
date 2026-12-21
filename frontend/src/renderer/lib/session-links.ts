@@ -62,7 +62,12 @@ export function cloudSessionWebLink(projectId: string, sessionId: string, orgId:
 	return `${WEB_SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
 }
 
-/** The web page that opens a Cloud project in the app; it grants nothing, so it opens only for people with access. */
+/**
+ * The web page that opens a Cloud project in the app; it grants nothing, so it
+ * opens only for people with access. `org` names the owning organization, as in
+ * session links; the app doesn't read it yet and finds projects shared from
+ * another organization in the shared list instead.
+ */
 export function cloudProjectWebLink(projectId: string, orgId: string): string {
 	return `${WEB_PROJECT_LINK_PREFIX}${encodeURIComponent(projectId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
 }

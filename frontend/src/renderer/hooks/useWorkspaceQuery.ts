@@ -713,26 +713,26 @@ export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: stri
 /**
  * The projects opened by link that this read of the list left out, each read
  * again so it carries what was saved since. One gone or no longer shared is
- * forgotten; one that can't be read now keeps what was read before.
+ * forgotten; one that can't be read now keeps what was read before. Reads land
+ * in the live registry, so a project opened by link meanwhile stays listed.
  */
 async function readLinkedCloudProjects(client: CloudCpClient, key: string, orgId: string, fetched: readonly CloudCpProject[]): Promise<CloudCpProject[]> {
 	const retained = linkedCloudProjects.get(key);
 	if (!retained) return [];
-	const missing = [...retained.values()].filter((project) => !fetched.some((other) => other.id === project.id));
-	const read = await Promise.all(missing.map(async (project) => {
+	const listed = new Map(fetched.map((project) => [project.id, project]));
+	for (const id of retained.keys()) {
+		const seen = listed.get(id);
+		if (seen) retained.set(id, seen);
+	}
+	await Promise.all([...retained.values()].filter((project) => !listed.has(project.id)).map(async (project) => {
 		try {
 			const { project: fresh } = await client.getProject(orgId, project.id);
-			retained.set(fresh.id, fresh);
-			return fresh;
+			linkedCloudProjects.get(key)?.set(fresh.id, fresh);
 		} catch (error) {
-			if (error instanceof CloudCpError && (error.status === 404 || error.status === 403)) {
-				retained.delete(project.id);
-				return undefined;
-			}
-			return project;
+			if (error instanceof CloudCpError && (error.status === 404 || error.status === 403)) linkedCloudProjects.get(key)?.delete(project.id);
 		}
 	}));
-	return read.filter((project): project is CloudCpProject => project !== undefined);
+	return [...(linkedCloudProjects.get(key)?.values() ?? [])].filter((project) => !listed.has(project.id));
 }
 
 /** Forgets the projects opened by link; tests start from none. */

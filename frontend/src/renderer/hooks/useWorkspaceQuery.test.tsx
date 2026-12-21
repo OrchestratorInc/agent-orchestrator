@@ -1145,6 +1145,33 @@ describe("cloud projects made elsewhere", () => {
 		forgetLinkedCloudProjects();
 	});
 
+	it("keeps a project opened by link while the list re-reads another, and keeps each read for later", async () => {
+		forgetLinkedCloudProjects();
+		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: true } });
+		const { queryClient, Wrapper } = clientWrapper();
+		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper: Wrapper });
+		await waitFor(() => expect(result.current.data?.some((workspace) => workspace.id === "cp-1")).toBe(true));
+		const key = [...cloudProjectsQueryKey, "https://cp.example.com", "org-1"];
+		const ids = () => queryClient.getQueryData<Array<{ id: string }>>(key)?.map((project) => project.id);
+
+		retainLinkedCloudProject(queryClient, "https://cp.example.com", "guest-user", "org-1", cloudProject("cp-far", "page-two"));
+		let answer: (value: unknown) => void = () => undefined;
+		getProjectMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const refresh = queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
+		await waitFor(() => expect(getProjectMock).toHaveBeenCalledWith("org-1", "cp-far"));
+		retainLinkedCloudProject(queryClient, "https://cp.example.com", "guest-user", "org-1", cloudProject("cp-next", "opened-meanwhile"));
+		answer({ project: { ...cloudProject("cp-far", "page-two"), config: { defaultHarness: "codex" } } });
+		await refresh;
+		expect(ids()).toEqual(["cp-1", "cp-far", "cp-next"]);
+
+		// The fresh read is what a later read that can't reach the project falls back on.
+		getProjectMock.mockRejectedValue(new CloudCpError("unavailable", { status: 503 }));
+		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
+		const far = queryClient.getQueryData<Array<{ id: string; config?: unknown }>>(key)?.find((project) => project.id === "cp-far");
+		expect(far?.config).toEqual({ defaultHarness: "codex" });
+		forgetLinkedCloudProjects();
+	});
+
 	it("refetches the project list when a session lookup finds a session of an unknown project", async () => {
 		// A session opened straight from a link or right after the API made it.
 		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: false } });
