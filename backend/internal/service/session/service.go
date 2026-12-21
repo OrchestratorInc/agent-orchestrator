@@ -314,6 +314,7 @@ type Service struct {
 	githubIdentity         ports.ScopedIdentityResolver
 	titleRefinementSlots   chan struct{}
 	titleRefinementDelay   time.Duration
+	onTitleRefinementDelay func()
 	titleRefinementMu      sync.Mutex
 	titleRefinementCancels map[domain.SessionID]context.CancelFunc
 	// outputTypeReconciler lets ClaimPR persist the pr OutputType immediately

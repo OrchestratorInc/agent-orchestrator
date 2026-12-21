@@ -454,6 +454,8 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 	if svc.titleRefinementDelay != defaultDelegatedTaskTitleDelay {
 		t.Fatalf("default delay = %s, want %s", svc.titleRefinementDelay, defaultDelegatedTaskTitleDelay)
 	}
+	waiting := make(chan struct{}, 2)
+	svc.onTitleRefinementDelay = func() { waiting <- struct{}{} }
 	workerDone := make(chan struct{}, 2)
 	svc.runBackground = func(work func()) {
 		go func() {
@@ -466,6 +468,11 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 	started := time.Now()
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first deferred title refinement did not enter delay")
 	}
 	select {
 	case at := <-called:
@@ -484,6 +491,11 @@ func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T)
 	svc.titleRefinementDelay = time.Hour
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Cancel me"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second deferred title refinement did not enter delay")
 	}
 	if occupied := len(svc.titleRefinementSlots); occupied != 0 {
 		t.Fatalf("titleRefinementSlots occupied = %d while sleeping, want 0", occupied)
