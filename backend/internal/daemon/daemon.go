@@ -832,7 +832,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexAccountSwitches:   store,
 		CodexAccounts: codexappserver.NewAccountFactoryWithResolver(func(resolveCtx context.Context) (string, error) {
 			return codexagent.New().ResolveBinary(resolveCtx)
-		}, log),
+		}, agentaccount.CodexSQLiteHome(codexHome), log),
 		CodexOperationGate: codexOperationGate,
 		ModelGate:          claudeModelGate,
 	}
@@ -1463,6 +1463,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			SetBackgroundTaskUsage(sessionmanager.BackgroundTaskUsage)
 		}); ok {
 			wired.SetBackgroundTaskUsage(usageCollector)
+		}
+		if wired, ok := sessMgr.(interface {
+			SetChatUsageRouteRecorder(sessionmanager.ChatUsageRouteRecorder)
+		}); ok {
+			wired.SetChatUsageRouteRecorder(usageCollector)
 		}
 		if wired, ok := sessMgr.(interface {
 			SetUsageFlusher(sessionmanager.UsageFlusher)

@@ -2762,6 +2762,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 			"CHAT_CONFIG_OPTION_INVALID", err.Error(), nil)
 		return
 	}
+	if errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
+		return
+	}
 	if err != nil {
 		writeAttachmentWriteError(w, r, err)
 		return

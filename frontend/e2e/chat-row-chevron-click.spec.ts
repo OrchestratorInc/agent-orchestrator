@@ -123,13 +123,7 @@ test("the chevron opens and closes PR, review and artifact comment lines @T0", a
 		message("artifact", 3, artifactComments),
 	], { developerMode: false });
 
-	await expectChevronToggles(page, page.getByTestId("pull-request-event"));
+	await expectChevronToggles(page, page.getByTestId("pull-request-feedback"));
 	await expectChevronToggles(page, page.getByTestId("review-done-event"));
 	await expectChevronToggles(page, page.getByTestId("artifact-comments-line"));
-});
-
-test("the chevron opens and closes the PR feedback line in Developer Mode @T0", async ({ page }) => {
-	await openConversation(page, [message("ci", 1, ciFailing, "automation")], { developerMode: true });
-
-	await expectChevronToggles(page, page.getByTestId("pull-request-feedback"));
 });
