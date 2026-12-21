@@ -1044,12 +1044,13 @@ retryProjection:
 	// spawn's seeded idle is not a signal, so an early first hook still lands,
 	// and an exited session stays resumable.
 	lateSignal := false
-	if s.Valid && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
+	staleBeforeIdle := !s.Timestamp.IsZero() &&
 		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
-		s.Timestamp.Before(rec.Activity.LastActivityAt) {
+		s.Timestamp.Before(rec.Activity.LastActivityAt)
+	if s.Valid && s.State != domain.ActivityExited && staleBeforeIdle {
 		s.Valid, lateSignal = false, true
 	}
-	if s.SubagentID == "" && !lateSignal {
+	if s.SubagentID == "" && !lateSignal && !staleBeforeIdle {
 		if s.UsageLimit != nil {
 			checkpoint.UsageLimit = s.UsageLimit
 		} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||

@@ -345,6 +345,11 @@ export function SessionCardView({
 			? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
 			: session.status === "working" || session.status === "review_pending"));
 
+	const statusTitle =
+		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable"
+			? (statusPresentation?.title ?? (statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined))
+			: undefined;
+
 	const statusLabel = (
 		<span
 			className={cn(
@@ -358,7 +363,7 @@ export function SessionCardView({
 		>
 			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
 			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
-			<span className="min-w-0 truncate" title={statusPresentation?.title ?? (statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined)}>
+			<span className="min-w-0 truncate" title={statusTitle}>
 				{renderedStatusLabel}
 				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
 			</span>

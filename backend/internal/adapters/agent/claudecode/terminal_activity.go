@@ -74,6 +74,9 @@ func (p *Plugin) DetectTerminalUsageLimit(output string, observedAt time.Time) (
 		if strings.HasPrefix(trimmed, "❯") {
 			break
 		}
+		if strings.HasPrefix(trimmed, "✻") {
+			continue
+		}
 		checked++
 		hasBullet := strings.HasPrefix(trimmed, "⏺")
 		candidate := trimmed

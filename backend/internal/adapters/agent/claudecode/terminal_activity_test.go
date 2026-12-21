@@ -134,4 +134,10 @@ func TestDetectTerminalUsageLimitReads429BannerAboveIdleComposer(t *testing.T) {
 	if got, ok := plugin.DetectTerminalUsageLimit(prose, now); ok {
 		t.Fatalf("assistant prose matched limit %+v, want false", got)
 	}
+
+	withChrome := "⏺ API Error: Request rejected (429) · [1302][Rate limit reached]\n\n✻ Worked for 0s\n\n" + rule + "\n❯\n" + rule + "\n"
+	chromeLimit, ok := plugin.DetectTerminalUsageLimit(withChrome, now)
+	if !ok || chromeLimit.Reason != "Rate limit (429)" {
+		t.Fatalf("banner above completion chrome = (%+v, %v), want Rate limit (429)", chromeLimit, ok)
+	}
 }

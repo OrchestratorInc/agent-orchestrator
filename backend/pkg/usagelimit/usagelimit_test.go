@@ -264,6 +264,11 @@ func TestParseStopLimit(t *testing.T) {
 			resetAt: "2026-12-18T14:54:31Z",
 		},
 		{
+			name:    "incidental rate-limit mention without refusal",
+			message: "retrying after rate-limit handling",
+			wantOK:  false,
+		},
+		{
 			name:    "unrelated 429 number in prose",
 			message: "Fixed issue #429 on line 429",
 			wantOK:  false,
