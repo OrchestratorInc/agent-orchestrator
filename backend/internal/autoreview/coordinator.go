@@ -247,8 +247,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		})
 		return Result{Reason: eval.reasonCode}, nil
 	}
-	if paused := c.pausedTrigger(id, eval.triggerKey); paused != nil {
-		c.recordDecision(id, eval.fingerprint, pausedDecision(paused, c.clock()))
+	if c.publishPausedTrigger(id, eval.triggerKey, eval.fingerprint) {
 		return Result{Reason: "trigger_paused"}, nil
 	}
 	resetGen := c.resetGeneration(id)
@@ -387,13 +386,26 @@ func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
 	}
 }
 
-// pausedTrigger returns the pause in force for id and key, or nil when a start
-// may be attempted. After the cooldown it admits one probe.
-func (c *Coordinator) pausedTrigger(id domain.SessionID, key string) *triggerStreak {
+// publishPausedTrigger records the pause in force for id and key and reports
+// it, or reports false when a start may be attempted. The lookup and the
+// decision share one lock, so a reset cannot be undone by a stale pause.
+func (c *Coordinator) publishPausedTrigger(id domain.SessionID, key, fp string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.pausedTriggerLocked(id, key)
+	paused := c.pausedTriggerLocked(id, key)
+	if paused == nil {
+		return false
+	}
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: pausedDecision(paused, c.clock()), fingerprint: fp, generation: c.generation}
+	return true
 }
+
+// pausedTriggerLocked returns the pause in force for id and key, or nil when a
+// start may be attempted. After the cooldown it admits one probe.
 
 func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *triggerStreak {
 	streak := c.failures[id]
