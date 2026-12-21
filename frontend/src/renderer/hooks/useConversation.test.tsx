@@ -1745,6 +1745,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("look", [{ mimeType: "image/png", path: ".ao/attachments/attachment-a.png" }], "image-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "staged attachment not found",
+			code: "ATTACHMENT_NOT_FOUND",
 		});
 		await expect(result.current.steer("look", [{ mimeType: "image/png", path: ".ao/attachments/attachment-a.png" }], "image-steer-1", true)).rejects.toBeDefined();
 	});
