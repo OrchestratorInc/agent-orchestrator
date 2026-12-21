@@ -14,7 +14,7 @@ For a step-by-step pull-request workflow, see [Handle CI and review feedback](/g
 | --- | --- |
 | Failing CI checks | Sends the failing check names and links to the owning session |
 | Changes requested or unresolved review comments | Sends focused unresolved feedback to the owning session |
-| A comment-only review with a body, or a PR conversation comment | Sends it, with its author and link, to the owning session to address or answer. Comments from bots, from before the session started or AO first saw the PR, from the account the agent posts as (your GitHub login, which is not the PR author on a claimed PR), and that are only a slash command or a mention are skipped; that account's comment-only reviews are sent. An edited comment is sent again, at most twice |
+| A comment-only review with a body, or a PR conversation comment | Sends it, with its author and link, to the owning session to address or answer. Comments from bots, from before the session started or AO first saw the PR, from the account the agent posts as (your GitHub login, which is not the PR author on a claimed PR), and that are only a slash command or a mention with at most one word (`/retest`, `@coderabbitai review`) are skipped; that account's comment-only reviews are sent. An edited comment is sent once more; later edits are not |
 | Merge conflict | Asks the eligible session to rebase and resolve it |
 | PR ready to merge | Creates a durable in-app notification |
 | PR merged or closed | Updates session facts and creates/resolves notifications. A worker with PR-merge termination on is archived once it is no longer in use |
