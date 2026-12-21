@@ -7457,6 +7457,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/task-preparations/{token}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Start the selected agent in a prepared task's worktree before it is sent */
+        put: operations["setTaskAgent"];
+        post?: never;
+        /** Stop the agent started for an unsent task and keep its worktree */
+        delete: operations["stopTaskAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/telemetry/identity": {
         parameters: {
             query?: never;
@@ -13357,6 +13375,19 @@ export interface components {
             from?: string;
             key: string;
             record: components["schemas"]["ShareLinkRecord"];
+        };
+        SetTaskAgentRequest: {
+            accountId?: string;
+            agent?: string;
+            /** @enum {string} */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /** @enum {string} */
+            autoCompactWindow?: "200k" | "500k" | "1m" | "off";
+            effort?: null | string;
+            fastMode?: boolean;
+            /** @enum {string} */
+            mode?: "tui" | "chat";
+            model?: string;
         };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
@@ -43152,6 +43183,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setTaskAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque speculative task-worktree token. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    stopTaskAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque speculative task-worktree token. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Implemented */
             501: {

@@ -42,7 +42,7 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 			// Signed out there is nothing to switch. While sign-in is still being read the
 			// projects can't be listed yet: say so rather than drop the switch.
 			if (!ready) {
-				if (loading) throw new AoError("CLOUD_SIGN_IN_LOADING", "Orchestrator Cloud sign-in is still loading");
+				if (loading) throw new AoError("CLOUD_SIGNIN_LOADING", "Orchestrator Cloud sign-in is still loading");
 				return;
 			}
 			const { data: listed = [], error } = await projects.refetch();

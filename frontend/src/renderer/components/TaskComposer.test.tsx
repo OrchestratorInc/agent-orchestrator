@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
 	post: vi.fn(),
+	put: vi.fn(),
 	remoteGet: vi.fn(),
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
@@ -102,6 +103,7 @@ vi.mock("../lib/api-client", () => ({
 		DELETE: h.delete,
 		GET: h.get,
 		POST: h.post,
+		PUT: h.put,
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
@@ -5177,6 +5179,81 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
 	});
 
+	it("starts the selected agent in the prepared worktree and stops it when the page goes away", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const { unmount } = render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		const agentRoute = ["/api/v1/task-preparations/{token}/agent", expect.objectContaining({ params: { path: { token: "proj-1-7" } } })];
+		await waitFor(() => expect(h.put).toHaveBeenCalledWith(agentRoute[0], expect.objectContaining({
+			params: { path: { token: "proj-1-7" } },
+			body: expect.objectContaining({ agent: "claude-code" }),
+		})));
+		expect(h.put).toHaveBeenCalledTimes(1);
+		unmount();
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentRoute));
+	});
+
+	it("stops the early agent only after a start still in flight has answered", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		let answer!: (value: unknown) => void;
+		h.put.mockReturnValue(new Promise((done) => { answer = done; }));
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/tasks/prepare"
+			? { data: { taskPreparation: "proj-1-7" } }
+			: { data: {} });
+		function Launcher() {
+			const task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		const { unmount } = render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+		unmount();
+		await new Promise((done) => setTimeout(done, 20));
+		const agentStop = ["/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }];
+		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
+		await act(async () => { answer({}); });
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
+	});
+
+	it("stops the early agent when the user picks a branch of their own", async () => {
+		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockResolvedValue({ data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } });
+		h.delete.mockResolvedValue({});
+		h.put.mockResolvedValue({});
+		h.ensureTargetedReadiness.mockResolvedValue({ agents: [] });
+		h.post.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "proj-1-7" } };
+			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "BRANCH_ALREADY_EXISTS", message: "Branch exists" } };
+			return { data: {} };
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await screen.findByText("proj-1-7 ready");
+		await waitFor(() => expect(h.put).toHaveBeenCalled());
+		await act(async () => { await task.launch("Fix it").catch(() => undefined); });
+		const agentStop = ["/api/v1/task-preparations/{token}/agent", { params: { path: { token: "proj-1-7" } } }];
+		expect(h.delete).not.toHaveBeenCalledWith(...agentStop);
+		act(() => { task.errorAction?.input?.onChange("my-branch"); });
+		act(() => { task.errorAction?.onClick(); });
+		await waitFor(() => expect(h.delete).toHaveBeenCalledWith(...agentStop));
+	});
+
 	it("prepares a listed project's worktree before the project read answers", async () => {
 		h.listedProjects.push("proj-1");
 		h.get.mockImplementation(() => new Promise(() => {}));
@@ -5205,13 +5282,13 @@ describe("useTaskLaunch on the new chat page", () => {
 		const first = render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		first.unmount();
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 
 		render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7");
 		const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 		expect(prepares).toHaveLength(1);
-		expect(h.delete).not.toHaveBeenCalled();
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 	});
 
 	it("keeps the newer left worktree when an older request answers late", async () => {
@@ -5283,7 +5360,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			await screen.findByText("proj-1-7");
 			const prepares = h.post.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/tasks/prepare");
 			expect(prepares).toHaveLength(1);
-			expect(h.delete).not.toHaveBeenCalled();
+			expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", expect.anything());
 		} finally {
 			now.mockRestore();
 		}
