@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ type FollowUpStore interface {
 	GetOrchestratorFollowUp(ctx context.Context, id string) (domain.OrchestratorFollowUp, bool, error)
 	ListOrchestratorFollowUps(ctx context.Context, projectID domain.ProjectID) ([]domain.OrchestratorFollowUp, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
+	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 }
 
 // WorkerMessenger sends a message into a worker's conversation.
@@ -36,6 +38,13 @@ type FollowUps struct {
 	tell    WorkerMessenger
 	now     func() time.Time
 	created func()
+	// prWatching is set while something looks at watched PRs; without it a PR watch would never fire, so none is set.
+	prWatching atomic.Pointer[func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)]
+}
+
+// SetPRWatching says whether watched PRs are looked at.
+func (s *FollowUps) SetPRWatching(baseline func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error)) {
+	s.prWatching.Store(&baseline)
 }
 
 // OnCreated calls fn after each follow-up is set, so its time is watched from then on.
@@ -64,6 +73,8 @@ type CreateFollowUpInput struct {
 	Unless      string
 	MaxAttempts int
 	RelatedRef  string
+	// PR makes a watch on a pull request, as owner/repo#12 or its link: State then names a PR event.
+	PR string
 }
 
 // Create sets a follow-up for the calling orchestrator's project.
@@ -72,7 +83,7 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, err
 	}
-	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && (in.State == "" || in.User)) {
+	if in.Timeout < 0 || in.Timeout > MaxFollowUpDelay || (in.Timeout > 0 && (in.State == "" || in.User || in.PR != "")) {
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "A timeout of up to 30 days can only be set on a watch", nil)
 	}
 	instruction := strings.TrimSpace(in.Instruction)
@@ -88,7 +99,11 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		Instruction: instruction, Status: domain.FollowUpOpen, CreatedBySessionID: caller.ID, CreatedAt: now,
 		MaxAttempts: in.MaxAttempts, RelatedRef: strings.TrimSpace(in.RelatedRef),
 	}
-	if in.User {
+	if in.PR != "" {
+		if err := s.prFollowUp(ctx, &f, in); err != nil {
+			return domain.OrchestratorFollowUp{}, err
+		}
+	} else if in.User {
 		if err := userFollowUp(&f, in, now); err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
@@ -123,6 +138,22 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		}
 	}
 	created, err := s.store.CreateOrchestratorFollowUp(ctx, f)
+	if errors.Is(err, domain.ErrDuplicatePRWatch) {
+		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_ALREADY_WATCHED", "Already watching this PR for that event. Cancel the existing watch first to change its instruction", nil)
+	}
+	if errors.Is(err, domain.ErrOrchestratorPRWatchLimit) {
+		limit := domain.DefaultPRWatchLimit
+		if project, ok, _ := s.store.GetProject(ctx, string(f.ProjectID)); ok && project.Config.Identity != nil {
+			limit = project.Config.Identity.PRWatchMax()
+		}
+		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_WATCH_LIMIT_REACHED", fmt.Sprintf("You already watch %d PRs, your limit. "+
+			"Tell the user you watch up to %d PRs at a time and which ones, and ask whether to swap one or watch more. "+
+			"Only if the user asks you to watch more or all of their PRs, raise it with: ao orchestrator set-objective-rules %s --pr-watch-limit <number up to %d, or all>",
+			limit, limit, f.ProjectID, domain.MaxWatchedPRs), nil)
+	}
+	if errors.Is(err, domain.ErrPRWatchLimit) {
+		return domain.OrchestratorFollowUp{}, apierr.Conflict("TOO_MANY_PR_WATCHES", fmt.Sprintf("%d PRs are already being watched. Cancel a watch you no longer need", domain.MaxWatchedPRs), nil)
+	}
 	if err == nil && s.created != nil {
 		defer s.created()
 	}
@@ -135,6 +166,38 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 			"Could not ask the worker to confirm the condition, so the watch was not set: "+err.Error(), nil), closeErr)
 	}
 	return created, nil
+}
+
+// prFollowUp makes f a watch on a pull request.
+func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollowUp, in CreateFollowUpInput) error {
+	ref, ok := domain.ParsePRWatchRef(in.PR)
+	if !ok {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "The PR must look like owner/repo#12 or be its github.com link", nil)
+	}
+	event := domain.FollowUpEvent(in.State)
+	if !domain.ValidPRWatchEvent(event) || in.User || in.WorkerID != "" || in.Delay != 0 || in.Unless != "" || in.MaxAttempts > 1 || in.RelatedRef != "" {
+		return apierr.Invalid("INVALID_FOLLOW_UP", "With --pr, only set --state to addressed, review_requested, new_commits, ci_finished or closed", nil)
+	}
+	project, ok, err := s.store.GetProject(ctx, string(f.ProjectID))
+	if err != nil {
+		return err
+	}
+	if !ok || project.Config.Identity == nil || !project.Config.Identity.PRWatch {
+		return apierr.Conflict("PR_WATCH_NOT_ATTACHED", "You don't have PR watch. If your objective needs it, or the user asked you to watch a PR, attach it with: ao orchestrator set-objective-rules "+string(f.ProjectID)+" --pr-watch on", nil)
+	}
+	baseline := s.prWatching.Load()
+	if baseline == nil || *baseline == nil {
+		return apierr.Conflict("PR_WATCH_UNAVAILABLE", "PRs can't be watched now: Orchestrator is not connected to GitHub on this computer, or PR watching is off. Use a timer instead", nil)
+	}
+	// What the PR looks like now is what the watch compares with, so a change made before the first look still counts.
+	if event == domain.PRWatchNewCommits || event == domain.PRWatchAddressed || event == domain.PRWatchReviewRequested {
+		f.PRSeen, err = (*baseline)(ctx, ref, event)
+		if err != nil {
+			return apierr.Conflict("PR_WATCH_UNAVAILABLE", "Could not read the initial PR state. Try again later. "+err.Error(), nil)
+		}
+	}
+	f.TargetKind, f.Kind, f.FireMode, f.MatchEvent, f.RelatedRef = domain.FollowUpTargetPR, domain.FollowUpEventWatch, domain.FollowUpOnEvent, event, ref.String()
+	return nil
 }
 
 // userFollowUp makes f a follow-up with the user: a timer (--unless makes it a nudge) or a watch on a user event.
@@ -173,7 +236,8 @@ func (s *FollowUps) tellWorker(ctx context.Context, f domain.OrchestratorFollowU
 func WatchRequest(f domain.OrchestratorFollowUp) string {
 	return fmt.Sprintf("The orchestrator asked to be told when: %s\n\n"+
 		"When that is true, run:\nao report --done --follow-up %s --note \"<what happened>\"\n\n"+
-		"Use --follow-up only for this. The request expires in %s.",
+		"Use --follow-up only for this: it answers this request and nothing else, so when your assigned work is complete, "+
+		"also send your usual ao report --done without it. The request expires in %s.",
 		f.Instruction, f.ID, shortDuration(f.DueAt.Sub(f.CreatedAt)))
 }
 
