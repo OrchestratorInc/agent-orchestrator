@@ -9,6 +9,7 @@ import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
@@ -26,6 +27,9 @@ import type { WorkspaceSession } from "../types/workspace";
 export const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
 
 export const MOVE_STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
+
+/** The daemon's refusal when origin turns down the Git credentials of the machine it runs on. */
+const MOVE_ORIGIN_AUTH = "MOVE_ORIGIN_AUTH";
 
 // Stand-ins until the move is seeded (useSessionMove): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
@@ -71,6 +75,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
+	// A remote host's refusals and silence name the host, not "this computer".
+	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
+	const sourceErrorText = (code: string | undefined, message: string): string =>
+		code === MOVE_ORIGIN_AUTH && hostLabel ? t("move.originAuthOnHost", { host: hostLabel }) : message;
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
 	const [error, setError] = useState<MoveError | Error>();
@@ -234,7 +242,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							: !isCloudHarnessConnected(connections.data, harness)
 								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
 								: preview.error
-									? preview.error.message
+									? sourceErrorText(apiErrorCode(preview.error.cause), preview.error.message)
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
 										: newProject?.kind === "token" && !defaultBranch
@@ -274,7 +282,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					moveId,
 					target: { ...target, projectId },
 					...(projectId || !newProject ? {} : { createProject: newProject }),
-					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
+					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
 				{
 					source: clientForSessionHost(sourceHost),
@@ -284,6 +292,8 @@ export function useSessionMove(session: WorkspaceSession) {
 						createdProject.current = id;
 					},
 					cloudRequest,
+					sourceErrorText,
+					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
 					onCreate: ({ request, key, pushed }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
 							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,

@@ -11,7 +11,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatDiffSelectionMessage } from "../../../shared/diff-selection";
 import { formatFileAnnotationMessage, formatFileAnnotationMessages } from "../../../shared/file-annotations";
-import { formatArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
+import { formatArtifactBatchesWithMessage, formatArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
@@ -756,6 +756,22 @@ describe("artifact comments", () => {
 			comments: [{ place: { kind: "described", where: "a region near the right of the image (x 70%, y 40%, 20% × 20%)" }, feedback: "Crop the empty sidebar." }],
 		}), { role: "user", origin: undefined });
 		expect(screen.getByTestId("artifact-comments-line").textContent).not.toMatch(/region/i);
+	});
+
+	it("draws notes sent from the chat box on two files as one line per file", async () => {
+		const formatted = formatArtifactBatchesWithMessage([
+			{ path: "docs/rca-template.html", name: "rca-template.html", comments: [{ place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." }] },
+			{ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "line", line: 4 }, feedback: "Add the recovery time." }, { place: { kind: "file" }, feedback: "Shorter." }] },
+		], "", 100_000);
+		expect(readAutomation(formatted!.message)).toMatchObject({ kind: "artifactComments", batch: { path: "docs/rca-template.html" }, more: [{ path: "notes.md" }] });
+		draw(formatted!.message, { role: "user", origin: undefined });
+		const lines = screen.getAllByTestId("artifact-comments-line");
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toHaveTextContent("1 comment on rca-template.html");
+		expect(lines[1]).toHaveTextContent("2 comments on notes.md");
+		await userEvent.click(within(lines[1]!).getAllByRole("button")[0]!);
+		expect(screen.getByText("Add the recovery time.")).toBeInTheDocument();
+		expect(screen.queryByText("Rename to Impact.")).toBeNull();
 	});
 });
 
