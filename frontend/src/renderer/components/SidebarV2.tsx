@@ -1770,7 +1770,8 @@ function projectItemPropsEqual(previous: ProjectItemProps, next: ProjectItemProp
 	}
 	const a = previous.selection;
 	const b = next.selection;
-	return a.goSession === b.goSession && a.goProject === b.goProject && a.goHome === b.goHome &&
+	return a.highlightedGroup === b.highlightedGroup &&
+		a.goSession === b.goSession && a.goProject === b.goProject && a.goHome === b.goHome &&
 		a.goSettings === b.goSettings && projectSelectionKey(previous.workspace, a) === projectSelectionKey(next.workspace, b);
 }
 

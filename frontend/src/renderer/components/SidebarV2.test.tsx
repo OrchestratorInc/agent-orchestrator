@@ -648,17 +648,20 @@ describe("Sessions view menu (group by, density)", () => {
 		mockParams.projectId = project.id;
 		mockParams.sessionId = session.id;
 		const other = { ...workspace, id: "proj-2", name: "Project Two" };
-		renderSidebar({ workspaces: [project, other], expandedProjectIds: [project.id] });
-		const active = () => document.querySelector("[data-active-project]")?.getAttribute("data-project-id");
+		const third = { ...workspace, id: "proj-3", name: "Project Three" };
+		renderSidebar({ workspaces: [project, other, third], expandedProjectIds: [project.id] });
+		const active = () => Array.from(document.querySelectorAll("[data-active-project]"), (row) => row.getAttribute("data-project-id"));
 		const toggle = screen.getByRole("button", { name: "Toggle Project Two sessions" });
-		expect(active()).toBe(project.id);
+		expect(active()).toEqual([project.id]);
 		await user.click(toggle);
-		expect(active()).toBe(other.id);
+		expect(active()).toEqual([other.id]);
 		await user.click(toggle);
-		expect(active()).toBe(other.id);
+		expect(active()).toEqual([other.id]);
+		await user.click(screen.getByRole("button", { name: "Toggle Project Three sessions" }));
+		expect(active()).toEqual([third.id]);
 		expect(navigateMock).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Open fix login" }));
-		expect(active()).toBe(project.id);
+		expect(active()).toEqual([project.id]);
 	});
 
 	it("keeps a project's menu shown at rest only in the Detailed density", () => {
