@@ -1527,6 +1527,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// sets none for the role (#4898, #5954). A spawn from any session in the
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
+	NoteSpawnHarness(ctx, resolvedHarness)
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions
