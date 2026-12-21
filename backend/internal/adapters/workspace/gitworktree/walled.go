@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
@@ -15,6 +16,13 @@ import (
 const (
 	walledPinPrefix    = "refs/ao/walled/"
 	walledBranchPrefix = "refs/ao/walled-branches/"
+)
+
+// The project's git settings can hold tokens, so the walled repository gets only
+// these, without the login part of a URL.
+var (
+	walledSettings = regexp.MustCompile(`^(remote\..+\.(url|pushurl|fetch|promisor|partialclonefilter)|extensions\.(partialclone|worktreeconfig|objectformat)|core\.(repositoryformatversion|autocrlf|eol|safecrlf|symlinks|filemode|ignorecase|precomposeunicode)|user\.(name|email))$`)
+	urlLogin       = regexp.MustCompile(`(?i)^(https?://)[^/]*@`)
 )
 
 // openWalledRepo returns the walled session's own repository, made on first use.
@@ -88,17 +96,25 @@ func (w *Workspace) openWalledRepo(ctx context.Context, source, root string, cfg
 		return "", err
 	}
 	private := filepath.Join(staged, ".git")
-	for _, name := range []string{"config", filepath.Join("info", "exclude")} {
-		data, err := os.ReadFile(filepath.Join(common, name))
-		if errors.Is(err, os.ErrNotExist) {
+	settings, err := git(source, "config", "--local", "--null", "--list")
+	if err != nil {
+		return "", err
+	}
+	for _, setting := range strings.Split(settings, "\x00") {
+		key, value, _ := strings.Cut(setting, "\n")
+		if !walledSettings.MatchString(key) {
 			continue
 		}
-		if err == nil {
-			err = writeWalledFile(filepath.Join(private, name), data)
+		if _, err := git(staged, "config", "--add", key, urlLogin.ReplaceAllString(value, "$1")); err != nil {
+			return "", err
 		}
-		if err != nil {
-			return "", errors.Errorf("gitworktree: copy project git settings: %w", err)
-		}
+	}
+	exclude, err := os.ReadFile(filepath.Join(common, "info", "exclude"))
+	if err == nil {
+		err = writeWalledFile(filepath.Join(private, "info", "exclude"), exclude)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", errors.Errorf("gitworktree: copy project git settings: %w", err)
 	}
 	for _, path := range []string{filepath.Join(private, "objects", "info", "alternates"), box.Borrowed(root)} {
 		if err := writeWalledFile(path, []byte(objects+"\n")); err != nil {

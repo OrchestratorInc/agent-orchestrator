@@ -9218,7 +9218,8 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent.
+// agent. A walled session gets neither links nor copies, because it could push
+// a file such as .env.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9249,10 +9250,13 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-		return err
+	walled := box.Root(workspacePath) != ""
+	if !walled {
+		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+			return err
+		}
 	}
-	if project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
@@ -23,6 +24,8 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	}
 	ctx := context.Background()
 	runGit(t, git, project, "branch", "ao/fix-login/root")
+	runGit(t, git, project, "config", "http.https://example.com/.extraheader", "Authorization: hunter2")
+	runGit(t, git, project, "remote", "add", "mirror", "https://me:hunter2@example.com/repo.git")
 	refs := func() string {
 		return gitOutput(t, git, project, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes", "refs/tags")
 	}
@@ -41,6 +44,13 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	}
 	if got, want := gitOutput(t, git, info.Path, "remote", "get-url", "origin"), gitOutput(t, git, project, "remote", "get-url", "origin"); got != want {
 		t.Fatalf("origin = %q, want %q", got, want)
+	}
+
+	if got := gitOutput(t, git, info.Path, "remote", "get-url", "mirror"); got != "https://example.com/repo.git" {
+		t.Fatalf("mirror = %q, want it without its login", got)
+	}
+	if settings, err := os.ReadFile(filepath.Join(private, ".git", "config")); err != nil || strings.Contains(string(settings), "hunter2") {
+		t.Fatalf("the project's git secrets reached the wall: %v\n%s", err, settings)
 	}
 
 	writeFile(t, info.Path, "agent.txt", "work\n")
