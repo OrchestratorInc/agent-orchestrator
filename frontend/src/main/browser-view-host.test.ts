@@ -8611,6 +8611,44 @@ describe("browser view host credential fills", () => {
 		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).not.toContain("press");
 	});
 
+	it("refuses waits for text or an element to go while a frame is selected", async () => {
+		const runtime = {
+			runAction: vi.fn(async (_sessionId: string, action: string, args: Record<string, unknown>) => {
+				if (action === "frame" && args.target === "#missing") {
+					throw Object.assign(new Error("Could not find frame for selector"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
+				}
+				return {};
+			}),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const page = setupHost(runtime);
+		await page.host.execute("sess-1", "tabs");
+		const waits = () => vi.mocked(runtime.runAction).mock.calls.filter((call) => call[1] === "wait").length;
+
+		await expect(page.host.execute("sess-1", "frame", { target: "#missing" })).rejects.toThrow("Could not find frame");
+		await page.host.execute("sess-1", "wait", { textGone: "Saving" });
+		expect(waits()).toBe(1);
+
+		await page.host.execute("sess-1", "frame", { target: "#child" });
+		await expect(page.host.execute("sess-1", "wait", { textGone: "Saving" })).rejects.toMatchObject({
+			code: "INVALID_ARGUMENT",
+			message: expect.stringContaining("frame main"),
+		});
+		await expect(page.host.execute("sess-1", "wait", { selectorGone: "#spinner" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		await page.host.execute("sess-1", "wait", { text: "Saved" });
+		expect(waits()).toBe(2);
+
+		await page.host.execute("sess-1", "frame", { target: "main" });
+		await page.host.execute("sess-1", "wait", { textGone: "Saving" });
+		expect(waits()).toBe(3);
+
+		await page.host.execute("sess-1", "frame", { target: "#child" });
+		page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+		await page.host.execute("sess-1", "wait", { selectorGone: "#spinner" });
+		expect(waits()).toBe(4);
+	});
+
 	it("refuses value-testing selectors before any action runs while a field is filled", async () => {
 		const runtime = {
 			runAction: vi.fn(async () => ({})),

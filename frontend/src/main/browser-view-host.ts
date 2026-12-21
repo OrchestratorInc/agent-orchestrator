@@ -748,6 +748,7 @@ export function createBrowserViewHost(
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      if (session.nativeActiveTabId === entry.tabId) session.nativeFrameScoped = false;
       if (entry.agentTab !== undefined) return;
       const { inFlight } = navigationUsage;
       loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);

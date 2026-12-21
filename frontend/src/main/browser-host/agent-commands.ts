@@ -257,11 +257,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.nativeActiveTabId = undefined;
             session.nativeFrameScoped = undefined;
             session.snapshotDeltaBaseline = undefined;
-          } else if (argv[0] === "frame") {
+          }
+          const frameScopedBefore = session.nativeFrameScoped;
+          if (argv[0] === "frame") {
             session.nativeFrameScoped = true;
             session.snapshotDeltaBaseline = undefined;
           }
-          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal).catch((error: unknown) => {
+            if (argv[0] === "frame" && isAgentBrowserCommandFailure(error)) session.nativeFrameScoped = frameScopedBefore;
+            throw error;
+          });
           if (argv[0] === "frame" && argv[1] === "main") {
             session.nativeFrameScoped = false;
           }
@@ -344,6 +349,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             // Require fresh synchronization before the next page action.
             session.nativeActiveTabId = undefined;
           }
+          const frameScopedBefore = session.nativeFrameScoped;
           if (nativeAction === "frame" && nativeArgs.target !== "main") {
             session.nativeFrameScoped = true;
           }
@@ -362,6 +368,9 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               nativeSignal,
             );
           } catch (error) {
+            if (nativeAction === "frame" && isAgentBrowserCommandFailure(error)) {
+              session.nativeFrameScoped = frameScopedBefore;
+            }
             if (
               nativeAction === "tab-select" &&
               isAgentBrowserCommandFailure(error)
@@ -904,7 +913,14 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         };
       }
       case "wait":
-        return runNative(action, args);
+        return runNative(action, args, signal, async () => {
+          if (session.nativeFrameScoped && (args.textGone || args.selectorGone)) {
+            throw browserError(
+              "INVALID_ARGUMENT",
+              "wait textGone and selectorGone only check the main page; run frame main first",
+            );
+          }
+        });
       case "frame":
       case "dialog":
         return runNative(action, args);
