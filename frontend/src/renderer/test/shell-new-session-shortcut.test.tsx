@@ -379,17 +379,19 @@ vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorRepl
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
+	const { Pressable } = await import("../components/ui/pressable");
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")
 	>("../stores/ui-store");
 	return {
 		useCanGoForward: () => false,
-		TitlebarNav: ({ onBack }: { onBack?: () => void }) => {
+		TitlebarNav: ({ onBack, onHome }: { onBack?: () => void; onHome?: () => void }) => {
 			const isSidebarOpen = useStore(sidebarIsVisible);
 			const toggleSidebar = useStore((state) => state.toggleSidebar);
 			return (
 				<>
 					<button type="button" aria-label="Titlebar Back" onClick={onBack} />
+					{onHome && <Pressable aria-label="Titlebar Home" onClick={onHome} />}
 					<button
 						aria-label={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
 						onClick={toggleSidebar}
@@ -1758,7 +1760,8 @@ describe("shell application shortcut subscriptions", () => {
 		expect(shellMocks.router.history.back).not.toHaveBeenCalled();
 	});
 
-	it.each(["Titlebar Back", "Windows Back", "shortcut"])("returns to covered project settings using %s", async (action) => {
+	it.each(["Titlebar Back", "Windows Back", "shortcut", "Titlebar Home"])("returns to covered project settings using %s", async (action) => {
+		if (action === "Titlebar Home") shellMocks.state.orchestratorMode = "v2";
 		await renderShell();
 		act(() => {
 			useUiStore.getState().openProjectSettings("proj-1");
@@ -1767,6 +1770,7 @@ describe("shell application shortcut subscriptions", () => {
 		if (action === "shortcut") emitAppShortcut({ id: "history-back" });
 		else fireEvent.click(screen.getByRole("button", { name: action }));
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
+		if (action === "Titlebar Home") expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/" });
 		expect(shellMocks.router.history.back).not.toHaveBeenCalled();
 	});
 

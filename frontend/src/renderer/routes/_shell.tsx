@@ -421,13 +421,13 @@ function ShellLayout() {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const settingsPage = useSettingsPage();
 	const onBrandHome = orchestratorV2 ? () => {
-		useUiStore.getState().leaveSettings();
+		settingsPage?.close();
 		void navigate({ to: "/" });
 	} : undefined;
 	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
-	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
