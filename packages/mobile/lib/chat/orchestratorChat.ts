@@ -23,6 +23,7 @@ export type OrchestratorMessage = {
 };
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+const squash = (value: string) => value.replace(/\s+/g, " ").trim();
 
 /** The tell or digest an activity carries, or undefined for any other item. */
 export function orchestratorMessageOf(item: ConversationItem): OrchestratorMessage | undefined {
@@ -110,6 +111,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	const daemonTurns = new Set<string>();
 	const yourTurns = new Set<string>();
 	const seen = new Set<string>();
+	const replies = new Map<string, string[]>();
 	for (const item of items) {
 		if (!item.turnId) continue;
 		if (!seen.has(item.turnId)) {
@@ -117,7 +119,14 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 			if (isDaemonLead(item)) daemonTurns.add(item.turnId);
 		}
 		if (isYours(item)) yourTurns.add(item.turnId);
+		if (item.kind === "message" && item.role === "assistant") replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(item.text)]);
 	}
+	// A wake shown whole shows its replies, and its tell is usually the last of them again.
+	const repeatsReply = (item: ConversationItem) => {
+		const told = orchestratorMessageOf(item)?.text;
+		const said = item.turnId ? replies.get(item.turnId) : undefined;
+		return Boolean(told && said?.some((reply) => reply.includes(squash(told))));
+	};
 	return items.filter((item, index) => {
 		// The context reset the move made is folded into its line (it sits just before it).
 		const next = items[index + 1];
@@ -126,6 +135,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (item.kind === "message" && item.role === "user" && !isUserWritten(item)) return false;
 		const turnId = item.turnId;
 		if (turnId && daemonTurns.has(turnId) && !yourTurns.has(turnId) && !accountFailure(turnById.get(turnId))) return isOrchestratorMessage(item);
+		if (turnId && daemonTurns.has(turnId) && repeatsReply(item)) return false;
 		return true;
 	});
 }
