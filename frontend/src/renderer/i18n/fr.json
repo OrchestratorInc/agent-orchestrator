@@ -7834,6 +7834,7 @@
 	"projectBots.chat.switching": "Passage de l'orchestrateur en Chat…",
 	"projectBots.chat.waiting": "En attente de la fin de l'orchestrateur avant de le passer en Chat…",
 	"projectBots.chat.failed": "L'orchestrateur n'a pas pu passer en Chat.",
+	"projectBots.chat.ownerStarts": "L'orchestrateur n'est pas en cours d'exécution. Il démarre quand le propriétaire du projet l'ouvre.",
 	"projectBots.chat.retry": "Réessayer",
 	"projectBots.nameCard.save": "Enregistrer",
 	"projectBots.objective.title": "Objectif",
@@ -7909,6 +7910,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Chaque jour ouvré à 18:00",
 	"projectBots.intro.demo.session": "Corriger la boucle de redirection de connexion",
 	"projectBots.cloudBadge": "Cloud",
+	"projectBots.cloudSwitchToV2Failed": "Impossible de passer cet orchestrateur en V2 pour toutes les personnes qui l'utilisent. Une nouvelle tentative aura lieu à sa prochaine ouverture.",
+	"projectBots.cloudSwitchedToV2": "Cet orchestrateur passe en V2 pour toutes les personnes qui l'utilisent.",
 	"projectBots.cloudTooOld": "Cet Orchestrator Cloud ne propose pas encore d'orchestrateurs. Passez à Orchestrator V1 pour ouvrir ce projet.",
 	"projectBots.create.cloudPlacement": "S'exécute dans Orchestrator Cloud ({{org}}). Vous seul le voyez jusqu'à ce que vous le partagiez.",
 	"projectBots.cloudRepos.chooseFolder": "Choisir un dossier pour cet orchestrateur",
@@ -7935,5 +7938,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Ce dépôt est dans un autre compte GitHub que {{account}}. Tous les dépôts d'un orchestrateur viennent d'un seul compte.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Expérimental. Affiche chaque projet comme un orchestrateur. Revenez à V1 à tout moment ; rien n'est perdu.",
-	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez."
+	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez.",
+	"settings.orchestratorModeCloudFailed": "Changé ici, mais pas pour certains de vos projets Cloud. Réessayez."
 }

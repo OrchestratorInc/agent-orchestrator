@@ -8083,6 +8083,7 @@
 	"projectBots.chat.switching": "Переключение оркестратора в чат…",
 	"projectBots.chat.waiting": "Ожидание завершения работы оркестратора перед переключением в чат…",
 	"projectBots.chat.failed": "Не удалось переключить оркестратор в чат.",
+	"projectBots.chat.ownerStarts": "Оркестратор не запущен. Он запустится, когда его откроет владелец проекта.",
 	"projectBots.chat.retry": "Повторить",
 	"projectBots.nameCard.save": "Сохранить",
 	"projectBots.objective.title": "Цель",
@@ -8159,6 +8160,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Каждый будний день в 18:00",
 	"projectBots.intro.demo.session": "Исправить цикл перенаправлений при входе",
 	"projectBots.cloudBadge": "Облако",
+	"projectBots.cloudSwitchToV2Failed": "Не удалось переключить этот оркестратор на V2 для всех участников. При следующем открытии будет новая попытка.",
+	"projectBots.cloudSwitchedToV2": "Этот оркестратор переключён на V2 для всех его участников.",
 	"projectBots.cloudTooOld": "Этот Orchestrator Cloud пока не поддерживает оркестраторы. Переключитесь на Orchestrator V1, чтобы открыть этот проект.",
 	"projectBots.create.cloudPlacement": "Работает в Orchestrator Cloud ({{org}}). Видите только вы, пока не поделитесь.",
 	"projectBots.cloudRepos.chooseFolder": "Выберите папку для этого оркестратора",
@@ -8185,5 +8188,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Этот репозиторий в другом аккаунте GitHub, не в {{account}}. Все репозитории оркестратора — из одного аккаунта.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Экспериментально. Показывает каждый проект как оркестратор. Вернуться к V1 можно в любой момент — ничего не потеряется.",
-	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз."
+	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз.",
+	"settings.orchestratorModeCloudFailed": "Здесь режим переключён, но некоторые ваши проекты Cloud — нет. Попробуйте ещё раз."
 }
