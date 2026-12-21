@@ -357,7 +357,7 @@ jobs:
               text=True,
           ).splitlines()
 
-          if any(re.match(r"^(backend/(\.golangci\.yml|go\.mod|go\.sum)|go\.work(\.sum)?|\.github/workflows/go\.yml)$", p) for p in changed):
+          if any(re.match(r"^(backend/(\.golangci\.yml|go\.mod|go\.sum)|go\.work(\.sum)?|\.github/(workflows/go\.yml|actions/setup-go-cached/.*))$", p) for p in changed):
               emit("./...")
 
           mod = subprocess.check_output(["go", "list", "-m"], cwd="backend", text=True).strip()

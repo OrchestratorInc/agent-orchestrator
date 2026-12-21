@@ -76,9 +76,10 @@ The AO Cloud control plane (the hosted service behind Cloud Agents) is not in th
 `.github/workflows/ci.yml` runs on every PR. Its `changes` job reads the PR's
 files and starts only the lanes those files can affect; the rules live in
 `scripts/ci-lanes.mjs`. `ci-ok` passes when every lane that started passes, so
-it is the one check to watch. A change to a workflow or to the lane rules starts
-every Linux lane. A push to `main` and a PR into `stable` run every lane in full,
-with Windows and macOS.
+it is the one check to watch. A change to `ci.yml` or to the lane rules starts
+every Linux lane; a change to another workflow or action runs the lanes that
+`CI_FILE_LANES` lists for it, in full. A push to `main` and a PR into `stable`
+run every lane in full, with Windows and macOS.
 
 On a PR, vitest runs the tests related to the changed frontend files plus the
 files listed in `frontend/scripts/ci-vitest-always-run.txt`. Add a test to that
