@@ -3304,6 +3304,8 @@
 	"worker.archivedCount": "Archived workers ({{count}})",
 	"shell.sessions": "Sessions",
 	"shell.orchestrators": "Orchestrators",
+	"shell.globalOrchestrator": "All projects",
+	"shell.globalOrchestratorHint": "One orchestrator for every project",
 	"shell.orchestratorsOptions": "Orchestrator options",
 	"shell.resizeSections": "Resize Orchestrators and Standalone sessions",
 	"shell.sortBy": "Sort by",

@@ -113,6 +113,54 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 	}
 }
 
+func TestGlobalOrchestratorPromptsDelegateAcrossProjects(t *testing.T) {
+	project := promptProject{}
+	for name, prompt := range map[string]string{
+		"v1": orchestratorSystemPrompt(project),
+		"v2": orchestratorV2SystemPrompt(project),
+	} {
+		for _, want := range []string{
+			"global orchestrator",
+			"`ao project ls`",
+			"`ao spawn --project <project-id> --name \"<label>\" --prompt \"<clear worker task>\"`",
+			"every project",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s global prompt missing %q", name, want)
+			}
+		}
+		for _, unwanted := range []string{"--orchestrator ", "--project \n", "Your ID:  "} {
+			if strings.Contains(prompt, unwanted) {
+				t.Errorf("%s global prompt still carries project-bound wording %q", name, unwanted)
+			}
+		}
+	}
+}
+
+func TestGlobalOrchestratorV2ModeDispatchesV2Prompt(t *testing.T) {
+	// The production dispatch, not the prompt builder directly: a V2 daemon
+	// must serve the projectless orchestrator the V2 prompt, or the prompt
+	// and the v2OrchestratorGuard enforcement disagree.
+	m := &Manager{}
+	m.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) {
+		return domain.OrchestratorModeV2, nil
+	})
+	cfg := systemPromptConfig{Role: sessionPromptRoleOrchestrator}
+	m.orchestratorV2Prompt(context.Background(), &cfg, domain.ProjectRecord{}, "standalone-1")
+	if !cfg.V2 {
+		t.Fatal("projectless orchestrator in V2 mode did not dispatch to the V2 prompt")
+	}
+	text := buildSystemPromptText(cfg)
+	for _, want := range []string{"## Your Role: Orchestrator", "global orchestrator", "`ao spawn --project <project-id>"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("dispatched global prompt missing %q", want)
+		}
+	}
+	if strings.Contains(text, "## Orchestrator Agent Role") {
+		t.Error("dispatched global prompt is the V1 prompt")
+	}
+}
+
 func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)

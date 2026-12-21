@@ -319,6 +319,36 @@ type orchestratorScope struct {
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
+	if project.ID == "" {
+		// The global orchestrator: no project of its own, so it lists every
+		// project and spawns each worker into the project the task belongs to.
+		scope := orchestratorScope{
+			heading:    "## Orchestrator Agent Role",
+			identity:   "You are the human-facing global orchestrator for all projects in Orchestrator. You coordinate work across projects: pick the project each task belongs to, spawn its workers there, and follow the target project's rules while you do.",
+			keepMoving: "Keep the work moving",
+			claims:     true,
+			inspect: []string{
+				"`ao status` - inspect session, PR, and review state across all projects.",
+				"`ao project ls` - list every project you can delegate to.",
+				"`ao session ls` - list sessions in every project.",
+			},
+			spawn: []string{
+				"`ao spawn --project <project-id> --name \"<label>\" --prompt \"<clear worker task>\"` - spawn a freeform worker in that project.",
+				"`ao spawn --project <project-id> --name \"<label>\" --issue <issue-id>` - spawn a worker for an issue in that project.",
+			},
+			firstStep:     "1. Inspect current state with `ao status` and list the projects with `ao project ls`.",
+			links:         true,
+			reports:       true,
+			bringsBack:    "the user writing to you (your workers' reports go to their own project's orchestrator, so inspect `ao session ls` for their state)",
+			cloud:         true,
+			mergeRules:    "the target project's rules",
+			tail:          globalOrchestratorContextSection("## Project Context"),
+			linkOwner:     "{project-id}",
+			linkIDs:       "- Use stable project and session IDs from `ao project ls`, `ao session ls`, or `AO_SESSION_ID`; in `{project-id}` links, fill the segment with the target worker's project ID; never substitute display names.",
+			sessionsOwner: "sessions across all projects",
+		}
+		return scope
+	}
 	return orchestratorScope{
 		heading:    "## Orchestrator Agent Role",
 		identity:   "You are the human-facing orchestrator for project " + projectName(project) + ".",
@@ -687,6 +717,17 @@ func workerContainerLabelPrompt() string {
 	return `## Docker Containers
 
 Label every container you start with ` + "`" + `--label ao.session=$AO_SESSION_ID` + "`" + `, so Orchestrator removes it when this session ends. Add ` + "`" + `--label ao.spare=true` + "`" + ` to shared substrate that must outlive the session.`
+}
+
+// globalOrchestratorContextSection is the Where You Work tail of a
+// projectless orchestrator, under the heading its mode uses.
+func globalOrchestratorContextSection(heading string) string {
+	return heading + `
+
+- Scope: every project registered in Orchestrator. You have no repository or branch of your own; each task belongs to one project.
+- List the projects with ` + "`ao project ls`" + ` and take each project's ID from there.
+- Spawn every worker into its project with ` + "`ao spawn --project <project-id> ...`" + `, passing ` + "`--project`" + ` explicitly on every spawn form (including ` + "`--claim-pr`" + `); the worker gets that project's repos, rules and review flow.
+- Work that fits no project is your own: do it here, or spawn a standalone worker with ` + "`ao spawn --standalone --agent <agent> ...`" + `.`
 }
 
 func projectContextSection(project promptProject) string {

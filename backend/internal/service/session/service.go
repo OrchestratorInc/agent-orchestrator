@@ -1197,6 +1197,11 @@ func (s *Service) SpawnOrchestrator(
 	requestedMode domain.SessionMode,
 	approval domain.PermissionMode,
 ) (domain.Session, error) {
+	if projectID == "" {
+		// No project: the one global orchestrator, which coordinates work
+		// across every project instead of a single project's workers.
+		return s.spawnGlobalOrchestrator(ctx, clean, requestedMode, approval)
+	}
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return domain.Session{}, err
@@ -1229,6 +1234,65 @@ func (s *Service) SpawnOrchestrator(
 		}
 	}
 	return s.spawnOrchestratorLocked(ctx, projectID, project, clean, requestedMode, approval, "")
+}
+
+// spawnGlobalOrchestrator is SpawnOrchestrator with no project: the single
+// projectless orchestrator. It has no project roles or greeting to inherit,
+// so it runs the daemon's preferred agent and the same ensure/replace
+// contract as a project orchestrator, keyed on the empty project.
+func (s *Service) spawnGlobalOrchestrator(
+	ctx context.Context,
+	clean bool,
+	requestedMode domain.SessionMode,
+	approval domain.PermissionMode,
+) (domain.Session, error) {
+	unlock := s.lockOrchestratorProject("")
+	defer unlock()
+	existing, err := s.activeOrchestrators(ctx, "")
+	if err != nil {
+		return domain.Session{}, err
+	}
+	mode := requestedMode
+	if len(existing) > 0 && !clean {
+		return newestSession(existing), nil
+	}
+	// Resolve the agent before retiring anything: a clean replacement with
+	// no launchable agent must fail with the working global still running.
+	var harness domain.AgentHarness
+	if s.preferredAgent != nil {
+		harness = s.preferredAgent(ctx)
+	}
+	if harness == "" {
+		return domain.Session{}, apierr.Invalid("GLOBAL_ORCHESTRATOR_AGENT_UNAVAILABLE", "No agent is available to run the global orchestrator", nil)
+	}
+	if len(existing) > 0 {
+		if mode == "" {
+			mode = newestSession(existing).Mode
+		}
+		retireCtx := context.WithoutCancel(ctx)
+		for _, orch := range existing {
+			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
+			_ = s.sendRetireNotice(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
+			s.recordKillOutcome(retireCtx, before, live, retireErr)
+			if retireErr != nil {
+				return domain.Session{}, toAPIError(retireErr)
+			}
+		}
+	}
+	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
+		Kind:          domain.KindOrchestrator,
+		Harness:       harness,
+		Async:         true,
+		RequestedMode: mode,
+		AgentConfig: ports.AgentConfig{
+			Permissions: approval,
+		},
+	})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return sess, nil
 }
 
 // spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
@@ -1321,7 +1385,22 @@ func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord)
 
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {
 	active := true
-	return s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	sessions, err := s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if projectID != "" {
+		return sessions, nil
+	}
+	// An empty project filter lists every session; the global orchestrator
+	// is the projectless one among them.
+	projectless := sessions[:0]
+	for _, sess := range sessions {
+		if sess.ProjectID == "" {
+			projectless = append(projectless, sess)
+		}
+	}
+	return projectless, nil
 }
 
 const orchestratorRetireNotice = "AO is replacing this project orchestrator. Stop coordinating new work now; a fresh orchestrator will take over in a new workspace."

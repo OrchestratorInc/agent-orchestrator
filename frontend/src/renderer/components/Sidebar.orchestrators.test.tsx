@@ -123,6 +123,14 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();
 	});
 
+	it("offers the global all-projects orchestrator above the per-project rows", () => {
+		state.mode = "v1";
+		window.localStorage.setItem("ao.leftSidebarV2", "true");
+		renderSidebar([project], { Component: SidebarV2 });
+		expect(screen.getByRole("button", { name: "All projects" })).toBeInTheDocument();
+		expect(document.querySelector("[data-global-orchestrator-row]")).not.toBeNull();
+	});
+
 	it("keeps V1's project list as it was", () => {
 		state.mode = "v1";
 		renderSidebar();

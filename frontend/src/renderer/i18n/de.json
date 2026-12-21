@@ -2709,6 +2709,8 @@
 	"worker.archivedCount": "Archivierte Worker ({{count}})",
 	"shell.sessions": "Sitzungen",
 	"shell.orchestrators": "Orchestratoren",
+	"shell.globalOrchestrator": "Alle Projekte",
+	"shell.globalOrchestratorHint": "Ein Orchestrator für jedes Projekt",
 	"shell.orchestratorsOptions": "Orchestrator-Optionen",
 	"shell.sortBy": "Sortieren nach",
 	"shell.sortRecent": "Zuletzt aktiv",

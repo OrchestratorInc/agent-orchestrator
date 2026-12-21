@@ -1530,7 +1530,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if standalone {
 		projectKind = domain.ProjectKindScratch
 	}
-	if standalone && cfg.Kind != domain.KindWorker {
+	if standalone && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindOrchestrator {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: standalone sessions must be workers")
 	}
 	if projectKind == domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) != "" {

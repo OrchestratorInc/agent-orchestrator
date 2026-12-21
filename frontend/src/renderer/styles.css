@@ -1145,7 +1145,9 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	min-height: 0;
 	flex: 0 1 auto;
 	grid-template-columns: minmax(0, 1fr);
-	grid-auto-rows: minmax(0, auto);
+	/* Rows never shrink below a section header (36px): a squeezed header row
+	   would overflow its track and print over the row above it. */
+	grid-auto-rows: minmax(2.25rem, auto);
 	align-content: start;
 }
 

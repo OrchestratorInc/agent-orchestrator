@@ -3214,6 +3214,8 @@
 	"worker.archivedCount": "Arşivlenen çalışanlar ({{count}})",
 	"shell.sessions": "Oturumlar",
 	"shell.orchestrators": "Orkestratörler",
+	"shell.globalOrchestrator": "Tüm projeler",
+	"shell.globalOrchestratorHint": "Her proje için tek bir orkestratör",
 	"shell.orchestratorsOptions": "Orkestratör seçenekleri",
 	"shell.sortBy": "Sırala",
 	"shell.sortRecent": "Son kullanılan",

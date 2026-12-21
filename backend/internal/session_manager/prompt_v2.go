@@ -12,6 +12,15 @@ import (
 )
 
 func orchestratorV2SystemPrompt(project promptProject) string {
+	if project.ID == "" {
+		// The global orchestrator has no project to fill the template's
+		// placeholders from, so it renders through the scope machinery's
+		// global branch instead, with V2's heading and wake guidance.
+		scope := projectOrchestratorScope(project)
+		scope.heading = "## Your Role: Orchestrator"
+		scope.tail = globalOrchestratorContextSection("## Where You Work") + "\n\n" + orchestratorV2GlobalWakeSection + "\n\n" + orchestratorV2GlobalRecurringSection
+		return strings.ReplaceAll(orchestratorPromptText(scope), "`ao://automations`, ", "")
+	}
 	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
 		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
 		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
@@ -44,6 +53,22 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 	sum := sha256.Sum256([]byte(withRules + "\n" + objectiveV2Prompt(cfg)))
 	return hex.EncodeToString(sum[:])
 })
+
+// The global orchestrator has no orchestrator.yaml, wake lane or follow-ups
+// of its own: reports land in the target project's lane and follow-ups are
+// per-project, so its guidance says so instead of promising wakes that the
+// routing does not deliver.
+const orchestratorV2GlobalWakeSection = `## How You Are Woken
+
+You are asleep between turns. Your workers' blocked and done reports go to the orchestrator of the project they work in, not to you, so they do not wake you directly. When the user writes to you, answer them directly; their turn is not a wake, and it brings the current state with it.
+
+Check before you claim: ` + "`ao session ls`" + ` and ` + "`ao status`" + ` show every worker you started, across projects. When the user asks how work is going, or returns after delegating, inspect there and report what you find.
+
+Follow-ups and watches are per-project and belonging to that project's orchestrator: you cannot set one for yourself. To be brought back to cross-project work later, a routine on the relevant project (below) is the mechanism; otherwise stay available here and check state on each user message instead of promising a wake.`
+
+const orchestratorV2GlobalRecurringSection = `## Recurring Work
+
+Routines belong to a project, not to you: add one to the project the recurring work belongs to with ` + "`ao orchestrator routine add <project-id> ...`" + ` (commands/routine.md), and that project's orchestrator carries it out. Never use, suggest or link standalone automations (` + "`ao automation`" + `, the Automations page): they are not available to you.`
 
 func objectiveV2Prompt(cfg systemPromptConfig) string {
 	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{

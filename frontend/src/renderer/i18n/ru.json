@@ -3259,6 +3259,8 @@
 	"worker.archivedCount": "Архивные воркеры ({{count}})",
 	"shell.sessions": "Сессии",
 	"shell.orchestrators": "Оркестраторы",
+	"shell.globalOrchestrator": "Все проекты",
+	"shell.globalOrchestratorHint": "Один оркестратор на все проекты",
 	"shell.orchestratorsOptions": "Параметры оркестраторов",
 	"shell.sortBy": "Сортировка",
 	"shell.sortRecent": "Недавние",

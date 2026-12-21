@@ -30,7 +30,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, FolderPlus, Globe, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -1181,7 +1181,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(2.25rem,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						<SidebarProjectFlow
 							existingProjectPaths={existingProjectPaths}
@@ -1594,6 +1594,117 @@ function LazyMenuEntries({ build }: { build: () => MenuEntry[] }) {
 	return <MenuEntries entries={build()} />;
 }
 
+/**
+ * The Orchestrators list's only row while it is empty: a plain row with a plus
+ * where an orchestrator's avatar sits, so its label lines up with the names
+ * that follow. The project it starts for is in the tooltip and the
+ * accessible name, and on the second line when Detailed.
+ */
+/**
+ * The global orchestrator's row, pinned above the per-project list: one
+ * projectless orchestrator that coordinates work across every project.
+ * Clicking ensures it exists (the spawn is idempotent) and opens it.
+ */
+function GlobalOrchestratorRow({
+	detailed,
+	active,
+	busy,
+	onOpen,
+}: {
+	detailed: boolean;
+	active: boolean;
+	busy: boolean;
+	onOpen: () => void;
+}) {
+	const { t } = useTranslation();
+	const label = t("shell.globalOrchestrator");
+	return (
+		<div className={cn("group/orch-global relative flex items-center", detailed ? "h-12" : "h-8")} data-global-orchestrator-row="">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={label}
+						aria-busy={busy || undefined}
+						className={cn(
+							NAV_ROW_HIGHLIGHT_HOST_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+							detailed && DETAILED_ROW_REACH_CLASS,
+							detailed ? "pl-2.5" : "pl-1.5",
+						)}
+						data-telemetry-id="sidebar.global_orchestrator"
+						disabled={busy}
+						onClick={onOpen}
+						type="button"
+					>
+						<NavRowHighlight active={active} />
+						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+							{busy ? <LoaderCircle className="size-icon-md animate-spin" /> : <Globe className="size-icon-md" />}
+						</span>
+						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+							<span className="truncate">{label}</span>
+							{detailed ? <span className="truncate text-caption text-passive">{t("shell.globalOrchestratorHint")}</span> : null}
+						</span>
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="right">{t("shell.globalOrchestratorHint")}</TooltipContent>
+			</Tooltip>
+		</div>
+	);
+}
+
+function OrchestratorStarterRow({
+	project,
+	detailed,
+	onCreate,
+}: {
+	project: WorkspaceSummary;
+	detailed: boolean;
+	onCreate: () => void;
+}) {
+	const { t } = useTranslation();
+	const label = t("shell.newOrchestratorFor", { name: project.name });
+	return (
+		<div className={cn("group/orch-starter relative flex items-center", detailed ? "h-12" : "h-8")} data-orchestrator-starter={project.id}>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={label}
+						className={cn(
+							NAV_ROW_HIGHLIGHT_HOST_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							detailed && DETAILED_ROW_REACH_CLASS,
+							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
+							detailed ? "pl-2.5" : "pl-1.5",
+						)}
+						data-telemetry-id="sidebar.orchestrator_starter"
+						onClick={onCreate}
+						type="button"
+					>
+						<NavRowHighlight active={false} />
+						{/* A plain plus in the avatar's slot. */}
+						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+							<Plus className="size-icon-md" />
+						</span>
+						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+							<span className="truncate">{t("shell.newOrchestrator")}</span>
+							{detailed ? <span className="truncate text-caption text-passive">{project.name}</span> : null}
+						</span>
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="right">{label}</TooltipContent>
+			</Tooltip>
+		</div>
+	);
+}
+
+/**
+ * The Orchestrators list at the top of the sidebar: the project orchestrators
+ * the person is working with, so a few of many projects stay one click away.
+ * It starts with the recently used ones; "+" picks a project, which opens its
+ * orchestrator (starting one when it has none) and adds it here. Removing a row
+ * only takes it off the list. The list is kept in this app only.
+ */
 function OrchestratorsSection({
 	expandedBots,
 	toggleWorkers,
@@ -1762,6 +1873,49 @@ function OrchestratorsSection({
 		name: t("shell.sortName"),
 		manual: t("shell.sortManual"),
 	};
+	// A shared project's orchestrator belongs to someone else.
+	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	const addable = allProjects.filter((project) => !projectIds.includes(sessionUiKey(project.id, project.hostId)) && !project.shared);
+	const localAddable = addable.filter((project) => !project.hostId);
+	// With no orchestrators listed, offer one for the project in front of the
+	// person: the open session's, else the one whose page is open (read from the
+	// route, not storage, which the shell writes only after this render), else
+	// the last one they were in, else the first.
+	const starter =
+		v2 || listed.length > 0
+			? undefined
+			: (localAddable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
+				localAddable.find((project) => project.id === activeProjectId) ??
+				localAddable.find((project) => project.id === lastProjectId(localAddable)) ??
+				localAddable[0]);
+	// The global orchestrator is projectless, so it rides in the standalone
+	// workspace's sessions; its row is active while its page is open.
+	const globalOrchestrator = useMemo(() => {
+		// Local only: the row spawns and navigates on this machine, so a
+		// remote host's projectless orchestrator must not light it up.
+		const standalone = allProjects.find((project) => project.id === STANDALONE_WORKSPACE_ID && !project.hostId);
+		return standalone ? newestActiveOrchestrator(standalone.sessions) : undefined;
+	}, [allProjects]);
+	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [globalSpawning, setGlobalSpawning] = useState(false);
+	const openGlobalOrchestrator = useCallback(async () => {
+		if (globalSpawning) return;
+		setGlobalSpawning(true);
+		try {
+			const sessionId = await spawnOrchestrator("", "sidebar");
+			await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+			void navigate(sessionNavigateTarget(undefined, sessionId));
+		} catch (err) {
+			console.error("Failed to spawn global orchestrator:", err);
+			showGlobalToast(t("shell.globalOrchestrator"), err instanceof Error ? err.message : t("shell.couldNotSpawn"), "error");
+			void captureRendererException(err, { source: "orchestrator-open", operation: "open_global_orchestrator", surface: "sidebar" });
+		} finally {
+			setGlobalSpawning(false);
+		}
+	}, [globalSpawning, navigate, queryClient, showGlobalToast, t]);
+
 	return (
 		<div className="mb-2 flex min-h-0 flex-col overflow-hidden" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
@@ -1812,7 +1966,24 @@ function OrchestratorsSection({
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
+						{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
 						<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5")} ref={listRef}>
+							<GlobalOrchestratorRow
+								active={Boolean(globalOrchestrator && globalOrchestrator.id === activeSessionId)}
+								busy={globalSpawning}
+								detailed={detailed}
+								onOpen={() => void openGlobalOrchestrator()}
+							/>
+							{starter ? (
+								<OrchestratorStarterRow
+									detailed={detailed}
+									onCreate={() => {
+										addOrchestrator(starter.id, projectIds);
+										setOpenOnMount(starter.id);
+									}}
+									project={starter}
+								/>
+							) : null}
 							{places.map((place) => (
 								<OrchestratorPlaceGroup
 									detailed={detailed}

@@ -2709,6 +2709,8 @@
 	"worker.archivedCount": "보관된 워커 ({{count}})",
 	"shell.sessions": "세션",
 	"shell.orchestrators": "오케스트레이터",
+	"shell.globalOrchestrator": "모든 프로젝트",
+	"shell.globalOrchestratorHint": "모든 프로젝트를 위한 오케스트레이터 하나",
 	"shell.orchestratorsOptions": "오케스트레이터 옵션",
 	"shell.sortBy": "정렬 기준",
 	"shell.sortRecent": "최근",
