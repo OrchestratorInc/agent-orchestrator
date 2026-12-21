@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { getProjectLastOpenedAt } from "../lib/project-history";
 import { HomeRecents } from "./HomeRecents";
 
 const h = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as WorkspaceSummary[], mode: "v1" as "v1" | "v2" }));
@@ -67,6 +68,17 @@ describe("HomeRecents", () => {
 		expect(screen.queryByText("bot-only")).not.toBeInTheDocument();
 	});
 
+	it("orders and times rows by orchestrator activity: a newer worker never moves a row", () => {
+		h.workspaces = [
+			project("older", [session("older-orchestrator", "orchestrator", "2026-12-01T00:00:00Z"), session("w", "worker", "2026-12-21T00:00:00Z")]),
+			project("newer", [session("newer-orchestrator", "orchestrator", "2026-12-10T00:00:00Z")]),
+		];
+		render(<HomeRecents />);
+		const rows = screen.getAllByRole("button").map((row) => row.textContent ?? "");
+		expect(rows[0]).toContain("newer");
+		expect(rows[1]).toContain("older");
+	});
+
 	it("shows 3 by default, and Show more expands in place to at most 10", () => {
 		h.workspaces = orchestratorProjects(12);
 		render(<HomeRecents />);
@@ -100,5 +112,7 @@ describe("HomeRecents", () => {
 		render(<HomeRecents />);
 		fireEvent.click(screen.getByText("Bot"));
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-0" }, search: {} });
+		// The shell records visits only on project routes, so the orchestrator view records its own.
+		expect(getProjectLastOpenedAt("proj-0")).toBeTruthy();
 	});
 });

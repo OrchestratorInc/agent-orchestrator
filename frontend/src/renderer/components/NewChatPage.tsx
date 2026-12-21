@@ -582,6 +582,16 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		live.resetRequested = true;
 		if (live.inFlight) detach(live);
 	}, [resetNonce]);
+	// Leaving Home mid-send (a New Task, the sidebar) unmounts it before any reset
+	// reaches it, so it lets the send go on in the background here, as a reset does.
+	const detachRef = useRef(detach);
+	detachRef.current = detach;
+	useEffect(() => () => {
+		const live = liveSend.current;
+		if (!home || !live) return;
+		live.resetRequested = true;
+		if (live.inFlight) detachRef.current(live);
+	}, [home]);
 	const backgroundStart = useUiStore((state) => state.newChatBackgroundStarts.findLast((start) => start.hostKey === hostKey));
 	const errorToastShown = useUiStore((state) => state.globalToasts.some((toast) => toast.tone === "error"));
 	const backgroundStartCount = useUiStore((state) => state.newChatBackgroundStarts.filter((start) => start.hostKey === hostKey).length);

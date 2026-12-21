@@ -5,7 +5,7 @@ import { useOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestr
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
-import { getProjectLastOpenedAt } from "../lib/project-history";
+import { getProjectLastOpenedAt, recordProjectOpened } from "../lib/project-history";
 import { cn } from "../lib/utils";
 import { isOrchestratorSession, isScratchpadWorkspace, type WorkspaceSummary } from "../types/workspace";
 import { BotMascot } from "./bots/BotMascot";
@@ -18,10 +18,11 @@ import { Pressable } from "./ui/pressable";
 export const HOME_RECENTS_DEFAULT = 3;
 export const HOME_RECENTS_MAX = 10;
 
+/** When the project's orchestrator was last used: its orchestrator sessions, or this app opening the project. Workers never count. */
 function latestActivity(project: WorkspaceSummary): string {
 	return [
 		getProjectLastOpenedAt(project.id),
-		...project.sessions.flatMap((session) => [session.lastUserMessageAt, session.createdAt]),
+		...project.sessions.filter(isOrchestratorSession).flatMap((session) => [session.lastUserMessageAt, session.createdAt]),
 	]
 		.filter((timestamp): timestamp is string => Boolean(timestamp))
 		.sort()
@@ -64,9 +65,15 @@ export function HomeRecents() {
 	if (recents.length === 0) return null;
 	const shown = expanded ? recents : recents.slice(0, HOME_RECENTS_DEFAULT);
 	// V2 opens the orchestrator's own view; V1's orchestrator lives on its project page.
-	const open = (project: WorkspaceSummary) => void (isBot(project, mode)
-		? navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: project.id }, search: project.hostId ? { host: project.hostId } : {} })
-		: navigate({ to: "/projects/$projectId", params: { projectId: project.id } }));
+	const open = (project: WorkspaceSummary) => {
+		if (!isBot(project, mode)) {
+			void navigate({ to: "/projects/$projectId", params: { projectId: project.id } });
+			return;
+		}
+		// The shell records a visit only for project routes, so the orchestrator view records its own.
+		if (!project.hostId) recordProjectOpened(project.id);
+		void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: project.id }, search: project.hostId ? { host: project.hostId } : {} });
+	};
 
 	return (
 		<div className="pt-3" data-testid="home-recents">

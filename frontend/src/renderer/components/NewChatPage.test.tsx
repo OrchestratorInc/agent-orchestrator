@@ -899,6 +899,18 @@ describe("Home (the New session page the app opens on)", () => {
 		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
 	});
 
+	it("leaving Home mid-send lets the send finish in the background; the '+' page is unchanged", async () => {
+		for (const home of [true, false]) {
+			useUiStore.setState({ newChatBackgroundStarts: [] });
+			h.launch.mockReset().mockReturnValue(new Promise<string>(() => {}));
+			const { unmount } = renderAt(home);
+			act(() => { void h.workspace?.onSend?.("Fix the build", undefined, `cid-${home}`); });
+			await waitFor(() => expect(h.launch).toHaveBeenCalled());
+			unmount();
+			expect(useUiStore.getState().newChatBackgroundStarts).toEqual(home ? [{ id: "cid-true", hostKey: "local", name: "Fix the build" }] : []);
+		}
+	});
+
 	it("the '+' New session page has no recents", () => {
 		h.workspaces = orchestrators(5);
 		renderAt(false);
