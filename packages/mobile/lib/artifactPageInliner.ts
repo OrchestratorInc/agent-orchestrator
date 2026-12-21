@@ -11,8 +11,14 @@ import { resolveArtifactAssetPath } from "./artifacts";
  * origin, and Android's WebView then sends no `SameSite=Lax` preview cookie
  * with the page's own requests: its images, stylesheets and scripts all fail.
  * And on any platform, an image the agent named by its absolute path on the
- * machine never loads from a URL. A page loaded from memory, with everything
- * inlined, needs no cookie and has no origin to reach the daemon from.
+ * machine never loads from a URL. A page loaded from the phone, with everything
+ * it links beside it, needs no cookie and has no origin to reach the daemon from.
+ *
+ * Its images and media are written in as `data:` URIs only on a gallery card,
+ * where they are small. The viewer's page keeps them as files on the phone
+ * (artifactPageFolder.ts): written in, a page of screenshots and a video was
+ * tens of megabytes of text, copied several times over on its way into the
+ * web view, and the app ran out of memory and closed.
  */
 
 /** Reads one file of the artifact folder, by its folder-relative path. */
@@ -20,30 +26,49 @@ export type ArtifactAssetLoader = {
 	/** The file as text, for a stylesheet or script. Undefined when it cannot be read. */
 	text(path: string): Promise<string | undefined>;
 	/**
-	 * The file as a `data:` URI with its size in bytes, for an image. One over
-	 * `maxBytes` comes back with an empty URI and its size, without being read.
+	 * The file as the page will load it, with its size in bytes: a `data:` URI
+	 * written into the page, or (`local`) the name of a copy kept beside the
+	 * page on the phone, which the page loads by itself. One over `maxBytes`
+	 * comes back with an empty URI and its size, without being read.
 	 */
-	dataUri(path: string, maxBytes: number): Promise<{ uri: string; bytes: number } | undefined>;
+	asset(path: string, maxBytes: number): Promise<LoadedAsset | undefined>;
+};
+
+export type LoadedAsset = {
+	uri: string;
+	bytes: number;
+	/** A copy on the phone the page loads by itself: it counts once, however often the page links it. */
+	local?: boolean;
 };
 
 /** How much of the files a page links may be written into it. */
 export type InlineLimits = {
 	/** Names the limits in a cache key: one page inlined under two limits is two pages. */
 	name: string;
-	/** An image over this stays as written. */
+	/** A linked file over this stays as written. */
 	imageBytes: number;
-	/** The whole page, its inlined files included, stays under this. */
+	/**
+	 * The page and what it takes in stay under this: its text, a `data:` URI
+	 * at every place it is written, and a local copy once.
+	 */
 	pageBytes: number;
 };
-
-/** The limits `ao render` holds a page to: the viewer, where the page is read in full. */
-export const FULL_PAGE_LIMITS: InlineLimits = { name: "full", imageBytes: 10 << 20, pageBytes: 25 << 20 };
 
 /**
  * A page drawn small on a gallery card, where a dozen may load at once: small
  * images (icons, logos, charts) come along, a full-size screenshot does not.
+ * They are written into the page as `data:` URIs, so the page is held as text.
  */
 export const CARD_PAGE_LIMITS: InlineLimits = { name: "card", imageBytes: 300 << 10, pageBytes: 2 << 20 };
+
+/**
+ * A page read in full, in the viewer: the files it links are kept beside it on
+ * the phone (artifactPageFolder.ts) and never held as text, so a screenshot or
+ * a video is downloaded by the platform and loaded by the page itself. The page
+ * takes in less than the artifact cache keeps, so building it never evicts its
+ * own files.
+ */
+export const LOCAL_PAGE_LIMITS: InlineLimits = { name: "local", imageBytes: 100 << 20, pageBytes: 150 << 20 };
 
 export type InlinedPage = {
 	html: string;
@@ -80,37 +105,52 @@ export function resolveArtifactReference(fromPath: string, ref: string, sessionI
 	return resolveArtifactAssetPath(fromPath, ref);
 }
 
-export async function inlineArtifactPage(html: string, pagePath: string, load: ArtifactAssetLoader, sessionId: string, limits: InlineLimits = FULL_PAGE_LIMITS): Promise<InlinedPage> {
+export async function inlineArtifactPage(html: string, pagePath: string, load: ArtifactAssetLoader, sessionId: string, limits: InlineLimits): Promise<InlinedPage> {
 	const skipped: string[] = [];
 	let budget = limits.pageBytes - html.length;
 	// Loads run side by side, a few at a time, so a page of large images is
 	// not all in memory at once. One file is loaded once, however often linked.
 	const run = pool(MAX_PARALLEL_LOADS);
-	const images = new Map<string, Promise<string | undefined>>();
+	const loads = new Map<string, Promise<LoadedAsset | undefined>>();
 
-	const image = (fromPath: string, ref: string): Promise<string | undefined> => {
-		const path = resolveArtifactReference(fromPath, ref, sessionId);
-		if (!path) return Promise.resolve(undefined);
-		const known = images.get(path);
+	const loadFile = (path: string, ref: string): Promise<LoadedAsset | undefined> => {
+		const known = loads.get(path);
 		if (known) return known;
 		const pending = run(async () => {
-			const loaded = await load.dataUri(path, Math.min(limits.imageBytes, budget));
-			const fits = loaded && loaded.uri !== "" && loaded.bytes <= limits.imageBytes && loaded.uri.length <= budget;
-			if (!fits) {
+			const loaded = await load.asset(path, Math.min(limits.imageBytes, budget));
+			if (!loaded || loaded.uri === "" || loaded.bytes > limits.imageBytes || (loaded.local && loaded.bytes > budget)) {
+				skipped.push(ref);
+				return undefined;
+			}
+			if (loaded.local) budget -= loaded.bytes;
+			return loaded;
+		});
+		loads.set(path, pending);
+		return pending;
+	};
+
+	// A data: URI is written out in full at every place the page links its
+	// file, so each place counts: a logo on every card of a page is that many
+	// copies of it in the page.
+	const image = async (fromPath: string, ref: string): Promise<string | undefined> => {
+		const path = resolveArtifactReference(fromPath, ref, sessionId);
+		if (!path) return undefined;
+		const loaded = await loadFile(path, ref);
+		if (!loaded) return undefined;
+		if (!loaded.local) {
+			if (loaded.uri.length > budget) {
 				skipped.push(ref);
 				return undefined;
 			}
 			budget -= loaded.uri.length;
-			return loaded.uri;
-		});
-		images.set(path, pending);
-		return pending;
+		}
+		return loaded.uri;
 	};
 
 	// url(...) in CSS, resolved against the file the CSS came from.
 	const inlineCssUrls = (css: string, fromPath: string) => replaceAsync(css, CSS_URL, async (match, _quote: string, ref: string) => {
 		const uri = await image(fromPath, ref);
-		// Unquoted: a base64 data URI has no quote, space or parenthesis, and a
+		// Unquoted: a base64 data URI or a local copy's name has no quote, space or parenthesis, and a
 		// quote would end a double-quoted style attribute early.
 		return uri ? `url(${uri})` : match;
 	});

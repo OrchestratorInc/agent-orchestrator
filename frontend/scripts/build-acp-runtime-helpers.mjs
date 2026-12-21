@@ -533,35 +533,6 @@ export function patchClaudePermissionFallback(modePath, adapterPath) {
 	writeFileSync(adapterPath, adapter.replace(fork, "permissionMode: undefined,"));
 }
 
-export function patchClaudeDeferredAuthProbe(adapterPath) {
-	const source = readFileSync(adapterPath, "utf8");
-	if (source.includes("aoDeferredAuthProbeDisposed")) return false;
-	const useSettings = "this.authStatus.useSettings(session.settingsManager, session.effortSettingsOverride, session.creationParams?._meta?.claudeCode?.options?.env);";
-	const promptPattern = /this\.authStatus\.useSettings\(session\.settingsManager, session\.effortSettingsOverride, session\.creationParams\?\._meta\?\.claudeCode\?\.options\?\.env\);\r?\n([ \t]*)void this\.authStatus\.probe\(\);/g;
-	const disposePattern = /async dispose\(\) \{\r?\n([ \t]*)this\.sessionReads\.dispose\(\);/g;
-	if (source.match(promptPattern)?.length !== 1 || source.match(disposePattern)?.length !== 1) {
-		throw new Error("claude-agent-acp no longer matches AO's deferred auth probe patch");
-	}
-	const withPrompt = source.replace(promptPattern, (_match, indent) => `${useSettings}
-${indent}if (!this.authStatus.current || this.authStatus.current.kind === "none") {
-${indent}    void this.authStatus.probe();
-${indent}} else if (!this.aoDeferredAuthProbeDisposed) {
-${indent}    clearTimeout(this.aoDeferredAuthProbeTimer);
-${indent}    this.aoDeferredAuthProbeTimer = setTimeout(() => {
-${indent}        this.aoDeferredAuthProbeTimer = undefined;
-${indent}        if (!this.aoDeferredAuthProbeDisposed) void this.authStatus.probe();
-${indent}    }, 1500);
-${indent}    this.aoDeferredAuthProbeTimer.unref?.();
-${indent}}`);
-	const patched = withPrompt.replace(disposePattern, (_match, indent) => `async dispose() {
-${indent}this.aoDeferredAuthProbeDisposed = true;
-${indent}clearTimeout(this.aoDeferredAuthProbeTimer);
-${indent}this.aoDeferredAuthProbeTimer = undefined;
-${indent}this.sessionReads.dispose();`);
-	writeFileSync(adapterPath, patched);
-	return true;
-}
-
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling

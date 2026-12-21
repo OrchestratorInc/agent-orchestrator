@@ -10,11 +10,7 @@ vi.mock("./api-client", async (importOriginal) => ({
 	apiClient: { GET: get },
 }));
 
-const session = (
-	id: string,
-	projectId: string,
-	overrides: Partial<{ provisionState: "provisioning" | "ready" | "failed"; displayName: string }> = {},
-) => ({
+const session = (id: string, projectId: string, overrides?: Record<string, unknown>) => ({
 	id,
 	projectId,
 	kind: "worker",

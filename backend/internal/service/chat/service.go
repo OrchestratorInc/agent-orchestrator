@@ -164,6 +164,9 @@ type Service struct {
 	controllers      map[domain.SessionID]*Controller
 	taskMu           sync.Mutex
 	taskSubscribers  map[chan domain.SessionID]struct{}
+	deltaMu          sync.Mutex
+	deltaSubscribers map[chan domain.ChatDeltaEvent]struct{}
+	onUrgentWrite    func()
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	// handoffInterrupted is the provider turn each session's pending handoff
@@ -179,6 +182,7 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
+	agentReadiness     ports.AgentReadinessProvider
 	mcpOrigins         MCPServerOrigins
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
@@ -1528,6 +1532,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
 		controller.freshEmptyArtifacts = cfg.ProviderConversationID == "" && !cfg.ForkFirstStart && cfg.ForkHandoffNote == ""
+		controller.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(controller, delta) }
+		controller.onUrgentWrite = s.notifyUrgentWrite
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
@@ -1965,7 +1971,7 @@ func (s *Service) Send(
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
 		// new message cannot overtake the opening prompt during handoff.
-		turn, err = s.queueWithoutController(ctx, record, msg, behindAccountMove)
+		turn, err = s.queueWithoutController(ctx, record, msg, behindAccountMove, false)
 		if errors.Is(err, ErrNotProvisioning) {
 			// Startup may have become ready after the first read. The store
 			// refused a stale queue append; hand the message to its controller.
@@ -4032,7 +4038,7 @@ func (s *Service) relayChatTurn(
 			continue
 		}
 		if record.HibernatedAt != nil {
-			turn, err := s.queueWithoutController(ctx, record, msg, false)
+			turn, err := s.queueWithoutController(ctx, record, msg, false, false)
 			if err == nil {
 				if turn.ID == "" {
 					return s.retriedTurnID(ctx, id, msg), nil

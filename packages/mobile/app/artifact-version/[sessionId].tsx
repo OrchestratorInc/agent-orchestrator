@@ -5,7 +5,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, V
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { artifactFormatLabel, artifactLanguage, artifactViewKind, shownText } from "../../lib/artifacts";
-import { inlineArtifactPage } from "../../lib/artifactPageInliner";
+import { localArtifactPage, localPageFile, useShownPage, type HeldPage } from "../../lib/artifactPageFolder";
 import { formatVersionTime, noteArtifactRestore, versionCompareChoices, versionPageHtml, type ArtifactVersion, type ArtifactVersionSummary } from "../../lib/artifactVersions";
 import { backOr } from "../../lib/backNavigation";
 import { ChatMarkdown } from "../../lib/chat/ChatMarkdown";
@@ -214,37 +214,56 @@ function VersionMedia({ backend, sessionId, path, version, kind, label }: { back
 	return <ArtifactMedia source={source} kind={kind} active name={path.split("/").pop() || path} label={artifactFormatLabel({ path, size: version.size })} renew={backend.renew} />;
 }
 
+const noVersion = () => undefined;
+
 /**
  * A saved HTML version drawn as a page. The version is stored raw, so AO's
- * theme is written in here, and the files it links are inlined from the
- * artifact folder as for the live page (they are today's files, not the
- * version's). If inlining fails, the page shows without them.
+ * theme is written in here, and the files it links are copied beside it on
+ * the phone as for the live page (artifactPageFolder.ts; they are today's
+ * files, not the version's). If that fails, the page shows without them.
  */
 function VersionPage({ backend, sessionId, path, version }: { backend: ArtifactsBackend; sessionId: string; path: string; version: ArtifactVersion }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const theme = useRenderTheme();
 	const themed = useMemo(() => versionPageHtml(version.content, theme), [theme, version.content]);
-	const [inlined, setInlined] = useState<{ from: string; html: string }>();
+	const [built, setBuilt] = useState<{ from: string; file?: string; folder?: string; page?: HeldPage }>();
+	const handed = useRef<HeldPage | undefined>(undefined);
 	useEffect(() => {
 		let live = true;
-		inlineArtifactPage(themed, path, backend.assetLoader(sessionId), sessionId)
-			.then((result) => { if (live) setInlined({ from: themed, html: result.html }); })
-			.catch(() => { if (live) setInlined({ from: themed, html: themed }); });
-		return () => { live = false; };
+		localArtifactPage({ backend, sessionId, path, versionOf: noVersion, html: async () => themed })
+			.then((page) => {
+				if (!live) return page.release();
+				handed.current = page;
+				const next = { from: themed, file: localPageFile(page, page.html), folder: page.folder, page };
+				setBuilt((before) => {
+					if (before?.page && before.page !== page) before.page.release();
+					return next;
+				});
+			})
+			.catch(() => { if (live) setBuilt({ from: themed }); });
+		// A page handed over but never shown (the screen closed first) lets go of
+		// its folder; once shown, useShownPage holds it and this does nothing.
+		return () => { live = false; handed.current?.release(); handed.current = undefined; };
 	}, [backend, path, sessionId, themed]);
-	const html = inlined?.from === themed ? inlined.html : undefined;
-	if (!html) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	// Held while shown: the live viewer behind this screen may build the same page again.
+	useShownPage(built?.page);
+	if (built?.from !== themed) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+	const folder = built.file ? built.folder : undefined;
 	return (
 		<WebView
 			{...ARTIFACT_MEDIA_PLAYBACK}
-			// Loaded from memory with no origin: it cannot reach the daemon.
-			source={{ html }}
+			// From its folder on the phone (or, failing that, from memory with no
+			// origin): it cannot reach the daemon. iOS grants it that folder alone;
+			// on Android an <img> or frame could show another of the app's files,
+			// but its scripts cannot read any file, and it navigates to no other file.
+			source={built.file ? { uri: built.file } : { html: themed }}
+			{...(folder ? { allowFileAccess: true, allowingReadAccessToURL: folder, originWhitelist: ["http://*", "https://*", "file://*"] } : undefined)}
 			style={styles.web}
 			setSupportMultipleWindows={false}
 			javaScriptCanOpenWindowsAutomatically={false}
 			// A version is read-only: links inside it do not navigate.
-			onShouldStartLoadWithRequest={(request) => request.isTopFrame === false || /^(about:|data:)/.test(request.url)}
+			onShouldStartLoadWithRequest={(request) => request.isTopFrame === false || /^(about:|data:)/.test(request.url) || (folder !== undefined && request.url === built.file)}
 		/>
 	);
 }
