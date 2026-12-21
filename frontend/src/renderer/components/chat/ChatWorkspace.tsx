@@ -242,7 +242,7 @@ import { accountFailure, daemonTurnIds, shownWakeItems, turnStanding, turnUpdate
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
-import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
+import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
@@ -6506,7 +6506,10 @@ export function Timeline({
 		for (const row of liveRows) row.style.display = "";
 		updateScrollbar();
 		// A hidden window would hold the slide until the reader returns, then play it.
-		if (reducedMotionRef.current || pageHidden() || typeof Element.prototype.animate !== "function") return;
+		// A turn that settled while the reader was away (a cached copy caught up as the
+		// chat opens, or rows landing just after it was shown again) was never on screen
+		// as live: it lands in place, as history does, with nothing sliding into it.
+		if (reducedMotionRef.current || pageHidden() || isChatQuiet(entranceGate) || typeof Element.prototype.animate !== "function") return;
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
@@ -6522,7 +6525,7 @@ export function Timeline({
 			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
-	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold]);
+	}, [virtualized, virtualizer, virtualItemKey, spacerTakes, syncPromptSpacer, cancelScrollFollow, markWritten, updateScrollbar, releaseSettleHold, entranceGate]);
 
 	// Rows above the view come and go: an older page loads in, or a reload re-reads the
 	// chat's pages from its new newest row and drops the oldest ones (every send does
@@ -7632,6 +7635,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	ref?: Ref<HTMLDivElement>;
 }) {
 	const [isPresent, safeToRemove] = usePresence();
+	const entranceGate = useContext(ChatEntrance);
 	const row = useRef<HTMLDivElement | null>(null);
 	const setRow = useCallback((node: HTMLDivElement | null) => {
 		row.current = node;
@@ -7646,18 +7650,23 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	});
 	useEffect(() => {
 		if (isPresent) return;
-		const duration = reducedMotion ? 0 : LIVE_ROW_EXIT_MS;
+		// A turn that settled while the reader was away goes without a fade (see restoreSettle).
+		const duration = reducedMotion || isChatQuiet(entranceGate) ? 0 : LIVE_ROW_EXIT_MS;
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
 		const fade = duration > 0 && typeof row.current?.animate === "function"
 			? row.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: cssEase(EASE_OUT), fill: "forwards" })
 			: undefined;
+		// Without a fade it is gone at once, not drawn over the answer until the timer runs.
+		const hidden = fade ? undefined : row.current;
+		hidden?.style.setProperty("opacity", "0");
 		const timer = window.setTimeout(() => remove.current?.(), duration);
 		return () => {
 			window.clearTimeout(timer);
 			fade?.cancel();
+			hidden?.style.removeProperty("opacity");
 		};
-	}, [isPresent, reducedMotion]);
+	}, [isPresent, reducedMotion, entranceGate]);
 	return (
 		<div
 			ref={setRow}

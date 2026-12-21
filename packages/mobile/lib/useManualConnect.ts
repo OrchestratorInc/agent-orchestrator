@@ -13,9 +13,14 @@ import { pairThisDevice } from "./deviceTokenRuntime";
 import { setLocalNetworkConfirmed } from "./localNetworkStore";
 import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
+import { isTimeoutError } from "./request";
 
 export type ManualConnectProps = {
-	onConnected: () => void;
+	/**
+	 * A new pairing passes the connection it made (with the machine's id when
+	 * it said one), for whatever follows a pairing; an edit passes nothing.
+	 */
+	onConnected: (connection?: ServerConfig) => void;
 	/** Told when a connect or save starts and ends, so the route can hold its sheet. */
 	onBusyChange?: (busy: boolean) => void;
 	editingHost?: Host;
@@ -80,7 +85,15 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 			// Identity is public; reject unsupported hosts before presenting a password.
 			let hostId = "";
 			try { hostId = await probeIdentity(target); }
-			catch (error) { if (error instanceof IncompatibleHostVersionError) throw error; }
+			catch (error) {
+				if (error instanceof IncompatibleHostVersionError) throw error;
+				// Nothing answered at that address within the slow-link bound. The
+				// pairing and password checks below go to the same address and would
+				// each wait as long again, about half a minute in all, to end in the
+				// same "reached nothing". An address that answered with an error (an
+				// older daemon without /identity) still goes on to them.
+				if (isTimeoutError(error)) throw error;
+			}
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,
@@ -110,7 +123,7 @@ export function useManualConnect({ onConnected, onBusyChange, editingHost, editi
 				setActiveHost,
 			}, machineName, fallbackToken);
 			haptics.success();
-			onConnected();
+			onConnected(hostId ? { ...connection, hostId } : connection);
 		} catch (e) {
 			haptics.warning();
 			const failed = connectFailure(e, target, Boolean(editingHost));
@@ -159,8 +172,14 @@ function connectFailure(error: unknown, target: ServerConfig, editing: boolean):
 		platform: Platform.OS,
 		secure: target.secure,
 	});
+	// The shared rejection copy is about a pairing the machine dropped ("It was
+	// removed from that machine…"). Typed into a new pairing, the likelier cause
+	// is a mistyped code, which is fixed by checking it, not by a new scan.
+	const rejected = editing
+		? "That code or password was rejected. Get a new code and try again."
+		: "That code or password didn't match. Check it under Settings → Connect Mobile on your computer.";
 	return {
-		message: editing && kind === "auth" ? "That code or password was rejected. Get a new code and try again." : copy.message,
+		message: kind === "auth" ? rejected : copy.message,
 		field: kind === "auth" ? "password" : "host",
 		showLocalNetworkHint: copy.showLocalNetworkHint,
 	};

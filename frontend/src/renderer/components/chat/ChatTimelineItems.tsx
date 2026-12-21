@@ -2231,7 +2231,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			{firstNew ? (
-				<div role="separator" className="chat-live-label flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
+				// Fades in with a reply that lands while the reader watches; one the chat opened on is just there.
+				<div role="separator" className={cn("flex items-center gap-3 pb-3 text-xs text-muted-foreground", bubblesEnter && "chat-live-label")} data-new-messages="">
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
 					{t("chat.newMessages")}
 					<span aria-hidden="true" className="h-px flex-1 bg-border" />
