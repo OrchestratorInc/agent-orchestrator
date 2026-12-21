@@ -44,7 +44,9 @@ type Service struct {
 	started     *time.Time
 	reason      string
 	now         func() time.Time
-	closed      bool
+	closed       bool
+	wake         chan struct{}
+	tickInterval time.Duration
 
 	// Reconciliation keeps failed document changes in memory; retry until durable.
 	reconcileSavePending bool
@@ -55,7 +57,7 @@ var ErrValidation = errors.New("invalid stay-awake request")
 
 // New loads intent and ends interrupted manual requests.
 func New(ctx context.Context, store Store, host Host) (*Service, error) {
-	s := &Service{store: store, host: host, now: time.Now}
+	s := &Service{store: store, host: host, now: time.Now, wake: make(chan struct{}, 1)}
 	raw, err := store.LoadAwake(ctx)
 	if err != nil {
 		return nil, err
@@ -186,8 +188,10 @@ func (s *Service) Start(ctx context.Context, req domain.StartAwakeRequest) error
 		s.doc = previous
 		rollback := s.save(ctx)
 		_ = s.reconcile(ctx)
+		s.notifyWake()
 		return errors.Join(err, rollback)
 	}
+	s.notifyWake()
 	return nil
 }
 
@@ -212,7 +216,9 @@ func (s *Service) StopAll(ctx context.Context) error {
 		s.doc = previous
 		return err
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 // Resume checks fresh host readings before clearing a safety stop.
@@ -237,7 +243,9 @@ func (s *Service) Resume(ctx context.Context) error {
 		s.doc = previous
 		return err
 	}
-	return s.reconcile(ctx)
+	err := s.reconcile(ctx)
+	s.notifyWake()
+	return err
 }
 
 func (s *Service) refresh(ctx context.Context) {
@@ -335,13 +343,38 @@ func (s *Service) reconcile(ctx context.Context) error {
 // Run reconciles requests until shutdown.
 func (s *Service) Run(ctx context.Context) {
 	s.mu.Lock()
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	wakeCh := s.wake
+	tickInterval := s.tickInterval
 	if s.needsObservations() {
 		s.refresh(ctx)
 	}
 	_ = s.reconcile(ctx)
+	ticking := s.needsTick()
 	s.mu.Unlock()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	if tickInterval <= 0 {
+		tickInterval = 5 * time.Second
+	}
+	var ticker *time.Ticker
+	var tickC <-chan time.Time
+	syncTicker := func(want bool) {
+		if want && ticker == nil {
+			ticker = time.NewTicker(tickInterval)
+			tickC = ticker.C
+		} else if !want && ticker != nil {
+			ticker.Stop()
+			ticker = nil
+			tickC = nil
+		}
+	}
+	syncTicker(ticking)
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -360,13 +393,20 @@ func (s *Service) Run(ctx context.Context) {
 			cancel()
 			s.mu.Unlock()
 			return
-		case <-ticker.C:
+		case <-wakeCh:
+			s.mu.Lock()
+			ticking = s.needsTick()
+			s.mu.Unlock()
+			syncTicker(ticking)
+		case <-tickC:
 			s.mu.Lock()
 			if s.needsObservations() {
 				s.refresh(ctx)
 			}
 			_ = s.reconcile(ctx)
+			ticking = s.needsTick()
 			s.mu.Unlock()
+			syncTicker(ticking)
 		}
 	}
 }
@@ -404,4 +444,17 @@ func (s *Service) needsObservations() bool {
 		}
 	}
 	return false
+}
+func (s *Service) needsTick() bool {
+	return s.needsObservations() || s.reconcileSavePending || s.host.Active()
+}
+
+func (s *Service) notifyWake() {
+	if s.wake == nil {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
