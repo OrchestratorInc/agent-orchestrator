@@ -1450,6 +1450,22 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 	return out
 }
 
+func cloudOriginText(origin *domain.CloudOrigin) string {
+	if origin == nil {
+		return ""
+	}
+	text, _ := json.Marshal(origin)
+	return string(text)
+}
+
+func cloudOriginValue(text string) *domain.CloudOrigin {
+	var origin domain.CloudOrigin
+	if text == "" || json.Unmarshal([]byte(text), &origin) != nil {
+		return nil
+	}
+	return &origin
+}
+
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
 		Revision:                  row.Revision,
@@ -1461,6 +1477,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		AutomationRunID:           row.AutomationRunID,
 		ParentSessionID:           idValue(row.ParentSessionID),
 		StartedByUser:             row.StartedByUser != 0,
+		CloudOrigin:               cloudOriginValue(row.CloudOrigin),
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
 		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
@@ -1672,6 +1689,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		AutomationRunID:                  rec.AutomationRunID,
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		StartedByUser:                    boolInt(rec.StartedByUser),
+		CloudOrigin:                      cloudOriginText(rec.CloudOrigin),
 		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,

@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -230,6 +231,13 @@ var runCleanupStep = runWorkspaceStep
 // cancellation; it does not impose a time limit on the running command.
 func runWorkspaceStep(ctx context.Context, workspacePath, command string, env map[string]string, output io.Writer) error {
 	cmd := workspaceStepCommand(ctx, command)
+	if box.Root(workspacePath) != "" {
+		argv, err := box.Wrap(ctx, workspacePath, cmd.Args)
+		if err != nil {
+			return err
+		}
+		cmd = aoprocess.CommandContext(ctx, argv[0], argv[1:]...)
+	}
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = workspacePath
 	cmd.Env = os.Environ()
