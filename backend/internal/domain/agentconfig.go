@@ -166,11 +166,11 @@ func (m PermissionMode) Valid() bool {
 }
 
 // PortablePermissionMode is the mode an agent's own mode means in AO's shared
-// vocabulary. Codex's default already grants full access (AO runs it with no
-// approvals and no sandbox, and shows it as Full access), so it is
-// bypass-permissions; every other mode means the same for every agent.
+// vocabulary. Codex's default and agy's auto already grant full access, so both
+// map to bypass-permissions; every other mode means the same for every agent.
 func PortablePermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
-	if harness == HarnessCodex && mode == PermissionModeDefault {
+	if (harness == HarnessCodex && mode == PermissionModeDefault) ||
+		(harness == HarnessAgy && mode == PermissionModeAuto) {
 		return PermissionModeBypassPermissions
 	}
 	if mode == PermissionModeAsk {
