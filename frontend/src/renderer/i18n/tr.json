@@ -7023,6 +7023,7 @@
 	"cloudSuggest.batch.consequence": "Her dal, commit edilmemiş dosyaları tek bir commit olarak GitHub'a gönderilir. Ardından her oturum burada arşivlenir ve bulutta devam eder.",
 	"cloudSuggest.batch.consequenceClean": "Her dal GitHub'a gönderilir. Ardından her oturum burada arşivlenir ve bulutta devam eder.",
 	"cloudSuggest.batch.withheld": ".env gibi gizli ortam dosyaları asla gönderilmez; bu bilgisayarda kalır.",
+	"cloudSuggest.batch.localFiles": "Depo dışındaki dosyalar da gider: {{number}}. Gizli bilgiler ve büyük dosyalar burada kalır. Hangilerinin gideceğini seçmek için oturumu tek başına taşıyın.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} commit edilmemiş dosya",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} commit edilmemiş dosya",
 	"cloudSuggest.batch.clean": "Commit edilmemiş dosya yok",

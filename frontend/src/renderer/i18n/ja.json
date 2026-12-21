@@ -7091,6 +7091,7 @@
 	"cloudSuggest.batch.consequence": "各ブランチは、未コミットのファイルを 1 つのコミットにまとめて GitHub にプッシュされます。その後、各セッションはここでアーカイブされ、クラウドで続きます。",
 	"cloudSuggest.batch.consequenceClean": "各ブランチは GitHub にプッシュされます。その後、各セッションはここでアーカイブされ、クラウドで続きます。",
 	"cloudSuggest.batch.withheld": ".env などの秘密の環境ファイルはプッシュされず、このコンピューターに残ります。",
+	"cloudSuggest.batch.localFiles": "リポジトリ外のファイルも一緒にコピーされます: {{number}} 件。秘密情報と大きなファイルはここに残ります。選ぶには、セッションを個別に移動してください。",
 	"cloudSuggest.batch.uncommitted_one": "未コミットのファイル {{count}} 件",
 	"cloudSuggest.batch.uncommitted_other": "未コミットのファイル {{count}} 件",
 	"cloudSuggest.batch.clean": "未コミットのファイルなし",

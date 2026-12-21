@@ -7319,6 +7319,7 @@
 	"cloudSuggest.batch.consequence": "Cada rama se sube a GitHub, con sus archivos sin confirmar como un commit. Luego cada sesión se archiva aquí y continúa en la nube.",
 	"cloudSuggest.batch.consequenceClean": "Cada rama se sube a GitHub. Luego cada sesión se archiva aquí y continúa en la nube.",
 	"cloudSuggest.batch.withheld": "Los archivos de entorno secretos como .env nunca se suben; se quedan en este equipo.",
+	"cloudSuggest.batch.localFiles": "También van archivos de fuera del repositorio: {{number}}. Los secretos y los archivos grandes se quedan aquí. Para elegir cuáles, mueve una sesión por separado.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} archivo sin confirmar",
 	"cloudSuggest.batch.uncommitted_many": "{{count}} archivos sin confirmar",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} archivos sin confirmar",

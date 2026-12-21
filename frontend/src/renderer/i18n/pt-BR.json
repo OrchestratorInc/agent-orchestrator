@@ -7319,6 +7319,7 @@
 	"cloudSuggest.batch.consequence": "Cada branch é enviado ao GitHub, com os arquivos não commitados em um commit. Depois cada sessão é arquivada aqui e continua na nuvem.",
 	"cloudSuggest.batch.consequenceClean": "Cada branch é enviado ao GitHub. Depois cada sessão é arquivada aqui e continua na nuvem.",
 	"cloudSuggest.batch.withheld": "Arquivos de ambiente secretos como .env nunca são enviados; eles ficam neste computador.",
+	"cloudSuggest.batch.localFiles": "Arquivos de fora do repositório também vão: {{number}}. Segredos e arquivos grandes ficam aqui. Para escolher quais, mova uma sessão sozinha.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} arquivo não commitado",
 	"cloudSuggest.batch.uncommitted_many": "{{count}} arquivos não commitados",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} arquivos não commitados",

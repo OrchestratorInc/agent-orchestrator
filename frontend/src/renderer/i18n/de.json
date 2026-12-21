@@ -7091,6 +7091,7 @@
 	"cloudSuggest.batch.consequence": "Jeder Branch wird zu GitHub gepusht, nicht committete Dateien als ein Commit. Jede Sitzung wird dann hier archiviert und läuft in der Cloud weiter.",
 	"cloudSuggest.batch.consequenceClean": "Jeder Branch wird zu GitHub gepusht. Jede Sitzung wird dann hier archiviert und läuft in der Cloud weiter.",
 	"cloudSuggest.batch.withheld": "Geheime Umgebungsdateien wie .env werden nie gepusht; sie bleiben auf diesem Computer.",
+	"cloudSuggest.batch.localFiles": "Dateien außerhalb des Repositorys gehen mit: {{number}}. Geheimnisse und große Dateien bleiben hier. Um sie auszuwählen, verschiebe eine Sitzung einzeln.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} nicht committete Datei",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} nicht committete Dateien",
 	"cloudSuggest.batch.clean": "Keine nicht committeten Dateien",

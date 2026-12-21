@@ -581,6 +581,32 @@ describe("moveSession", () => {
 				expect(cp.createSession.mock.calls[0][1]).toEqual(lost.createSession.mock.calls[0][1]);
 				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 1, bytes: 20, paths: ["b.mp4"] }]);
 			});
+
+			it("copies the chosen files from outside the worktree, tells the agent where they are, and names the ones that stayed", async () => {
+				const cp = cloud();
+				const uploadArtifacts = vi.fn(async (importId: string) => ({ importId, left: [{ path: "local-files/root/tmp/out.json", size: 5, reason: "unreachable" }] }));
+				const localFiles = [
+					{ displayPath: "~/notes/spec.md", artifactPath: "local-files/home/notes/spec.md" },
+					{ displayPath: "/tmp/out.json", artifactPath: "local-files/root/tmp/out.json" },
+				];
+				// Even when the session has no artifacts of its own.
+				const move = { sessionId: "app-1", moveId: "m-50", target, artifacts: { files: 0, bytes: 0 }, localFiles };
+				const moved = await moveSession(move, { source: fakeDaemon({ ...replies, "/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, artifacts: { files: 0, bytes: 0 } }) }, []), cloud: cp, uploadArtifacts });
+				expect(uploadArtifacts).toHaveBeenCalledTimes(1);
+				const prompt: string = cp.createSession.mock.calls[0][1].prompt;
+				expect(prompt).toContain("- ~/notes/spec.md -> $AO_SESSION_ARTIFACTS_DIR/local-files/home/notes/spec.md");
+				expect(prompt).not.toContain("/tmp/out.json");
+				// A local file that stayed is not one of the session's artifacts.
+				expect(moved.warnings).toEqual([{ kind: "localFiles", paths: ["/tmp/out.json"] }]);
+			});
+
+			it("names every chosen file as left when the upload fails", async () => {
+				const cp = cloud();
+				const localFiles = [{ displayPath: "~/notes/spec.md", artifactPath: "local-files/home/notes/spec.md" }];
+				const moved = await moveSession({ sessionId: "app-1", moveId: "m-51", target, artifacts, localFiles }, { source: fakeDaemon(replied, []), cloud: cp, uploadArtifacts: async () => { throw new Error("offline"); } });
+				expect(cp.createSession.mock.calls[0][1].prompt).not.toContain("Files from outside the repository");
+				expect(moved.warnings).toEqual([{ kind: "artifacts", files: 2, bytes: 30 }, { kind: "localFiles", paths: ["~/notes/spec.md"] }]);
+			});
 		});
 
 		it("moves the handoff note alone when the upload fails", async () => {

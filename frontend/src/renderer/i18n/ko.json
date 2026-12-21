@@ -7091,6 +7091,7 @@
 	"cloudSuggest.batch.consequence": "각 브랜치는 커밋되지 않은 파일을 하나의 커밋으로 묶어 GitHub에 푸시됩니다. 그런 다음 각 세션은 여기에서 보관되고 클라우드에서 계속됩니다.",
 	"cloudSuggest.batch.consequenceClean": "각 브랜치는 GitHub에 푸시됩니다. 그런 다음 각 세션은 여기에서 보관되고 클라우드에서 계속됩니다.",
 	"cloudSuggest.batch.withheld": ".env 같은 비밀 환경 파일은 푸시되지 않으며 이 컴퓨터에 남습니다.",
+	"cloudSuggest.batch.localFiles": "저장소 밖의 파일도 함께 복사됩니다: {{number}}개. 비밀 정보와 큰 파일은 여기에 남습니다. 직접 고르려면 세션을 하나씩 옮기세요.",
 	"cloudSuggest.batch.uncommitted_one": "커밋되지 않은 파일 {{count}}개",
 	"cloudSuggest.batch.uncommitted_other": "커밋되지 않은 파일 {{count}}개",
 	"cloudSuggest.batch.clean": "커밋되지 않은 파일 없음",

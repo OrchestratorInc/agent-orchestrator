@@ -7073,6 +7073,7 @@
 	"cloudSuggest.batch.consequence": "每个分支都会推送到 GitHub，未提交的文件合并为一个提交。之后每个会话在此处归档，并在云端继续。",
 	"cloudSuggest.batch.consequenceClean": "每个分支都会推送到 GitHub。之后每个会话在此处归档，并在云端继续。",
 	"cloudSuggest.batch.withheld": ".env 等机密环境文件永远不会被推送，它们会留在这台电脑上。",
+	"cloudSuggest.batch.localFiles": "仓库之外的文件也会一起复制：{{number}} 个。密钥和大文件留在这里。如需选择，请单独移动会话。",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} 个未提交的文件",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} 个未提交的文件",
 	"cloudSuggest.batch.clean": "没有未提交的文件",

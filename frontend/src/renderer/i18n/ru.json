@@ -7456,6 +7456,7 @@
 	"cloudSuggest.batch.consequence": "Каждая ветка отправляется на GitHub, незакоммиченные файлы одним коммитом. Затем каждый сеанс архивируется здесь и продолжается в облаке.",
 	"cloudSuggest.batch.consequenceClean": "Каждая ветка отправляется на GitHub. Затем каждый сеанс архивируется здесь и продолжается в облаке.",
 	"cloudSuggest.batch.withheld": "Секретные файлы окружения, такие как .env, никогда не отправляются; они остаются на этом компьютере.",
+	"cloudSuggest.batch.localFiles": "Файлы вне репозитория тоже копируются: {{number}}. Секреты и большие файлы остаются здесь. Чтобы выбрать, какие, переместите сессию отдельно.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} незакоммиченный файл",
 	"cloudSuggest.batch.uncommitted_few": "{{count}} незакоммиченных файла",
 	"cloudSuggest.batch.uncommitted_many": "{{count}} незакоммиченных файлов",

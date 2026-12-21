@@ -7319,6 +7319,7 @@
 	"cloudSuggest.batch.consequence": "Chaque branche est poussée sur GitHub, ses fichiers non validés en un seul commit. Chaque session est ensuite archivée ici et continue dans le cloud.",
 	"cloudSuggest.batch.consequenceClean": "Chaque branche est poussée sur GitHub. Chaque session est ensuite archivée ici et continue dans le cloud.",
 	"cloudSuggest.batch.withheld": "Les fichiers d'environnement secrets comme .env ne sont jamais poussés ; ils restent sur cet ordinateur.",
+	"cloudSuggest.batch.localFiles": "Des fichiers hors du dépôt partent aussi : {{number}}. Les secrets et les gros fichiers restent ici. Pour choisir lesquels, déplacez une session seule.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} fichier non validé",
 	"cloudSuggest.batch.uncommitted_many": "{{count}} fichiers non validés",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} fichiers non validés",

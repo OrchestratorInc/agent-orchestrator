@@ -7071,6 +7071,7 @@
 	"cloudSuggest.batch.consequence": "Each branch is pushed to GitHub, with its uncommitted files as one commit. Each session is then archived here and continues in the cloud.",
 	"cloudSuggest.batch.consequenceClean": "Each branch is pushed to GitHub. Each session is then archived here and continues in the cloud.",
 	"cloudSuggest.batch.withheld": "Secret environment files such as .env are never pushed; they stay on this computer.",
+	"cloudSuggest.batch.localFiles": "Files from outside the repository go too: {{number}}. Secrets and large files stay here. To choose which, move a session on its own.",
 	"cloudSuggest.batch.uncommitted_one": "{{count}} uncommitted file",
 	"cloudSuggest.batch.uncommitted_other": "{{count}} uncommitted files",
 	"cloudSuggest.batch.clean": "No uncommitted files",
