@@ -98,9 +98,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Fetch the commit before this push
+        if: github.event_name == 'push'
+        run: git fetch --depth=1 origin ${{ github.event.before }}
+
       - name: React hooks lint
         env:
-          AO_LINT_BASE: HEAD^1
+          AO_LINT_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: npm run lint:hooks
 
   config:

@@ -27,13 +27,9 @@ function lint(tree) {
 	try {
 		report = JSON.parse(run.stdout);
 	} catch {
-		console.error(`lint:${name}: oxlint did not produce a report.\n${run.stdout}${run.stderr}`);
-		process.exit(2);
+		throw new Error(`lint:${name}: oxlint did not produce a report.\n${run.stdout}${run.stderr}`);
 	}
-	if (!report.number_of_files) {
-		console.error(`lint:${name}: oxlint checked no files.`);
-		process.exit(2);
-	}
+	if (!report.number_of_files) throw new Error(`lint:${name}: oxlint checked no files.`);
 	const findings = new Map();
 	for (const finding of report.diagnostics) {
 		const key = `${finding.filename.replaceAll("\\", "/")}\t${finding.code}`;
@@ -43,13 +39,8 @@ function lint(tree) {
 }
 
 const base = process.env.AO_LINT_BASE ? git("rev-parse", process.env.AO_LINT_BASE) : git("merge-base", "origin/main", "HEAD");
-const renamed = new Map(
-	git("diff", "-M", "--diff-filter=R", "--name-status", base)
-		.split("\n")
-		.filter(Boolean)
-		.map((line) => line.split("\t"))
-		.map(([, from, to]) => [to, from]),
-);
+const renames = git("diff", "-M", "-z", "--diff-filter=R", "--name-status", base).matchAll(/R\d+\0([^\0]+)\0([^\0]+)\0/g);
+const renamed = new Map([...renames].map(([, from, to]) => [to, from]));
 
 const tree = realpathSync(mkdtempSync(path.join(tmpdir(), "ao-lint-base-")));
 let before;
