@@ -7114,6 +7114,7 @@
 	"moveHere.artifactsLeft_one": "{{count}} Artefaktdatei ({{size}}) ist hier nicht angekommen. Die Cloud-Sitzung bleibt mit gestopptem Agenten erhalten, weil sie die Datei hat.",
 	"moveHere.artifactsLeft_other": "{{count}} Artefaktdateien ({{size}}) sind hier nicht angekommen. Die Cloud-Sitzung bleibt mit gestopptem Agenten erhalten, weil sie die Dateien hat.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud konnte nicht bestätigen, dass die Artefaktdateien hier aktuell sind. Die Cloud-Sitzung bleibt mit gestopptem Agenten erhalten. Prüfe ihre Dateien, bevor du sie archivierst.",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud hat die Artefaktdateien dieser Sitzung nicht aufgelistet, daher wurden keine hierher kopiert. Die Cloud-Sitzung bleibt mit gestopptem Agenten erhalten. Prüfe ihre Dateien, bevor du sie archivierst.",
 	"move.noteArtifacts_one": "{{count}} Artefaktdatei ({{size}}) bleibt auf diesem Computer. In der Cloud ist sie nicht verfügbar.",
 	"move.noteArtifacts_other": "{{count}} Artefaktdateien ({{size}}) bleiben auf diesem Computer. In der Cloud sind sie nicht verfügbar.",
 	"move.noteArtifactsOnHost_one": "{{count}} Artefaktdatei ({{size}}) bleibt auf {{host}}. In der Cloud ist sie nicht verfügbar.",

@@ -7345,6 +7345,7 @@
 	"moveHere.artifactsLeft_many": "{{count}} fichiers d'artefacts ({{size}}) ne sont pas arrivés ici. La session cloud est conservée, avec son agent arrêté, car elle contient ces fichiers.",
 	"moveHere.artifactsLeft_other": "{{count}} fichiers d'artefacts ({{size}}) ne sont pas arrivés ici. La session cloud est conservée, avec son agent arrêté, car elle contient ces fichiers.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud n'a pas pu confirmer que les fichiers d'artefacts ici sont les plus récents. La session cloud est conservée, avec son agent arrêté. Vérifiez ses fichiers avant de l'archiver.",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud n'a pas indiqué les fichiers d'artefacts de cette session, aucun n'a donc été copié ici. La session cloud est conservée, avec son agent arrêté. Vérifiez ses fichiers avant de l'archiver.",
 	"move.noteArtifacts_one": "{{count}} fichier d'artefact ({{size}}) reste sur cet ordinateur. Il n'est pas disponible dans le cloud.",
 	"move.noteArtifacts_many": "{{count}} fichiers d'artefacts ({{size}}) restent sur cet ordinateur. Ils ne sont pas disponibles dans le cloud.",
 	"move.noteArtifacts_other": "{{count}} fichiers d'artefacts ({{size}}) restent sur cet ordinateur. Ils ne sont pas disponibles dans le cloud.",

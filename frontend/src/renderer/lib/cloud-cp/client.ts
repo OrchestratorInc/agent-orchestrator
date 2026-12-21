@@ -1495,9 +1495,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
-			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { signal: o?.signal })),
+			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { copyArtifacts: "true" }, signal: o?.signal })),
 		searchChats: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>

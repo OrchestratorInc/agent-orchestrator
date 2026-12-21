@@ -7114,6 +7114,7 @@
 	"moveHere.artifactsLeft_one": "アーティファクトのファイル {{count}} 件（{{size}}）がここに届きませんでした。ファイルはクラウドのセッションにあるため、エージェントを停止したまま残します。",
 	"moveHere.artifactsLeft_other": "アーティファクトのファイル {{count}} 件（{{size}}）がここに届きませんでした。ファイルはクラウドのセッションにあるため、エージェントを停止したまま残します。",
 	"moveHere.artifactsUnconfirmed": "ここにあるアーティファクトのファイルが最新かどうか、Orchestrator Cloud は確認できませんでした。クラウドのセッションはエージェントを停止したまま残します。アーカイブする前にファイルを確認してください。",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud からこのセッションのアーティファクトのファイル一覧が届かなかったため、ここには何もコピーされていません。クラウドのセッションはエージェントを停止したまま残します。アーカイブする前にファイルを確認してください。",
 	"move.noteArtifacts_one": "アーティファクトのファイル {{count}} 件（{{size}}）はこのコンピュータに残ります。クラウドでは利用できません。",
 	"move.noteArtifacts_other": "アーティファクトのファイル {{count}} 件（{{size}}）はこのコンピュータに残ります。クラウドでは利用できません。",
 	"move.noteArtifactsOnHost_one": "アーティファクトのファイル {{count}} 件（{{size}}）は {{host}} に残ります。クラウドでは利用できません。",

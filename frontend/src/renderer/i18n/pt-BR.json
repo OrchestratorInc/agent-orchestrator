@@ -7345,6 +7345,7 @@
 	"moveHere.artifactsLeft_many": "{{count}} arquivos de artefatos ({{size}}) não chegaram aqui. A sessão na nuvem é mantida, com o agente parado, porque ela tem os arquivos.",
 	"moveHere.artifactsLeft_other": "{{count}} arquivos de artefatos ({{size}}) não chegaram aqui. A sessão na nuvem é mantida, com o agente parado, porque ela tem os arquivos.",
 	"moveHere.artifactsUnconfirmed": "O Orchestrator Cloud não conseguiu confirmar que os arquivos de artefatos daqui são os mais recentes. A sessão na nuvem é mantida, com o agente parado. Confira os arquivos dela antes de arquivá-la.",
+	"moveHere.artifactsUnlisted": "O Orchestrator Cloud não listou os arquivos de artefatos desta sessão, então nenhum foi copiado para cá. A sessão na nuvem é mantida, com o agente parado. Confira os arquivos dela antes de arquivá-la.",
 	"move.noteArtifacts_one": "{{count}} arquivo de artefato ({{size}}) fica neste computador. Ele não está disponível na nuvem.",
 	"move.noteArtifacts_many": "{{count}} arquivos de artefatos ({{size}}) ficam neste computador. Eles não estão disponíveis na nuvem.",
 	"move.noteArtifacts_other": "{{count}} arquivos de artefatos ({{size}}) ficam neste computador. Eles não estão disponíveis na nuvem.",

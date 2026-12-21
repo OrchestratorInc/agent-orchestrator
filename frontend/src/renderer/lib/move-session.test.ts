@@ -568,6 +568,17 @@ describe("moveSession", () => {
 				expect(fresh).not.toBe(expired);
 			});
 
+			it("tries again under the id the upload ended with", async () => {
+				const cp = cloud();
+				cp.createSession.mockRejectedValueOnce(new CloudCpError("refused", { status: 422, code: "project_not_found" }));
+				const uploadArtifacts = vi.fn(async (_importId: string) => ({ importId: "import-2", left: [] }));
+				const deps = { source: fakeDaemon({ ...replied, "/api/v1/sessions/{sessionId}/resume-agent": ok() }, []), cloud: cp, uploadArtifacts, cloudRequest: {} };
+				const move = { sessionId: "app-1", moveId: "m-44", target, artifacts };
+				await expect(moveSession(move, deps)).rejects.toMatchObject({ rolledBack: true });
+				await moveSession(move, deps);
+				expect(uploadArtifacts.mock.calls.map(([id]) => id)).toEqual(["m-44", "import-2"]);
+			});
+
 			it("sends the same request again after a lost answer, without uploading again", async () => {
 				const lost = cloud();
 				lost.createSession.mockRejectedValue(new Error("offline"));
@@ -709,7 +720,7 @@ describe("moveSessionHere", () => {
 		transcript: { agentSessionId: "conv-1", projectDir: "/p", transcriptGzip: "H4sI" },
 	};
 	const settings = { autoReview: true, terminateOnPrMerge: false, autoInjectReview: true, autoInjectCI: false };
-	const input = { orgId: "org-1", cloudSessionId: "cloud-1", projectId: "proj-1", moveId: "m-1", settings };
+	const input = { orgId: "org-1", cloudSessionId: "cloud-1", projectId: "proj-1", moveId: "m-1", settings, cloudKeepsArtifacts: false };
 	const cloudFake = (over: Partial<Record<"exportSessionMove" | "getSessionMoveExport" | "restartSessionAgent" | "deleteSession", () => Promise<unknown>>> = {}) => ({
 		exportSessionMove: vi.fn(over.exportSessionMove ?? (async () => cloudExport)),
 		getSessionMoveExport: vi.fn(over.getSessionMoveExport ?? (async () => cloudExport)),
@@ -791,6 +802,18 @@ describe("moveSessionHere", () => {
 			const unconfirmed = await back({ complete: false });
 			expect(unconfirmed.result).toMatchObject({ artifactsUnconfirmed: true });
 			expect(unconfirmed.cp.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("keeps the Cloud session, and says so, when Cloud keeps artifacts but listed none", async () => {
+			const move = async (cloudKeepsArtifacts: boolean, artifacts?: { complete: boolean; files: [] }) => {
+				const cp = cloudFake({ exportSessionMove: async () => ({ ...cloudExport, ...(artifacts ? { artifacts } : {}) }) });
+				const result = await moveSessionHere({ ...input, cloudKeepsArtifacts }, { daemon: daemon(ok({ session: { id: "local-9" } })), cloud: cp });
+				return { unlisted: result.artifactsUnlisted, deleted: cp.deleteSession.mock.calls.length > 0 };
+			};
+			expect(await move(true)).toEqual({ unlisted: true, deleted: false });
+			// An empty list says there are none; so does a Cloud that keeps none.
+			expect(await move(true, { complete: true, files: [] })).toEqual({ unlisted: undefined, deleted: true });
+			expect(await move(false)).toEqual({ unlisted: undefined, deleted: true });
 		});
 	});
 

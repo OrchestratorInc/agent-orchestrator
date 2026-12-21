@@ -7184,6 +7184,7 @@
 	"moveHere.artifactsLeft_one": "{{count}} artifact file ({{size}}) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file.",
 	"moveHere.artifactsLeft_other": "{{count}} artifact files ({{size}}) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the files.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud couldn't confirm that the artifact files here are the latest. The Cloud session is kept, with its agent stopped. Check its files before you archive it.",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud didn't list this session's artifact files, so none were copied here. The Cloud session is kept, with its agent stopped. Check its files before you archive it.",
 	"move.noteArtifacts_one": "{{count}} artifact file ({{size}}) stays on this computer. It isn't available in the cloud.",
 	"move.noteArtifacts_other": "{{count}} artifact files ({{size}}) stay on this computer. They aren't available in the cloud.",
 	"move.noteArtifactsOnHost_one": "{{count}} artifact file ({{size}}) stays on {{host}}. It isn't available in the cloud.",

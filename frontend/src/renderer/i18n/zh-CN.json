@@ -7096,6 +7096,7 @@
 	"moveHere.artifactsLeft_one": "{{count}} 个制品文件（{{size}}）没有复制到这里。云端会话仍有这些文件，因此予以保留，其代理保持停止。",
 	"moveHere.artifactsLeft_other": "{{count}} 个制品文件（{{size}}）没有复制到这里。云端会话仍有这些文件，因此予以保留，其代理保持停止。",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud 无法确认这里的制品文件是否为最新。云端会话予以保留，其代理保持停止。归档前请检查其中的文件。",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud 未列出此会话的制品文件，因此没有任何文件复制到这里。云端会话予以保留，其代理保持停止。归档前请检查其中的文件。",
 	"move.noteArtifacts_one": "{{count}} 个制品文件（{{size}}）留在这台电脑上，在云端不可用。",
 	"move.noteArtifacts_other": "{{count}} 个制品文件（{{size}}）留在这台电脑上，在云端不可用。",
 	"move.noteArtifactsOnHost_one": "{{count}} 个制品文件（{{size}}）留在 {{host}} 上，在云端不可用。",

@@ -7049,6 +7049,7 @@
 	"moveHere.artifactsLeft_one": "{{count}} çıktı dosyası ({{size}}) buraya ulaşmadı. Dosyalar bulut oturumunda olduğu için oturum, agent'ı durdurulmuş olarak korunur.",
 	"moveHere.artifactsLeft_other": "{{count}} çıktı dosyası ({{size}}) buraya ulaşmadı. Dosyalar bulut oturumunda olduğu için oturum, agent'ı durdurulmuş olarak korunur.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud, buradaki çıktı dosyalarının en güncel olduğunu doğrulayamadı. Bulut oturumu, agent'ı durdurulmuş olarak korunur. Arşivlemeden önce dosyalarını kontrol et.",
+	"moveHere.artifactsUnlisted": "Orchestrator Cloud bu oturumun çıktı dosyalarını listelemedi, bu yüzden buraya hiçbiri kopyalanmadı. Bulut oturumu, agent'ı durdurulmuş olarak korunur. Arşivlemeden önce dosyalarını kontrol et.",
 	"move.noteArtifacts_one": "{{count}} çıktı dosyası ({{size}}) bu bilgisayarda kalır. Bulutta kullanılamaz.",
 	"move.noteArtifacts_other": "{{count}} çıktı dosyası ({{size}}) bu bilgisayarda kalır. Bulutta kullanılamaz.",
 	"move.noteArtifactsOnHost_one": "{{count}} çıktı dosyası ({{size}}) {{host}} üzerinde kalır. Bulutta kullanılamaz.",

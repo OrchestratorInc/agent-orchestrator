@@ -467,6 +467,8 @@ export async function moveSession(
 			try {
 				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
 				artifactImportId = uploaded.importId;
+				// Cloud may have refused that id: Try again goes on with the one that took the files.
+				if (uploaded.importId) state.artifactImportId = uploaded.importId;
 				artifacts = leftArtifacts(uploaded.left);
 			} catch {
 				// Nothing is known to have arrived, so all of them stay.
@@ -616,6 +618,8 @@ export interface MoveHereResult {
 	artifactsLeft?: MoveArtifacts;
 	/** Cloud could not confirm its artifact files were up to date, so the Cloud session is kept. */
 	artifactsUnconfirmed?: true;
+	/** Cloud did not say which artifact files the session has, so none were copied and the Cloud session is kept. */
+	artifactsUnlisted?: true;
 	/** The Cloud session is kept because it was restarted or used after the move's export. */
 	copyInUse?: true;
 	/** The export's id, which deletes the Cloud session only as the copy this move left. */
@@ -640,6 +644,8 @@ export async function moveSessionHere(
 		settings: MoveHereSettings;
 		/** Cloud's preview listed a conversation: the move must bring it, or keep the Cloud session. */
 		expectTranscript?: boolean;
+		/** Cloud keeps artifact files, so an export that lists none at all may leave some behind. */
+		cloudKeepsArtifacts: boolean;
 		/** An export Cloud is still running for this move (a 202): Try again waits on it. */
 		exportMoveId?: string;
 		/** The session's branch, as Cloud's preview named it, for what a failed export may have pushed. */
@@ -834,6 +840,7 @@ export async function moveSessionHere(
 	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
 	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
 	const artifactsUnconfirmed = exported.artifacts?.complete === false;
+	const artifactsUnlisted = input.cloudKeepsArtifacts && !exported.artifacts;
 	const moved: MoveHereResult = {
 		projectId,
 		sessionId: imported.data.session.id,
@@ -842,13 +849,14 @@ export async function moveSessionHere(
 		...(exported.moveId ? { exportMoveId: exported.moveId } : {}),
 		...(artifactsLeft.files > 0 ? { artifactsLeft } : {}),
 		...(artifactsUnconfirmed ? { artifactsUnconfirmed } : {}),
+		...(artifactsUnlisted ? { artifactsUnlisted } : {}),
 	};
 	// The Cloud session holds the only full copy of a conversation that did not
 	// all move here, or that Cloud's preview listed and its export left out.
 	const conversationMissing = Boolean(input.expectTranscript && !exported.transcript);
 	if (imported.data.conversationIncomplete || conversationMissing) return { ...moved, keptInCloud: true };
-	// The caller says why: these files are only in Cloud.
-	if (artifactsLeft.files > 0 || artifactsUnconfirmed) return moved;
+	// The caller says why: these files are, or may be, only in Cloud.
+	if (artifactsLeft.files > 0 || artifactsUnconfirmed || artifactsUnlisted) return moved;
 
 	deps.onStep?.("complete");
 	let deleteError: string | undefined;
