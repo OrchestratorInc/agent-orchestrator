@@ -18,18 +18,9 @@ func TestQuestionMarkedDigestStillReachesTheUser(t *testing.T) {
 		if res.Outcome != domain.WakeOutcomeTell || len(r.notes) != 1 || r.notes[0].Text != "The preview is ready. Build the color picker?" {
 			t.Fatalf("digest on=%v: result %+v chat %+v, want the question told without its marker", on, res, r.shown)
 		}
-		if len(r.alerts) != 1 || r.alerts[0].Body != "The preview is ready. Build the color picker?" || len(r.pendingDigestTexts()) != 0 {
-			t.Fatalf("digest on=%v: notes %+v pending %v, want one notification and no digest line", on, r.alerts, r.pendingDigestTexts())
+		if len(r.alerts) != 0 || len(r.pendingDigestTexts()) != 0 {
+			t.Fatalf("digest on=%v: notes %+v pending %v, want it in the chat only", on, r.alerts, r.pendingDigestTexts())
 		}
-	}
-}
-
-func TestMutedQuestionsStillShowInTheChat(t *testing.T) {
-	r := newOutcomeRig(t)
-	r.wants = domain.OrchestratorNotifications{}
-	r.endWith("Use Postgres?")
-	if len(r.alerts) != 0 || len(r.notes) != 1 {
-		t.Fatalf("notes %+v chat %+v, want the question in the chat only", r.alerts, r.shown)
 	}
 }
 
@@ -41,8 +32,7 @@ func TestRoutineResultsNotifyOnlyWhenTurnedOn(t *testing.T) {
 	}{
 		"off by default":             {domain.DefaultOrchestratorNotifications(), "Brief is in.", 0},
 		"on":                         {domain.OrchestratorNotifications{Routines: true}, "Brief is in.", 1},
-		"a question needs the user":  {domain.DefaultOrchestratorNotifications(), "Brief is in. Fix the failing PR?", 1},
-		"a question follows its own": {domain.OrchestratorNotifications{Routines: true}, "Brief is in. Fix the failing PR?", 0},
+		"a question does not notify": {domain.DefaultOrchestratorNotifications(), "Brief is in. Fix the failing PR?", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newOutcomeRig(t)
@@ -64,11 +54,11 @@ func TestRoutineResultsNotifyOnlyWhenTurnedOn(t *testing.T) {
 	}
 }
 
-func TestOnlyAQuestionOrAStuckWorkerNotifiesByDefault(t *testing.T) {
+func TestOnlyAStuckWorkerNotifiesByDefault(t *testing.T) {
 	r := newOutcomeRig(t)
-	r.endWith("Merged the docs PR.")
+	r.endWith("Merged the docs PR. Use Postgres?")
 	if len(r.alerts) != 0 || len(r.notes) != 1 {
-		t.Fatalf("notes %+v chat %+v, want a statement in the chat only", r.alerts, r.notes)
+		t.Fatalf("notes %+v chat %+v, want a reply in the chat only, even with a question", r.alerts, r.notes)
 	}
 	w := openWake{Key: "facts", ProjectID: "proj", SessionID: r.orchestratorID(), StartedAt: r.now, NeedsUser: true}
 	if _, err := r.o.endWake(r.ctx, w, "Checkout is blocked.", "turn gave no answer"); err != nil {
@@ -84,7 +74,7 @@ func TestFailedNotificationIsRetried(t *testing.T) {
 	worker := r.session(domain.KindWorker)
 	r.report(worker, domain.ReportBlocked, "Which region?")
 	r.afterGather()
-	r.replies["turn-1"] = "Which region should the worker use?"
+	*r.turnState = domain.TurnStateFailed
 	r.notifyErr = errors.New("notifications down")
 	*r.turnOver = true
 	r.setActivity(r.orchestratorID(), domain.ActivityIdle)
@@ -93,7 +83,7 @@ func TestFailedNotificationIsRetried(t *testing.T) {
 		t.Fatalf("notes %+v open %+v, want the wake kept after the failed send", r.alerts, r.o.open)
 	}
 	r.tick(r.h)
-	if len(r.alerts) != 1 || r.alerts[0].Body != "Which region should the worker use?" || len(r.o.open) != 0 {
+	if len(r.alerts) != 1 || !strings.Contains(r.alerts[0].Body, "Which region?") || len(r.o.open) != 0 {
 		t.Fatalf("notes %+v open %+v, want it sent on retry", r.alerts, r.o.open)
 	}
 }

@@ -8359,12 +8359,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 
 	if projectID != "" {
-		workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, projectID)
 		if err != nil {
 			return "", err
 		}
 		if workspacePrompt != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
+			cfg.RepoNames = repoNames
 		}
 	}
 	if kind == domain.KindWorker {
@@ -8492,28 +8493,31 @@ func (m *Manager) orchestratorV2SkillPointer(chat bool) string {
 	return pointer + "\n\n" + chatPagesSection
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (prompt string, repoNames []string, err error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return "", nil
+		return "", nil, nil
 	}
 	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
 	if err != nil {
-		return "", errors.Errorf("list workspace repos for prompt: %w", err)
+		return "", nil, errors.Errorf("list workspace repos for prompt: %w", err)
+	}
+	for _, repo := range repos {
+		repoNames = append(repoNames, repo.Name, repo.RelativePath)
 	}
 	if project.RootManaged {
-		return ownedRootPrompt(kind, repos), nil
+		return ownedRootPrompt(kind, repos), repoNames, nil
 	}
 	switch kind {
 	case domain.KindOrchestrator:
-		return workspaceOrchestratorPrompt(repos), nil
+		return workspaceOrchestratorPrompt(repos), repoNames, nil
 	case domain.KindWorker:
-		return workspaceWorkerPrompt(repos), nil
+		return workspaceWorkerPrompt(repos), repoNames, nil
 	default:
-		return "", nil
+		return "", nil, nil
 	}
 }
 

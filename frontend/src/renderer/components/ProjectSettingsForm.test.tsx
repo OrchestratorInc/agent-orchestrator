@@ -443,7 +443,7 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 turns on the summary for when you are back, off by default", async () => {
+	it("in Orchestrator V2 turns on background updates, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -451,7 +451,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const summary = await screen.findByRole("switch", { name: "Show a summary when you're back" });
+		const summary = await screen.findByRole("switch", { name: "Show background updates" });
 		expect(summary).not.toBeChecked();
 		await userEvent.click(summary);
 		submitSettings();
@@ -596,7 +596,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings();
 
 		await screen.findByText("Project One");
-		expect(screen.queryByRole("switch", { name: "Show a summary when you're back" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Show background updates" })).not.toBeInTheDocument();
 	});
 
 	it("renders git scp-style remotes as clickable https links", async () => {
