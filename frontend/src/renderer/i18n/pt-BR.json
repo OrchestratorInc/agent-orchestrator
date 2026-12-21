@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "Abas abertas",
+	"pilot.panes.closeTab": "Fechar {{name}}",
+	"pilot.panes.splitRight": "Dividir à direita",
+	"pilot.panes.splitDown": "Dividir para baixo",
+	"pilot.panes.closePane": "Fechar painel",
+	"pilot.panes.empty": "Selecione um projeto ou um agente para abri-lo aqui.",
 	"chat.draft.excerptTextLimit": "O texto selecionado excede 24 KiB. Selecione um trecho menor.",
 	"chat.draft.excerptSourceLimit": "O texto-fonte capturado excede 24 KiB. Selecione um trecho menor.",
 	"chat.draft.excerptMessageLimit": "A mensagem e os trechos excedem o tamanho máximo. Encurte a mensagem ou remova um trecho.",

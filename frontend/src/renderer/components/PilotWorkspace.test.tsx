@@ -72,7 +72,6 @@ vi.mock("./CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { childr
 beforeEach(() => usePilotLayoutStore.setState({ layout: initialLayout(PILOT_PROJECT, "p1") }));
 afterEach(() => {
 	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
-	delete (aoBridge.remotes as { queueRoles?: unknown }).queueRoles;
 	cleanup(); vi.restoreAllMocks(); navigate.mockReset();
 });
 
@@ -314,8 +313,8 @@ it("opens two projects and two chats side by side and selects a third project wi
 });
 
 it("shows the project and role of each chat and closes a pane with its last tab", async () => {
-	(aoBridge.remotes as { queueRoles?: unknown }).queueRoles = vi.fn(async () => ({ actor: "principal", requests: [],
-		agents: [{ id: "codex-1", tier: "planner", role: "planner", provider: "codex", host: "pc", session: "s-note", revision: 2 }], presets: [] }));
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue({ actor: "principal", requests: [],
+		agents: [{ id: "codex-1", tier: "planner", role: "planner", provider: "codex", host: "pc", session: "s-note", revision: 2 }], presets: [] });
 	renderPanes();
 	fireEvent.click(screen.getByRole("button", { name: "Split right" }));
 	fireEvent.click(screen.getByRole("button", { name: "Notes" }));

@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "Onglets ouverts",
+	"pilot.panes.closeTab": "Fermer {{name}}",
+	"pilot.panes.splitRight": "Diviser à droite",
+	"pilot.panes.splitDown": "Diviser vers le bas",
+	"pilot.panes.closePane": "Fermer le volet",
+	"pilot.panes.empty": "Sélectionnez un projet ou un agent pour l’ouvrir ici.",
 	"chat.draft.excerptTextLimit": "Le texte sélectionné dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptSourceLimit": "La source brute capturée dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptMessageLimit": "Le message et les extraits dépassent la taille maximale. Raccourcissez le message ou retirez un extrait.",

@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "Offene Tabs",
+	"pilot.panes.closeTab": "{{name}} schließen",
+	"pilot.panes.splitRight": "Rechts teilen",
+	"pilot.panes.splitDown": "Unten teilen",
+	"pilot.panes.closePane": "Bereich schließen",
+	"pilot.panes.empty": "Wählen Sie ein Projekt oder einen Agenten aus, um es hier zu öffnen.",
 	"chat.draft.excerptTextLimit": "Der ausgewählte Text überschreitet 24 KiB. Wähle einen kürzeren Auszug.",
 	"chat.draft.excerptSourceLimit": "Der erfasste Rohtext überschreitet 24 KiB. Wähle einen kürzeren Auszug.",
 	"chat.draft.excerptMessageLimit": "Nachricht und Auszüge überschreiten die maximale Nachrichtengröße. Kürze die Nachricht oder entferne einen Auszug.",

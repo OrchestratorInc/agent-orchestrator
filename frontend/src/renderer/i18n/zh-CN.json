@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "打开的标签页",
+	"pilot.panes.closeTab": "关闭 {{name}}",
+	"pilot.panes.splitRight": "向右拆分",
+	"pilot.panes.splitDown": "向下拆分",
+	"pilot.panes.closePane": "关闭窗格",
+	"pilot.panes.empty": "选择一个项目或代理以在此处打开。",
 	"chat.draft.excerptTextLimit": "所选文本超过 24 KiB。请选择更短的片段。",
 	"chat.draft.excerptSourceLimit": "捕获的原始内容超过 24 KiB。请选择更短的片段。",
 	"chat.draft.excerptMessageLimit": "消息和摘录超过大小限制。请缩短消息或移除摘录。",

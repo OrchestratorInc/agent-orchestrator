@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "Open tabs",
+	"pilot.panes.closeTab": "Close {{name}}",
+	"pilot.panes.splitRight": "Split right",
+	"pilot.panes.splitDown": "Split down",
+	"pilot.panes.closePane": "Close pane",
+	"pilot.panes.empty": "Select a project or an agent to open it here.",
 	"chat.draft.excerptTextLimit": "Selected text exceeds 24 KiB. Select a smaller excerpt.",
 	"chat.draft.excerptSourceLimit": "Captured raw source exceeds 24 KiB. Select a smaller excerpt.",
 	"chat.draft.excerptMessageLimit": "Message and captured excerpts exceed the message size limit. Shorten the message or remove an excerpt.",

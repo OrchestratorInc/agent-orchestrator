@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
 import { PILOT_PROJECT } from "../../shared/pilot-tree";
-import { pilotRole, pilotRoleLabel, usePilotRoles } from "../hooks/usePilotRoles";
+import { useTranslation } from "react-i18next";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { activeTab, findTab, focusedPane, tabKey, type PilotNode, type PilotPane, type PilotTab } from "../lib/pilot-layout";
 import { loadSessionView } from "../lib/session-view-chunk";
@@ -12,6 +12,7 @@ import { Columns2, FolderTree, MessageSquare, MessageSquarePlus, Rows2, X } from
 import { CenterPanelShell } from "./CenterPanelShell";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 import { Button } from "./ui/button";
+import { chatRole, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles";
 import { Pressable } from "./ui/pressable";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -68,22 +69,24 @@ function TabIcon({ tab }: { tab: PilotTab }) {
 	return <Icon width={14} height={14} aria-hidden />;
 }
 
-/** The project and role of a chat. The role comes from the task system, or else from the session kind. */
+/** The project and role of a chat. The role comes from the task queue, or else from the session kind. */
 function ChatMeta({ tab, info }: { tab: Extract<PilotTab, { kind: "chat" }>; info: PilotTabInfo }) {
-	const roles = usePilotRoles(tab.project);
-	const role = pilotRoleLabel(pilotRole(roles, info.session ?? { id: tab.session, kind: undefined }, tab.host));
-	return <small className="pilot-tab-meta" data-role={role.toLowerCase()}>{info.projectName} · {role}</small>;
+	const { data } = useQueueRoles(tab.project);
+	const label = useRoleLabel();
+	const role = chatRole(queueRoleOf(data, tab.session, tab.host), info.session ?? { id: tab.session } as WorkspaceSession);
+	return <small className="pilot-tab-meta" data-role={role}>{info.projectName} · {label(role)}</small>;
 }
 
 function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane: PilotPane; single: boolean }) {
+	const { t } = useTranslation();
 	const focused = usePilotLayoutStore(state => state.layout.focused === pane.id);
 	const { activate, closeTab, closePane, split, focus } = usePilotLayoutStore.getState();
 	const current = activeTab(pane);
 	const currentInfo = current && describe(current);
-	return <section className="pilot-pane" data-focused={focused || undefined} aria-label="Pane"
+	return <section className="pilot-pane" data-focused={focused || undefined}
 		onPointerDownCapture={() => focus(pane.id)} onFocusCapture={() => focus(pane.id)}>
 		<header className="pilot-pane-header">
-			<div role="tablist" aria-label="Open tabs" className="pilot-pane-tabs">
+			<div role="tablist" aria-label={t("pilot.panes.tabs")} className="pilot-pane-tabs">
 				{pane.tabs.map(tab => {
 					const key = tabKey(tab);
 					const info = describe(tab);
@@ -95,20 +98,20 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 							{tab.kind === "chat" ? <ChatMeta tab={tab} info={info} /> :
 								tab.kind === "new" ? <small className="pilot-tab-meta">{info.projectName}</small> : null}
 						</Pressable>
-						<Button type="button" variant="quiet" size="icon-xs" aria-label={"Close " + info.title} onClick={() => closeTab(pane.id, key)}>
+						<Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.panes.closeTab", { name: info.title })} onClick={() => closeTab(pane.id, key)}>
 							<X width={12} height={12} />
 						</Button>
 					</div>;
 				})}
 			</div>
 			{currentInfo?.machine && <span className="pilot-pane-machine">{currentInfo.machine}</span>}
-			<IconButton label="Split right" onClick={() => split(pane.id, "row")}><Columns2 width={14} height={14} /></IconButton>
-			<IconButton label="Split down" onClick={() => split(pane.id, "column")}><Rows2 width={14} height={14} /></IconButton>
-			{!pane.tabs.length && !single && <IconButton label="Close pane" onClick={() => closePane(pane.id)}><X width={14} height={14} /></IconButton>}
+			<IconButton label={t("pilot.panes.splitRight")} onClick={() => split(pane.id, "row")}><Columns2 width={14} height={14} /></IconButton>
+			<IconButton label={t("pilot.panes.splitDown")} onClick={() => split(pane.id, "column")}><Rows2 width={14} height={14} /></IconButton>
+			{!pane.tabs.length && !single && <IconButton label={t("pilot.panes.closePane")} onClick={() => closePane(pane.id)}><X width={14} height={14} /></IconButton>}
 		</header>
 		<div className="pilot-pane-body">
 			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : <SessionTab tab={current} />)}</Fragment> :
-				<p className="pilot-pane-empty">Select a project or an agent to open it here.</p>}
+				<p className="pilot-pane-empty">{t("pilot.panes.empty")}</p>}
 		</div>
 	</section>;
 }

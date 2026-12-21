@@ -1,4 +1,10 @@
 {
+	"pilot.panes.tabs": "開いているタブ",
+	"pilot.panes.closeTab": "{{name}} を閉じる",
+	"pilot.panes.splitRight": "右に分割",
+	"pilot.panes.splitDown": "下に分割",
+	"pilot.panes.closePane": "ペインを閉じる",
+	"pilot.panes.empty": "ここで開くプロジェクトまたはエージェントを選択してください。",
 	"chat.draft.excerptTextLimit": "選択したテキストが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptSourceLimit": "取得したソースが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptMessageLimit": "メッセージと抜粋がサイズ上限を超えています。メッセージを短くするか、抜粋を削除してください。",
