@@ -3226,6 +3226,8 @@
 	"settings.notifications.kind.prClosed.description": "A pull request closed without merging.",
 	"settings.notifications.kind.automations": "Automations",
 	"settings.notifications.kind.automations.description": "When an AO Cloud automation run finishes, fails or is skipped.",
+	"settings.notifications.kind.sharing": "Sharing",
+	"settings.notifications.kind.sharing.description": "When someone leaves a project or session you shared, or a team admin gives you back access you left.",
 	"settings.notifications.kind.other": "Everything else",
 	"settings.notifications.kind.other.description": "Any other kind of notification, including new ones.",
 	"settings.notifications.mentionsElsewhere": "Their own switches are in Settings › Notifications, for all your devices and your phone.",

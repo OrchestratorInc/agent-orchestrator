@@ -2749,6 +2749,8 @@
 	"settings.notifications.kind.prClosed.description": "Um pull request foi fechado sem mesclar.",
 	"settings.notifications.kind.automations": "Automações",
 	"settings.notifications.kind.automations.description": "Quando uma execução de automação do AO Cloud termina, falha ou é ignorada.",
+	"settings.notifications.kind.sharing": "Compartilhamento",
+	"settings.notifications.kind.sharing.description": "Quando alguém sai de um projeto ou sessão que você compartilhou, ou um admin da equipe devolve um acesso que você deixou.",
 	"settings.notifications.kind.other": "Todo o resto",
 	"settings.notifications.kind.other.description": "Qualquer outro tipo de notificação, incluindo os novos.",
 	"settings.notifications.mentionsElsewhere": "Têm seus próprios botões em Configurações › Notificações, para todos os seus dispositivos e o celular.",

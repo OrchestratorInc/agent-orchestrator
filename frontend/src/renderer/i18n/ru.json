@@ -3226,6 +3226,8 @@
 	"settings.notifications.kind.prClosed.description": "Пул-реквест закрыт без слияния.",
 	"settings.notifications.kind.automations": "Автоматизации",
 	"settings.notifications.kind.automations.description": "Когда запуск автоматизации AO Cloud завершается, завершается ошибкой или пропускается.",
+	"settings.notifications.kind.sharing": "Общий доступ",
+	"settings.notifications.kind.sharing.description": "Когда кто-то покидает проект или сеанс, которым вы поделились, или администратор команды возвращает вам доступ, от которого вы отказались.",
 	"settings.notifications.kind.other": "Всё остальное",
 	"settings.notifications.kind.other.description": "Любые другие типы уведомлений, включая новые.",
 	"settings.notifications.mentionsElsewhere": "Для них есть отдельные переключатели в Настройки › Уведомления, для всех ваших устройств и телефона.",

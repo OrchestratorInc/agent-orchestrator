@@ -2693,6 +2693,8 @@
 	"settings.notifications.kind.prClosed.description": "풀 리퀘스트가 병합되지 않고 닫혔습니다.",
 	"settings.notifications.kind.automations": "자동화",
 	"settings.notifications.kind.automations.description": "AO Cloud 자동화 실행이 완료되거나 실패하거나 건너뛰어졌을 때.",
+	"settings.notifications.kind.sharing": "공유",
+	"settings.notifications.kind.sharing.description": "공유한 프로젝트나 세션에서 누군가 나갔을 때, 또는 팀 관리자가 나간 액세스를 다시 돌려줬을 때.",
 	"settings.notifications.kind.other": "그 밖의 모든 알림",
 	"settings.notifications.kind.other.description": "새로운 종류를 포함한 그 밖의 모든 알림입니다.",
 	"settings.notifications.mentionsElsewhere": "전용 스위치는 설정 › 알림에 있으며 모든 기기와 휴대폰에 적용됩니다.",

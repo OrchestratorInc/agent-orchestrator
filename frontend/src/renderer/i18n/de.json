@@ -2693,6 +2693,8 @@
 	"settings.notifications.kind.prClosed.description": "Ein Pull Request wurde ohne Merge geschlossen.",
 	"settings.notifications.kind.automations": "Automatisierungen",
 	"settings.notifications.kind.automations.description": "Wenn ein Lauf einer AO Cloud-Automatisierung abgeschlossen ist, fehlschlägt oder übersprungen wird.",
+	"settings.notifications.kind.sharing": "Freigaben",
+	"settings.notifications.kind.sharing.description": "Wenn jemand ein Projekt oder eine Sitzung verlässt, die du freigegeben hast, oder ein Team-Admin dir verlassenen Zugriff zurückgibt.",
 	"settings.notifications.kind.other": "Alles andere",
 	"settings.notifications.kind.other.description": "Jede andere Art von Benachrichtigung, auch neue.",
 	"settings.notifications.mentionsElsewhere": "Eigene Schalter unter Einstellungen › Benachrichtigungen, für alle deine Geräte und dein Telefon.",

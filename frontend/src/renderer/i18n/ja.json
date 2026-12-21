@@ -2693,6 +2693,8 @@
 	"settings.notifications.kind.prClosed.description": "プルリクエストがマージされずにクローズされました。",
 	"settings.notifications.kind.automations": "自動化",
 	"settings.notifications.kind.automations.description": "AO Cloud の自動化の実行が完了、失敗、またはスキップされたとき。",
+	"settings.notifications.kind.sharing": "共有",
+	"settings.notifications.kind.sharing.description": "共有したプロジェクトやセッションから誰かが退出したとき、またはチーム管理者が退出したアクセスを戻したとき。",
 	"settings.notifications.kind.other": "その他すべて",
 	"settings.notifications.kind.other.description": "その他の種類の通知 (新しい種類も含む)。",
 	"settings.notifications.mentionsElsewhere": "専用のスイッチは 設定 › 通知 にあり、すべてのデバイスとスマートフォンに適用されます。",

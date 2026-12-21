@@ -2675,6 +2675,8 @@
 	"settings.notifications.kind.prClosed.description": "拉取请求未合并即被关闭。",
 	"settings.notifications.kind.automations": "自动化",
 	"settings.notifications.kind.automations.description": "AO Cloud 自动化运行完成、失败或被跳过时。",
+	"settings.notifications.kind.sharing": "共享",
+	"settings.notifications.kind.sharing.description": "当有人离开你共享的项目或会话，或团队管理员恢复你已离开的访问权限时。",
 	"settings.notifications.kind.other": "其他所有通知",
 	"settings.notifications.kind.other.description": "任何其他类型的通知，包括新类型。",
 	"settings.notifications.mentionsElsewhere": "它们有单独的开关，位于 设置 › 通知，适用于你的所有设备和手机。",
