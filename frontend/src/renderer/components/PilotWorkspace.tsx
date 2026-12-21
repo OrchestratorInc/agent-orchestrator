@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
@@ -10,11 +11,27 @@ import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import "./pilot-workspace.css";
 import { SidebarUsageSummary } from "./usage/SidebarUsageSummary";
+import { useUiStore } from "../stores/ui-store";
+import type { ThemePreference } from "../lib/theme";
 
 import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 
 const Machines = createContext<{ project: string; pc: boolean; remoteId: string; online: boolean } | null>(null);
+
+function PilotAppearance() {
+	const { t } = useTranslation();
+	const theme = useUiStore(state => state.themePreference);
+	const setTheme = useUiStore(state => state.setThemePreference);
+	return <label className="pilot-appearance">
+		<span>{t("settings.theme")}</span>
+		<select value={theme} onChange={event => setTheme(event.target.value as ThemePreference)}>
+			<option value="system">{t("settings.theme.system")}</option>
+			<option value="light">{t("settings.theme.light")}</option>
+			<option value="dark">{t("settings.theme.dark")}</option>
+		</select>
+	</label>;
+}
 
 export function PilotMachinePicker({ host, disabled, fallback }: { host?: string; disabled: boolean; fallback: ReactNode }) {
 	const machines = useContext(Machines);
@@ -194,6 +211,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
+						<PilotAppearance />
 					</footer>
 				</aside>
 			</ResizablePanel>}
