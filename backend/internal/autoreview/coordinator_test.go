@@ -430,6 +430,9 @@ func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
 	}
 	// After the cooldown one probe runs; failing, it pauses again at once.
 	now = now.Add(triggerPauseCooldown)
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after the cooldown = %+v, want the pause no longer shown", d)
+	}
 	sweep()
 	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+1 {
 		t.Fatalf("after cooldown: result %+v, calls %d, want one probe then paused", res, trigger.calls)
