@@ -2563,13 +2563,28 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (seenNotPaused) setWakePlanPause(undefined);
 	}, [seenNotPaused]);
+	// Bumped when the shown pause's reset passes: nothing else changes then
+	// (an unchanged poll keeps the same session), so a notice- or
+	// refusal-based pause would stay up past its reset, and the strip would
+	// keep saying "paused until" a time that has gone.
+	const [planNow, setPlanNow] = useState(() => Date.now());
 	const planPause = useMemo(() => {
 		if (session.cloud?.desiredState !== "paused") return undefined;
-		const refused = wakePlanPause?.sessionId === session.id && !planResetPassed(wakePlanPause.pause.resetsAt) ? wakePlanPause.pause : undefined;
+		const refused = wakePlanPause?.sessionId === session.id && !planResetPassed(wakePlanPause.pause.resetsAt, planNow) ? wakePlanPause.pause : undefined;
 		return planPauseFromSession(session)
-			?? planPauseFromNotice(session, eventsQuery.data ?? [])
+			?? planPauseFromNotice(session, eventsQuery.data ?? [], planNow)
 			?? refused;
-	}, [session, eventsQuery.data, wakePlanPause]);
+	}, [session, eventsQuery.data, wakePlanPause, planNow]);
+	const planPauseResetsAt = planPause?.resetsAt;
+	useEffect(() => {
+		const at = planPauseResetsAt ? Date.parse(planPauseResetsAt) : Number.NaN;
+		if (!Number.isFinite(at)) return;
+		const wait = at - Date.now();
+		if (wait <= 0) return;
+		// A week at most, well inside setTimeout's range.
+		const timer = setTimeout(() => setPlanNow(Date.now()), Math.min(wait, 2 ** 31 - 1) + 50);
+		return () => clearTimeout(timer);
+	}, [planPauseResetsAt]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
@@ -3818,7 +3833,11 @@ export function CloudSessionChatSurface({
 						</>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
-							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{planRefusal?.key === refusalKey && (planPause && cloud?.shared !== true
+								// The session is paused for the plan: its strip (the reset
+								// and Stop auto-resume) says more than the earlier refusal.
+								? <CloudChatNudge shared={false} orgId={cloud?.orgId} sessionId={session.id} planPause={planPause} />
+								: <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />)}
 							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
 					// Nothing else is in the composer's notice slot (an owner alone in a live

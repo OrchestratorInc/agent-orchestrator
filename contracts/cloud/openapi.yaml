@@ -3807,7 +3807,7 @@ paths:
       description: >-
         Turns on or off whether the work of a session the usage enforcer
         paused for its plan's usage window or week (pausedReason window_limit
-        or weekly_limit, paused while busy) resumes on its own once the plan
+        or weekly_limit, paused with a turn in flight) resumes on its own once the plan
         admits it again. Off ("Stop auto-resume"), the session stays paused
         until someone resumes it; on again, it resumes at the next pass. The
         setting is the session's own: the organization's other paused
@@ -17828,9 +17828,12 @@ components:
             once the organization is entitled); window_limit or weekly_limit
             while the usage enforcer holds it paused because the
             organization used its plan's usage window or week (its work is
-            kept; see pausedResetsAt and pausedAutoResume). Absent for any
-            other session. A client reads an unknown value as a pause it has
-            no words for.
+            kept; see pausedResetsAt and pausedAutoResume). A plan pause
+            nothing resumes on its own (paused while idle, or its auto-resume
+            stopped) keeps window_limit or weekly_limit past pausedResetsAt
+            until the session is woken: a client says the limit has reset
+            and offers to resume it. Absent for any other session. A client
+            reads an unknown value as a pause it has no words for.
         pausedResetsAt:
           type: string
           format: date-time
@@ -17842,13 +17845,14 @@ components:
           type: boolean
           description: >-
             With pausedReason window_limit or weekly_limit, for a session
-            that was busy when it was paused: whether its work resumes on its
-            own once the plan admits it again (the window or week reset, the
+            paused with a turn in flight that is still left to run: whether
+            that work resumes on its own once the plan admits it again (the window or week reset, the
             plan changed, or the organization runs on usage credits past its
             limits). True unless someone stopped it for this session
             (setSessionPausedAutoResume). Absent for a session paused while
-            idle (nothing resumes it on its own), for any other session, and
-            from a control plane without auto-resume.
+            idle or whose turn finished before the pause took hold (nothing
+            resumes it on its own), for any other session, and from a control
+            plane without auto-resume.
         startupError:
           $ref: "#/components/schemas/SessionStartupError"
         coderWorkspaceUrl:

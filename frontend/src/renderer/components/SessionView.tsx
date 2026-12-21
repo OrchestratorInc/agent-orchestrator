@@ -1236,7 +1236,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// be refused (and open Upgrade). Chat's limit nudge says why and when it
 		// picks up again; once the control plane resumes it, this runs then.
 		// So too once its auto-resume is off: the person resumes it from the nudge.
-		if (planHoldsOpenWake(session.cloud)) return;
+		// The ref is cleared, so a session opened before this one is woken when
+		// it is opened again.
+		if (planHoldsOpenWake(session.cloud)) {
+			cloudResumeRef.current = "";
+			return;
+		}
 		cloudResumeRef.current = session.id;
 		// Opening the session asks the worker to prepare its workspace, which
 		// retries a failed checkout. A failed Setup is not re-run just because
