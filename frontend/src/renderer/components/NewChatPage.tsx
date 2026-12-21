@@ -10,7 +10,7 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQue
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
+import { conversationQueryOptions, fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
@@ -135,6 +135,14 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost }, replace: true });
 	};
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
+	const [pendingOpen, setPendingOpen] = useState<{
+		sessionId: string;
+		sessionProjectId: string | undefined;
+		sessionChat: boolean;
+		target: { projectId: string; hostId?: string };
+		live?: LiveSend;
+		handled: boolean;
+	}>();
 	// A follow-up typed while the session is created goes on to the session's composer.
 	const composerRef = useRef<ChatComposerHandle | null>(null);
 	useEffect(() => {
@@ -366,34 +374,48 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
+			if (!target.hostId) void queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
 		}
 		// A Cloud task is already on the board (the launch refreshed the Cloud list).
 		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
-		// After the composer settles this send, so its draft never outlives the page.
-		// Someone who has since left, or opened another new task, stays where they are.
-		setTimeout(() => {
-			// Nobody is watching a background start, so its follow-up waits unsent in the session's box.
+		const open = { sessionId, sessionProjectId, sessionChat, target, live, handled: false };
+		const scheduleOpen = () => {
 			if (live?.detached) {
 				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
 				return;
 			}
 			if (!mounted.current) return;
-			const here = targetRef.current;
-			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				// What was typed meanwhile, sent or not, waits in the session's composer.
-				const followUp = sessionChat ? composerRef.current?.takeDraft() : undefined;
-				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), followUp);
-				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
-				return;
-			}
-			// The page now shows another project: the task is in the sidebar, and this
-			// page is a fresh new chat again.
-			setEcho(undefined);
-			setLaunched(undefined);
-		}, 0);
+			setPendingOpen(open);
+		};
+		if (live?.settled && !live.detached) {
+			void live.settled.then(scheduleOpen);
+		} else {
+			scheduleOpen();
+		}
 	};
+
+	useLayoutEffect(() => {
+		if (!pendingOpen || pendingOpen.handled) return;
+		pendingOpen.handled = true;
+		if (pendingOpen.live?.detached) {
+			if (pendingOpen.sessionChat && pendingOpen.live.followUp) {
+				handOffComposerDraft(sessionUiKey(pendingOpen.sessionId, pendingOpen.target.hostId), { ...pendingOpen.live.followUp, send: false });
+			}
+			setPendingOpen(undefined);
+			return;
+		}
+		if (projectId === pendingOpen.target.projectId && hostId === pendingOpen.target.hostId) {
+			const followUp = pendingOpen.sessionChat ? composerRef.current?.takeDraft() : undefined;
+			if (followUp) handOffComposerDraft(sessionUiKey(pendingOpen.sessionId, pendingOpen.target.hostId), followUp);
+			void navigate({ ...sessionNavigateTarget(pendingOpen.sessionProjectId, pendingOpen.sessionId, pendingOpen.target.hostId), replace: true });
+			return;
+		}
+		setPendingOpen(undefined);
+		setEcho(undefined);
+		setLaunched(undefined);
+	}, [hostId, navigate, pendingOpen, projectId]);
 
 	// Files sent with the brief show in it at once, under the paths the daemon
 	// gives them, drawn from the bytes still here: on this page first, then in
@@ -439,9 +461,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			release,
 		};
 		liveSend.current = live;
-		return Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
+		const settled = Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
 			if (liveSend.current === live) liveSend.current = null;
 		});
+		live.settled = settled;
+		return settled;
 	};
 	const detach = (live: LiveSend) => {
 		// A retry of a send whose answer was lost keeps its request id on this page, so it cannot start twice.
@@ -469,7 +493,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			const readyNow = taskRef.current.canSubmit;
+			if (!readyNow && !taskRef.current.remoteLoadError) {
+				await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000);
+			}
+			if (!mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
@@ -484,9 +512,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			live.inFlight = true;
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
@@ -851,6 +879,7 @@ type LiveSend = {
 	detached: boolean;
 	followUp?: ComposerHandoff;
 	release: () => void;
+	settled?: Promise<void>;
 };
 
 function briefName(text: string): string {

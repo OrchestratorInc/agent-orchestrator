@@ -1523,10 +1523,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// any ghost frame). fit() is idempotent: a no-op when the grid is already
 		// right, so a correct terminal never reflows.
 		const settleTimers = [50, 250, 600, 1200].map((ms) => window.setTimeout(scheduleVisibleFit, ms));
-		// oxlint-disable-next-line typescript/no-misused-promises -- tests stub document.fonts without ready
-		if (document.fonts?.ready) {
-			void document.fonts.ready.then(() => scheduleStableFit());
-		}
+		void document.fonts?.ready?.then(() => scheduleStableFit());
 		// Read static xterm padding once. Live fits use the observer's content box
 		// and xterm's public cell metrics, avoiding FitAddon's computed-style reads
 		// and the extra frame between panel layout and terminal resize.

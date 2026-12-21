@@ -445,3 +445,178 @@ func TestSendWaitForAStuckStartEndsWithItsContext(t *testing.T) {
 		t.Fatal("the preparation was not kept for a retry")
 	}
 }
+
+func TestEarlyAgentHitReusesSystemPromptFileWithoutRewriting(t *testing.T) {
+	m, _, launcher, token := newTaskAgentManager(t)
+	m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+	if len(launcher.started) != 1 {
+		t.Fatalf("early start = %+v", launcher.started)
+	}
+	prep := m.taskPreparations[token]
+	if prep == nil || prep.systemPromptFile == "" {
+		t.Fatalf("prepared systemPromptFile missing: %+v", prep)
+	}
+	promptFile := prep.systemPromptFile
+	oldTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(promptFile, oldTime, oldTime); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+
+	send := asyncChatSpawnConfig("do the thing")
+	send.TaskPreparation = token
+	if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(promptFile)
+	if err != nil {
+		t.Fatalf("stat prompt file: %v", err)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Fatalf("prompt file modtime = %v, want %v (file was rewritten on early-agent hit)", info.ModTime(), oldTime)
+	}
+}
+
+type switchingDefaultAccounts struct {
+	*transitionAccounts
+	defaultID string
+}
+
+func (a *switchingDefaultAccounts) BindSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
+	if accountID == "" {
+		accountID = a.defaultID
+	}
+	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
+}
+
+type signOutAccounts struct {
+	*transitionAccounts
+	signedOut string
+}
+
+func (a *signOutAccounts) BindSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
+	if accountID != "" && accountID == a.signedOut {
+		return ports.ErrAgentAccountSignedOut
+	}
+	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
+}
+
+func TestEarlyAgentAccountBindingValidatesExplicitAndRechecksDefault(t *testing.T) {
+	t.Run("explicit matching account validates on send and reuses early agent", func(t *testing.T) {
+		m, _, launcher, token := newTaskAgentManager(t)
+		var log []string
+		m.agentAccounts = newTransitionAccounts(&log)
+		early := asyncChatSpawnConfig("")
+		early.AgentAccountID = "acct-b"
+		m.StartTaskAgent(token, early)
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.AgentAccountID = "acct-b"
+		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[0] != "bind:acct-b" || log[1] != "bind:acct-b" || len(launcher.started) != 1 {
+			t.Fatalf("binds = %v, starts = %d; want send-time validation and early-agent reuse", log, len(launcher.started))
+		}
+	})
+
+	t.Run("signed-out explicit matching account is refused on send", func(t *testing.T) {
+		m, _, _, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &signOutAccounts{transitionAccounts: newTransitionAccounts(&log)}
+		m.agentAccounts = accounts
+		early := asyncChatSpawnConfig("")
+		early.AgentAccountID = "acct-b"
+		m.StartTaskAgent(token, early)
+		accounts.signedOut = "acct-b"
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.AgentAccountID = "acct-b"
+		_, _, _, err := m.Spawn(context.Background(), send)
+		if !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+			t.Fatalf("Spawn err = %v, want ErrAgentAccountSignedOut", err)
+		}
+	})
+
+	t.Run("default send still rechecks live default account on switch", func(t *testing.T) {
+		m, _, launcher, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &switchingDefaultAccounts{transitionAccounts: newTransitionAccounts(&log), defaultID: "device-claude"}
+		m.agentAccounts = accounts
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		accounts.defaultID = "acct-b"
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
+			t.Fatal(err)
+		}
+		if len(log) != 2 || log[0] != "bind:device-claude" || log[1] != "bind:acct-b" || len(launcher.started) != 2 {
+			t.Fatalf("binds = %v, starts = %d; want rebind to acct-b and agent restart", log, len(launcher.started))
+		}
+	})
+}
+
+type earlyFastPathWriteStore struct {
+	*fakeStore
+	workspaceWrites int
+	stepWrites      [][]domain.SessionProvisionStep
+}
+
+func (s *earlyFastPathWriteStore) SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error) {
+	s.workspaceWrites++
+	return s.fakeStore.SetSessionProvisionedWorkspace(ctx, id, branch, workspacePath, workspaceRepoPath, now)
+}
+
+func (s *earlyFastPathWriteStore) SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error {
+	s.stepWrites = append(s.stepWrites, append([]domain.SessionProvisionStep(nil), steps...))
+	return s.fakeStore.SetSessionProvisionSteps(ctx, id, steps, now)
+}
+
+func TestEarlyAgentWarmFastPathTrimsSpawnStoreWrites(t *testing.T) {
+	t.Run("success publishes completed steps once and skips workspace rewrite", func(t *testing.T) {
+		m, st, _, token := newTaskAgentManager(t)
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		recorder := &earlyFastPathWriteStore{fakeStore: st}
+		m.store = recorder
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		rec, _, _, err := m.Spawn(context.Background(), send)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recorder.workspaceWrites != 0 {
+			t.Fatalf("SetSessionProvisionedWorkspace writes = %d, want 0", recorder.workspaceWrites)
+		}
+		if len(recorder.stepWrites) != 1 {
+			t.Fatalf("SetSessionProvisionSteps writes = %d, want 1", len(recorder.stepWrites))
+		}
+		for _, step := range recorder.stepWrites[0] {
+			if step.Status != domain.SessionProvisionStepDone || step.StartedAt == nil || step.EndedAt == nil {
+				t.Fatalf("final step %q = %+v, want done with timestamps", step.ID, step)
+			}
+		}
+		if st.sessions[rec.ID].ProvisionState != domain.SessionProvisionReady {
+			t.Fatalf("provision state = %q, want ready", st.sessions[rec.ID].ProvisionState)
+		}
+	})
+
+	t.Run("drain failure flushes running agent step before failing", func(t *testing.T) {
+		m, st, launcher, token := newTaskAgentManager(t)
+		m.StartTaskAgent(token, asyncChatSpawnConfig(""))
+		launcher.drainErr = errors.New("drain failed")
+		recorder := &earlyFastPathWriteStore{fakeStore: st}
+		m.store = recorder
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		rec, _, _, err := m.Spawn(context.Background(), send)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := st.sessions[rec.ID]
+		if stored.ProvisionState != domain.SessionProvisionFailed {
+			t.Fatalf("provision state = %q, want failed", stored.ProvisionState)
+		}
+		if got := runningProvisionStep(stored.ProvisionSteps); got != domain.SessionProvisionStepAgent {
+			t.Fatalf("running step = %q, want agent (%+v)", got, stored.ProvisionSteps)
+		}
+	})
+}
