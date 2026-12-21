@@ -2170,8 +2170,18 @@ describe("shell session deep links", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Sign in" }));
 		expect(shellMocks.cloudSignIn).toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		emitSessionDeepLink("ao-app://sessions/proj-1/sess-gone");
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-gone");
 		expect(await screen.findByRole("dialog", { name: "Sign in to open this session" })).toBeInTheDocument();
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("says a missing session in a project on this computer is gone, even signed out of Cloud", async () => {
+		shellMocks.state.cloudEnabled = true;
+		shellMocks.state.cloudSessionStatus = "unauthenticated";
+		await renderShellWithReadyDaemon();
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-gone");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("Session not found"));
+		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 

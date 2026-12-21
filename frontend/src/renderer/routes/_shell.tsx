@@ -1710,7 +1710,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					pendingSessionDeepLinkRef.current = rawUrl;
 					return;
 				}
-				if (target && !cloudReady && cloudEnabled && !missOnFailedHost) return setLinkNoAccess({ kind: "session", signedOut: true });
+				// Signing in can't bring back a session of a project known to live on this computer or a paired one.
+				const knownElsewhere = target !== undefined && (workspaces.some((entry) => entry.id === target.projectId && entry.kind !== CLOUD_PROJECT_KIND)
+					|| remoteWorkspaces.some((entry) => entry.id === target.projectId));
+				if (target && !cloudReady && cloudEnabled && !missOnFailedHost && !knownElsewhere) return setLinkNoAccess({ kind: "session", signedOut: true });
 				if (!target || !cloudReady) return showMiss(missOnFailedHost);
 				if (!cloudOrg) return showMiss(true);
 				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
