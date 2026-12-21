@@ -414,9 +414,10 @@ func TestInterruptCommitsBatchedDeltasBeforeSettlingTheTurn(t *testing.T) {
 		h.ctrl.Generation(), "stale-turn-id", providerTurnID, h.now()); err != nil {
 		t.Fatalf("AdoptProviderTurn: %v", err)
 	}
-	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: "first"})
+	const opening = "opening text past the immediate flush threshold"
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: opening})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Messages) == 1 && s.Messages[0].Text == "first"
+		return len(s.Messages) == 1 && s.Messages[0].Text == opening
 	})
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: " pending"})
 	for deadline := time.Now().Add(5 * time.Second); len(h.conv.events) > 0; {
@@ -433,7 +434,7 @@ func TestInterruptCommitsBatchedDeltasBeforeSettlingTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != "first pending" || snapshot.Messages[0].Streaming {
+	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != opening+" pending" || snapshot.Messages[0].Streaming {
 		t.Fatalf("reply when Stop returned = %+v, want all received text, settled", snapshot.Messages)
 	}
 	if err := h.svc.Stop(ctx, testSession); err != nil {
@@ -446,5 +447,69 @@ func TestInterruptCommitsBatchedDeltasBeforeSettlingTheTurn(t *testing.T) {
 	if snapshot.Messages[0].Streaming || snapshot.Turns[0].State != domain.TurnStateInterrupted {
 		t.Fatalf("after shutdown: message streaming=%v turn=%s, want settled and interrupted",
 			snapshot.Messages[0].Streaming, snapshot.Turns[0].State)
+	}
+}
+
+func TestOpeningAssistantBurstFlushesWithoutBatchDelay(t *testing.T) {
+	restore := chatsvc.SetDeltaFlushInterval(time.Hour)
+	defer restore()
+	conv := newFakeConversation()
+	var counter *commitCountingStore
+	h := newHarnessWithConversationAndStore(t, conv, func(st *sqlite.Store) chatsvc.Store {
+		counter = &commitCountingStore{Store: st}
+		return counter
+	})
+
+	awaitText := func(want string) {
+		t.Helper()
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Messages) == 1 && s.Messages[0].Text == want
+		})
+	}
+
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "pt-open"})
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-open", ProviderItemID: "msg-1", Delta: "\n"})
+	awaitText("\n")
+
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-open", ProviderItemID: "msg-1", Delta: "Hello"})
+	awaitText("\nHello")
+
+	const pastThreshold = " world, this finishes the opening burst."
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-open", ProviderItemID: "msg-1", Delta: pastThreshold})
+	const openingText = "\nHello" + pastThreshold
+	awaitText(openingText)
+	if got := counter.deltaCommits.Load(); got != 3 {
+		t.Fatalf("opening commits = %d, want 3 immediate flushes", got)
+	}
+
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-open", ProviderItemID: "msg-1", Delta: " next"})
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-open", ProviderItemID: "msg-1", Delta: " words"})
+	for deadline := time.Now().Add(5 * time.Second); len(conv.events) > 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("projector never read steady-state deltas")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	snapshot, err := h.st.LoadConversationSnapshot(context.Background(), h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != openingText {
+		t.Fatalf("steady-state delta flushed early: %+v", snapshot.Messages)
+	}
+	if got := counter.deltaCommits.Load(); got != 3 {
+		t.Fatalf("steady-state delta triggered commit early: got %d, want 3", got)
+	}
+
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "pt-open", ProviderItemID: "msg-1"})
+	snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 1 && !s.Messages[0].Streaming
+	})
+	if snapshot.Messages[0].Text != openingText+" next words" {
+		t.Fatalf("settled text = %q, want %q", snapshot.Messages[0].Text, openingText+" next words")
+	}
+	if got := counter.deltaCommits.Load(); got != 4 {
+		t.Fatalf("total delta commits = %d, want 4 (3 opening + 1 batched tail)", got)
 	}
 }

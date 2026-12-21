@@ -23,12 +23,12 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/datadirlock"
 )
 
-// The AuthKit client the desktop signs in with. It is public configuration.
+// The production AuthKit client. It is public configuration.
 // Release builds stamp the desktop's VITE_WORKOS_CLIENT_ID here (see
 // frontend/scripts/build-daemon.mjs) so the CLI signs in to the same WorkOS
 // environment, and so the same AO account, as the desktop it ships with.
 // AO_WORKOS_CLIENT_ID overrides it at run time.
-var defaultWorkOSClientID = "client_01KZ3VRKC374HS91XGRDPT3671"
+var defaultWorkOSClientID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X"
 
 // workOSAPIBase is a variable so tests can point it at a fake.
 var workOSAPIBase = "https://api.workos.com"

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
@@ -20,9 +22,20 @@ var deltaFlushInterval = 50 * time.Millisecond
 // without it, a replayed backlog of tiny chunks would hold the shared writer
 // for one very long transaction.
 const (
-	deltaRunMaxBytes  = 32 * 1024
-	deltaRunMaxEvents = 1024
+	deltaRunMaxBytes             = 32 * 1024
+	deltaRunMaxEvents            = 1024
+	openingFlushVisibleThreshold = 32
 )
+
+func visibleDeltaBytes(s string) int {
+	n := 0
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n += utf8.RuneLen(r)
+		}
+	}
+	return n
+}
 
 // coalescible reports whether event only appends text to one provider item.
 func coalescible(event ports.ChatEvent) bool {
@@ -64,11 +77,12 @@ func pumpProviderEvents(
 	project func([]ports.ChatEvent) bool,
 ) bool {
 	var (
-		run       []ports.ChatEvent
-		runBytes  int
-		runSince  time.Time
-		lastWrite time.Time
-		lastHead  ports.ChatEvent
+		run                 []ports.ChatEvent
+		runBytes            int
+		runSince            time.Time
+		lastWrite           time.Time
+		lastHead            ports.ChatEvent
+		openingVisibleBytes int
 	)
 	timer := time.NewTimer(interval)
 	timer.Stop()
@@ -79,6 +93,14 @@ func pumpProviderEvents(
 		}
 		unit := run
 		run, runBytes = nil, 0
+		if !sameStream(lastHead, unit[0]) {
+			openingVisibleBytes = 0
+		}
+		if unit[0].Kind == ports.ChatEventMessageDelta {
+			for _, event := range unit {
+				openingVisibleBytes += visibleDeltaBytes(event.Delta)
+			}
+		}
 		lastWrite, lastHead = time.Now(), unit[0]
 		return project(unit)
 	}
@@ -106,7 +128,8 @@ func pumpProviderEvents(
 			}
 			continue
 		default:
-			if len(run) > 0 && (time.Since(lastWrite) >= interval || !sameStream(lastHead, run[0])) {
+			openingMessage := len(run) > 0 && run[0].Kind == ports.ChatEventMessageDelta && openingVisibleBytes < openingFlushVisibleThreshold
+			if len(run) > 0 && (time.Since(lastWrite) >= interval || !sameStream(lastHead, run[0]) || openingMessage) {
 				if !flush() {
 					return false
 				}
