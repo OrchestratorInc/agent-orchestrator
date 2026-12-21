@@ -192,19 +192,29 @@ linters:
             - "**/internal/adapters/**"
             - "!$test"
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli/
               desc: "layering: adapters implement internal/ports and do not call back into core"
             - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon$
               desc: "layering: adapters implement internal/ports and do not call back into core"
             - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd/
               desc: "layering: adapters implement internal/ports and do not call back into core"
             - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service/
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager$
+              desc: "layering: adapters implement internal/ports and do not call back into core"
+            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager/
               desc: "layering: adapters implement internal/ports and do not call back into core"
         layering-domain:
           files:
@@ -213,9 +223,12 @@ linters:
             - "!$test"
           list-mode: lax
           allow:
-            - github.com/aoagents/agent-orchestrator/backend/internal/domain
-            - github.com/aoagents/agent-orchestrator/backend/internal/errors
-            - github.com/aoagents/agent-orchestrator/backend/internal/ports
+            - github.com/aoagents/agent-orchestrator/backend/internal/domain$
+            - github.com/aoagents/agent-orchestrator/backend/internal/domain/
+            - github.com/aoagents/agent-orchestrator/backend/internal/errors$
+            - github.com/aoagents/agent-orchestrator/backend/internal/errors/
+            - github.com/aoagents/agent-orchestrator/backend/internal/ports$
+            - github.com/aoagents/agent-orchestrator/backend/internal/ports/
           deny:
             - pkg: github.com/aoagents/agent-orchestrator/backend/internal
               desc: "layering: domain and ports import no other internal package"
