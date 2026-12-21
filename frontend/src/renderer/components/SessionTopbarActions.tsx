@@ -162,8 +162,8 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* A running local worker moves to Orchestrator Cloud in one click. */}
-			{session && !hostId && !isOrchestrator && !moveInQuickDetails && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
+			{/* A running worker, on this computer or a remote host, moves to Orchestrator Cloud in one click. */}
+			{session && !isOrchestrator && !moveInQuickDetails && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* And a Cloud worker moves back to this computer from the same slot. */}
 			{session?.cloud && !hostId && !isOrchestrator && !moveInQuickDetails ? <ContinueHereButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
@@ -215,7 +215,6 @@ export function SessionTopbarActions({
 						<TooltipTrigger asChild>
 							<Button type="button" size="sm"
 								data-telemetry-id="topbar.open_board"
-								data-ao-target="board"
 								aria-label={t("shell.board")}
 								data-priority="secondary"
 								disabled={startingOrchestrator}
@@ -234,7 +233,6 @@ export function SessionTopbarActions({
 							<span className="inline-flex" style={noDragStyle}>
 								<Button type="button" size="sm"
 									data-telemetry-id="topbar.new_task"
-									data-ao-target="new-chat"
 									aria-label={t("shell.newTask")}
 									data-priority="primary"
 									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}

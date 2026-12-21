@@ -433,7 +433,7 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 }
 
 func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
-	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
+	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator
 }
 
 // ArchiveMergedWorkers archives the open, idle workers whose pull requests all

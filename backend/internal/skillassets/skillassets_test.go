@@ -3,6 +3,7 @@ package skillassets
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -433,5 +434,28 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	}
 	if _, err := InstallManaged(skills); err == nil {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
+}
+
+func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
+	body, err := files.ReadFile("using-ao/orchestrator-v2.md")
+	if err != nil {
+		t.Fatalf("read orchestrator-v2.md: %v", err)
+	}
+	text := string(body)
+	for _, link := range regexp.MustCompile(`\]\((commands/[a-z-]+\.md)\)`).FindAllStringSubmatch(text, -1) {
+		if _, err := files.ReadFile("using-ao/" + link[1]); err != nil {
+			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
+		}
+	}
+	for _, want := range []string{"`spawn`", "`subagent`", "`send`", "`session`", "`follow-up`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("orchestrator-v2.md is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "| `wake`", "commands/setup.md", "commands/device.md", "commands/task.md"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
+		}
 	}
 }

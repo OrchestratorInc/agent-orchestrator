@@ -5,8 +5,9 @@ import { apiClient, apiErrorMessage } from "../../../lib/api-client";
 import { apiErrorException } from "../../../lib/api-error-exception";
 import { aoBridge } from "../../../lib/bridge";
 import { usesPreviewWorkspaceData } from "../../../lib/preview-mode";
-import { type ClaudeInChromeMode, useUpdateClaudeInChrome } from "../../../hooks/useSettings";
+import { type ClaudeInChromeMode, useSettings, useUpdateClaudeInChrome, useUpdateHarnessDefault } from "../../../hooks/useSettings";
 import { useUiStore } from "../../../stores/ui-store";
+import type { ApprovalMode } from "../../../types/conversation";
 import { Loader2 } from "@/components/app-icons";
 import { Button } from "../../ui/button";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
@@ -36,10 +37,10 @@ async function fetchStatus(): Promise<ClaudeInChromeStatus> {
 }
 
 /**
- * Claude Code › Abilities: what Claude Code chats can do beyond the chat.
- * Today that is Claude in Chrome: whether chats get it, what that gives them
- * now, whether Claude's sign-in can use it, and the projects that decide for
- * themselves.
+ * Claude Code › Abilities: what Claude Code chats may do. The permissions new
+ * sessions start with, then Claude in Chrome: whether chats get it, what that
+ * gives them now, whether Claude's sign-in can use it, and the projects that
+ * decide for themselves.
  */
 export function HarnessAbilitiesTab() {
 	const { t } = useTranslation();
@@ -57,6 +58,7 @@ export function HarnessAbilitiesTab() {
 	const loadError = status.error ? apiErrorMessage(status.error) : undefined;
 
 	return <div className="flex min-w-0 flex-col gap-5">
+		<DefaultPermissions />
 		<HarnessDetailGroup title={t("settings.claudeInChrome.title")}>
 			<HarnessDetailRow
 				label={label}
@@ -103,6 +105,34 @@ export function HarnessAbilitiesTab() {
 			</HarnessDetailGroup>
 		) : null}
 	</div>;
+}
+
+function DefaultPermissions() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateHarnessDefault();
+	const label = t("settings.defaultPermissions.label");
+	return <HarnessDetailGroup title={t("settings.defaultPermissions.title")}>
+		<HarnessDetailRow
+			label={label}
+			description={t("settings.defaultPermissions.description")}
+			secondary={error ? <span role="alert" className="w-full text-xs leading-4 text-error">{error}</span> : undefined}
+		>
+			<SettingsOptionMenu<ApprovalMode>
+				aria-label={label}
+				value={settings?.harnessDefaults?.["claude-code"]?.permissions ?? "auto"}
+				options={[
+					{ value: "default", label: t("settings.project.permissionUseClaude") },
+					{ value: "accept-edits", label: t("settings.project.permissionAcceptEdits") },
+					{ value: "auto", label: t("settings.project.permissionAuto") },
+					{ value: "bypass-permissions", label: t("settings.project.permissionBypass") },
+				]}
+				onChange={(permissions) => void update({ agentId: "claude-code", permissions }).catch(() => undefined)}
+				disabled={!settings || saving}
+				triggerClassName="h-8 w-fit"
+			/>
+		</HarnessDetailRow>
+	</HarnessDetailGroup>;
 }
 
 /** What the current choice gives a chat, then how far open chats are in taking it. */

@@ -224,13 +224,12 @@ export function KeyboardShortcutsContent({
 		return () => body.removeEventListener("scroll", toTop);
 	}, [bounded]);
 
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.dictation);
 	const splitPanes = useSplitPanesEnabled();
 	const filteredShortcuts = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);
 		return APP_SHORTCUTS.filter((shortcut) => {
-			// Dictation is in preview behind Developer mode.
-			if (shortcut.id === "dictate" && !developerMode) return false;
+			if (shortcut.id === "dictate" && !dictation) return false;
 			if (isSplitPaneShortcut(shortcut.id) && !splitPanes) return false;
 			if (modifiedOnly && !Object.hasOwn(overrides, shortcut.id)) return false;
 			const labels = effectiveShortcutBindings(shortcut.id, isMac, overrides)
@@ -239,7 +238,7 @@ export function KeyboardShortcutsContent({
 			const haystack = searchText(`${shortcutLabel(shortcut.id, t)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
 			return needles.every((needle) => haystack.includes(needle));
 		});
-	}, [developerMode, isMac, overrides, query, modifiedOnly, splitPanes, t]);
+	}, [dictation, isMac, overrides, query, modifiedOnly, splitPanes, t]);
 
 	const mutate = async (id: AppShortcutId, operation: () => Promise<void>) => {
 		if (savingRef.current) return false;

@@ -100,7 +100,6 @@ var catalog = []Action{
 	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
 	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),
 	onSession("follow-up.cancel", LevelOperate, http.MethodPost, "/follow-ups/{followUpId}/cancel"),
-	onSession("wake.done", LevelOperate, http.MethodPost, "/wake/done"),
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
@@ -163,6 +162,7 @@ var catalog = []Action{
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),
 	everyProject("settings.harness-default", LevelManage, http.MethodPatch, "/api/v1/settings/harness-defaults/{agent}"),
+	everyProject("settings.standalone-default", LevelManage, http.MethodPut, "/api/v1/settings/standalone-default"),
 	everyProject("settings.session-interface", LevelManage, http.MethodPatch, "/api/v1/settings/session-interface"),
 	everyProject("settings.chat-hibernation", LevelManage, http.MethodPatch, "/api/v1/settings/chat-hibernation"),
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),
