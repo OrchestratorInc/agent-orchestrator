@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLoginShellRunner } from "./login-shell-runner";
 
 function childProcessDouble(pid = 4242) {
 	const child = new EventEmitter() as ChildProcess;
-	const stdout = new EventEmitter();
+	const stdout = new PassThrough();
 	Object.assign(child, { pid, stdout, kill: vi.fn(() => true) });
 	return { child, stdout };
 }
@@ -40,13 +41,28 @@ describe("createLoginShellRunner", () => {
 		expect(spawnProcess.mock.calls[0]?.[2]).toEqual({ stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
 	});
 
-	it("resolves stdout when the shell exits cleanly", async () => {
+	it("preserves a UTF-8 path split across stdout chunks, even when the last chunk arrives after exit", async () => {
 		const { child, stdout } = childProcessDouble();
 		const result = createLoginShellRunner(3_000, { spawnProcess: () => child, platform: "linux" })("/bin/zsh", []);
-		stdout.emit("data", Buffer.from("__AO_SHELL_ENV__PATH=/usr/bin\0"));
+		const output = "__AO_SHELL_ENV__PATH=/opt/Grüße/bin\0";
+		const bytes = Buffer.from(output);
+		const split = bytes.indexOf("ü") + 1;
+		stdout.write(bytes.subarray(0, split));
 		child.emit("exit", 0, null);
+		stdout.end(bytes.subarray(split));
+		child.emit("close", 0, null);
 
-		await expect(result).resolves.toBe("__AO_SHELL_ENV__PATH=/usr/bin\0");
+		await expect(result).resolves.toBe(output);
+	});
+
+	it("keeps the successful probe when a profile's background job holds stdout open", async () => {
+		const { child, stdout } = childProcessDouble();
+		const result = createLoginShellRunner(3_000, { spawnProcess: () => child, platform: "linux" })("/bin/bash", []);
+		stdout.write("PATH=/opt/tools/bin\0");
+		child.emit("exit", 0, null);
+		vi.advanceTimersByTime(3_000);
+
+		await expect(result).resolves.toBe("PATH=/opt/tools/bin\0");
 	});
 
 	it("resolves null on a non-zero exit", async () => {
