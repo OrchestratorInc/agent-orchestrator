@@ -2243,6 +2243,44 @@ export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: strin
 	return parseEnsureChat(await res.json());
 }
 
+/** What a new orchestrator is made with: its name, look token ("violet.listener") and objective. */
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+
+/**
+ * Creates a V2 orchestrator on a machine: a project in a folder Orchestrator
+ * owns, with no repos yet, its identity already set up. Answers its project id.
+ */
+export async function createOrchestratorProject(cfg: ServerConfig, input: NewOrchestratorInput): Promise<string> {
+	const objective = input.objective?.trim();
+	const res = await setupReq(cfg, `${API}/projects`, {
+		method: "POST",
+		body: JSON.stringify({
+			path: "",
+			name: input.name.trim(),
+			repos: [],
+			config: { identity: { color: input.color, setUp: true, ...(objective ? { objective, ...(input.objectiveTemplate ? { objectiveTemplate: input.objectiveTemplate } : {}) } : {}) } },
+		}),
+	});
+	const data = (await res.json()) as { project?: { id?: unknown } };
+	if (typeof data.project?.id !== "string") throw new Error("The machine didn't say which orchestrator it made.");
+	return data.project.id;
+}
+
+/** Changes any of an orchestrator's name, look and objective. */
+export async function setOrchestratorIdentity(cfg: ServerConfig, projectId: string, body: { name?: string; color?: string; objective?: string; setUp?: boolean }): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/identity`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+/** Adds a folder on the machine to a project; one already in it is not an error. */
+export async function addProjectRepo(cfg: ServerConfig, projectId: string, path: string): Promise<void> {
+	try {
+		await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`, { method: "POST", body: JSON.stringify({ path }) });
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.code === "PROJECT_REPO_ALREADY_ADDED") return;
+		throw cause;
+	}
+}
+
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {
 	await req(cfg, `${API}/prs/${pr.number}/merge`, { method: "POST" });
 }
