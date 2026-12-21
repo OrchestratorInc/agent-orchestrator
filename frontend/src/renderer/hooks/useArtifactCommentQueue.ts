@@ -158,7 +158,7 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
 	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
 
-	return { key, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendOne, sendAll, remove, clear };
+	return { key, sessionId, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendOne, sendAll, remove, clear };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;

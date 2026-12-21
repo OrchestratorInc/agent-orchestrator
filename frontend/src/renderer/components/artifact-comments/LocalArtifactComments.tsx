@@ -331,11 +331,14 @@ export const ARTIFACT_VIEW_IN_CHAT_EVENT = "ao:artifact-view-in-chat";
  * Brings the chat's newest sent-comments line into view: the artifact viewer
  * leaves full screen first, then the chat scrolls to the line.
  */
-export function viewSentCommentsInChat(): void {
+export function viewSentCommentsInChat(sessionId: string): void {
 	window.dispatchEvent(new Event(ARTIFACT_VIEW_IN_CHAT_EVENT));
 	window.requestAnimationFrame(() => {
-		const lines = document.querySelectorAll<HTMLElement>(".chat-scroll-viewport [data-testid='artifact-comments-line']");
-		lines[lines.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
+		const lines = document.querySelectorAll<HTMLElement>(
+			`[data-chat-session-id="${CSS.escape(sessionId)}"] [data-testid="artifact-comments-line"]`,
+		);
+		const latest = Array.from(lines).findLast((line) => line.getClientRects().length > 0);
+		latest?.scrollIntoView({ behavior: "smooth", block: "center" });
 	});
 }
 
@@ -434,7 +437,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 								<span className="truncate">{t("artifactComments.local.sentCount", { count: sentCount })}</span>
 								<span aria-hidden="true" className="text-passive">·</span>
-								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={viewSentCommentsInChat}>
+								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={() => viewSentCommentsInChat(queue.sessionId)}>
 									{t("artifactComments.local.viewInChat")}
 								</Pressable>
 							</span>
