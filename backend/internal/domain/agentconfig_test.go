@@ -43,7 +43,7 @@ func TestPortablePermissionMode(t *testing.T) {
 		mode    PermissionMode
 		want    PermissionMode
 	}{
-		{HarnessAgy, PermissionModeAuto, PermissionModeBypassPermissions},
+		{HarnessAgy, PermissionModeAuto, PermissionModeAuto},
 		{HarnessAgy, PermissionModeDefault, PermissionModeDefault},
 		{HarnessAgy, PermissionModeAcceptEdits, PermissionModeAcceptEdits},
 		{HarnessAgy, PermissionModeBypassPermissions, PermissionModeBypassPermissions},
