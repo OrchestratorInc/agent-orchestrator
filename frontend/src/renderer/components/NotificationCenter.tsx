@@ -1549,7 +1549,7 @@ function NotificationRowTrailing({
 					"peer absolute right-2 inset-y-0 my-auto",
 					clearing
 						? "disabled:opacity-100"
-						: "pointer-events-none opacity-0 group-hover/session-row:pointer-events-auto group-hover/session-row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+						: "pointer-events-none opacity-0 group-hover/session-row:pointer-events-auto group-hover/session-row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
 				)}
 				disabled={clearDisabled}
 				onClick={(event) => {
@@ -1566,7 +1566,7 @@ function NotificationRowTrailing({
 			<span
 				className={cn(
 					"relative flex h-5 min-w-6 shrink-0 items-center justify-end gap-1.5",
-					clearing ? "invisible" : "peer-focus-visible:invisible group-hover/session-row:invisible",
+					clearing ? "invisible" : "peer-focus-visible:invisible group-hover/session-row:invisible [@media(hover:none)]:invisible",
 				)}
 			>
 				<time className="whitespace-nowrap text-caption tabular-nums text-muted-foreground" dateTime={createdAt}>

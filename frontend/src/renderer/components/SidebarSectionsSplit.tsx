@@ -199,7 +199,11 @@ function SidebarSectionDivider({ splitRef, notifications = false }: { splitRef: 
 			aria-valuenow={value.now}
 			className="sidebar-section-divider"
 			data-testid={notifications ? "sidebar-notifications-divider" : "sidebar-section-divider"}
-			onDoubleClick={() => setHeight(null)}
+			onDoubleClick={() => {
+				if (splitRef.current) applyHeight(splitRef.current, null);
+				setHeight(null);
+				syncValue();
+			}}
 			onFocus={syncValue}
 			onKeyDown={onKeyDown}
 			onLostPointerCapture={endDrag}

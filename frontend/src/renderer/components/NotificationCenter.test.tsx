@@ -1679,7 +1679,10 @@ describe("NotificationCenter with the Notifications revamp", () => {
 		expect(region()).toBeNull();
 		await userEvent.click(trigger);
 		expect(region()?.style.height).toBe("230px");
-		fireEvent.doubleClick(screen.getByRole("separator", { name: "Notifications" }));
+		const resetDivider = screen.getByRole("separator", { name: "Notifications" });
+		vi.spyOn(region()!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		fireEvent.doubleClick(resetDivider);
+		expect(resetDivider).toHaveAttribute("aria-valuenow", "180");
 		expect(region()?.style.height).toBe("");
 	});
 
