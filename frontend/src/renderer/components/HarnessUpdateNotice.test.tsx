@@ -10,7 +10,7 @@ import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
-import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
+import { autoAttemptedReleases, autoDeferredReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 import type { AgentId } from "../lib/agent-options";
@@ -64,6 +64,7 @@ describe("startup harness update notice", () => {
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
+		autoDeferredReleases.clear();
 		refusedHarnessStarts.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		const readiness = { agents: [agentReadiness("claude-code", "Claude Code")] };
@@ -616,6 +617,7 @@ describe("harness updates while sessions run", () => {
 		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
+		autoDeferredReleases.clear();
 		refusedHarnessStarts.clear();
 		useHarnessUpdateActivityStore.setState({ running: new Map(), outcomes: {} });
 		advisories = { "claude-code": claudeAdvisory };
@@ -873,6 +875,27 @@ describe("harness updates while sessions run", () => {
 		await waitFor(() => expect(installs).toHaveLength(1));
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 		expect(screen.queryByRole("region")).toBeNull();
+	});
+
+	it("tries an automatic update a session turned away again once a later advisory shows the session gone", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: true });
+		installResponse = () => ({ error: { error: "conflict", code: "HARNESS_ACTIVE", message: "end active sessions", requestId: "r1", details: { count: 1, sessionIds: ["s1"], reviewerSessionIds: [], level: "blocked", starting: true } } });
+		const { client } = mountNotice();
+		await waitFor(() => expect(installs).toHaveLength(1));
+		// The advisory cached before the refusal says nothing new: no retry against it.
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(installs).toHaveLength(1);
+		expect(autoAttemptedReleases.size).toBe(0);
+		// A later advisory that still reports the blocking session keeps it waiting.
+		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(installs).toHaveLength(1);
+		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
+		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
+		await waitFor(() => expect(installs).toHaveLength(2));
+		expect(installs[1].body).toMatchObject({ operation: "update", expectedVersion: "2.1.292" });
+		expect(autoAttemptedReleases.has(JSON.stringify(["local", "claude-code", "2.1.292"]))).toBe(true);
+		expect(autoDeferredReleases.size).toBe(0);
 	});
 
 	it("starts an update that waits for idle sessions without asking", async () => {

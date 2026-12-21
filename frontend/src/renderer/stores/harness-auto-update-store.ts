@@ -7,6 +7,10 @@ export const harnessAutoUpdateStorageKey = "ao.harnessAutoUpdate";
 /** Releases already started this launch, kept outside the notice so a remount never retries one. */
 export const autoAttemptedReleases = new Set<string>();
 
+/** Automatic starts a session turned away this launch, with when: no installer ran, so the
+ * release is tried again once an advisory checked after that shows no blocking session. */
+export const autoDeferredReleases = new Map<string, number>();
+
 /** Starts refused this launch, with the advisory each acted on, so a remounted notice still explains them. */
 export const refusedHarnessStarts = new Map<AgentId, { error: string; advisory: AgentUpdateAdvisory }>();
 
