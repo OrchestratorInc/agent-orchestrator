@@ -1944,28 +1944,87 @@ function isConversationInfiniteData(value: unknown): value is InfiniteData<Conve
 	);
 }
 
+const MAX_OLDER_PAGE_RECOVERY_PASSES = 4;
+const olderPageDeltaRecoveries = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
+
 function recoverOlderPageLiveDeltas(queryClient: QueryClient, sessionId: string): void {
 	const key = conversationQueryKey(sessionId);
-	const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
-	if (!query) return;
-	if (query.getObserversCount() === 0) {
-		query.invalidate();
+	const initial = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+	if (!initial) return;
+	if (initial.getObserversCount() === 0) {
+		initial.invalidate();
 		return;
 	}
-	if (query.state.isInvalidated || queryClient.isFetching({ queryKey: key }) > 0) {
-		void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+	let running = olderPageDeltaRecoveries.get(queryClient);
+	if (!running) olderPageDeltaRecoveries.set(queryClient, (running = new Map()));
+	const existing = running.get(sessionId);
+	if (existing) {
+		existing.dirty = true;
 		return;
 	}
-	void refreshLocalConversationTail(queryClient, sessionId).then((merged) => {
-		const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
-		if (!current) return;
-		if (merged && queryClient.isFetching({ queryKey: key }) === 0) return;
-		if (current.getObserversCount() > 0) {
-			void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
-		} else {
-			current.invalidate();
+	const state = { dirty: true };
+	running.set(sessionId, state);
+	void (async () => {
+		try {
+			for (let pass = 0; pass < MAX_OLDER_PAGE_RECOVERY_PASSES && state.dirty; pass += 1) {
+				let waits = 0;
+				while (waits < MAX_OLDER_PAGE_RECOVERY_PASSES) {
+					const active = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+					if (!active) return;
+					if (active.getObserversCount() === 0) {
+						active.invalidate();
+						return;
+					}
+					if (active.state.fetchStatus !== "fetching" || !active.promise) break;
+					waits += 1;
+					await active.promise.catch(() => undefined);
+					await Promise.resolve();
+				}
+				const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!current) return;
+				if (current.getObserversCount() === 0) {
+					current.invalidate();
+					return;
+				}
+				if (current.state.fetchStatus !== "idle") {
+					current.invalidate();
+					return;
+				}
+				state.dirty = false;
+				if (current.state.isInvalidated) {
+					await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					continue;
+				}
+				const merged = await refreshLocalConversationTail(queryClient, sessionId);
+				const after = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!after) return;
+				if (after.getObserversCount() === 0) {
+					if (!merged || after.state.fetchStatus === "fetching") after.invalidate();
+					return;
+				}
+				if (after.state.fetchStatus === "fetching") {
+					state.dirty = true;
+					continue;
+				}
+				if (!merged) {
+					if (after.state.fetchStatus === "idle") {
+						await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					} else {
+						after.invalidate();
+						return;
+					}
+				}
+			}
+			if (state.dirty) {
+				queryClient.getQueryCache().find({ queryKey: key, exact: true })?.invalidate();
+			}
+		} finally {
+			if (running.get(sessionId) === state) {
+				running.delete(sessionId);
+				if (running.size === 0) olderPageDeltaRecoveries.delete(queryClient);
+			}
 		}
-	});
+	})();
 }
 
 function shareConversationPages(oldData: unknown, newData: unknown): unknown {
@@ -1998,29 +2057,35 @@ function shareConversationPages(oldData: unknown, newData: unknown): unknown {
 				const isFetchMore = Boolean(query?.state.fetchMeta?.fetchMore);
 				const wasInvalidated = Boolean(query?.state.isInvalidated);
 				const pruneSettled = !isFetchMore && newLive === newOrigin;
-				const overlaid = applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled });
 				const sameBranchAsOld = Boolean(
 					oldLive &&
 					oldOrigin &&
-					oldLive.conversationId === overlaid.conversationId &&
-					(oldLive.activeBranchId ?? "") === (overlaid.activeBranchId ?? ""),
+					oldLive.conversationId === newLive.conversationId &&
+					(oldLive.activeBranchId ?? "") === (newLive.activeBranchId ?? ""),
 				);
+				const canPreserveOldLive = Boolean(
+					isFetchMore &&
+					sameBranchAsOld &&
+					oldLive &&
+					oldLive !== newLive &&
+					isConversationInfiniteData(oldData) &&
+					oldData.pages.length === newData.pages.length - 1 &&
+					oldLive.hasMoreBefore === newLive.hasMoreBefore &&
+					oldLive.oldestSequence === newLive.oldestSequence,
+				);
+				const nextLive = canPreserveOldLive && oldLive
+					? applyLiveDeltaOverlayToPage(client, sessionId, oldLive, { pruneSettled: false })
+					: applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled });
 				const regressed = Boolean(
 					sameBranchAsOld &&
 					oldLive &&
 					oldOrigin &&
-					liveDeltaRegressed(oldOrigin, oldLive, overlaid),
+					(canPreserveOldLive
+						? (oldOrigin === newOrigin && conversationNonDeltaEpoch(client, sessionId) === startEpoch
+							? liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled: false }))
+							: oldLive !== oldOrigin && liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, oldOrigin, { pruneSettled: false })))
+						: liveDeltaRegressed(oldOrigin, oldLive, nextLive)),
 				);
-				const canPreserveOldLive = Boolean(
-					isFetchMore &&
-					regressed &&
-					sameBranchAsOld &&
-					oldLive &&
-					oldLive !== newLive &&
-					oldOrigin === newOrigin &&
-					conversationNonDeltaEpoch(client, sessionId) === startEpoch,
-				);
-				const nextLive = canPreserveOldLive && oldLive ? oldLive : overlaid;
 				const evicted = consumeEvictedPendingFetchOverlay(client, sessionId);
 				if (nextLive !== newLive) {
 					candidateData = {
@@ -2029,11 +2094,9 @@ function shareConversationPages(oldData: unknown, newData: unknown): unknown {
 					};
 				}
 				hasCommitOrigin = true;
-				commitOrigin = nextLive === newOrigin
-					? undefined
-					: canPreserveOldLive
-						? oldOrigin
-						: newOrigin;
+				commitOrigin = canPreserveOldLive
+					? (nextLive === oldOrigin ? undefined : oldOrigin)
+					: (nextLive === newOrigin ? undefined : newOrigin);
 				const restoreInvalidated = isFetchMore && wasInvalidated;
 				const recover = evicted || regressed;
 				if (restoreInvalidated || recover) {

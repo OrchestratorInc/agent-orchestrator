@@ -1315,4 +1315,150 @@ describe("applyLiveChatDelta", () => {
 			clearLiveChatDeltas(client);
 		}
 	});
+
+	it("preserves durable tail text and queues post-fetch catch-up when a second fetchNextPage overlaps recovery after overlay expiry", async () => {
+		const baseLive = page(
+			[turn("t1", "completed"), turn("t2", "running")],
+			[
+				message("m1", "t1", 1),
+				tool("a1", "t1", 2),
+				message("r1", "t1", 3),
+				message("m2", "t2", 4),
+				{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 0, role: "assistant", origin: "provider", text: "Hel", streaming: true, createdAt: "2026-12-20T00:00:00Z" },
+			],
+			{ hasMoreBefore: true, oldestSequence: 1, latestSequence: 5, activeBranchId: "b1" },
+		);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [baseLive], pageParams: [undefined] });
+		const observedR2Texts: string[] = [];
+		const observer = new InfiniteQueryObserver(client, { ...conversationQueryOptions("s1"), enabled: true });
+		const unsub = observer.subscribe((result) => {
+			const r2 = result.data?.pages[0]?.items.find((item) => item.id === "r2");
+			if (r2 && r2.kind === "message") observedR2Texts.push(r2.text);
+		});
+		const pending: Array<{ query: Record<string, unknown>; resolve: (value: unknown) => void }> = [];
+		getMock.mockImplementation((_path: string, opts: { params?: { query?: Record<string, unknown> } }) => new Promise((resolve) => {
+			pending.push({ query: opts.params?.query ?? {}, resolve });
+		}));
+		const takeMatching = (predicate: (query: Record<string, unknown>) => boolean) => {
+			const idx = pending.findIndex((entry) => predicate(entry.query));
+			if (idx < 0) throw new Error("expected pending request");
+			return pending.splice(idx, 1)[0]!;
+		};
+		let nowMs = Date.parse("2026-12-20T00:00:00Z");
+		const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+		try {
+			const firstOlderPromise = observer.fetchNextPage();
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 1, delta: "lo", streaming: true, createdAt: "2026-12-20T00:00:00Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2", revision: 1, text: "Hello", streaming: true,
+			});
+
+			nowMs += 16_000;
+			takeMatching((q) => q.beforeSequence === 1).resolve(wire({
+				oldestSequence: 0,
+				latestSequence: 0,
+				hasMoreBefore: true,
+				activeBranchId: "b1",
+				turns: [wireTurn("t0", "completed")],
+				messages: [wireMessage("m0", "t0", 0)],
+			}));
+			await firstOlderPromise;
+
+			expect(cached()?.pages).toHaveLength(2);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2", revision: 1, text: "Hello", streaming: true,
+			});
+
+			await vi.waitFor(() => {
+				expect(pending.some((entry) => entry.query.afterSequence === 3)).toBe(true);
+			});
+
+			const secondOlderPromise = observer.fetchNextPage();
+			await vi.waitFor(() => {
+				expect(pending.some((entry) => entry.query.beforeSequence === 0)).toBe(true);
+			});
+
+			expect(applyLiveChatDelta(client, {
+				sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+				sequence: 5, revision: 2, delta: " world", streaming: true, createdAt: "2026-12-20T00:00:16Z",
+			})).toBe(false);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2", revision: 2, text: "Hello world", streaming: true,
+			});
+
+			takeMatching((q) => q.afterSequence === 3).resolve(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [
+					wireMessage("m2", "t2", 4),
+					{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 2, role: "assistant", origin: "provider", text: "Hello world", streaming: true, createdAt: "2026-12-20T00:00:00Z" },
+				],
+			}));
+			await Promise.resolve();
+			await Promise.resolve();
+
+			expect(pending.some((entry) => entry.query.afterSequence === 3)).toBe(false);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+
+			takeMatching((q) => q.beforeSequence === 0).resolve(wire({
+				oldestSequence: -1,
+				latestSequence: -1,
+				hasMoreBefore: false,
+				activeBranchId: "b1",
+				turns: [wireTurn("t-1", "completed")],
+				messages: [wireMessage("m-1", "t-1", -1)],
+			}));
+			await secondOlderPromise;
+
+			expect(cached()?.pages).toHaveLength(3);
+			expect(cached()?.pages[2].items.map((item) => item.id)).toEqual(["m-1"]);
+			expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+				id: "r2", revision: 2, text: "Hello world", streaming: true,
+			});
+			expect(observedR2Texts.filter((text, index) => index === 0 || text !== observedR2Texts[index - 1])).toEqual([
+				"Hel", "Hello", "Hello world",
+			]);
+
+			await vi.waitFor(() => {
+				expect(pending.some((entry) => entry.query.afterSequence === 3)).toBe(true);
+			});
+			takeMatching((q) => q.afterSequence === 3).resolve(wire({
+				afterSequence: 3,
+				oldestSequence: 4,
+				latestSequence: 5,
+				activeBranchId: "b1",
+				turns: [wireTurn("t2", "running")],
+				messages: [
+					wireMessage("m2", "t2", 4),
+					{ kind: "message", id: "r2", turnId: "t2", sequence: 5, revision: 3, role: "assistant", origin: "provider", text: "Hello world!", streaming: true, createdAt: "2026-12-20T00:00:00Z" },
+				],
+			}));
+
+			await vi.waitFor(() => {
+				expect(cached()?.pages[0].items.find((item) => item.id === "r2")).toMatchObject({
+					id: "r2", revision: 3, text: "Hello world!", streaming: true,
+				});
+			});
+			expect(cached()?.pages).toHaveLength(3);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+			expect(pending).toHaveLength(0);
+			expect(observedR2Texts.filter((text, index) => index === 0 || text !== observedR2Texts[index - 1])).toEqual([
+				"Hel", "Hello", "Hello world", "Hello world!",
+			]);
+		} finally {
+			unsub();
+			nowSpy.mockRestore();
+			while (pending.length > 0) {
+				pending.shift()?.resolve(wire({ oldestSequence: -2, latestSequence: -2, hasMoreBefore: false }));
+			}
+			client.clear();
+			clearLiveChatDeltas(client);
+		}
+	});
 });
