@@ -24,6 +24,7 @@ import (
 const (
 	// HeaderBrowserCapability carries a session's rotated browser capability on HTTP MCP calls.
 	HeaderBrowserCapability = "X-AO-Browser-Capability"
+	// HeaderComputerUseTarget carries a session's HMAC-signed launch computer-use target.
 	HeaderComputerUseTarget = "X-AO-Computer-Use-Target"
 
 	httpKeyFileName    = "ao-mcp.key"
