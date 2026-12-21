@@ -629,7 +629,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	staleLaunchPolicy := hasReview && selectedMode != domain.ReviewerInterfaceChat && reviewRow.ReviewerHandleID != "" &&
-		!e.launcherPolicyCurrent(harness, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
+		!e.launcherPolicyCurrent(ctx, harness, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 	replaceSurface := hasConfigOverride || replaceWorkspaceSurface || staleLaunchPolicy
 	now := e.clock()
 	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, "", domain.ActivityActive, now)
@@ -707,12 +707,19 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		created = append(created, run)
 		reviews = replaceReviewLatestRun(reviews, reviewState.PRURL, reviewState.TargetSHA, run)
 	}
+	var supersededOnReplacement []domain.ReviewRun
 	if staleLaunchPolicy && (len(created) > 0 || len(restarted) > 0) {
-		// Replacing an outdated pane kills every pass it serves, not only the
-		// ones due here. Restart the rest on the replacement as well: a reviewer
-		// without activity hooks never reports the killed pass ending, so it
-		// would otherwise stay running until MaxDuration.
-		restarted = append(restarted, otherRunsServedBy(runs, harness, reviewRow.ReviewerLaunchID, restarted)...)
+		targets := make(map[string]string, len(pendingSupersedes))
+		for _, pending := range pendingSupersedes {
+			targets[pending.prURL] = pending.targetSHA
+		}
+		for _, run := range otherRunsServedBy(runs, harness, reviewRow.ReviewerLaunchID, restarted) {
+			if target, ok := targets[run.PRURL]; ok && target != run.TargetSHA {
+				supersededOnReplacement = append(supersededOnReplacement, run)
+				continue
+			}
+			restarted = append(restarted, run)
+		}
 	}
 	if len(created) == 0 && len(restarted) == 0 {
 		if modeChanging && mode == "" {
@@ -805,6 +812,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if err := e.failRuns(rollbackCtx, restarted, domain.ReviewFailureLaunchFailed, cause); err != nil {
 				cause = errors.Join(cause, err)
 			}
+			if err := e.failRuns(rollbackCtx, supersededOnReplacement, domain.ReviewFailureLaunchFailed, cause); err != nil {
+				cause = errors.Join(cause, err)
+			}
 		}
 		return failRunsWithContext(rollbackCtx, domain.ReviewFailureLaunchFailed, cause)
 	}
@@ -884,17 +894,15 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
+		if staleLaunchPolicy && !modeChanging && reviewerHandleName(previousHandleID) == reviewerHandleID(workerID) {
+			launchSpec.ReplaceTerminalHandleID = previousHandleID
+		}
 		if selectedMode == domain.ReviewerInterfaceChat && !replaceSurface {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
 		}
 		launch, err := e.launcher.Spawn(ctx, launchSpec)
 		if err != nil {
-			// Spawn clears the stable reviewer handle before starting the new
-			// pane, so a failed replacement may already have killed the previous
-			// terminal reviewer. Rolling back onto it would put restarted passes
-			// back on a dead pane, so fail them instead when it is gone. Probe
-			// with a bounded non-canceled context so cancellation after Destroy
-			// still confirms the old pane is gone without blocking indefinitely.
+			// Spawn can fail after destroying the previous terminal pane.
 			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
 				if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
 					previousStopped = true
@@ -904,6 +912,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		handleID = launch.HandleID
 		spawned = true
+		previousStopped = previousStopped || launchSpec.ReplaceTerminalHandleID != ""
 		if launch.LaunchID != "" {
 			reviewRow.ReviewerLaunchID = launch.LaunchID
 		}
@@ -921,16 +930,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	failPostSpawn := func(err error, destroyHandle bool) error {
-		// With no restarted passes, nothing can be wrongly reverted onto a dead
-		// launch, so non-archived/non-mode/non-checkout replacements keep the
-		// direct cleanup path (which also leaves a cleared AgentSessionID
-		// intact).
-		replacing := len(restarted) > 0 && spawned && replaceSurface && selectedMode != domain.ReviewerInterfaceChat
+		terminalHandover := len(restarted)+len(supersededOnReplacement) > 0
+		replacing := terminalHandover && spawned && replaceSurface && selectedMode != domain.ReviewerInterfaceChat
 		if replacing && previousHandleID != "" && !previousStopped {
-			// Spawn already destroyed any previous terminal pane on the stable
-			// handle before starting the replacement. Once rollback destroys
-			// the replacement, neither pane serves the restarted passes, so
-			// fail them instead of reverting onto a dead launch.
+			// The same handle now belongs to the replacement launch.
 			if previousHandleID == handleID {
 				previousStopped = true
 			} else if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
@@ -963,7 +966,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if err != nil {
 		return TriggerResult{}, failPostSpawn(err, checkout == "" || spawned)
 	}
-	if replaceSurface && previousHandleID != "" && previousHandleID != handleID {
+	if replaceSurface && !previousStopped && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
 			if modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("destroy previous reviewer: %w", err))
@@ -1251,15 +1254,15 @@ func otherRunsServedBy(runs []domain.ReviewRun, harness domain.ReviewerHarness, 
 }
 
 type launchPolicyChecker interface {
-	PolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool
+	PolicyCurrent(ctx stdctx.Context, harness domain.ReviewerHarness, handleID, launchID string) bool
 }
 
-func (e *Engine) launcherPolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool {
+func (e *Engine) launcherPolicyCurrent(ctx stdctx.Context, harness domain.ReviewerHarness, handleID, launchID string) bool {
 	checker, ok := e.launcher.(launchPolicyChecker)
 	if !ok {
 		return true
 	}
-	return checker.PolicyCurrent(harness, handleID, launchID)
+	return checker.PolicyCurrent(ctx, harness, handleID, launchID)
 }
 
 func reviewRunsCancellingForHarness(runs []domain.ReviewRun, harness domain.ReviewerHarness) bool {

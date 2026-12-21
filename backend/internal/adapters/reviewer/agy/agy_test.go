@@ -850,6 +850,9 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		if !matchesAny(winDenyCmdREs, denied) {
 			t.Errorf("windows deny rules missed mutating command: %q", denied)
 		}
+		if !matchesAny(winDenyCmdREs, " \t"+denied) {
+			t.Errorf("windows deny rules changed with leading whitespace: %q", denied)
+		}
 	}
 	for _, benign := range []string{
 		"git status",

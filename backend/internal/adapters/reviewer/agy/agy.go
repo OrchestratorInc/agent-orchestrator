@@ -71,9 +71,7 @@ var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerPolicyVersion = (*Reviewer)(nil)
 
-// ReviewPolicyVersion identifies the launch-time --settings permission policy
-// required by Agy's current review prompt so live panes started before this
-// policy are replaced rather than reused via Notify.
+// ReviewPolicyVersion identifies the settings applied at launch.
 func (*Reviewer) ReviewPolicyVersion() string { return "agy-settings-v1" }
 
 // ReviewCommand launches Agy's permanent interactive TUI in sandbox mode. The
@@ -453,36 +451,21 @@ func reviewerSettingsJSON(workerSessionID domain.SessionID) (string, error) {
 	return reviewerSettingsJSONFor(workerSessionID, runtime.GOOS)
 }
 
-// windowsDeniedBodyChars lists shell metacharacters forbidden inside single-
-// quoted JSON payloads in Windows Agy allow regexes (covering PowerShell, pwsh,
-// cmd.exe, and POSIX shells on Windows). Reviewers spell these as JSON \uXXXX
-// escapes so the full command line stays free of shell syntax.
 const windowsDeniedBodyChars = "'$`|;&<>()%^!"
 
-// reviewerSettingsJSONFor builds the session-only --settings JSON that lets an
-// unattended Agy reviewer submit results through AO's guarded review commands
-// without stalling on interactive Bash confirmations in `--sandbox --mode auto`,
-// while hard-denying file writes, MCP tools, and mutating git/gh actions.
-//
-// On POSIX shells, Agy parses pipelines and chains segment-by-segment and
-// matches `command(...)` rules by literal token prefix (disabling prefix
-// matching on substitutions, redirections, or execution-hijacking env vars).
-// On Windows shells, Agy matches `command(regex:...)` against the entire raw
-// command line without splitting compound commands, so Windows allow rules
-// constrain the complete submission pipeline with no shell metacharacters.
 func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (string, error) {
 	var deny []string
 	if goos == "windows" {
-		// Match mutating commands at start, after shell separators/subshells,
-		// or with a path prefix, without matching prose like "git push" inside
-		// a single-quoted review submission JSON payload.
-		denyPrefix := `^(?:[\s\S]*?[;&|\r\n({` + "`" + `]\s*)?(?:&\s*)?['"]?(?:[^;&|\r\n'"<>]+[\\/])?`
+		// Windows matches the full command line, including shell separators.
+		denyPrefix := `^(?:[\s\S]*?[;&|\r\n({` + "`" + `]\s*|[ \t]*)(?:&\s*)?['"]?(?:[^;&|\r\n'"<>]+[\\/])?`
 		denySuffix := `(?:[\s;&|)}<>'"][\s\S]*)?$`
+		// An option-shaped value already matches the one-token branch.
+		gitOptions := `(?:\s+-[Cc]\s+(?:[^\s-]\S*|-)|\s+-\S+)*`
 		deny = []string{
 			"write_file(*)",
 			"mcp(*)",
-			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+push` + denySuffix + `)`,
-			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+commit` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?` + gitOptions + `\s+push` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?` + gitOptions + `\s+commit` + denySuffix + `)`,
 			`command(regex:` + denyPrefix + `gh(?:\.exe)?['"]?\s+pr\s+merge` + denySuffix + `)`,
 		}
 	} else {
@@ -520,9 +503,7 @@ func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (str
 }
 
 func interactiveArgv(binary, workspacePath, promptRoot, model, settingsJSON, prompt string) []string {
-	// Agy's default and accept-edits modes ask before every shell command, which
-	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox,
-	// and session-only --settings scopes submission allow rules and write denials.
+	// Unattended panes need auto mode to avoid per-command confirmation.
 	argv := []string{binary, "--sandbox", "--mode", "auto"}
 	if settingsJSON = strings.TrimSpace(settingsJSON); settingsJSON != "" {
 		argv = append(argv, "--settings", settingsJSON)

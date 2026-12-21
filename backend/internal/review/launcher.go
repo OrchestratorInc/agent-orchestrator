@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -111,6 +112,8 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+
+	ReplaceTerminalHandleID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
 	// prompt. The engine uses this while replacing a live reviewer so the old
 	// process can be stopped before the replacement receives executable work.
@@ -190,10 +193,6 @@ type agentLauncher struct {
 	// pending holds review tasks still waiting for their reviewer to become
 	// ready after the launch returned.
 	pending pendingDeliveries
-	// policyMu guards launchPolicies, which mirrors on-disk launch policy stamps
-	// (and serves as the store when dataDir is empty in tests).
-	policyMu       sync.Mutex
-	launchPolicies map[string]launchPolicyStamp
 	// deliveryFailed reports a background task send that failed after the
 	// launch or Notify had already returned, naming the runs whose tasks were
 	// never typed (empty means every run of the launch). Set once by the
@@ -629,19 +628,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		}
 	}
 	handleID := reviewerHandleID(spec.WorkerID)
-	// A task still waiting for the previous reviewer on this handle belongs to
-	// work this launch replaces.
 	l.pending.dropReviewer(handleID)
-	// The reviewer handle is stable per worker, so a still-live pane from a
-	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
-	// worse, keep serving under its old harness. Destroy any stale pane on this
-	// handle first so the reviewer always (re)launches under spec.Harness's
-	// sandbox/permissions/env — which are applied only here at Create, never by
-	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
-	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
-	}
-	l.deleteLaunchPolicy(handleID)
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
@@ -661,6 +648,13 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
 		argv = agentlaunch.WrapCommand(supervisorArgv, argv)
 	}
+	previousHandleID := handleID
+	if spec.ReplaceTerminalHandleID != "" {
+		previousHandleID = spec.ReplaceTerminalHandleID
+	}
+	if err := l.Destroy(ctx, previousHandleID); err != nil {
+		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
+	}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
 		WorkspacePath: workingDirectory,
@@ -672,7 +666,11 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	}
 	if vp, ok := reviewer.(ports.ReviewerPolicyVersion); ok {
 		if version := strings.TrimSpace(vp.ReviewPolicyVersion()); version != "" {
-			l.recordLaunchPolicy(handle.ID, strings.TrimSpace(spec.LaunchID), version)
+			if err := l.recordLaunchPolicy(ctx, handle.ID, strings.TrimSpace(spec.LaunchID), version); err != nil {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				return LaunchResult{}, errors.Join(errors.Errorf("record reviewer launch policy: %w", err), l.Destroy(cleanupCtx, handle.ID))
+			}
 		}
 	}
 	if spec.DeferInitialMessage {
@@ -1376,12 +1374,7 @@ type launchPolicyStamp struct {
 	PolicyVersion string `json:"policyVersion"`
 }
 
-// PolicyCurrent reports whether a live terminal reviewer pane was launched
-// with the adapter's current launch-time policy. Adapters without a
-// ReviewerPolicyVersion always return true; adapters with one require a
-// matching recorded launch stamp so pre-upgrade panes are replaced rather than
-// reused with incompatible task prompts.
-func (l *agentLauncher) PolicyCurrent(harness domain.ReviewerHarness, handleID, launchID string) bool {
+func (l *agentLauncher) PolicyCurrent(ctx context.Context, harness domain.ReviewerHarness, handleID, launchID string) bool {
 	reviewer, ok := l.reviewers.Reviewer(harness)
 	if !ok {
 		return true
@@ -1399,7 +1392,7 @@ func (l *agentLauncher) PolicyCurrent(harness domain.ReviewerHarness, handleID, 
 	if handleID == "" || launchID == "" {
 		return false
 	}
-	stamp, ok := l.readLaunchPolicy(handleID)
+	stamp, ok := l.readLaunchPolicy(ctx, handleID)
 	return ok && stamp.LaunchID == launchID && stamp.PolicyVersion == want
 }
 
@@ -1407,100 +1400,59 @@ func (l *agentLauncher) launchPolicyPath(handleID string) string {
 	if strings.TrimSpace(l.dataDir) == "" {
 		return ""
 	}
-	return filepath.Join(l.dataDir, "reviewer-runtime", "launch-policies", url.PathEscape(handleID)+".json")
+	// Native handles contain a colon, which cannot appear in a Windows file name.
+	return filepath.Join(l.dataDir, "reviewer-runtime", "launch-policies", url.QueryEscape(handleID)+".json")
 }
 
-func (l *agentLauncher) recordLaunchPolicy(handleID, launchID, version string) {
+func (l *agentLauncher) recordLaunchPolicy(ctx context.Context, handleID, launchID, version string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	handleID = strings.TrimSpace(handleID)
-	launchID = strings.TrimSpace(launchID)
-	if handleID == "" || launchID == "" || version == "" {
-		return
+	if handleID == "" || launchID == "" {
+		return errors.New("missing reviewer handle or launch ID")
 	}
-	stamp := launchPolicyStamp{LaunchID: launchID, PolicyVersion: version}
-	l.policyMu.Lock()
-	if l.launchPolicies == nil {
-		l.launchPolicies = map[string]launchPolicyStamp{}
-	}
-	l.launchPolicies[handleID] = stamp
-	l.policyMu.Unlock()
-
 	path := l.launchPolicyPath(handleID)
 	if path == "" {
-		return
+		return errors.New("missing reviewer data directory")
 	}
-	raw, err := json.Marshal(stamp)
+	raw, err := json.Marshal(launchPolicyStamp{LaunchID: launchID, PolicyVersion: version})
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		slog.Warn("review: failed to create launch policy directory", "handle", handleID, "err", err)
-		return
+		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".policy-*.json")
-	if err != nil {
-		slog.Warn("review: failed to write launch policy stamp", "handle", handleID, "err", err)
-		return
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		slog.Warn("review: failed to commit launch policy stamp", "handle", handleID, "err", err)
-	}
+	return hookutil.AtomicWriteFile(path, raw, 0o600)
 }
 
-// readLaunchPolicy prefers the stamp this process recorded: it is always the
-// latest launch on the handle, even when persisting it to disk failed (which
-// recordLaunchPolicy only logs) and an older stamp is still on disk. The disk
-// copy serves stamps recorded before a daemon restart.
-func (l *agentLauncher) readLaunchPolicy(handleID string) (launchPolicyStamp, bool) {
-	l.policyMu.Lock()
-	stamp, ok := l.launchPolicies[handleID]
-	l.policyMu.Unlock()
-	if ok {
-		return stamp, true
-	}
+func (l *agentLauncher) readLaunchPolicy(ctx context.Context, handleID string) (launchPolicyStamp, bool) {
 	path := l.launchPolicyPath(handleID)
-	if path == "" {
+	if path == "" || ctx.Err() != nil {
 		return launchPolicyStamp{}, false
 	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- path is derived from AO dataDir and url.PathEscape(handleID).
+	raw, err := os.ReadFile(path) // #nosec G304 -- path uses the AO data directory and an escaped handle.
 	if err != nil {
 		return launchPolicyStamp{}, false
 	}
+	var stamp launchPolicyStamp
 	if err := json.Unmarshal(raw, &stamp); err != nil {
 		return launchPolicyStamp{}, false
 	}
 	return stamp, true
 }
 
-func (l *agentLauncher) deleteLaunchPolicy(handleID string) {
+func (l *agentLauncher) deleteLaunchPolicy(ctx context.Context, handleID string) {
 	handleID = strings.TrimSpace(handleID)
 	if handleID == "" {
 		return
 	}
-	l.policyMu.Lock()
-	delete(l.launchPolicies, handleID)
-	l.policyMu.Unlock()
-
 	path := l.launchPolicyPath(handleID)
 	if path == "" {
 		return
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		slog.Warn("review: failed to remove launch policy stamp", "handle", handleID, "err", err)
+		slog.WarnContext(ctx, "review: failed to remove launch policy stamp", "handle", handleID, "err", err)
 	}
 }
 
@@ -1607,7 +1559,7 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
 		return err
 	}
-	l.deleteLaunchPolicy(handleID)
+	l.deleteLaunchPolicy(ctx, handleID)
 	return nil
 }
 

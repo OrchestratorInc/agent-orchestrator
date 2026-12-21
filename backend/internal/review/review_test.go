@@ -517,7 +517,7 @@ type fakeLauncher struct {
 	policyStale bool
 }
 
-func (f *fakeLauncher) PolicyCurrent(domain.ReviewerHarness, string, string) bool {
+func (f *fakeLauncher) PolicyCurrent(context.Context, domain.ReviewerHarness, string, string) bool {
 	return !f.policyStale
 }
 
@@ -2788,6 +2788,10 @@ func staleAgyPaneServingOtherPR() (*fakeStore, domain.SessionRecord, fakePRs, *f
 			ID: "run-pr2", ReviewID: "rev-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha2",
 			Harness: domain.ReviewerAgy, LaunchID: "launch-old", ReviewerModel: "model-a",
 			Status: domain.ReviewRunRunning,
+		}, {
+			ID: "run-pr1-old", ReviewID: "rev-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
+			Harness: domain.ReviewerAgy, LaunchID: "launch-old", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
 		}},
 	}
 	worker := liveWorker()
@@ -2805,6 +2809,7 @@ func staleAgyPaneServingOtherPR() (*fakeStore, domain.SessionRecord, fakePRs, *f
 // pass records the replacement's configured model, not the killed pane's.
 func TestTriggerStaleLaunchPolicyRestartsPassesServedByReplacedPane(t *testing.T) {
 	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	store.review.ReviewerHandleID = "ptyhost-v1:review-mer-1"
 	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
 
 	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
@@ -2813,21 +2818,30 @@ func TestTriggerStaleLaunchPolicyRestartsPassesServedByReplacedPane(t *testing.T
 	if !launcher.spawned || launcher.notified {
 		t.Fatalf("stale-policy pane must be replaced via Spawn, not Notify: %+v", launcher)
 	}
+	if launcher.gotSpec.ReplaceTerminalHandleID != "ptyhost-v1:review-mer-1" || launcher.destroyed {
+		t.Fatalf("native pane must be replaced during Spawn only: %+v", launcher)
+	}
 	newLaunch := launcher.gotSpec.LaunchID
 	if newLaunch == "" || newLaunch == "launch-old" {
 		t.Fatalf("replacement launch id = %q", newLaunch)
 	}
-	queued := map[string]bool{}
+	queued := map[string]string{}
 	for _, task := range launcher.gotSpec.ReviewQueue {
-		queued[task.PRURL] = true
+		queued[task.PRURL] = task.TargetSHA
 	}
-	if !queued["https://github.com/o/r/pull/1"] || !queued["https://github.com/o/r/pull/2"] {
-		t.Fatalf("replacement queue = %+v, want both PRs", launcher.gotSpec.ReviewQueue)
+	if len(launcher.gotSpec.ReviewQueue) != 2 || queued[prs.prs[0].URL] != "sha1" || queued[prs.prs[1].URL] != "sha2" {
+		t.Fatalf("replacement queue = %+v, want only the two current heads", launcher.gotSpec.ReviewQueue)
 	}
-	if len(store.runs) != 2 {
-		t.Fatalf("runs = %+v, want the restarted PR 2 pass and a new PR 1 pass", store.runs)
+	if len(store.runs) != 3 {
+		t.Fatalf("runs = %+v, want the old and new PR 1 passes and the restarted PR 2 pass", store.runs)
 	}
 	for _, run := range store.runs {
+		if run.ID == "run-pr1-old" {
+			if run.Status != domain.ReviewRunSuperseded || run.LaunchID != "launch-old" {
+				t.Fatalf("old PR 1 pass = %s on %q, want superseded on the old launch", run.Status, run.LaunchID)
+			}
+			continue
+		}
 		if run.Status != domain.ReviewRunRunning || run.LaunchID != newLaunch {
 			t.Fatalf("run %s = %s on %q, want running on the replacement %q", run.ID, run.Status, run.LaunchID, newLaunch)
 		}
@@ -2863,14 +2877,14 @@ func TestTriggerStaleLaunchPolicySpawnFailureSettlesPassesOnDeadPane(t *testing.
 				t.Fatal("Trigger succeeded, want launch failure")
 			}
 			for _, run := range store.runs {
-				if run.ID != "run-pr2" {
+				if run.ID != "run-pr2" && run.ID != "run-pr1-old" {
 					continue
 				}
 				if run.Status != tc.want {
-					t.Fatalf("PR 2 pass = %s, want %s", run.Status, tc.want)
+					t.Fatalf("run %s = %s, want %s", run.ID, run.Status, tc.want)
 				}
 				if tc.wantLaunch != "" && run.LaunchID != tc.wantLaunch {
-					t.Fatalf("PR 2 pass launch = %q, want %q", run.LaunchID, tc.wantLaunch)
+					t.Fatalf("run %s launch = %q, want %q", run.ID, run.LaunchID, tc.wantLaunch)
 				}
 			}
 		})
