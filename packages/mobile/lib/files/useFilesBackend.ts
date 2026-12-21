@@ -4,7 +4,7 @@ import { useCloud } from "../cloud/CloudProvider";
 import { useCloudSessionOrg } from "../cloud/sessionOrg";
 import { isCloudHost } from "../cloud/mapping";
 import { holdFilesBackend, useHeldBackend } from "../heldBackend";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import { daemonFilesBackend, type FilesBackend } from "./backend";
 import { cloudFilesBackend } from "./cloudBackend";
 
@@ -17,7 +17,9 @@ import { cloudFilesBackend } from "./cloudBackend";
  * rather than wait on a backend that is not coming.
  */
 export function useFilesBackend(): { backend: FilesBackend | null; cloud: boolean; signedOut: boolean; unreachable?: { message: string; retry(): void } } {
-	const { config, currentHostId, machine } = useApp();
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const machine = useAppSelector((state) => state.machine);
 	const { client, status, error, refresh } = useCloud();
 	const cloud = isCloudHost(currentHostId);
 	// The session's own organization: one shared from another lives there.

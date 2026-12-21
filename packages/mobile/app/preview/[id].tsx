@@ -10,6 +10,7 @@ import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
@@ -195,7 +196,7 @@ function SessionPreviewContent() {
 	// machine that is really gone says so, and one that refused this phone says
 	// that rather than spinning (see machineState).
 	if (!preview && machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (!preview && machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="This preview loads once the app reconnects." /></View>;
+	if (!preview && machine === "offline") return <View style={styles.center}><MachineOfflineState message="This preview loads once the app reconnects." /></View>;
 	if (!config && !preview && !browserHeld) return <View style={styles.center}><EmptyState busy title="Connecting to this machine…" /></View>;
 
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>

@@ -11,6 +11,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 type outcomeRig struct {
@@ -21,6 +23,11 @@ type outcomeRig struct {
 	notes    []domain.OrchestratorMessage
 	shown    []domain.OrchestratorMessage
 	attended bool
+	// alerts are the notifications sent, and wants is which messages send one.
+	alerts []ports.NotificationIntent
+	wants  domain.OrchestratorNotifications
+	// notifyErr fails the next notification.
+	notifyErr error
 	// replies is what the orchestrator ended each turn by saying, by turn id.
 	replies map[string]string
 	// turnOver ends every turn the orchestrator was given; until then each wake's turn is running.
@@ -50,7 +57,7 @@ func (s replyStore) WakeTurnReply(_ context.Context, turnID string) (domain.Turn
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState)}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
@@ -67,8 +74,17 @@ func newOutcomeRig(t *testing.T) *outcomeRig {
 			}
 			return nil
 		},
-		Attended: func() bool { return r.attended },
-		Now:      func() time.Time { return r.now },
+		Notify: func(_ context.Context, in ports.NotificationIntent) error {
+			if err := r.notifyErr; err != nil {
+				r.notifyErr = nil
+				return err
+			}
+			r.alerts = append(r.alerts, in)
+			return nil
+		},
+		Notifications: func(context.Context) domain.OrchestratorNotifications { return r.wants },
+		Attended:      func() bool { return r.attended },
+		Now:           func() time.Time { return r.now },
 	})
 	r.coordinator.SetWakeComposer(r.o)
 	r.h = r.healthLoop(domain.OrchestratorModeV2)
@@ -968,5 +984,31 @@ func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
 	}
 	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
 		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
+}
+
+func TestSubagentResultsSayHowToAnswerInV2Only(t *testing.T) {
+	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV2, domain.OrchestratorModeV1} {
+		r := newOutcomeRig(t)
+		r.mode = mode
+		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: r.now}, CreatedAt: r.now, UpdatedAt: r.now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.reports.FileForSubagent(r.ctx, rec, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
+			t.Fatal(err)
+		}
+		r.afterGather()
+		r.runDue()
+		if len(r.delivery.sent) != 1 {
+			t.Fatalf("%s submissions = %+v", mode, r.delivery.sent)
+		}
+		msg := r.delivery.sent[0].message
+		if !strings.Contains(msg, "use Decimal") || strings.Contains(msg, "end with no text") != (mode == domain.OrchestratorModeV2) {
+			t.Fatalf("%s subagent result:\n%s", mode, msg)
+		}
 	}
 }

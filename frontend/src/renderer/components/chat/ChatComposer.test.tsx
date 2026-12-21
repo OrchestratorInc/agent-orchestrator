@@ -41,6 +41,7 @@ import {
 	placeLexicalCaret,
 	placeLexicalCaretAtEnd,
 	placeLexicalCaretInLine,
+	selectFirstLineText,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
 	clearLexicalEditor,
@@ -187,7 +188,7 @@ describe("send key preference", () => {
 		await userEvent.keyboard(`{${modifier}>}{Enter}{/${modifier}}`);
 
 		expect(onSend).not.toHaveBeenCalled();
-		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review");
+		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("Review");
 	});
 
 	it("accepts a next-message suggestion with Tab and sends it with Cmd+Enter in newline mode", async () => {
@@ -804,6 +805,32 @@ describe("send keys", () => {
 		expect(screen.queryByRole("button", { name: "Continue turn" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		expect(onSend).toHaveBeenCalledWith("a different question");
+	});
+
+	it("sends waiting notes with a plain Enter while a queued message could be steered", async () => {
+		const onSteer = vi.fn();
+		const { onSend, field } = renderComposer({ willQueue: true, canSteer: true, onSteer, queuedDock: <div>Queued message</div>, contextSendable: true });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("does nothing on a plain Enter in an empty box with a queued message and no notes", async () => {
+		const onSteer = vi.fn();
+		const { onSend, field } = renderComposer({ willQueue: true, canSteer: true, onSteer, queuedDock: <div>Queued message</div> });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onSend).not.toHaveBeenCalled();
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+
+	it("offers Send, not Continue, after a stop while notes wait to go on their own", async () => {
+		const onContinue = vi.fn();
+		const { onSend } = renderComposer({ onContinue, contextSendable: true });
+		expect(screen.queryByRole("button", { name: "Continue turn" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		expect(onSend).toHaveBeenCalledOnce();
+		expect(onContinue).not.toHaveBeenCalled();
 	});
 
 	it("keeps Stop while the agent is working, even when a stopped turn could be continued", () => {
@@ -2325,6 +2352,21 @@ describe("steering", () => {
 		expect(draft.composer.delivery).toBeUndefined();
 	});
 
+	it("tells the workspace when abandoning recovery lets the held delivery go", async () => {
+		const sessionId = "steer-abandon-notifies";
+		const incarnation = "2026-08-26T10:00:00.000Z";
+		const onUnsentChange = vi.fn();
+		render(<ChatComposer onSend={vi.fn()} onSteer={vi.fn().mockRejectedValue(new Error("outcome unknown"))} canSteer willQueue draftSessionId={sessionId} draftSessionIncarnation={incarnation} onUnsentChange={onUnsentChange} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "possibly delivered guidance");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await screen.findByRole("button", { name: "Abandon recovery" });
+		const before = onUnsentChange.mock.calls.length;
+		await userEvent.click(screen.getByRole("button", { name: "Abandon recovery" }));
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		expect(onUnsentChange.mock.calls.length).toBeGreaterThan(before);
+	});
+
 	it.each([false, true])("keeps live steer completion owned until its response settles (response lost: %s)", async (responseLost) => {
 		const sessionId = `steer-live-snapshot-${responseLost}`;
 		const pending = deferred<void>();
@@ -2461,10 +2503,9 @@ describe("slash commands", () => {
 		await typeInComposer(field, "/rev");
 		const options = screen.getAllByRole("option");
 		expect(options).toHaveLength(3);
-		// The prefix match leads; the mid-name match follows; Orchestrator's Review feature comes last.
-		expect(options[0]?.textContent).toMatch(/^ReviewLook it over/);
-		expect(options[1]?.textContent).toMatch(/^Code Review/);
-		expect(options[2]?.textContent).toMatch(/^Review.*pull request/);
+		expect(options[0]?.textContent).toMatch(/^Review.*pull request/);
+		expect(options[1]?.textContent).toMatch(/^ReviewLook it over/);
+		expect(options[2]?.textContent).toMatch(/^Code Review/);
 	});
 
 	// The whole point of gating on the provider's answer: with nothing to offer,
@@ -2595,10 +2636,10 @@ describe("slash commands", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(()=>expect(onSend).toHaveBeenCalledWith(expect.stringContaining("/btw explain this")));
 	});
-	it("inserts the highlighted skill on Enter instead of sending", async () => {
+	it("can still select the same-named skill below the built-in", async () => {
 		const { onSend, field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
-		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard("{ArrowDown}{Enter}");
 
 		expect(onSend).not.toHaveBeenCalled();
 		const token = field.querySelector('[data-composer-token="skill"]');
@@ -2617,7 +2658,7 @@ describe("slash commands", () => {
 
 		expect(onSend).not.toHaveBeenCalled();
 		await waitFor(() => {
-			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review");
+			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("Review");
 		});
 		expect(field.querySelectorAll('[data-composer-token="skill"]')).toHaveLength(1);
 	});
@@ -2686,17 +2727,29 @@ describe("slash commands", () => {
 
 	it("does not duplicate existing whitespace after an accepted completion", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
-		await typeInComposer(field, "/rev x");
+		await typeInComposer(field, "/shi x");
 		await placeLexicalCaret(field, 4);
 		await userEvent.keyboard("{Enter}");
 
-		expect(composerWireText(field)).toBe("/review x");
+		expect(composerWireText(field)).toBe("/ship x");
+	});
+
+	it("keeps /review selectable and sends the built-in instruction by default", async () => {
+		const { onSend, field } = renderComposer({
+			skills: [...SKILLS, { name: "rev", displayName: "rev", source: "user" }],
+		});
+		await typeInComposer(field, "/rev");
+		await typeInComposer(field, "iew");
+		expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+		await userEvent.keyboard("{Enter}{Enter}");
+
+		expect(onSend).toHaveBeenCalledWith("Start Orchestrator's built-in review of this session's pull request.");
 	});
 
 	it("sends a skill chip as its plain slash command", async () => {
 		const { onSend, field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
-		await userEvent.keyboard("{Enter}{Enter}");
+		await userEvent.keyboard("{ArrowDown}{Enter}{Enter}");
 
 		expect(onSend).toHaveBeenCalledWith("/review");
 	});
@@ -3082,6 +3135,35 @@ describe("attachments", () => {
 		await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
 		expect(field.querySelector('[data-composer-token="image"]')).toBeNull();
 		expect(field.textContent).toBe("");
+	});
+
+	it("attaches clipboard-history image items without dropping their accompanying text", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		const image = png("history.png");
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+				getData: (type: string) => type === "text/plain" ? "inspect this" : "",
+			},
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledWith(
+			[expect.objectContaining({ name: "history.png", mimeType: "image/png" })],
+			expect.anything(),
+		));
+		await waitFor(() => expect(composerWireText(field)).toContain("inspect this"));
+	});
+
+	it("keeps the selected draft text when an image is attached", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		await typeInComposer(field, "keep this draft");
+		await selectFirstLineText(field);
+		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toContain("keep this draft");
 	});
 
 	it("places a pasted image inline at the caret and drops it with its attachment", async () => {
