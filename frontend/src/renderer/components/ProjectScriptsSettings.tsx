@@ -137,7 +137,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 		postCreate={parseScriptSteps(project.config?.postCreate, project.repositoryUrl)} preRemove={parseScriptSteps(project.config?.preRemove, project.repositoryUrl)}
 		setupSnapshot={setupSnapshots ? setupSnapshotDraft(project.config?.setupSnapshot, project.repositoryUrl) : undefined}
 		repositories={repositories}
-		snapshotStatus={setupSnapshots && statusVisible ? snapshotStatus.data : undefined}
+		snapshotStatus={setupSnapshots && statusVisible && !snapshotStatus.isError ? snapshotStatus.data : undefined}
 		cloud={{ cleanupRuns: cleanupRunsOn(provider), readOnly }}
 		save={save} onSaveState={onSaveState} onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
 }
