@@ -553,9 +553,15 @@ func acpAgentForPermissions(permissions ports.PermissionMode) string {
 // tiers into OpenCode's inline runtime overlay. The user's OPENCODE_CONFIG path
 // remains untouched, preserving its normal global, custom, project, provider,
 // and credential configuration.
+//
+// noFileEdits (a V2 orchestrator) puts edit and bash asks on every AO agent:
+// agent rules outrank every config layer, so every edit and command reaches AO,
+// which allows only edits of the session's artifacts folder and commands an
+// orchestrator may run.
 func PrepareACPConfigContent(
 	existing, systemPrompt string,
 	permissions ports.PermissionMode,
+	noFileEdits bool,
 ) (string, error) {
 	config := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
@@ -582,6 +588,9 @@ func PrepareACPConfigContent(
 		// like OpenCode's --auto, so explicit provider denies stay denied.
 		if mode == ports.PermissionModeBypassPermissions {
 			agent.Permission = "allow"
+		}
+		if noFileEdits {
+			agent.Permission = map[string]string{"edit": "ask", "bash": "ask"}
 		}
 		agents[acpAgentForPermissions(mode)] = agent
 	}

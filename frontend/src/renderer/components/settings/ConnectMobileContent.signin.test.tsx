@@ -33,7 +33,7 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock("../../hooks/useAwake", () => ({
-	useAwake: () => ({ state: { sessions: [], rules: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn(), busy: false }),
+	useAwake: () => ({ state: { sessions: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn(), busy: false }),
 	awakeCapability: () => ({ available: true }),
 }));
 vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));

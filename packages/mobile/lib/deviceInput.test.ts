@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame } from "./deviceInput";
+import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -141,3 +141,24 @@ describe("missingPlatforms", () => {
 	});
 });
 
+describe("phoneProblem", () => {
+	it("says nothing for a simulator, an emulator or a ready phone", () => {
+		expect(phoneProblem({ booted: false })).toBeUndefined();
+		expect(phoneProblem({ booted: true, physical: true })).toBeUndefined();
+	});
+
+	it("says what to do on a phone that cannot be used yet", () => {
+		expect(phoneProblem({ booted: false, physical: true, problem: "unauthorized" })?.short).toBe("Allow USB debugging");
+		expect(phoneProblem({ booted: false, physical: true, problem: "offline" })?.full).toMatch(/plug it back in/);
+		expect(phoneProblem({ booted: false, physical: true, problem: "disconnected" })?.short).toBe("Not connected");
+		expect(phoneProblem({ booted: false, physical: true, problem: "no_permission" })?.full).toMatch(/udev rule/);
+	});
+
+	it("takes a held phone the daemon has no word on yet as connecting, not unplugged", () => {
+		expect(phoneProblem({ booted: false, physical: true })).toBeUndefined();
+		expect(phoneConnecting({ booted: false, physical: true })).toBe(true);
+		expect(phoneConnecting({ booted: false, physical: true, problem: "disconnected" })).toBe(false);
+		expect(phoneConnecting({ booted: true, physical: true })).toBe(false);
+		expect(phoneConnecting({ booted: false })).toBe(false);
+	});
+});

@@ -13,6 +13,7 @@ describe("mobile event names", () => {
 			onboardingStarted: "mobile.app.onboarding_started",
 			onboardingCompleted: "mobile.app.onboarding_completed",
 			notificationOpened: "mobile.app.notification_opened",
+			pushPromptAnswered: "mobile.app.push_prompt_answered",
 			featureUsed: "mobile.app.feature_used",
 			accountSignedOut: "mobile.app.account_signed_out",
 			signInResult: "mobile.app.sign_in_result",
@@ -21,6 +22,7 @@ describe("mobile event names", () => {
 			errorShown: "mobile.ui.error_shown",
 			launchTimed: "mobile.launches.timed",
 			uiPerformance: "mobile.usage.ui_performance",
+			experimentToggled: "mobile.app.experiment_toggled",
 		});
 		for (const name of Object.values(MOBILE_EVENTS)) expect(MOBILE_ALLOWLIST[name]).toBeDefined();
 		expect(Object.keys(MOBILE_ALLOWLIST).some((name) => name.startsWith("ao."))).toBe(false);

@@ -1,19 +1,21 @@
-import { notifyManager, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
-import { setEventsConnectionState } from "./events-connection";
+import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
-import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { samePRUrl } from "./pr-display";
+import type { WorkspaceSummary } from "../types/workspace";
+import { applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, type LiveChatDelta, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
 } from "../hooks/useReviewerConversation";
 import { sessionReviewsQueryKey } from "./session-reviews";
 import { sessionUsageQueryRoot } from "../hooks/useSessionUsageSummaries";
-import { backgroundTasksQueryRoot } from "../hooks/useBackgroundTasks";
+import { backgroundTasksQueryRoot, type BackgroundTaskReading } from "../hooks/useBackgroundTasks";
 import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEditorHandoff";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
@@ -61,6 +63,40 @@ const CDC_EVENT_TYPES = [
 	"review_run_updated",
 ] as const;
 
+const workspaceQueryHash = hashKey(workspaceQueryKey);
+
+/** The projects and sessions a workspace list names, to notice one leaving. */
+function listedWorkspaceIds(data: unknown): { projects: Set<string>; sessions: Set<string> } | undefined {
+	if (!Array.isArray(data)) return undefined;
+	const projects = new Set<string>();
+	const sessions = new Set<string>();
+	for (const project of data as WorkspaceSummary[]) {
+		projects.add(project.id);
+		for (const session of project.sessions ?? []) sessions.add(session.id);
+	}
+	return { projects, sessions };
+}
+
+function isLiveChatDelta(value: unknown): value is LiveChatDelta {
+	if (typeof value !== "object" || value === null) return false;
+	const v = value as Record<string, unknown>;
+	return (
+		typeof v.sessionId === "string" &&
+		v.sessionId.length > 0 &&
+		typeof v.conversationId === "string" &&
+		v.conversationId.length > 0 &&
+		typeof v.messageId === "string" &&
+		v.messageId.length > 0 &&
+		typeof v.sequence === "number" &&
+		typeof v.revision === "number" &&
+		typeof v.delta === "string" &&
+		typeof v.streaming === "boolean" &&
+		typeof v.createdAt === "string" &&
+		(v.branchId === undefined || typeof v.branchId === "string") &&
+		(v.turnId === undefined || typeof v.turnId === "string")
+	);
+}
+
 /**
  * Wires live server state into the TanStack Query cache. Three sources feed it:
  *   - daemon lifecycle over Electron IPC (coming up/down changes session availability)
@@ -75,13 +111,23 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 		connect() {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+			let conversationRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
+			const pendingTurnSettingsSessions = new Set<string>();
+			const pendingTaskSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
 			const pendingInterfaceTransitionSessions = new Set<string>();
 			const pendingEditorHandoffSessions = new Set<string>();
 			const pendingModelCatalogScopes = new Map<string, { agentId: string; projectId: string }>();
 			let workspaceInvalidationPending = false;
+			// Each board card has its own PR summary query, so an event refreshes only
+			// the summaries of the sessions it names.
+			const pendingPRSummarySessions = new Set<string>();
+			// An event that names no session, a malformed one, or a lifecycle refresh
+			// (whose gap may hide anything) refreshes every summary and what deleted
+			// sessions kept.
+			let allPRSummariesInvalidationPending = false;
 			let shellTerminalsInvalidationPending = false;
 			let backgroundMembershipInvalidationPending = false;
 			let allConversationsInvalidationPending = false;
@@ -186,7 +232,18 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					running.dirty = true;
 					return;
 				}
-				if (!queryClient.getQueryCache().find({ queryKey, type: "active" }) || queryClient.isFetching({ queryKey }) > 0) {
+				const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+				const isActive = query !== undefined && typeof query.getObserversCount === "function"
+					? query.getObserversCount() > 0
+					: Boolean(queryClient.getQueryCache().find({ queryKey, type: "active" }));
+				if (!isActive) {
+					if (query && typeof query.getObserversCount === "function" && query.state.isInvalidated && query.state.fetchStatus !== "fetching") {
+						return;
+					}
+					invalidate(queryKey);
+					return;
+				}
+				if (queryClient.isFetching({ queryKey }) > 0) {
 					invalidate(queryKey);
 					return;
 				}
@@ -294,15 +351,22 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
-								if (typeof payload?.reviewId === "string") {
+								if (payload?.reviewSurface === true && sessionId) {
+									invalidate(sessionReviewsQueryKey(sessionId, hostId));
+									if (typeof payload.reviewId === "string" && payload.reviewId) {
+										invalidate(["reviewer-conversation", hostId, payload.reviewId]);
+									}
+									conversationOnly = true;
+								} else if (typeof payload?.reviewId === "string") {
 									invalidate(["reviewer-conversation", hostId, payload.reviewId]);
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
 									refreshOpenRemoteChat(hostId, sessionId);
+									if (payload.turnSettings === true && readConversationConfigOptionsNow(queryClient, sessionId, hostId)) invalidate(conversationConfigOptionsQueryKey(sessionId, hostId));
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
@@ -362,30 +426,65 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// The scheduled flush body. Extracted so a leading-edge event can run
 			// it immediately without waiting out a full window.
 			let lastFlushAt = Number.NEGATIVE_INFINITY;
+			let lastConversationFlushAt = Number.NEGATIVE_INFINITY;
+			const flushPendingConversations = () => {
+				if (pendingConversationSessions.size === 0) return;
+				notifyManager.batch(() => {
+					for (const sessionId of pendingConversationSessions) {
+						refreshLocalChat(sessionId);
+					}
+					pendingConversationSessions.clear();
+				});
+			};
+			const scheduleConversationFlush = () => {
+				if (conversationRefreshTimer !== undefined || pendingConversationSessions.size === 0) return;
+				const sinceLastFlush = Date.now() - lastConversationFlushAt;
+				if (sinceLastFlush >= INVALIDATE_WINDOW_MS) {
+					lastConversationFlushAt = Date.now();
+					flushPendingConversations();
+					return;
+				}
+				conversationRefreshTimer = setTimeout(() => {
+					conversationRefreshTimer = undefined;
+					lastConversationFlushAt = Date.now();
+					flushPendingConversations();
+				}, INVALIDATE_WINDOW_MS - sinceLastFlush);
+			};
 			const flushPending = () => {
 				notifyManager.batch(() => {
 					if (allConversationsInvalidationPending) {
 						invalidate(conversationQueryRoot);
 						invalidate(reviewerConversationQueryRoot);
 						allConversationsInvalidationPending = false;
+						pendingConversationSessions.clear();
 					}
 					if (backgroundMembershipInvalidationPending) {
 						invalidate(backgroundTasksQueryRoot);
 						backgroundMembershipInvalidationPending = false;
+					} else {
+						for (const id of pendingTaskSessions) invalidate([...backgroundTasksQueryRoot, id]);
 					}
+					pendingTaskSessions.clear();
 					if (shellTerminalsInvalidationPending) {
 						invalidate(shellTerminalsQueryKey);
 						shellTerminalsInvalidationPending = false;
 					}
 					if (workspaceInvalidationPending) {
 						invalidate(workspaceQueryKey);
-						// A deleted session or removed project changes what is kept.
-						invalidate(keptArtifactsQueryKey);
-						invalidate(sessionScmSummaryQueryKey());
 						invalidate(sessionUsageQueryRoot);
 						workspaceInvalidationPending = false;
 						lastWorkspaceRefreshAt = Date.now();
 						idOnlyWorkspaceRefreshPending = false;
+						if (allPRSummariesInvalidationPending) {
+							invalidate(sessionScmSummaryQueryKey());
+							invalidate(keptArtifactsQueryKey);
+							allPRSummariesInvalidationPending = false;
+						} else {
+							for (const sessionId of pendingPRSummarySessions) {
+								invalidate(sessionScmSummaryQueryKey(sessionId));
+							}
+						}
+						pendingPRSummarySessions.clear();
 					}
 					if (allEventScopedCachesInvalidationPending) {
 						invalidate(["session-reviews"]);
@@ -403,10 +502,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 						pendingEditorHandoffSessions.clear();
 					}
-					for (const sessionId of pendingConversationSessions) {
-						refreshLocalChat(sessionId);
+					for (const sessionId of pendingTurnSettingsSessions) {
+						if (readConversationConfigOptionsNow(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
 					}
-					pendingConversationSessions.clear();
+					pendingTurnSettingsSessions.clear();
 					for (const sessionId of pendingReviewSessions) {
 						invalidate(sessionReviewsQueryKey(sessionId));
 					}
@@ -470,15 +569,13 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (disposed) return;
 				let conversationOnly = false;
 				let modelCatalogOnly = false;
+				let reviewSurfaceOnly = false;
 				let idOnlySessionUpdate = false;
+				// The sessions whose PR summaries this event can change; none means all.
+				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
 				if (event === undefined) {
-					// A lifecycle refresh -- reconnect, daemon status change, base-URL change --
-					// carries no event, so we cannot know which conversations moved. Normally the
-					// replay that follows tells us, but when the event log has been truncated the
-					// daemon starts us at head and no CDC arrives at all. EventSource cannot read
-					// the header reporting that clamp, so refresh every conversation instead of
-					// leaving an open chat frozen on its pre-gap snapshot.
+					clearLiveChatDeltas(queryClient);
 					allConversationsInvalidationPending = true;
 					allEditorHandoffsInvalidationPending = true;
 					allEventScopedCachesInvalidationPending = true;
@@ -491,6 +588,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload?: unknown;
 						};
 						if (decoded.type === "session_created" || decoded.type === "session_deleted") backgroundMembershipInvalidationPending = true;
+						if (decoded.type === "session_deleted" && typeof decoded.sessionId === "string" && decoded.sessionId) {
+							clearLiveChatDeltas(queryClient, decoded.sessionId);
+						}
 						// The SSE endpoint sends the complete durable CDC event. Routing
 						// fields such as sessionId live on that envelope, while trigger-built
 						// details such as conversationId live inside its payload. Do not
@@ -501,14 +601,28 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								? (decoded.payload as {
 										conversationId?: unknown;
 										reviewId?: unknown;
+										reviewSurface?: unknown;
+										reviewerConfigChanged?: unknown;
 										interfaceTransitionId?: unknown;
 										activity?: unknown;
 										shellTerminalHandleId?: unknown;
 										kind?: unknown;
 										agentId?: unknown;
+										fromSession?: unknown;
+										toSession?: unknown;
 										projectId?: unknown;
 								  })
 								: undefined;
+						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
+						// Tasks of a chat with no readable provider are read again when its session changes.
+						if (decoded.type === "session_updated" && payload?.reviewSurface !== true && typeof decoded.sessionId === "string" && decoded.sessionId
+							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
+							pendingTaskSessions.add(decoded.sessionId);
+						}
+						// A PR moved between sessions changes both of their summaries.
+						for (const sessionId of [payload?.fromSession, payload?.toSession]) {
+							if (typeof sessionId === "string" && sessionId) prSummarySessions.push(sessionId);
+						}
 						// A shell's program title changed; only the shell list shows it.
 						if (typeof payload?.shellTerminalHandleId === "string") {
 							shellTerminalsInvalidationPending = true;
@@ -520,6 +634,26 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// inspector shows it instead of a stale verdict.
 						if (
 							(decoded.type === "review_run_created" || decoded.type === "review_run_updated") &&
+							typeof decoded.sessionId === "string" &&
+							decoded.sessionId
+						) {
+							pendingReviewSessions.add(decoded.sessionId);
+						}
+						if (
+							decoded.type === "session_updated" &&
+							payload?.reviewSurface === true &&
+							typeof decoded.sessionId === "string" &&
+							decoded.sessionId
+						) {
+							pendingReviewSessions.add(decoded.sessionId);
+							if (typeof payload.reviewId === "string" && payload.reviewId) {
+								pendingReviewerConversations.add(payload.reviewId);
+							}
+							reviewSurfaceOnly = true;
+						}
+						if (
+							decoded.type === "session_updated" &&
+							payload?.reviewerConfigChanged === true &&
 							typeof decoded.sessionId === "string" &&
 							decoded.sessionId
 						) {
@@ -555,12 +689,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload.conversationId
 						) {
 							pendingConversationSessions.add(decoded.sessionId);
+							if ((payload as { turnSettings?: unknown }).turnSettings === true) pendingTurnSettingsSessions.add(decoded.sessionId);
 							conversationOnly = true;
 						}
 						if (
 							decoded.type === "session_updated" &&
 							typeof decoded.sessionId === "string" &&
 							decoded.sessionId &&
+							payload?.reviewSurface !== true &&
 							typeof payload?.conversationId !== "string" &&
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
@@ -583,10 +719,81 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// cannot target a conversation cache precisely.
 					}
 				}
-				if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
-				else if (!conversationOnly && !modelCatalogOnly) workspaceInvalidationPending = true;
-				scheduleFlush();
+				if (!conversationOnly && !modelCatalogOnly && !reviewSurfaceOnly) {
+					// Older daemons send only the session ID for both PR reports and usage updates.
+					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
+					else workspaceInvalidationPending = true;
+					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
+					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
+				}
+				const hasGeneralPending =
+					allConversationsInvalidationPending ||
+					backgroundMembershipInvalidationPending ||
+					pendingTaskSessions.size > 0 ||
+					shellTerminalsInvalidationPending ||
+					workspaceInvalidationPending ||
+					allEventScopedCachesInvalidationPending ||
+					allEditorHandoffsInvalidationPending ||
+					pendingEditorHandoffSessions.size > 0 ||
+					pendingTurnSettingsSessions.size > 0 ||
+					pendingReviewSessions.size > 0 ||
+					pendingReviewerConversations.size > 0 ||
+					pendingInterfaceTransitionSessions.size > 0 ||
+					pendingModelCatalogScopes.size > 0;
+				if (hasGeneralPending) scheduleFlush();
+				if (pendingConversationSessions.size > 0) scheduleConversationFlush();
 			};
+
+			// Kept artifacts change when a session or project leaves the list, or a
+			// removed project is added back, and none of these has a CDC event of its
+			// own, so watch the list itself, whatever refetched it. A project that
+			// leaves takes its sessions' PR summaries too.
+			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
+			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
+				if (disposed) return;
+				if (
+					cacheEvent.type === "removed" &&
+					cacheEvent.query.queryKey.length === 2 &&
+					cacheEvent.query.queryKey[0] === conversationQueryRoot[0] &&
+					typeof cacheEvent.query.queryKey[1] === "string"
+				) {
+					clearLiveChatDeltas(queryClient, cacheEvent.query.queryKey[1]);
+					return;
+				}
+				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
+				const previous = listed;
+				listed = listedWorkspaceIds(cacheEvent.query.state.data);
+				if (!previous || !listed) return;
+				const next = listed;
+				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
+				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
+				if (projectLeft) {
+					invalidate(sessionScmSummaryQueryKey());
+				} else if (Array.isArray(cacheEvent.query.state.data)) {
+					for (const project of cacheEvent.query.state.data as WorkspaceSummary[]) {
+						for (const session of project.sessions ?? []) {
+							const prs = session.prs ?? [];
+							if (prs.length === 0) continue;
+							const key = sessionScmSummaryQueryKey(session.id);
+							if (queryClient.getQueryState(key)?.fetchStatus === "fetching") continue;
+							const cached = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(key);
+							if (!cached) continue;
+							const cachedPrs = cached.prs ?? [];
+							const missing = prs.some((pr) => !cachedPrs.some((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url)));
+							if (missing) invalidate(key);
+						}
+					}
+				}
+				let sessionLeft = false;
+				for (const id of previous.sessions) {
+					if (!next.sessions.has(id)) {
+						sessionLeft = true;
+						clearLiveChatDeltas(queryClient, id);
+					}
+				}
+				if (projectLeft || projectArrived || sessionLeft) invalidate(keptArtifactsQueryKey);
+			});
 
 			// Consecutive scheduled rebuilds since the stream last opened. Paces
 			// the retry so a daemon that keeps refusing the stream is not
@@ -625,6 +832,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				source?.close();
 				source = undefined;
 				sourceBaseUrl = baseUrl;
+				if (getEventsConnectionState() === "connected") setEventsConnectionState("idle");
 				lastFrameAt = performance.now();
 				try {
 					// Start at the newest event. Without a cursor the daemon replays the
@@ -635,7 +843,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// falls back to the cursorless stream (see probeCursorSupport).
 					const streamUrl = `${eventStreamBaseUrl(baseUrl)}/api/v1/events`;
 					const useCursor = cursorUnsupportedBaseUrl !== baseUrl;
-					source = new EventSource(useCursor ? `${streamUrl}?after=latest` : streamUrl);
+					const connectedUrl = useCursor ? `${streamUrl}?after=latest&deltas=1` : `${streamUrl}?deltas=1`;
+					source = new EventSource(connectedUrl);
 					const connectedSource = source;
 					let opened = false;
 					const sawFrame = () => {
@@ -659,7 +868,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						setEventsConnectionState("disconnected");
 						if (source?.readyState === EVENTSOURCE_CLOSED) {
 							// Closed before it ever opened: maybe this daemon rejects the cursor.
-							if (!opened && useCursor) probeCursorSupport(baseUrl, `${streamUrl}?after=latest`);
+							if (!opened && useCursor) probeCursorSupport(baseUrl, connectedUrl);
 							scheduleRetry();
 						}
 						const attempt = ++healthAttempt;
@@ -683,6 +892,25 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					for (const type of CDC_EVENT_TYPES) {
 						source.addEventListener(type, delivered);
 					}
+					source.addEventListener("background_tasks_changed", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let id: unknown;
+						try { id = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (typeof id !== "string" || !id) return;
+						pendingTaskSessions.add(id);
+						scheduleFlush();
+					});
+					source.addEventListener("chat_delta", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let parsed: unknown;
+						try { parsed = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (!isLiveChatDelta(parsed)) return;
+						if (applyLiveChatDelta(queryClient, parsed)) {
+							refreshLocalChat(parsed.sessionId);
+						}
+					});
 					source.addEventListener("cursor", sawFrame);
 					source.addEventListener("heartbeat", () => {
 						if (source !== connectedSource) return;
@@ -736,8 +964,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				healthAttempt += 1;
 				disposed = true;
 				if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+				if (conversationRefreshTimer !== undefined) clearTimeout(conversationRefreshTimer);
 				if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
 				pendingConversationSessions.clear();
+				pendingTurnSettingsSessions.clear();
 				pendingReviewSessions.clear();
 				pendingInterfaceTransitionSessions.clear();
 				pendingModelCatalogScopes.clear();
@@ -747,6 +977,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				removeDaemonListener();
 				removeBaseUrlListener();
 				removeConnectedHostsListener();
+				removeWorkspaceWatch();
+				pendingPRSummarySessions.clear();
 				source?.close();
 				for (const connection of remoteSources.values()) {
 					connection.close?.();
@@ -758,6 +990,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				remoteSources.clear();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
+				clearLiveChatDeltas(queryClient);
 				setEventsConnectionState("idle");
 			};
 		},

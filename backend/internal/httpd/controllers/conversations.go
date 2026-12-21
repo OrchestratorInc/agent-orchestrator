@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -105,6 +106,9 @@ type ConversationsController struct {
 	// Search serves chat search. Nil answers the search route 501.
 	Search ConversationSearch
 	Models SwitchModelCatalog
+	// Tasks serves task status through Root. Nil answers the route 501.
+	Tasks TaskStatusFunc
+	Root  http.Handler
 }
 
 // SwitchModelCatalog reads an agent's cached model catalog.
@@ -139,18 +143,21 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", c.sideSettings)
 	r.Get("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.getSideDraft)
 	r.Put("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.putSideDraft)
+	r.Put("/sessions/{sessionId}/conversation/composer-draft", c.putComposerDraft)
 	r.Post("/side-chats/launch/claim", c.claimSideLaunch)
 	r.Get("/side-chats/launch/state", c.exportSideLaunch)
 	r.Post("/side-chats/launch/state", c.recoverSideLaunch)
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
+	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
 	r.Post("/sessions/{sessionId}/conversation/steer", c.steer)
 	r.Post("/sessions/{sessionId}/conversation/steer-or-send", c.steerOrSend)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/steer", c.promoteQueuedTurn)
@@ -178,6 +185,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
+	r.Post("/sessions/{sessionId}/conversation/fresh-session", c.freshSession)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
@@ -997,12 +1005,13 @@ func configOptionsPayload(options []ports.ChatConfigOption) ConversationConfigOp
 		}
 		for _, choice := range option.Choices {
 			item.Choices = append(item.Choices, ConversationConfigChoiceResponse{
-				PermissionMode: choice.PermissionMode,
-				Value:          choice.Value,
-				Name:           choice.Name,
-				Description:    choice.Description,
-				Group:          choice.Group,
-				GroupName:      choice.GroupName,
+				PermissionMode:    choice.PermissionMode,
+				Value:             choice.Value,
+				Name:              choice.Name,
+				Description:       choice.Description,
+				Group:             choice.Group,
+				GroupName:         choice.GroupName,
+				UnavailableReason: choice.UnavailableReason,
 			})
 		}
 		out.Options = append(out.Options, item)
@@ -1244,10 +1253,6 @@ func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversat
 }
 
 func conversationContent(req SendConversationMessageRequest) ([]ports.ChatContent, *attachmentError) {
-	if len(req.Excerpts)+len(req.FileReferences) > 8 {
-		return nil, &attachmentError{"CHAT_ANNOTATION_LIMIT", "At most eight annotations may be attached"}
-	}
-
 	spawnInputs := make([]AttachmentInput, 0, len(req.Attachments))
 	for _, attachment := range req.Attachments {
 		spawnInputs = append(spawnInputs, AttachmentInput{
@@ -1372,6 +1377,27 @@ func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (c *ConversationsController) subagentResult(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SubagentResult(ctx context.Context, id, caller domain.SessionID) (subagentsvc.Result, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/subagent-result")
+		return
+	}
+	id := domain.SessionID(chi.URLParam(r, "sessionId"))
+	caller := domain.SessionID(r.URL.Query().Get("callerSessionId"))
+	if _, token := relayed(r, ""); token {
+		caller = ""
+	}
+	result, err := svc.SubagentResult(r.Context(), id, caller)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SubagentResultResponse{SessionID: string(id), State: result.State, Result: result.Text, Delivered: result.Delivered})
+}
+
 func (c *ConversationsController) interrupt(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/interrupt")
@@ -1442,8 +1468,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrAnnotationLimit):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ANNOTATION_LIMIT", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
 			"SESSION_NOT_FOUND", "session not found", nil)
@@ -1530,6 +1556,13 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_UNSUPPORTED", "this agent cannot discard conversation history", nil)
 
+	case errors.Is(err, chatsvc.ErrRollbackOutOfOrder):
+		// Nothing changed. The agent took queued messages in a different order than
+		// the timeline shows them, so it would forget other turns than AO hides.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_OUT_OF_ORDER",
+			"this agent received messages here in a different order than they were sent, so it cannot roll back to this one", nil)
+
 	case errors.Is(err, chatsvc.ErrFilesNotRestorable):
 		// Nothing changed, files or conversation. The reason names what is missing,
 		// and a rollback without restoreFiles still works.
@@ -1585,12 +1618,41 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 			"CHAT_PROVIDER_SESSION_LOST",
 			"the agent's process lost this conversation and was stopped; resume the agent to continue", nil)
 
+	// Checked before ErrProviderRefused: a prompt refused while a rollback is
+	// unsettled is a refusal too, but the way out is to roll back again.
+	case errors.Is(err, ports.ErrChatRollbackDiverged):
+		details, turn := rollbackPendingDetails(err)
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_DIVERGED",
+			"the agent's history no longer matches this chat; roll back to "+orEarlier(turn, "an earlier turn")+" to bring them back in line", details)
+
+	case errors.Is(err, ports.ErrChatRollbackUnconfirmed):
+		details, turn := rollbackPendingDetails(err)
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_UNCONFIRMED",
+			"the agent may have discarded this turn, but AO could not confirm it; roll back "+orSame(turn)+" again to finish", details)
+
 	case errors.Is(err, chatsvc.ErrProviderRefused):
 		// The provider declined and the conversation is fine. Its own explanation is
 		// carried through: it says something the user can act on, which a generic
 		// conflict message would throw away.
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROVIDER_REFUSED", err.Error(), nil)
+
+	case errors.Is(err, ports.ErrChatReplyUndelivered):
+		// The answer was committed locally; only its delivery to the agent's
+		// process failed, so a retry is not possible. Do not claim it was saved:
+		// the row may already have been failed by a stopped-controller cleanup.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNDELIVERED",
+			"the agent's process did not receive the answer", nil)
+
+	case errors.Is(err, ports.ErrChatReplyUnconfirmed):
+		// The caller stopped waiting before the write outcome was known; the
+		// answer may still arrive, so say only that delivery is unconfirmed.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNCONFIRMED",
+			"the answer was submitted, but its delivery could not be confirmed", nil)
 
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.
@@ -1609,6 +1671,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatPermissionModeUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_PERMISSION_MODE_UNSUPPORTED", err.Error(), nil)
+
+	case errors.Is(err, ports.ErrChatRuntimeSettingUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
 
 	case errors.Is(err, ports.ErrChatConfigOptionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
@@ -1641,9 +1707,15 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
+		message := "the stored provider conversation could not be resumed"
+		if errors.Is(err, ports.ErrAgentAuthRequired) {
+			message = "the agent is not signed in, so the stored provider conversation could not be resumed"
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
+
+	case errors.Is(err, ports.ErrAgentAuthRequired):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_RESUME_FAILED",
-			"the stored provider conversation could not be resumed", nil)
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
 	default:
 		if fallbackCode != "" {
@@ -1739,6 +1811,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
+			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
 		})
 	}
 
@@ -2037,6 +2110,7 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		})
 	}
 	return out
@@ -2180,4 +2254,38 @@ func (c *ConversationsController) createSideChat(w http.ResponseWriter, r *http.
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, CreateConversationSideChatResponse{Side: side})
+}
+
+// rollbackPendingDetails names the turn a pending rollback is for: its id for
+// a client to act on, and how it begins for a person. Both are empty when AO
+// could not find it.
+func rollbackPendingDetails(err error) (map[string]any, string) {
+	var pending *chatsvc.RollbackPendingError
+	if !errors.As(err, &pending) || pending.TurnID == "" {
+		return nil, ""
+	}
+	details := map[string]any{"turnId": pending.TurnID}
+	text := strings.Join(strings.Fields(pending.Text), " ")
+	if text == "" {
+		return details, ""
+	}
+	if runes := []rune(text); len(runes) > 60 {
+		text = string(runes[:60]) + "…"
+	}
+	return details, "the turn that begins \u201c" + text + "\u201d"
+}
+
+func orSame(turn string) string {
+	if turn == "" {
+		return "the same turn"
+	}
+	return turn
+}
+
+// orEarlier names the pending turn as the latest a rollback may go back to.
+func orEarlier(turn, fallback string) string {
+	if turn == "" {
+		return fallback
+	}
+	return turn + " or an earlier one"
 }

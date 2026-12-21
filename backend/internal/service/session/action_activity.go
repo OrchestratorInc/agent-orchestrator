@@ -51,11 +51,14 @@ type actionDetail struct {
 	DisplayName         string `json:"displayName,omitempty"`
 	PreviousDisplayName string `json:"previousDisplayName,omitempty"`
 	Harness             string `json:"harness,omitempty"`
-	PreviousHarness     string `json:"previousHarness,omitempty"`
-	Href                string `json:"href,omitempty"`
-	PRNumber            int    `json:"prNumber,omitempty"`
-	PRTitle             string `json:"prTitle,omitempty"`
-	Error               string `json:"error,omitempty"`
+	Subagent            bool   `json:"subagent,omitempty"`
+	// Routine marks a hidden worker started for a routine run.
+	Routine         bool   `json:"routine,omitempty"`
+	PreviousHarness string `json:"previousHarness,omitempty"`
+	Href            string `json:"href,omitempty"`
+	PRNumber        int    `json:"prNumber,omitempty"`
+	PRTitle         string `json:"prTitle,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, detail actionDetail, status domain.ActivityStatus) {
@@ -184,6 +187,8 @@ func (s *Service) recordSpawnOutcome(ctx context.Context, cfg ports.SpawnConfig,
 		TargetSessionID: string(child.ID),
 		DisplayName:     child.DisplayName,
 		Harness:         string(child.Harness),
+		Subagent:        cfg.Kind == domain.KindSubagent,
+		Routine:         cfg.RequestedOutput == domain.RequestedOutputRoutine,
 		Href:            sessionActionHref(child.ProjectID, child.ID),
 		Error:           actionErrorText(err),
 	}
@@ -366,17 +371,12 @@ func failureOperationID(ctx context.Context, kind string) string {
 	return "failed:" + kind + ":" + requestID
 }
 
-// standaloneSessionProject matches the desktop scratchpad workspace id.
-// ao://sessions/{project}/{session} needs two segments, and a standalone
-// session has no project. The app routes this id to /sessions/{session}.
-const standaloneSessionProject = "__standalone__"
-
 func sessionActionHref(project domain.ProjectID, id domain.SessionID) string {
 	if id == "" {
 		return ""
 	}
 	if project == "" {
-		project = standaloneSessionProject
+		project = domain.StandaloneLinkProject
 	}
 	return "ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(id))
 }

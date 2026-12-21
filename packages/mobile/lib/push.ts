@@ -2,7 +2,6 @@
 // registration/unregistration with the daemon. Delivery + routing of taps lives
 // in PushManager.tsx; this module owns the "get a token and tell the daemon"
 // half. See docs/adr/0001-mobile-push-notifications.md (D1, D4, D7, D9).
-import { BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions } from "./approvals/approvalPush";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -50,6 +49,38 @@ let refreshConnectedPush: (() => void) | undefined;
 export function onManualPushRegistration(refresh: () => void): () => void {
 	refreshConnectedPush = refresh;
 	return () => { if (refreshConnectedPush === refresh) refreshConnectedPush = undefined; };
+}
+
+// Registrars other than the paired machines (Orchestrator Cloud) that only ever
+// register with permission already granted, so they hear when it arrives.
+const grantListeners = new Set<() => void>();
+export function onPushPermissionGranted(listener: () => void): () => void {
+	grantListeners.add(listener);
+	return () => { grantListeners.delete(listener); };
+}
+
+/**
+ * Whether the app may still show its own notification screen: a phone that can
+ * receive pushes and has not answered the OS prompt yet. Answered either way,
+ * the choice lives in system settings and the screen has nothing to offer.
+ */
+export async function shouldOfferPushPrompt(): Promise<boolean> {
+	if (!Device.isDevice) return false;
+	const current = await Notifications.getPermissionsAsync();
+	return current.status === "undetermined" && current.canAskAgain !== false;
+}
+
+/**
+ * Spends the one-shot OS prompt, for a screen where the person just chose to
+ * turn notifications on. Granted, every paired machine and Cloud register now.
+ */
+export async function askForPushPermission(): Promise<boolean> {
+	await ensureAndroidChannel();
+	const { status } = await Notifications.requestPermissionsAsync();
+	if (status !== "granted") return false;
+	refreshConnectedPush?.();
+	for (const listener of grantListeners) listener();
+	return true;
 }
 
 function orderedMutation<T>(action: () => Promise<T>): Promise<T> {
@@ -187,14 +218,6 @@ export function configurePushHandler(): void {
 	});
 }
 
-// The approval notification's buttons: Deny acts from the notification, the
-// other opens the app to the card (approvals/approvalPush.ts). Safe to repeat.
-export async function ensureApprovalCategory(): Promise<void> {
-	await Notifications.setNotificationCategoryAsync(BROWSER_APPROVAL_CATEGORY, browserApprovalCategoryActions.map((action) => ({
-		identifier: action.identifier, buttonTitle: action.buttonTitle, options: { ...action.options },
-	})));
-}
-
 // One high-importance Android channel so `needs_input` actually buzzes (D5).
 // No-op on iOS. Safe to call repeatedly.
 export async function ensureAndroidChannel(): Promise<void> {
@@ -245,8 +268,9 @@ export async function expoPushToken({ ask }: { ask: boolean }): Promise<string |
 // `ask` decides whether this call may spend the user's one-shot OS permission
 // prompt. Automatic callers (post-connect, foreground refresh) pass false and
 // register only if permission was already granted. Only a call the user
-// deliberately initiated passes true: the Settings switch, and a successful QR
-// scan in the pair screen. Scanning a code is the user choosing to link this
+// deliberately initiated passes true: the Settings switch, a successful QR
+// scan in the pair screen, and a new pairing typed into Connect manually.
+// Pairing is the user choosing to link this
 // phone to a machine, and without asking there, a new device stays unregistered
 // until the user finds the Settings switch. Never pass true from the automatic
 // reconnect paths: there the prompt would fire on every fresh connect, unrelated

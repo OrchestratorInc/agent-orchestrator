@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Reply } from "lucide-react";
+import { ArrowDown, ArrowUp, MoreHorizontal, Reply } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, MessageSquarePlus } from "@/components/app-icons";
@@ -66,7 +66,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 
 	const resolve = useMutation({
-		mutationFn: () => resolveThread(first?.url ?? ""),
+		mutationFn: () => resolveThread(first?.url ?? "", thread.id),
 		onMutate: () => setError(null),
 		onSuccess: async () => { state.markResolved(key); await refresh(); },
 		onError: (reason) => fail(reason, t("pr.comments.resolveFailed")),
@@ -194,8 +194,8 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								</Button>
 							) : null}
 							{canWrite ? (
-								<Button disabled={resolve.isPending} onClick={() => resolve.mutate()} size="xs" variant="quiet">
-									{resolve.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <Check aria-hidden="true" className="size-icon-sm" />}
+								<Button loading={resolve.isPending} loadingLabel={t("settings.harness.working")} onClick={() => resolve.mutate()} size="xs" variant="quiet">
+									<Check aria-hidden="true" className="size-icon-sm" />
 									{t("pr.comments.resolve")}
 								</Button>
 							) : null}

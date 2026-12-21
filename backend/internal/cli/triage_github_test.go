@@ -36,7 +36,7 @@ func fakeTriageGH(t *testing.T, script string) string {
 	t.Setenv("GH_HOST", "other.example")
 	t.Setenv("GH_DEBUG", "api")
 	script = "#!/bin/sh\n[ \"$GH_HOST\" = github.com ] || exit 91\n[ \"$GH_PROMPT_DISABLED\" = 1 ] && [ \"$GH_NO_UPDATE_NOTIFIER\" = 1 ] || exit 90\n" + script
-	script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\nif [ \"$1\" != auth ]; then\ncase \" $* \" in *\" --repo OrchestratorInc/agent-orchestrator \"*) ;; *) exit 92;; esac\nfi\n", 1)
+	script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\nif [ \"$1\" != auth ] && [ \"$1\" != api ]; then\ncase \" $* \" in *\" --repo OrchestratorInc/agent-orchestrator \"*) ;; *) exit 92;; esac\nfi\n", 1)
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +155,12 @@ func TestTriageDuplicateEvidence(t *testing.T) {
 }
 
 func TestTriagePreflightFakeGH(t *testing.T) {
+	const oldGH = `if [ "$1" = auth ]; then echo "unknown flag: --active" >&2; exit 1; fi`
 	for _, tc := range []struct{ name, auth, labels, wantAuth, wantLabel, filing string }{
 		{"present", "exit 0", `printf '[{"name":"needs-triage"}]'`, "ok", "present", "available"},
+		{"expired inactive account", `case " $* " in *" --active "*) exit 0;; *) exit 1;; esac`, "printf '[]'", "ok", "absent", "available"},
+		{"older gh", oldGH + `; [ "$*" = "api --hostname github.com --silent user" ]`, "printf '[]'", "ok", "absent", "available"},
+		{"older gh invalid login", oldGH + "; exit 1", "printf '[]'", "failed", "absent", "unavailable"},
 		{"stderr beside JSON", "exit 0", `echo warning >&2; printf '[{"name":"needs-triage"}]'`, "ok", "present", "available"},
 		{"absent label", "exit 0", "printf '[]'", "ok", "absent", "available"},
 		{"failed auth", "echo raw-auth-secret; exit 1", "printf '[]'", "failed", "absent", "unavailable"},
@@ -167,7 +171,7 @@ func TestTriagePreflightFakeGH(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps, _, dir := triageTestDeps(t)
-			fakeTriageGH(t, "case \"$1\" in\nauth) "+tc.auth+";;\nlabel) "+tc.labels+";;\nesac\n")
+			fakeTriageGH(t, "case \"$1\" in\nauth|api) "+tc.auth+";;\nlabel) "+tc.labels+";;\nesac\n")
 			deps.LookPath = exec.LookPath
 			start := time.Now()
 			g := (&commandContext{deps: deps}).triagePreflight(context.Background())

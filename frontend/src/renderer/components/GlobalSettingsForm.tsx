@@ -47,6 +47,7 @@ export function GlobalSettingsForm({
 }) {
 	const { t } = useTranslation();
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
+
 	const developerMode = useUiStore((state) => state.developerMode);
 	const all = section === "all";
 	const context = { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics, singlePage: !all };

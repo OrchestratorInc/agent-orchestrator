@@ -230,14 +230,15 @@ describe("WorkspaceReviewPane", () => {
 		expect(header).not.toHaveClass("bg-background");
 	});
 
-	it("shows an empty review as an icon, its message and the way to the file tree", async () => {
+	it("shows an empty review as Ruto's drawing, its message and the way to the file tree", async () => {
 		const onBrowseAll = vi.fn();
 		const data = workspace([]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data, { kind: "unstaged" })} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 		const empty = await screen.findByTestId("empty-message");
 		expect(empty).toHaveClass("flex-1", "justify-center", "items-center");
-		expect(empty.querySelector("svg")).not.toBeNull();
-		expect(empty).toHaveTextContent("No unstaged changes.");
+		expect(empty.querySelector('svg[data-ruto-scene="files"]')).not.toBeNull();
+		expect(within(empty).getByRole("heading", { name: "No unstaged changes" })).toBeInTheDocument();
+		expect(empty).toHaveTextContent("Changes the agent makes show up here.");
 		const browse = screen.getByRole("button", { name: "Browse all files" });
 		await userEvent.click(browse);
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -332,7 +333,9 @@ describe("WorkspaceReviewPane", () => {
 		const onOpenFile = vi.fn();
 		const data = workspace([{ path: "shot.png", status: "added", additions: 0, deletions: 0, size: 128, binary: true }]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} onOpenFile={onOpenFile} filter="" sessionId="sess-1" split={false} />);
-		expect(screen.getByRole("button", { name: "Collapse shot.png" })).toContainElement(screen.getByText("A"));
+		// Status sits in the same stats column as on text cards; a binary file has no line counts to show.
+		expect(screen.getByRole("button", { name: "Collapse shot.png" }).parentElement).toContainElement(screen.getByText("A"));
+		expect(screen.getByText("+0").closest(".invisible")).not.toBeNull();
 		const open = screen.getByRole("button", { name: "Open full file" });
 		expect(open.querySelector("svg")).not.toBeNull();
 		expect(open).toHaveClass("border-0");
@@ -1014,7 +1017,7 @@ describe("WorkspaceReviewPane", () => {
 		const onBrowseAll = vi.fn();
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(workspace([]))} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 
-		expect(screen.getByText("No changed files found.")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "No changed files" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Unstaged|Staged|Review changes/ })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
 		expect(onBrowseAll).toHaveBeenCalledOnce();

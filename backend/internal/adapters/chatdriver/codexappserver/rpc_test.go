@@ -341,3 +341,53 @@ func TestProcessExitUnblocksPendingRequest(t *testing.T) {
 func rejectAllServerRequests(context.Context, serverRequest) (any, error) {
 	return nil, errors.New("no server requests expected in this test")
 }
+
+func TestDiscardNotificationsStopsUnconsumedRelay(t *testing.T) {
+	t.Run("buffered_after_eof", func(t *testing.T) {
+		c, fake := newFakeAppServer(t, rejectAllServerRequests)
+		fake.push(`{"method":"turn/started","params":{"threadId":"t1","turnId":"u1"}}`)
+		fake.push(`{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}`)
+		if err := fake.toClient.Close(); err != nil {
+			t.Fatalf("close server side: %v", err)
+		}
+		select {
+		case <-c.wait():
+		case <-time.After(2 * time.Second):
+			t.Fatal("readLoop did not exit after EOF")
+		}
+		select {
+		case <-c.relayDone:
+			t.Fatal("relay exited before notifications were consumed or discarded")
+		default:
+		}
+		c.discardNotifications()
+		select {
+		case <-c.relayDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relay did not exit after discardNotifications")
+		}
+		if _, ok := <-c.notifs(); ok {
+			t.Fatal("notifs channel remained open after discardNotifications")
+		}
+	})
+
+	t.Run("drops_incoming_before_eof", func(t *testing.T) {
+		c, fake := newFakeAppServer(t, rejectAllServerRequests)
+		fake.push(`{"method":"turn/started","params":{"threadId":"t1","turnId":"u1"}}`)
+		c.discardNotifications()
+		select {
+		case <-c.relayDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relay did not exit after discardNotifications")
+		}
+		fake.push(`{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}`)
+		if err := fake.toClient.Close(); err != nil {
+			t.Fatalf("close server side: %v", err)
+		}
+		select {
+		case <-c.wait():
+		case <-time.After(2 * time.Second):
+			t.Fatal("readLoop stalled on incoming notifications after discardNotifications")
+		}
+	})
+}
