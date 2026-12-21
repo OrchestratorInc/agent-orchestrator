@@ -340,10 +340,12 @@ type Controller struct {
 	// artifactBaseline is the artifact directory as the turn in flight started,
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
-	artifactBaseline map[string]artifactStamp
-	snapshotDone     chan struct{}
-	snapshotCancel   context.CancelFunc
-	state            ports.ChatControllerState
+	artifactBaseline    map[string]artifactStamp
+	freshEmptyArtifacts bool
+	snapshotReady       chan struct{}
+	snapshotDone        chan struct{}
+	snapshotCancel      context.CancelFunc
+	state               ports.ChatControllerState
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
@@ -2337,20 +2339,23 @@ func (c *Controller) dispatch(
 		}
 	}
 
+	fastEmptyArtifacts := c.tryFastEmptyArtifactBaseline()
 	if hasDeferredStart {
-		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.startSnapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	} else {
-		c.snapshotFiles(ctx, append([]string{turnID}, followers...))
+		c.snapshotFiles(ctx, append([]string{turnID}, followers...), fastEmptyArtifacts)
 	}
 	var baselineDone chan struct{}
-	if hasDeferredStart && c.artifactDir != "" {
-		baselineDone = make(chan struct{})
-		go func() {
-			defer close(baselineDone)
-			c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
-		}()
-	} else {
-		c.captureArtifactBaseline(ctx, true)
+	if !fastEmptyArtifacts {
+		if hasDeferredStart && c.artifactDir != "" {
+			baselineDone = make(chan struct{})
+			go func() {
+				defer close(baselineDone)
+				c.captureArtifactBaseline(context.WithoutCancel(ctx), true)
+			}()
+		} else {
+			c.captureArtifactBaseline(ctx, true)
+		}
 	}
 	waitBaseline := func() {
 		if baselineDone != nil {
@@ -2454,7 +2459,7 @@ func (c *Controller) dispatch(
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
 		waitBaseline()
-		c.waitSnapshot(context.WithoutCancel(ctx))
+		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
 			failFollowers("batch provider start is uncertain: " + err.Error())
@@ -2468,6 +2473,7 @@ func (c *Controller) dispatch(
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
 		}
+		c.keepRunningSnapshot()
 		// ACP reports no separate acceptance, so its pickup ends at this start.
 		c.reportDispatched(clientIDs...)
 	}

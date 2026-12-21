@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -7922,12 +7923,15 @@ func (m *Manager) importAttachments(ctx context.Context, rec domain.SessionRecor
 }
 
 func (m *Manager) restoreAttachments(ctx context.Context, id domain.SessionID, workspace ports.WorkspaceInfo) error {
-	_, err := m.attachments.MaterializeWorkspace(ctx, id, workspace.Path, func() error {
+	written, err := m.attachments.MaterializeWorkspace(ctx, id, workspace.Path, func() error {
 		if err := m.workspace.AddExclude(ctx, workspace, "/"+attachmentsDir+"/"); err != nil {
 			return errors.Errorf("exclude restored attachments: %w", err)
 		}
 		return nil
 	})
+	if written {
+		filesnapshot.InvalidatePreparedClean(workspace.Path)
+	}
 	return err
 }
 
@@ -8847,6 +8851,11 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 		coAuthor = m.configureAttribution(ctx, project, workspacePath, decided)
 	} else {
 		coAuthor = m.applyCommitAttribution(ctx, project, sessionID, workspacePath, choice)
+	}
+	if len(project.Config.Symlinks) > 0 || len(project.Config.PostCreate) > 0 || project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		filesnapshot.InvalidatePreparedClean(workspacePath)
+	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
+		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
 	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
 		return err
