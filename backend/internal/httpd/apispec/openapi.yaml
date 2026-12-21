@@ -6275,6 +6275,17 @@ paths:
   /api/v1/dictation/stream:
     get:
       operationId: streamDictation
+      parameters:
+      - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
+          Omit to follow the app language and the engine's own detection.
+        in: query
+        name: language
+        schema:
+          description: Force the recognizer's language, a BCP-47 tag such as de or
+            pt-BR. Omit to follow the app language and the engine's own detection.
+          type:
+          - "null"
+          - string
       responses:
         "101":
           description: Switching Protocols
@@ -31205,6 +31216,8 @@ components:
           type: string
         installed:
           type: boolean
+        languageControl:
+          type: boolean
         languages:
           items:
             type: string
@@ -31221,6 +31234,7 @@ components:
       - downloadBytes
       - installed
       - available
+      - languageControl
       type: object
     DictationRequest:
       properties:
@@ -31230,6 +31244,7 @@ components:
           - select
           - delete
           - cancel
+          - unload
           type: string
         model:
           type: string
@@ -31238,14 +31253,24 @@ components:
       type: object
     DictationStatus:
       properties:
+        arch:
+          type: string
+        compute:
+          type: string
         error:
           type: string
         installing:
           type: string
+        loaded:
+          type: boolean
         models:
           items:
             $ref: '#/components/schemas/DictationModel'
           type: array
+        platform:
+          type: string
+        platformReason:
+          type: string
         preparing:
           type: boolean
         progressDone:
@@ -31260,6 +31285,8 @@ components:
           type: string
         stage:
           type: string
+        supported:
+          type: boolean
       required:
       - selected
       - models
@@ -31270,6 +31297,12 @@ components:
       - error
       - recording
       - preparing
+      - platform
+      - arch
+      - supported
+      - platformReason
+      - compute
+      - loaded
       type: object
     DomainActivity:
       properties:
