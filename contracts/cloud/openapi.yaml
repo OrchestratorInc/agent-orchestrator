@@ -14485,7 +14485,9 @@ components:
       required: [harness]
       properties:
         harness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          type: string
+          description: Grok does not run as a Cloud reviewer.
+          enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
     ProjectConfig:

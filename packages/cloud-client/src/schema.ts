@@ -6972,7 +6972,11 @@ export interface components {
             agentConfig?: components["schemas"]["ProjectAgentConfig"];
         };
         ProjectReviewer: {
-            harness: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description Grok does not run as a Cloud reviewer.
+             * @enum {string}
+             */
+            harness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
             agentConfig?: components["schemas"]["ProjectAgentConfig"];
         };
         /** @description Canonical nested role settings. Legacy workerAgent and orchestratorAgent are normalized on reads and removed on the next settings write. Nested agents take precedence. */
