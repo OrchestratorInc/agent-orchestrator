@@ -129,6 +129,20 @@ describe("mobile Chat API boundaries", () => {
 		expect(result.archive).toEqual({ total: 5, byProject: { "p-1": 4, "": 1 } });
 	});
 
+	it("gives each orchestrator its project's V2 identity", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [] }))
+			.mockResolvedValueOnce(response({ sessions: [{ id: "o-1", projectId: "p-1", kind: "orchestrator", mode: "chat" }, { id: "o-2", projectId: "p-2", kind: "orchestrator", mode: "chat" }] }))
+			.mockResolvedValueOnce(response({ projects: [
+				{ id: "p-1", name: "app", rootManaged: true, identity: { name: "QA", nameSet: true, color: "teal.tuner", setUp: true } },
+				{ id: "p-2", name: "site" },
+			] }));
+		const result = await getSessions(cfg);
+		expect(result.projects?.[0]).toMatchObject({ id: "p-1", rootManaged: true, identity: { name: "QA", color: "teal.tuner" } });
+		expect(result.orchestrators.find((o) => o.id === "o-1")?.identity).toMatchObject({ name: "QA", color: "teal.tuner", setUp: true });
+		expect(result.orchestrators.find((o) => o.id === "o-2")).not.toHaveProperty("identity");
+	});
+
 	it("carries a worker's order and read state from the daemon to the board", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ archived: NO_ARCHIVE, sessions: [{

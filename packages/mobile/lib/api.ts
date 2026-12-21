@@ -1,4 +1,5 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./orchestrator/identity";
 import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
@@ -183,6 +184,8 @@ export type OrchestratorLink = {
 	hasRuntime?: boolean;
 	isTerminal?: boolean;
 	isRestorable?: boolean;
+	/** Its project's Orchestrator V2 identity; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
 };
 
 export type ProjectInfo = {
@@ -192,6 +195,10 @@ export type ProjectInfo = {
 	sessionPrefix?: string;
 	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
 	repo?: string;
+	/** How Orchestrator V2 shows the project; absent from a daemon before V2. */
+	identity?: OrchestratorIdentity;
+	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
+	rootManaged?: boolean;
 };
 
 export type ProjectDetail = ProjectInfo & {
@@ -337,6 +344,8 @@ type WireProject = {
 	name: string;
 	kind?: string;
 	sessionPrefix?: string;
+	identity?: unknown;
+	rootManaged?: boolean;
 };
 
 function mapProjectKind(kind?: string): ProjectInfo["kind"] {
@@ -439,8 +448,9 @@ function mapSession(s: WireSession): DashboardSession {
 	};
 }
 
-function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink {
+function mapOrchestrator(s: WireSession, projectName: string, identity?: OrchestratorIdentity): OrchestratorLink {
 	return {
+		...(identity ? { identity } : {}),
 		id: s.id,
 		projectId: s.projectId ?? "",
 		terminalHandleId: s.terminalHandleId,
@@ -695,18 +705,27 @@ export async function getProjects(cfg: ServerConfig, init?: Pick<RequestInit, "s
 	const res = await req(cfg, `${API}/projects`, init);
 	const data = await res.json();
 	const projects = Array.isArray(data?.projects) ? data.projects : [];
-	return projects.map((p: WireProject) => ({
-		id: p.id,
-		name: p.name,
-		kind: mapProjectKind(p.kind),
-		sessionPrefix: p.sessionPrefix,
-	}));
+	return projects.map((p: WireProject) => {
+		const identity = parseOrchestratorIdentity(p.identity);
+		return {
+			id: p.id,
+			name: p.name,
+			kind: mapProjectKind(p.kind),
+			sessionPrefix: p.sessionPrefix,
+			...(identity ? { identity } : {}),
+			...(p.rootManaged ? { rootManaged: true } : {}),
+		};
+	});
 }
 
 export async function getProject(cfg: ServerConfig, id: string): Promise<ProjectDetail> {
 	const res = await req(cfg, `${API}/projects/${encodeURIComponent(id)}`);
 	const data = await res.json();
-	return (data?.project ?? data) as ProjectDetail;
+	const project = (data?.project ?? data) as ProjectDetail & { identity?: unknown };
+	if (!project || typeof project !== "object") return project;
+	const identity = parseOrchestratorIdentity(project.identity);
+	const { identity: _raw, ...rest } = project;
+	return identity ? { ...rest, identity } : rest;
 }
 
 /**
@@ -771,6 +790,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	]);
 	const orchData = await orchRes.json();
 	const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
+	const identityOf = new Map((projects ?? []).flatMap((p) => (p.identity ? [[p.id, p.identity] as const] : [])));
 
 	const rawSessions: WireSession[] = Array.isArray(sessData?.sessions) ? sessData.sessions : [];
 	const rawOrchestrators: WireSession[] = Array.isArray(orchData?.sessions) ? orchData.sessions : [];
@@ -793,7 +813,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 		if (!cur || cur.isTerminated) bestByProject.set(s.projectId, s);
 	}
 	const orchestrators = [...bestByProject.values()].map((s) =>
-		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? ""),
+		mapOrchestrator(s, nameOf.get(s.projectId ?? "") ?? s.projectId ?? "", identityOf.get(s.projectId ?? "")),
 	);
 
 	return { sessions, orchestrators, orchestratorId: null, stats: {}, projects, archive };
