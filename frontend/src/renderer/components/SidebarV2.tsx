@@ -3200,7 +3200,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 									</span>
 									{detailText ? (
-										<span className="truncate text-caption text-passive" data-orchestrator-detail="">
+										<span className={cn("truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
 											{detailText}
 										</span>
 									) : null}
