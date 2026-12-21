@@ -46,6 +46,7 @@ import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileD
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
+import { HomeRecents } from "./HomeRecents";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -64,12 +65,15 @@ import { TryCloudNudge } from "./nudges/Nudges";
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report }: { projectId: string; hostId?: string; report?: boolean }) {
+// `home` is the same page as Home ("/"), with the recent orchestrators under the composer.
+export function NewChatPage({ projectId, hostId, report, home = false }: { projectId: string; hostId?: string; report?: boolean; home?: boolean }) {
 	useTelemetrySurface("new_chat");
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
+	// Picks made here stay on this page: Home keeps its recents.
+	const pagePath = home ? "/" : "/new";
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
 	const task = useTaskLaunch({ projectId, hostId });
 	// ao:// links in the echoed brief open in place, as in every other chat.
@@ -128,7 +132,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			return;
 		}
 		if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
-		void navigate({ to: "/new", search: { project: nextProject, host: nextHost }, replace: true });
+		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost }, replace: true });
 	};
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// A follow-up typed while the session is created goes on to the session's composer.
@@ -285,11 +289,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	useEffect(() => {
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
-			to: "/new",
+			to: pagePath,
 			search: { project: pendingLaunch.projectId === STANDALONE_WORKSPACE_ID ? undefined : pendingLaunch.projectId, host: hostId, report },
 			replace: true,
 		});
-	}, [hostId, navigate, pendingLaunch, projectId, report]);
+	}, [hostId, navigate, pagePath, pendingLaunch, projectId, report]);
 	// A request placed before the Cloud lists answered, or an old link, can name
 	// a Cloud standalone agent's project. An agent takes no new task: once the
 	// lists know it, the page moves to where one starts, another agent beside the
@@ -300,11 +304,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	useEffect(() => {
 		if (!agentWorkspace || pendingLaunch || report) return;
 		void navigate({
-			to: "/new",
+			to: pagePath,
 			search: { project: agentWorkspace.shared ? undefined : CLOUD_STANDALONE_WORKSPACE_ID, host: undefined },
 			replace: true,
 		});
-	}, [agentWorkspace, navigate, pendingLaunch, report]);
+	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
 		setLaunchRevision((revision) => revision + 1);
@@ -320,7 +324,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-			if (settingsOwnsEscape || pendingRef.current) return;
+			if (home || settingsOwnsEscape || pendingRef.current) return;
 			if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
 			if (router.history.canGoBack()) router.history.back();
 		};
@@ -330,14 +334,14 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			window.removeEventListener("keydown", noteSettings, true);
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [router]);
+	}, [home, router]);
 
 	// A Coder project keeps the New Task dialog and its own start-up: a link here hands over to it.
 	useEffect(() => {
 		if (!task.isCoderCloudProject) return;
-		void navigate({ to: "/new", search: { host: hostId }, replace: true });
+		void navigate({ to: pagePath, search: { host: hostId }, replace: true });
 		useUiStore.getState().requestNewTask(projectId, hostId);
-	}, [hostId, navigate, projectId, task.isCoderCloudProject]);
+	}, [hostId, navigate, pagePath, projectId, task.isCoderCloudProject]);
 
 	useEffect(
 		() => scheduleAfterPaint(() => {
@@ -586,8 +590,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// A saved send took a report page to its project; once settled, the report goes back.
 	useEffect(() => {
 		if (!report || frozen || projectId === STANDALONE_WORKSPACE_ID) return;
-		void navigate({ to: "/new", search: { host: hostId, report }, replace: true });
-	}, [frozen, hostId, navigate, projectId, report]);
+		void navigate({ to: pagePath, search: { host: hostId, report }, replace: true });
+	}, [frozen, hostId, navigate, pagePath, projectId, report]);
 	useEffect(() => {
 		if (!report && !frozen) dropReportPrompt(draftScope);
 	}, [draftScope, frozen, report]);
@@ -698,7 +702,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				emptyComposerPlaceholder={task.isCloudProject ? t("chat.welcome.cloudPlaceholder") : undefined}
 				composerTray={
 					<>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: pagePath, search: { project, host: hostId }, replace: true })} />
 						{developerMode ? <NewChatHostPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={switchHost} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
@@ -740,7 +744,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 						/>
 					</>
 				)}
-				draftNotice={notice}
+				draftNotice={home ? <>{notice}{frozen || report ? null : <HomeRecents />}</> : notice}
 			/>
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}

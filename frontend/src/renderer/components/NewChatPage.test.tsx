@@ -869,6 +869,44 @@ describe("NewChatPage", () => {
 	});
 });
 
+describe("Home (the New session page the app opens on)", () => {
+	const orchestrators = (n: number) => Array.from({ length: n }, (_, i) => ({
+		id: `proj-${i}`, name: `proj-${i}`, kind: "project",
+		sessions: [{ id: `proj-${i}-orchestrator`, kind: "orchestrator", status: "idle", createdAt: new Date(Date.UTC(2026, 11, 20 - i)).toISOString(), prs: [] }],
+	}));
+	const renderAt = (home: boolean) =>
+		render(<QueryClientProvider client={new QueryClient()}><NewChatPage home={home} projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+
+	it("shows the recent orchestrators under the composer: 3, then up to 10 after Show more", () => {
+		h.workspaces = orchestrators(12);
+		renderAt(true);
+		expect(screen.getByTestId("home-recents")).toBeInTheDocument();
+		expect(screen.getByText("proj-2")).toBeInTheDocument();
+		expect(screen.queryByText("proj-3")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+		expect(screen.getByText("proj-9")).toBeInTheDocument();
+		expect(screen.queryByText("proj-10")).toBeNull();
+	});
+
+	it("keeps a project pick on Home, so its recents stay", async () => {
+		h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+		renderAt(true);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
+		await userEvent.setup().click(screen.getByRole("button", { name: "Project: Session" }));
+		await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Project" }));
+		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/", search: { project: "proj-1", host: undefined }, replace: true });
+	});
+
+	it("the '+' New session page has no recents", () => {
+		h.workspaces = orchestrators(5);
+		renderAt(false);
+		expect(screen.queryByTestId("home-recents")).toBeNull();
+		expect(screen.queryByText("proj-0")).toBeNull();
+	});
+});
+
 describe("New chat opened from Report a problem", () => {
 	const saveSend = (projectId: string) => window.localStorage.setItem("ao.newTask.pendingLaunch.v1", JSON.stringify({
 		local: { clientMessageId: "cid-1", projectId, replay: {}, settings: {} },
