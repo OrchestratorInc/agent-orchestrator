@@ -689,6 +689,59 @@ func TestClosedOrResolvedPRDoesNotWakeOnRetry(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("reopened thread wakes again", func(t *testing.T) {
+		for _, viaObs := range []bool{false, true} {
+			name := "via stale retry"
+			if viaObs {
+				name = "via resolved observation"
+			}
+			t.Run(name, func(t *testing.T) {
+				m, st, msg := newManager()
+				now := time.Now()
+				m.clock = func() time.Time { return now }
+				st.sessions["mer-1"] = exitedChat("mer-1")
+				st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+				st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+				wakes := 0
+				wakeErr := errors.New("usage limited")
+				m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
+					wakes++
+					if wakeErr != nil {
+						return wakeErr
+					}
+					rec := st.sessions[id]
+					rec.Activity.State = domain.ActivityIdle
+					st.sessions[id] = rec
+					return nil
+				})
+
+				_ = m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+				st.comments["pr1"][0].Resolved = true
+				now = now.Add(agentWakeRetryDelay)
+				if viaObs {
+					if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+					t.Fatal(err)
+				}
+
+				wakeErr = nil
+				st.comments["pr1"][0].Resolved = false
+				now = now.Add(agentWakeRetryDelay)
+				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+					t.Fatal(err)
+				}
+				if wakes != 2 {
+					t.Fatalf("wakes = %d, want 2 after thread reopened", wakes)
+				}
+				if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
+					t.Fatalf("reopened thread: want review delivered, got %q", got)
+				}
+			})
+		}
+	})
 }
 
 func TestHeldReviewBeforeExitDoesNotWakeOnCIUpdateAndDeliversOnResume(t *testing.T) {
@@ -734,4 +787,155 @@ func TestHeldReviewBeforeExitDoesNotWakeOnCIUpdateAndDeliversOnResume(t *testing
 	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
 		t.Fatalf("manual resume: want held review delivered, got %q", got)
 	}
+}
+
+type wakeHookStore struct {
+	*fakeStore
+	listCommentsErr error
+	onListComments  func()
+}
+
+func (s *wakeHookStore) ListPRComments(ctx context.Context, prURL string) ([]domain.PullRequestComment, error) {
+	if s.onListComments != nil {
+		fn := s.onListComments
+		s.onListComments = nil
+		fn()
+	}
+	if s.listCommentsErr != nil {
+		return nil, s.listCommentsErr
+	}
+	return s.fakeStore.ListPRComments(ctx, prURL)
+}
+
+func stopBatchTimer(t *testing.T, m *Manager, id domain.SessionID) {
+	t.Helper()
+	t.Cleanup(func() {
+		m.batch.mu.Lock()
+		if sb := m.batch.sessions[id]; sb != nil && sb.timer != nil {
+			sb.timer.Stop()
+		}
+		m.batch.mu.Unlock()
+	})
+}
+
+func TestWakeForReviewGuardsConcurrentUpdatesAndReadErrors(t *testing.T) {
+	t.Run("concurrent review during stale check stays armed", func(t *testing.T) {
+		m, st, msg := newManager()
+		hs := &wakeHookStore{fakeStore: st}
+		m.store = hs
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		m.SetBatchWindow(time.Hour)
+		stopBatchTimer(t, m, "mer-1")
+
+		st.sessions["mer-1"] = exitedChat("mer-1")
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "old thread")}
+		wakes := 0
+		wakeErr := errors.New("usage limited")
+		m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
+			wakes++
+			if wakeErr != nil {
+				return wakeErr
+			}
+			rec := st.sessions[id]
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[id] = rec
+			return nil
+		})
+
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.flushFeedback(ctx, "mer-1"); err == nil {
+			t.Fatal("first wake should fail")
+		}
+
+		st.comments["pr1"][0].Resolved = true
+		hs.onListComments = func() {
+			st.comments["pr1"] = append(st.comments["pr1"], comment("2", "new thread"))
+			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+				t.Errorf("concurrent ApplyPRObservation: %v", err)
+			}
+		}
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+
+		wakeErr = nil
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 2 {
+			t.Fatalf("wakes = %d, want 2 (new thread woke agent)", wakes)
+		}
+		if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "new thread") {
+			t.Fatalf("want new thread delivered, got %q", got)
+		}
+	})
+
+	t.Run("transient read error reschedules retry without using wake budget", func(t *testing.T) {
+		m, st, msg := newManager()
+		hs := &wakeHookStore{fakeStore: st}
+		m.store = hs
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		m.SetBatchWindow(time.Hour)
+		stopBatchTimer(t, m, "mer-1")
+
+		st.sessions["mer-1"] = exitedChat("mer-1")
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+		wakes := 0
+		wakeErr := errors.New("usage limited")
+		m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
+			wakes++
+			if wakeErr != nil {
+				return wakeErr
+			}
+			rec := st.sessions[id]
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[id] = rec
+			return nil
+		})
+
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.flushFeedback(ctx, "mer-1"); err == nil {
+			t.Fatal("first wake should fail")
+		}
+
+		m.batch.mu.Lock()
+		sb := m.batch.sessions["mer-1"]
+		sb.due = time.Time{}
+		m.batch.mu.Unlock()
+		hs.listCommentsErr = errors.New("sqlite busy")
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err == nil {
+			t.Fatal("transient validation read error should surface")
+		}
+		m.batch.mu.Lock()
+		gotWakes, gotDue := sb.wakes, sb.due
+		m.batch.mu.Unlock()
+		if wakes != 1 || gotWakes != 1 {
+			t.Fatalf("wakes = %d, sb.wakes = %d; want 1 (read error must not spend budget)", wakes, gotWakes)
+		}
+		if gotDue.IsZero() {
+			t.Fatal("expected retry flush to be rescheduled after transient read error")
+		}
+
+		hs.listCommentsErr = nil
+		wakeErr = nil
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 2 {
+			t.Fatalf("wakes = %d, want 2 after read error clears", wakes)
+		}
+		if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
+			t.Fatalf("want review delivered after read error clears, got %q", got)
+		}
+	})
 }

@@ -68,6 +68,7 @@ type sessionBatch struct {
 	parked, conflict bool
 	// mayWake: feedback arrived after the exit, not held from before it.
 	mayWake   bool
+	wakeGen   uint64
 	wakes     int
 	wakeAfter time.Time
 }
@@ -221,10 +222,12 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	}
 	if rec.Activity.State == domain.ActivityExited {
 		m.batch.mu.Lock()
-		if sb := m.batch.sessions[id]; sb != nil && sb.timer != nil {
-			sb.timer.Stop()
+		if sb := m.batch.sessions[id]; sb != nil && !sb.mayWake {
+			if sb.timer != nil {
+				sb.timer.Stop()
+			}
+			delete(m.batch.sessions, id)
 		}
-		delete(m.batch.sessions, id)
 		m.batch.mu.Unlock()
 		return nil
 	}
@@ -270,17 +273,37 @@ func (m *Manager) dropPRFeedback(id domain.SessionID, prURL string) {
 	}
 }
 
-func (m *Manager) recordReviewFeedback(id domain.SessionID, nudges []pendingNudge, allowWake bool) {
+func (m *Manager) forgetReviewSeen(id domain.SessionID, key, sig string) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	if seen := m.batch.reviewSeen[id]; seen != nil && seen[key] == sig {
+		delete(seen, key)
+		if len(seen) == 0 {
+			delete(m.batch.reviewSeen, id)
+		}
+	}
+}
+
+func (m *Manager) recordReviewFeedback(id domain.SessionID, prURL string, nudges []pendingNudge, allowWake, pruneComments bool) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()
 	if m.batch.reviewSeen == nil {
 		m.batch.reviewSeen = map[domain.SessionID]map[string]string{}
 	}
 	seen := m.batch.reviewSeen[id]
+	var activeComments map[string]struct{}
+	if pruneComments && seen != nil {
+		activeComments = make(map[string]struct{}, len(nudges))
+	}
 	newReview := false
 	for _, n := range nudges {
 		if !isReviewFeedback(n.key) {
 			continue
+		}
+		if activeComments != nil {
+			if target, ok := parseNudgeKey(n.key); ok && target.kind == "comment" && target.prURL == prURL {
+				activeComments[n.key] = struct{}{}
+			}
 		}
 		if seen == nil {
 			seen = map[string]string{}
@@ -289,6 +312,18 @@ func (m *Manager) recordReviewFeedback(id domain.SessionID, nudges []pendingNudg
 		if prev, ok := seen[n.key]; !ok || prev != n.sig {
 			seen[n.key] = n.sig
 			newReview = true
+		}
+	}
+	if activeComments != nil {
+		for k := range seen {
+			if target, ok := parseNudgeKey(k); ok && target.kind == "comment" && target.prURL == prURL {
+				if _, ok := activeComments[k]; !ok {
+					delete(seen, k)
+				}
+			}
+		}
+		if len(seen) == 0 {
+			delete(m.batch.reviewSeen, id)
 		}
 	}
 	if !allowWake || !newReview {
@@ -303,12 +338,24 @@ func (m *Manager) recordReviewFeedback(id domain.SessionID, nudges []pendingNudg
 		m.batch.sessions[id] = sb
 	}
 	sb.mayWake, sb.wakes = true, 0
+	sb.wakeGen++
+}
+
+func (m *Manager) rescheduleWakeRetry(id domain.SessionID) {
+	m.batch.mu.Lock()
+	sb, window := m.batch.sessions[id], m.batch.window
+	retry := window > 0 && sb != nil && sb.mayWake && sb.wakes < maxAgentWakes
+	m.batch.mu.Unlock()
+	if retry {
+		m.scheduleFlush(id, agentWakeRetryDelay)
+	}
 }
 
 // wakeForReview restarts id's exited agent for due review feedback; hold keeps the batch.
 func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold bool, err error) {
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
+		m.rescheduleWakeRetry(id)
 		return true, err
 	}
 	mayWake := m.reviewMayWake(rec)
@@ -331,18 +378,23 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 		pr.nudges = slices.Clone(pr.nudges)
 		prs = append(prs, pr)
 	}
+	gen := sb.wakeGen
 	outOfTries, pause := sb.wakes >= maxAgentWakes, sb.wakeAfter.Sub(m.clock())
 	m.batch.mu.Unlock()
 
 	if due, err := m.reviewFeedbackDue(ctx, id, prs); err != nil || !due {
-		if err == nil {
-			m.batch.mu.Lock()
-			if m.batch.sessions[id] == sb {
-				sb.mayWake = false
-			}
-			m.batch.mu.Unlock()
+		if err != nil {
+			m.rescheduleWakeRetry(id)
+			return true, err
 		}
-		return err != nil, err
+		m.batch.mu.Lock()
+		cur := m.batch.sessions[id]
+		if cur == sb && sb.wakeGen == gen {
+			sb.mayWake = false
+		}
+		hold := cur != nil && cur.mayWake
+		m.batch.mu.Unlock()
+		return hold, nil
 	}
 	if outOfTries {
 		return true, nil
@@ -365,13 +417,15 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 	}
 	m.batch.mu.Lock()
 	if err == nil {
-		sb.mayWake, sb.wakes, sb.wakeAfter = false, 0, time.Time{}
+		if m.batch.sessions[id] == sb && sb.wakeGen == gen {
+			sb.mayWake, sb.wakes, sb.wakeAfter = false, 0, time.Time{}
+		}
 		m.batch.mu.Unlock()
 		return false, nil
 	}
 	sb.wakes++
 	sb.wakeAfter = m.clock().Add(agentWakeRetryDelay)
-	retry := window > 0 && sb.wakes < maxAgentWakes
+	retry := window > 0 && m.batch.sessions[id] == sb && sb.mayWake && sb.wakes < maxAgentWakes
 	m.batch.mu.Unlock()
 	if retry {
 		m.scheduleFlush(id, agentWakeRetryDelay)
@@ -390,6 +444,7 @@ func (m *Manager) reviewFeedbackDue(ctx context.Context, id domain.SessionID, pr
 				return false, err
 			}
 			if stale {
+				m.forgetReviewSeen(id, n.key, n.sig)
 				continue
 			}
 			if due, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, n.maxAttempts); err != nil || due {
