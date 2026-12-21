@@ -681,6 +681,8 @@ function LargeArtifact({ backend, sessionId, artifact }: { backend: ArtifactsBac
 
 /** A page loaded from its folder on the phone may navigate within that folder, and to the web. */
 const LOCAL_PAGE_ORIGINS = ["http://*", "https://*", "file://*"];
+/** A folder's URI ending in a slash, so a folder named after it with more on the end (a page built beside it) does not match. */
+const folderPrefix = (folder: string) => folder.endsWith("/") ? folder : `${folder}/`;
 
 const noVersion = () => undefined;
 
@@ -758,15 +760,17 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 				key={`${version}|${pageFile ? "local" : "url"}|${attempt}`}
 				ref={web}
 				// From its folder on the phone, the page needs no cookie and cannot
-				// reach the daemon. It may read only that folder: Android's file
-				// access is on for this page alone (its scripts still cannot read
-				// files), and iOS grants the folder; it can't navigate to any other file.
+				// reach the daemon. iOS grants it that folder alone. Android's file
+				// access is on for this page, which covers every load it makes: an
+				// <img> or frame could show another of the app's files, though its
+				// scripts still cannot read any file (file URLs stay off). Neither
+				// can navigate to a file outside the folder.
 				source={pageFile ? { uri: pageFile } : source}
 				{...(folder ? {
 					allowFileAccess: true,
 					allowingReadAccessToURL: folder,
 					originWhitelist: LOCAL_PAGE_ORIGINS,
-					onShouldStartLoadWithRequest: (request: { url: string }) => !request.url.startsWith("file:") || request.url.startsWith(folder),
+					onShouldStartLoadWithRequest: (request: { url: string }) => !request.url.startsWith("file:") || request.url.startsWith(folderPrefix(folder)),
 				} : undefined)}
 				// Cloud's page is as the agent wrote it, with no theme: on white, as
 				// a browser (and the desktop's frame) shows it.

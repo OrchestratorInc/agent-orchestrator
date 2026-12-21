@@ -149,6 +149,7 @@ export function holdArtifactsBackend(slot: LiveSlot<ArtifactsBackend>, first: Ar
 		streamSource: heldSource(slot, (live, sessionId: string, path: string, version?: string) => live.streamSource(sessionId, path, version)),
 		markdownImageSource: heldSource(slot, (live, sessionId: string, documentPath: string, url: string, versionOf?: (path: string) => string | undefined) => live.markdownImageSource(sessionId, documentPath, url, versionOf)),
 		...(first.size ? { size: (sessionId: string, path: string, signal?: AbortSignal) => on((live) => live.size?.(sessionId, path, signal) ?? Promise.resolve(undefined), signal) } : {}),
+		...(first.stamp ? { stamp: (sessionId: string, path: string, signal?: AbortSignal) => on((live) => live.stamp?.(sessionId, path, signal) ?? Promise.resolve(undefined), signal) } : {}),
 		...(first.head ? { head: (sessionId: string, path: string, bytes: number, signal?: AbortSignal) => on((live) => live.head!(sessionId, path, bytes, signal), signal) } : {}),
 		...(first.textWithin ? { textWithin: (sessionId: string, path: string, maxBytes: number, signal?: AbortSignal) => on((live) => live.textWithin!(sessionId, path, maxBytes, signal), signal) } : {}),
 		assetLoader: (sessionId) => ({

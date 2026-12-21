@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { artifactCacheEvictions } from "./artifacts";
-import { localAssetName, MAX_PAGE_FOLDERS_BYTES, pageFolderEntry, pageManifestCurrent, parsePageManifest, type PageManifest } from "./artifactPageFolderModel";
+import { localAssetName, manifestStamps, MAX_PAGE_FOLDERS_BYTES, pageFolderEntry, pageManifestCurrent, parsePageManifest, type PageManifest } from "./artifactPageFolderModel";
 
 describe("pageFolderEntry", () => {
 	it("names one folder per page version, all sharing the page's prefix", () => {
@@ -39,7 +39,7 @@ describe("localAssetName", () => {
 });
 
 describe("page manifests", () => {
-	const manifest: PageManifest = { v: 1, html: "<img src=\"f-1.png\">", files: { "a.png": "t1", "shots/b.png": "" } };
+	const manifest: PageManifest = { v: 1, html: "<img src=\"f-1.png\">", files: { "a.png": "t1", "shots/b.png": "stamp:\"5-99\"" } };
 
 	it("is current while every copied file is as it was copied", () => {
 		const versions: Record<string, string> = { "a.png": "t1" };
@@ -49,6 +49,14 @@ describe("page manifests", () => {
 	it("is stale once the agent rewrote a file the page links, or a once-unlisted one is listed", () => {
 		expect(pageManifestCurrent(manifest, (path) => ({ "a.png": "t2" } as Record<string, string>)[path])).toBe(false);
 		expect(pageManifestCurrent(manifest, (path) => ({ "a.png": "t1", "shots/b.png": "t9" } as Record<string, string>)[path])).toBe(false);
+	});
+
+	it("lists the unlisted files it was built from with their stamps, for the machine to check", () => {
+		expect(manifestStamps(manifest)).toEqual([{ path: "shots/b.png", stamp: '"5-99"' }]);
+	});
+
+	it("is stale for a file recorded with nothing to tell when it changes", () => {
+		expect(pageManifestCurrent({ v: 1, html: "", files: { "a.png": "" } }, () => undefined)).toBe(false);
 	});
 
 	it("reads back what was written, and nothing cut short or from another format", () => {

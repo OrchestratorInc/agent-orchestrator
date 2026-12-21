@@ -67,12 +67,12 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "cache" } } };
 });
 
-type Fake = { page: string | (() => Promise<string>); texts?: Record<string, string | Error>; sizes?: Record<string, number | Error> };
+type Fake = { page: string | (() => Promise<string>); texts?: Record<string, string | Error>; sizes?: Record<string, number | Error>; stamps?: Record<string, string | Error> };
 
 /** An error as the machine answers for a file it does not have. */
 const missing = () => Object.assign(new Error("Not found"), { status: 404 });
 
-function backend({ page, texts = {}, sizes = {} }: Fake): ArtifactsBackend & { pages: number } {
+function backend({ page, texts = {}, sizes = {}, stamps }: Fake): ArtifactsBackend & { pages: number } {
 	const fake = {
 		key: "machine",
 		pages: 0,
@@ -83,6 +83,13 @@ function backend({ page, texts = {}, sizes = {} }: Fake): ArtifactsBackend & { p
 			return size;
 		},
 		streamSource: (_sessionId: string, path: string) => ({ uri: `http://machine/${path}` }),
+		...(stamps ? {
+			stamp: async (_sessionId: string, path: string) => {
+				const stamp = stamps[path];
+				if (stamp instanceof Error) throw stamp;
+				return stamp;
+			},
+		} : {}),
 		text: async (_sessionId: string, path: string) => {
 			const body = texts[path];
 			if (body instanceof Error) throw body;
@@ -229,6 +236,41 @@ describe("localArtifactPage", () => {
 		const again = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "reuse.html", version: "1", versionOf }));
 		expect(fake.pages).toBe(2);
 		expect(again.folder).toBe(rebuilt.folder);
+	});
+
+	it("keeps a page with unlisted files while the machine's stamps for them stay the same", async () => {
+		const stamps: Record<string, string | Error> = { "shot.png": '"8-1"' };
+		const fake = backend({ page: '<img src="shot.png">', stamps });
+		const versionOf = (path: string) => path === "unlisted.html" ? "1" : undefined;
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "unlisted.html", version: "1", versionOf }));
+		expect(manifestOf(first.folder)?.files).toEqual({ "shot.png": 'stamp:"8-1"' });
+
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "unlisted.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(1);
+		// Offline: the kept page still opens.
+		stamps["shot.png"] = new Error("The Internet connection appears to be offline.");
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "unlisted.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(1);
+		// The agent rewrote the screenshot without touching the page.
+		stamps["shot.png"] = '"9-2"';
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "unlisted.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(2);
+	});
+
+	it("builds a page again on each open when nothing tells whether an unlisted file changed", async () => {
+		const fake = backend({ page: '<img src="shot.png">' });
+		const versionOf = (path: string) => path === "nostamp.html" ? "1" : undefined;
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "nostamp.html", version: "1", versionOf }));
+		expect(manifestOf(first.folder)).toBeUndefined();
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "nostamp.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(2);
+	});
+
+	it("keeps a page whose unlisted stylesheet the machine says is missing", async () => {
+		const fake = backend({ page: '<link rel="stylesheet" href="gone.css"><p>x</p>', stamps: { "gone.css": missing() } });
+		const versionOf = (path: string) => path === "gone-unlisted.html" ? "1" : undefined;
+		const page = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "gone-unlisted.html", version: "1", versionOf }));
+		expect(manifestOf(page.folder)).toBeDefined();
 	});
 
 	it("builds a page again when a stylesheet could not be read just now", async () => {

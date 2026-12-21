@@ -23,9 +23,16 @@ export const PAGE_MANIFEST = "page.json";
 export type PageManifest = {
 	v: 1;
 	html: string;
-	/** Each copied file's path in the artifact folder, to its version when copied ("" when not listed). */
+	/**
+	 * Each file the page was built from, by its path in the artifact folder: its
+	 * version when the session lists it, or `stamp:` and the machine's stamp
+	 * for it (its ETag) when the session does not.
+	 */
 	files: Record<string, string>;
 };
+
+/** Marks a manifest entry for a file the session does not list, which the machine's stamp tells apart. */
+export const STAMP_PREFIX = "stamp:";
 
 /**
  * A page version's folder: `prefix` names the page (machine, session, path),
@@ -48,9 +55,23 @@ export function localAssetName(path: string): string {
 	return `f-${prefix.slice(0, 24)}.${ext}`;
 }
 
-/** Whether a kept page still shows the files it links as they are now. */
+/**
+ * Whether a kept page still shows the files it links as they are now, as far
+ * as the session's list tells: a listed file at the same version, an unlisted
+ * one still unlisted (its stamp is checked with the machine: manifestStamps).
+ */
 export function pageManifestCurrent(manifest: PageManifest, versionOf: (path: string) => string | undefined): boolean {
-	return Object.entries(manifest.files).every(([path, version]) => (versionOf(path) ?? "") === version);
+	return Object.entries(manifest.files).every(([path, version]) => {
+		const listed = versionOf(path);
+		return version.startsWith(STAMP_PREFIX) ? listed === undefined : version !== "" && listed === version;
+	});
+}
+
+/** The unlisted files a kept page was built from, each with the machine's stamp for it then. */
+export function manifestStamps(manifest: PageManifest): Array<{ path: string; stamp: string }> {
+	return Object.entries(manifest.files)
+		.filter(([, version]) => version.startsWith(STAMP_PREFIX))
+		.map(([path, version]) => ({ path, stamp: version.slice(STAMP_PREFIX.length) }));
 }
 
 /** A kept page read back, or undefined for one cut short or from another build of the app. */

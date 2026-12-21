@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { useEffect, useRef, useState } from "react";
 import { inlineArtifactPage, LOCAL_PAGE_LIMITS, type ArtifactAssetLoader } from "./artifactPageInliner";
-import { localAssetName, MAX_PAGE_FOLDERS_BYTES, PAGE_FOLDERS_DIRECTORY, PAGE_MANIFEST, pageFolderEntry, pageManifestCurrent, parsePageManifest, type PageManifest } from "./artifactPageFolderModel";
+import { localAssetName, manifestStamps, MAX_PAGE_FOLDERS_BYTES, PAGE_FOLDERS_DIRECTORY, PAGE_MANIFEST, pageFolderEntry, pageManifestCurrent, parsePageManifest, STAMP_PREFIX, type PageManifest } from "./artifactPageFolderModel";
 import { artifactCacheEvictions, type CachedArtifactFile } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
@@ -54,13 +54,17 @@ export function localArtifactPage({ backend, sessionId, path, version, versionOf
 }): Promise<HeldPage> {
 	const fresh = !version;
 	const entry = pageFolderEntry(backend.key, sessionId, path, version || `fresh-${Date.now()}-${Math.random()}`);
-	if (!fresh) {
-		const kept = keptPage(entry.name, versionOf);
-		// Held before it is handed back, so no other build's trim takes it in between.
-		if (kept) return Promise.resolve({ ...kept, release: holdFolder(kept.folder) });
-	}
-	const task = building.get(entry.name) ?? buildPage({ backend, sessionId, path, versionOf, html, entry });
-	return task.then((page) => ({ ...page, release: holdFolder(page.folder) }));
+	const build = () => {
+		const task = building.get(entry.name) ?? buildPage({ backend, sessionId, path, versionOf, html, entry });
+		return task.then((page) => ({ ...page, release: holdFolder(page.folder) }));
+	};
+	if (fresh) return build();
+	return keptPage(entry.name, versionOf, (file) => stampOf(backend, sessionId, file)).then((kept) => kept ?? build());
+}
+
+/** The machine's stamp for a file, if it gives one. */
+function stampOf(backend: ArtifactsBackend, sessionId: string, path: string): Promise<string | undefined> {
+	return backend.stamp ? backend.stamp(sessionId, path) : Promise.resolve(undefined);
 }
 
 /** Builds a page into its folder (see localArtifactPage); one build per folder name at a time. */
@@ -115,31 +119,38 @@ function buildPage({ backend, sessionId, path, versionOf, html, entry }: {
 }
 
 /**
- * A page already kept for this version whose files are all as they are now:
- * its own folder, or one built beside it while a viewer showed that one.
+ * A page already kept for this version whose files are all as they are now,
+ * held: its own folder, or one built beside it while a viewer showed that one.
+ * Its unlisted files are checked against the machine's stamps; one the machine
+ * cannot be asked about just now (offline) counts as unchanged, so the kept page
+ * still opens.
  */
-function keptPage(name: string, versionOf: (path: string) => string | undefined): LocalPage | undefined {
-	const current = (folder: Directory): LocalPage | undefined => {
+async function keptPage(name: string, versionOf: (path: string) => string | undefined, stamp: (path: string) => Promise<string | undefined>): Promise<HeldPage | undefined> {
+	const candidates: Array<{ folder: Directory; manifest: PageManifest }> = [];
+	const read = (folder: Directory) => {
 		try {
 			const file = new File(folder, PAGE_MANIFEST);
-			if (!file.exists) return undefined;
+			if (!file.exists) return;
 			const manifest = parsePageManifest(file.textSync());
-			return manifest && pageManifestCurrent(manifest, versionOf) ? { folder: folder.uri, html: manifest.html } : undefined;
+			if (manifest && pageManifestCurrent(manifest, versionOf)) candidates.push({ folder, manifest });
 		} catch {
-			return undefined;
+			// An unreadable page is built again.
 		}
 	};
 	try {
 		const parent = root();
-		const own = current(new Directory(parent, name));
-		if (own) return own;
-		for (const item of parent.list()) {
-			if (!(item instanceof Directory) || !item.name.startsWith(`${name}-`)) continue;
-			const beside = current(item);
-			if (beside) return beside;
-		}
+		read(new Directory(parent, name));
+		for (const item of parent.list()) if (item instanceof Directory && item.name.startsWith(`${name}-`)) read(item);
 	} catch {
 		// Kept pages that cannot be listed are built again.
+	}
+	for (const { folder, manifest } of candidates) {
+		// Held as it is found, so no build's trim takes it while its stamps are checked.
+		const release = holdFolder(folder.uri);
+		const checks = await Promise.all(manifestStamps(manifest).map(({ path, stamp: kept }) =>
+			stamp(path).then((now) => now === kept, (cause) => !settledFailure(cause))));
+		if (checks.every(Boolean)) return { folder: folder.uri, html: manifest.html, release };
+		release();
 	}
 	return undefined;
 }
@@ -182,12 +193,36 @@ export function settledFailure(cause: unknown): boolean {
  * again when any of them changes.
  */
 function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Directory, versionOf: (path: string) => string | undefined, build: FolderBuild): ArtifactAssetLoader {
+	/**
+	 * What tells a file's change later: its version in the session's list, or
+	 * else the machine's stamp, asked before the file is read so a change in
+	 * between shows as one. With neither, the page is built again on each open.
+	 */
+	const versionToKeep = async (path: string): Promise<string | undefined> => {
+		const listed = versionOf(path);
+		if (listed !== undefined) return listed;
+		let stamp: string | undefined;
+		try {
+			stamp = await stampOf(backend, sessionId, path);
+		} catch (cause) {
+			// Missing or refused: its read says so too. Unreachable: built again on the next open.
+			if (!settledFailure(cause)) build.incomplete = true;
+			return undefined;
+		}
+		if (stamp) return `${STAMP_PREFIX}${stamp}`;
+		build.incomplete = true;
+		return undefined;
+	};
+	const record = (path: string, version: string | undefined) => {
+		if (version !== undefined) build.files[path] = version;
+	};
 	return {
 		// The backend's own read, not its page loader's, which hides why a read failed.
 		text: async (path) => {
 			try {
+				const version = await versionToKeep(path);
 				const body = await backend.text(sessionId, path);
-				build.files[path] = versionOf(path) ?? "";
+				record(path, version);
 				return body;
 			} catch (cause) {
 				if (!settledFailure(cause)) build.incomplete = true;
@@ -198,6 +233,7 @@ function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Dire
 			try {
 				const declared = backend.size ? await backend.size(sessionId, path) : undefined;
 				if (declared !== undefined && declared > maxBytes) return { uri: "", bytes: declared };
+				const version = await versionToKeep(path);
 				const source = backend.streamSource(sessionId, path, versionOf(path));
 				if (!source) return undefined;
 				const name = localAssetName(path);
@@ -207,7 +243,7 @@ function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Dire
 					copy.delete();
 					return { uri: "", bytes };
 				}
-				build.files[path] = versionOf(path) ?? "";
+				record(path, version);
 				build.copies.set(path, copy);
 				return { uri: name, bytes, local: true };
 			} catch (cause) {

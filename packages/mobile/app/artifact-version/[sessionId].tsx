@@ -254,7 +254,9 @@ function VersionPage({ backend, sessionId, path, version }: { backend: Artifacts
 		<WebView
 			{...ARTIFACT_MEDIA_PLAYBACK}
 			// From its folder on the phone (or, failing that, from memory with no
-			// origin): it cannot reach the daemon, and may read only that folder.
+			// origin): it cannot reach the daemon. iOS grants it that folder alone;
+			// on Android an <img> or frame could show another of the app's files,
+			// but its scripts cannot read any file, and it navigates to no other file.
 			source={built.file ? { uri: built.file } : { html: themed }}
 			{...(folder ? { allowFileAccess: true, allowingReadAccessToURL: folder, originWhitelist: ["http://*", "https://*", "file://*"] } : undefined)}
 			style={styles.web}
