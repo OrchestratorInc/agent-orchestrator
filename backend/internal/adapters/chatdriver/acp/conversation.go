@@ -232,6 +232,7 @@ type conversation struct {
 	unofferedModel  string
 	appliedMode     string
 	permissionMode  ports.PermissionMode
+	liveApprovalRev uint64
 	autoModeRefusal string
 	permissionFor   PermissionPolicy
 	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
@@ -1012,6 +1013,22 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 	return validateSettings(initialPermission, settings)
 }
 
+func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
+	if mode == "" {
+		return
+	}
+	c.mu.Lock()
+	if revision == 0 || revision >= c.liveApprovalRev {
+		c.permissionMode = ports.NormalizePermissionMode(mode)
+		if revision > c.liveApprovalRev {
+			c.liveApprovalRev = revision
+		} else {
+			c.liveApprovalRev++
+		}
+	}
+	c.mu.Unlock()
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
@@ -1019,6 +1036,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
 	currentPermission := c.permissionMode
+	approvalRev := c.liveApprovalRev
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -1208,7 +1226,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" || effectiveApproval != currentPermission || refusal != "" {
+	staleApproval := (settings.ApprovalRevision != 0 && settings.ApprovalRevision < c.liveApprovalRev) ||
+		(settings.ApprovalRevision == 0 && c.liveApprovalRev != approvalRev)
+	if !staleApproval && (settings.Approval != "" || effectiveApproval != currentPermission || refusal != "") {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 		c.autoModeRefusal = refusal
 	}

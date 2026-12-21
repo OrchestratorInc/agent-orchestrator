@@ -388,7 +388,7 @@ func (s *Service) probeManagedVersion(ctx context.Context, target Target, cli, b
 		}
 		return "", installFailed(fmt.Sprintf("The new %s did not start.", cli), detail)
 	}
-	version, ok := versionSchemeFor(target).find(output.String())
+	version, ok := versionSchemeFor(target).find(installedVersionText(target, binary, output.String()))
 	if !ok {
 		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), errors.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
 	}

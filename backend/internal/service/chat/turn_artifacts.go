@@ -71,6 +71,31 @@ func (s *Service) sessionArtifactDir(ctx context.Context, id domain.SessionID) s
 	return cmp.Or(record.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
 }
 
+func artifactDirIsEmpty(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && len(entries) == 0
+}
+
+func (c *Controller) tryFastEmptyArtifactBaseline() bool {
+	c.mu.Lock()
+	fresh := c.freshEmptyArtifacts
+	c.freshEmptyArtifacts = false
+	c.mu.Unlock()
+	if !fresh || c.artifactDir == "" || !artifactDirIsEmpty(c.artifactDir) {
+		return false
+	}
+	c.mu.Lock()
+	c.artifactBaseline = map[string]artifactStamp{}
+	c.mu.Unlock()
+	return true
+}
+
 // captureArtifactBaseline records the artifact directory as a turn starts, so
 // its end can tell which files the turn wrote, whatever wrote them: a provider
 // edit tool, a shell command, or `ao artifact add`. replace false keeps a

@@ -145,10 +145,20 @@ func TestLiveCursorACPPermissionModes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
-			workspace := t.TempDir()
-			driver := New(cursor.New(), nil)
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatalf("EvalSymlinks: %v", err)
+			}
+			plugin := cursor.New()
+			sessionID := domain.SessionID("live-cursor-mode-" + test.name)
+			if err := plugin.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
+				SessionID: string(sessionID), DataDir: dataDir, WorkspacePath: workspace,
+			}); err != nil {
+				t.Fatalf("InstallWorkspaceTrust(%s): %v", test.mode, err)
+			}
+			driver := New(plugin, nil)
 			conv, err := driver.Start(ctx, ports.ChatStartConfig{
-				SessionID: domain.SessionID("live-cursor-mode-" + test.name),
+				SessionID: sessionID,
 				DataDir:   dataDir, WorkspacePath: workspace, Env: liveEnvMap(), Permissions: test.mode,
 			})
 			if err != nil {

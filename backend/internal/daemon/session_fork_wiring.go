@@ -324,6 +324,7 @@ func wireSessionFork(dataDir string, store *sqlite.Store, sessionSvc *sessionsvc
 				log.Debug("session fork: keep artifacts at turn start", "session", id, "err", err)
 			}
 		})
+		chatsvc.EnableEmptyTurnArtifactFastPath(true)
 	}
 	if wired, ok := mgr.(*sessionmanager.Manager); ok {
 		forker, cleaner := claudeWorkspaceForker(drivers)

@@ -3,6 +3,7 @@ import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 import { setLoadingDelayForTest } from "../lib/loading-delay";
 import { forgetQuestionDraftsForTest } from "../components/chat/questionDrafts";
+import { useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
@@ -16,6 +17,9 @@ beforeEach(() => setLoadingDelayForTest(0));
 
 // A question's unfinished answers are kept module-wide by request id, which tests reuse.
 beforeEach(() => forgetQuestionDraftsForTest());
+
+// Automatic agent updates are on by default; tests opt in so a rendered notice never starts an install.
+beforeEach(() => useHarnessAutoUpdateStore.setState({ enabled: false }));
 
 // Guard: Node-environment tests have no DOM, so skip loading jest-dom,
 // i18n catalogs, and DOM stubs unless a window exists.

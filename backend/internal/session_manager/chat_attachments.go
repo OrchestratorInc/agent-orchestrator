@@ -8,6 +8,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -62,6 +63,7 @@ func (m *Manager) stageAttachments(
 		return nil, errors.Errorf("session %s has no workspace", id)
 	}
 	if rec.Metadata.WorkspacePath != "" {
+		filesnapshot.InvalidatePreparedClean(rec.Metadata.WorkspacePath)
 		// Establish the git guard before any attachment becomes visible to git.
 		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
@@ -120,6 +122,7 @@ func (m *Manager) stageAttachments(
 			return refs, nil
 		}
 		rec = latest
+		filesnapshot.InvalidatePreparedClean(rec.Metadata.WorkspacePath)
 		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
