@@ -273,17 +273,12 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 		return
 	}
 	prev, existed := c.commitGuard[key]
-	var streak int
-	switch reqETag {
-	case "":
+	streak := 0
+	if (reqETag == "" || reqETag == respETag) && (!existed || prev.lastETag == respETag) {
 		streak = 1
-	case respETag:
-		streak = 1
-		if existed && prev.terminal && prev.lastETag == respETag {
+		if reqETag == respETag && prev.terminal {
 			streak = prev.unchangedStreak + 1
 		}
-	default:
-		streak = 0
 	}
 	c.commitGuard[key] = commitGuardEntry{
 		lastCheckedAt:   now,
@@ -293,12 +288,12 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 	}
 }
 
-func (c *cache) dropChangedCommitChecksGuard(host, repo, headSHA, etag string) {
+func (c *cache) noteCommitChecksRefresh(host, repo, headSHA, etag string) {
 	key := commitGuardKey(host, repo, headSHA)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.commitGuard[key].lastETag != etag {
-		delete(c.commitGuard, key)
+		c.commitGuard[key] = commitGuardEntry{lastCheckedAt: c.now(), lastETag: etag}
 	}
 }
 

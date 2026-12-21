@@ -448,7 +448,7 @@ func TestCommitChecksGuard_CIStateAwareAdaptiveBackoff(t *testing.T) {
 		t.Fatalf("new headSHA must bypass cache immediately: hits=%d, want %d", hits.Load(), before+1)
 	}
 
-	for _, termBody := range []string{
+	for i, termBody := range []string{
 		`[]`,
 		`[{"id":3,"status":"failed","sha":"sha-t"}]`,
 		`[{"id":3,"status":"canceled","sha":"sha-t"}]`,
@@ -458,7 +458,7 @@ func TestCommitChecksGuard_CIStateAwareAdaptiveBackoff(t *testing.T) {
 		mu.Lock()
 		payload = termBody
 		mu.Unlock()
-		sha := fmt.Sprintf("sha-%d", len(termBody))
+		sha := fmt.Sprintf("sha-%d", i)
 		r1, err := p.CommitChecksGuard(ctx, repo, sha, "")
 		if err != nil {
 			t.Fatalf("%s: %v", termBody, err)
@@ -580,6 +580,17 @@ func TestCommitChecksGuard_FullRefreshSeeingNewPipelineEndsBackoff(t *testing.T)
 		}
 		if got := hits.Load() - before; got != step.wantHits {
 			t.Fatalf("after a refresh saw %s: guard sent %d requests, want %d", step.payload, got, step.wantHits)
+		}
+	}
+}
+
+func TestCommitChecksGuard_LateResponseAfterFullRefreshDoesNotBackOff(t *testing.T) {
+	for _, reqETag := range []string{"", "old"} {
+		c := newCache()
+		c.noteCommitChecksRefresh("gitlab.com", "org/repo", "sha", "new")
+		c.recordCommitChecksGuard("gitlab.com", "org/repo", "sha", reqETag, "old", true, true)
+		if c.shouldSkipCommitChecksGuard("gitlab.com", "org/repo", "sha", "old") {
+			t.Fatalf("request etag %q: a response older than the full refresh started a backoff", reqETag)
 		}
 	}
 }

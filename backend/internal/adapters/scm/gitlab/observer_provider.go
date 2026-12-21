@@ -704,7 +704,7 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 		return ports.SCMCIObservation{}, errors.Errorf("fetch pipelines: %w", err)
 	}
 	if p.cache != nil {
-		p.cache.dropChangedCommitChecksGuard(repo.Host, repo.Repo, headSHA, pipelineBodyETag(resp.Body))
+		p.cache.noteCommitChecksRefresh(repo.Host, repo.Repo, headSHA, pipelineBodyETag(resp.Body))
 	}
 
 	var pipelines []restPipeline
