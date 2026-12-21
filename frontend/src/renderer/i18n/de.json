@@ -7635,6 +7635,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Jeden Werktag um 18:00 Uhr",
 	"projectBots.intro.demo.session": "Login-Weiterleitungsschleife beheben",
 	"projectBots.cloudBadge": "Cloud",
+	"projectBots.cloudSwitchToV2Failed": "Dieser Orchestrator konnte nicht für alle darin auf V2 umgestellt werden. Beim nächsten Öffnen wird es erneut versucht.",
+	"projectBots.cloudSwitchedToV2": "Dieser Orchestrator läuft jetzt für alle darin in V2.",
 	"projectBots.cloudTooOld": "Diese Orchestrator Cloud bietet noch keine Orchestratoren an. Wechsle zu Orchestrator V1, um dieses Projekt zu öffnen.",
 	"projectBots.create.cloudPlacement": "Läuft in Orchestrator Cloud ({{org}}). Nur du siehst ihn, bis du ihn teilst.",
 	"projectBots.cloudRepos.chooseFolder": "Ordner für diesen Orchestrator wählen",

@@ -8133,6 +8133,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Каждый будний день в 18:00",
 	"projectBots.intro.demo.session": "Исправить цикл перенаправлений при входе",
 	"projectBots.cloudBadge": "Облако",
+	"projectBots.cloudSwitchToV2Failed": "Не удалось переключить этот оркестратор на V2 для всех участников. При следующем открытии будет новая попытка.",
+	"projectBots.cloudSwitchedToV2": "Этот оркестратор переключён на V2 для всех его участников.",
 	"projectBots.cloudTooOld": "Этот Orchestrator Cloud пока не поддерживает оркестраторы. Переключитесь на Orchestrator V1, чтобы открыть этот проект.",
 	"projectBots.create.cloudPlacement": "Работает в Orchestrator Cloud ({{org}}). Видите только вы, пока не поделитесь.",
 	"projectBots.cloudRepos.chooseFolder": "Выберите папку для этого оркестратора",

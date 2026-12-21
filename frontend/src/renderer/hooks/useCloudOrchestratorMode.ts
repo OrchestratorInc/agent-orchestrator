@@ -28,7 +28,7 @@ export function cloudProjectsToSwitch(projects: readonly CloudCpProject[], userI
  */
 export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 	const { t } = useTranslation();
-	const { client, ready } = useCloudCp();
+	const { client, ready, loading } = useCloudCp();
 	const projects = useCloudProjectsQuery();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -38,7 +38,12 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 		scope: MODE_SCOPE,
 		networkMode: "always",
 		mutationFn: async (mode: OrchestratorMode) => {
-			if (!ready) return;
+			// Signed out there is nothing to switch. While sign-in is still being read the
+			// projects can't be listed yet: say so rather than drop the switch.
+			if (!ready) {
+				if (loading) throw new Error("Orchestrator Cloud sign-in is still loading");
+				return;
+			}
 			const { data: listed = [], error } = await projects.refetch();
 			if (error) throw error;
 			if (!listed.some((project) => project.orchestratorMode)) return;
@@ -57,8 +62,9 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
  * Switches one Cloud project to V2 as its creator opens it there, for everyone
  * in it. It waits its turn behind a switch made in Settings and does nothing once
  * this desktop is back on V1. Anyone but the creator is refused, which is no
- * failure: their own V2 only changes what they see. Any other failure shows as
- * a toast, and the next opening tries again.
+ * failure: their own V2 only changes what they see. A switch says so, since it
+ * changes the project for everyone in it. Any other failure shows as a toast,
+ * and the next opening tries again.
  */
 export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: string) => Promise<void> {
 	const { t } = useTranslation();
@@ -68,17 +74,21 @@ export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: st
 	const { mutateAsync } = useMutation({
 		scope: MODE_SCOPE,
 		networkMode: "always",
-		mutationFn: async ({ orgId, projectId }: { orgId: string; projectId: string }) => {
-			if (queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return;
+		mutationFn: async ({ orgId, projectId }: { orgId: string; projectId: string }): Promise<boolean> => {
+			if (queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v2") return false;
 			try {
 				await client.setOrchestratorMode(orgId, projectId, "v2");
+				return true;
 			} catch (error) {
-				if (error instanceof CloudCpError && error.code === "project_creator_required") return;
+				if (error instanceof CloudCpError && error.code === "project_creator_required") return false;
 				throw error;
 			}
 		},
-		onError: () => showGlobalToast(t("settings.orchestratorModeCloudFailed"), undefined, "error"),
+		onSuccess: (switched) => {
+			if (switched) showGlobalToast(t("projectBots.cloudSwitchedToV2"));
+		},
+		onError: () => showGlobalToast(t("projectBots.cloudSwitchToV2Failed"), undefined, "error"),
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
 	});
-	return (orgId, projectId) => mutateAsync({ orgId, projectId }).catch(() => undefined);
+	return (orgId, projectId) => mutateAsync({ orgId, projectId }).then(() => undefined, () => undefined);
 }

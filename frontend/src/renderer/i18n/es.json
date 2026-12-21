@@ -7888,6 +7888,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Cada día laborable a las 18:00",
 	"projectBots.intro.demo.session": "Corregir el bucle de redirección del inicio de sesión",
 	"projectBots.cloudBadge": "Cloud",
+	"projectBots.cloudSwitchToV2Failed": "No se pudo cambiar este orquestador a V2 para todas las personas que lo usan. Al volver a abrirlo, se intentará de nuevo.",
+	"projectBots.cloudSwitchedToV2": "Este orquestador ahora usa V2 para todas las personas que lo usan.",
 	"projectBots.cloudTooOld": "Este Orchestrator Cloud aún no ofrece orquestadores. Cambia a Orchestrator V1 para abrir este proyecto.",
 	"projectBots.create.cloudPlacement": "Se ejecuta en Orchestrator Cloud ({{org}}). Solo tú lo ves hasta que lo compartas.",
 	"projectBots.cloudRepos.chooseFolder": "Elige una carpeta para este orquestador",

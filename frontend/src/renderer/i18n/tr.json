@@ -7615,6 +7615,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Her iş günü 18:00",
 	"projectBots.intro.demo.session": "Giriş yönlendirme döngüsünü düzelt",
 	"projectBots.cloudBadge": "Bulut",
+	"projectBots.cloudSwitchToV2Failed": "Bu orkestratör herkes için V2'ye geçirilemedi. Yeniden açtığınızda tekrar denenecek.",
+	"projectBots.cloudSwitchedToV2": "Bu orkestratör, içindeki herkes için V2'ye geçirildi.",
 	"projectBots.cloudTooOld": "Bu Orchestrator Cloud henüz orkestratör sunmuyor. Bu projeyi açmak için Orchestrator V1'e geçin.",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud'da ({{org}}) çalışır. Paylaşana kadar yalnızca siz görürsünüz.",
 	"projectBots.cloudRepos.chooseFolder": "Bu orkestratör için bir klasör seçin",

@@ -7635,6 +7635,8 @@
 	"projectBots.intro.demo.routine2Schedule": "平日の毎日 18:00",
 	"projectBots.intro.demo.session": "ログインのリダイレクトループを修正",
 	"projectBots.cloudBadge": "クラウド",
+	"projectBots.cloudSwitchToV2Failed": "このオーケストレーターを全員に対して V2 に切り替えられませんでした。もう一度開くと再試行します。",
+	"projectBots.cloudSwitchedToV2": "このオーケストレーターを、参加している全員に対して V2 に切り替えました。",
 	"projectBots.cloudTooOld": "この Orchestrator Cloud はまだオーケストレーターに対応していません。このプロジェクトを開くには Orchestrator V1 に切り替えてください。",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud（{{org}}）で実行します。共有するまではあなただけが表示できます。",
 	"projectBots.cloudRepos.chooseFolder": "このオーケストレーターのフォルダを選択",

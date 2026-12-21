@@ -95,6 +95,7 @@ describe("switching my Cloud projects", () => {
 		});
 
 		it.each([
+			["says so when it switched it for everyone in it", undefined, 1],
 			["says so when it failed, and still lets the chat open", new Error("offline"), 1],
 			["says nothing to someone who did not make the project", new CloudCpError("refused", { status: 403, code: "project_creator_required" }), 0],
 		])("%s", async (_name, error, toasts) => {

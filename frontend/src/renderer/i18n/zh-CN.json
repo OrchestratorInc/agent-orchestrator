@@ -7617,6 +7617,8 @@
 	"projectBots.intro.demo.routine2Schedule": "每个工作日 18:00",
 	"projectBots.intro.demo.session": "修复登录重定向循环",
 	"projectBots.cloudBadge": "云端",
+	"projectBots.cloudSwitchToV2Failed": "无法为此编排器中的所有人切换到 V2。再次打开时会重试。",
+	"projectBots.cloudSwitchedToV2": "已为此编排器中的所有人切换到 V2。",
 	"projectBots.cloudTooOld": "此 Orchestrator Cloud 尚不支持编排器。请切换到 Orchestrator V1 打开此项目。",
 	"projectBots.create.cloudPlacement": "在 Orchestrator Cloud（{{org}}）中运行。在你分享之前只有你能看到。",
 	"projectBots.cloudRepos.chooseFolder": "为此编排器选择一个文件夹",

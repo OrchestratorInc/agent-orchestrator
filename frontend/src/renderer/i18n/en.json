@@ -7615,6 +7615,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Every weekday at 6:00 pm",
 	"projectBots.intro.demo.session": "Fix the login redirect loop",
 	"projectBots.cloudBadge": "Cloud",
+	"projectBots.cloudSwitchToV2Failed": "Couldn't switch this orchestrator to V2 for everyone in it. Opening it again tries again.",
+	"projectBots.cloudSwitchedToV2": "Switched this orchestrator to V2 for everyone in it.",
 	"projectBots.cloudTooOld": "This Orchestrator Cloud doesn't offer orchestrators yet. Switch to Orchestrator V1 to open this project.",
 	"projectBots.create.cloudPlacement": "Runs in Orchestrator Cloud ({{org}}). Only you can see it until you share it.",
 	"projectBots.cloudRepos.chooseFolder": "Choose a folder for this orchestrator",

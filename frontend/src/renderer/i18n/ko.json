@@ -7635,6 +7635,8 @@
 	"projectBots.intro.demo.routine2Schedule": "평일 매일 오후 6:00",
 	"projectBots.intro.demo.session": "로그인 리디렉션 루프 수정",
 	"projectBots.cloudBadge": "클라우드",
+	"projectBots.cloudSwitchToV2Failed": "이 오케스트레이터를 모든 사람에게 V2로 전환하지 못했습니다. 다시 열면 다시 시도합니다.",
+	"projectBots.cloudSwitchedToV2": "이 오케스트레이터를 참여한 모든 사람에게 V2로 전환했습니다.",
 	"projectBots.cloudTooOld": "이 Orchestrator Cloud는 아직 오케스트레이터를 제공하지 않습니다. 이 프로젝트를 열려면 Orchestrator V1로 전환하세요.",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud({{org}})에서 실행됩니다. 공유하기 전까지는 나만 볼 수 있습니다.",
 	"projectBots.cloudRepos.chooseFolder": "이 오케스트레이터의 폴더 선택",

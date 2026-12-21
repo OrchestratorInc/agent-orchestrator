@@ -25,6 +25,8 @@ describe("OrchestratorModeRow", () => {
 		render(<OrchestratorModeRow />);
 		await userEvent.click(screen.getByRole("switch", { name: "Orchestrator V2" }));
 		expect(state.save).toHaveBeenCalledWith("v2");
+		// Shared Cloud projects wait for the answer: flipping the switch alone moves nobody.
+		expect(state.switchMine).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Got it" }));
 		expect(leave).toHaveBeenCalledTimes(1);
 		// The person's own Cloud projects follow, once this app's mode is saved.
@@ -54,6 +56,8 @@ describe("OrchestratorModeRow", () => {
 		expect(leave).not.toHaveBeenCalled();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		await waitFor(() => expect(toggle).toHaveFocus());
+		// The person's Cloud projects, which everyone in them sees, never moved.
+		expect(state.switchMine).not.toHaveBeenCalled();
 	});
 
 	it("Not now saves nothing when V2 did not save", async () => {
@@ -75,5 +79,7 @@ describe("OrchestratorModeRow", () => {
 		expect(state.save).not.toHaveBeenCalledWith("v1");
 		expect(leave).not.toHaveBeenCalled();
 		await waitFor(() => expect(toggle).toHaveFocus());
+		// Closing keeps V2, so their Cloud projects follow.
+		await waitFor(() => expect(state.switchMine).toHaveBeenCalledWith("v2"));
 	});
 });
