@@ -14,8 +14,10 @@ const (
 	WatchedPRUnreadable WatchedPRRead = "unreadable"
 )
 
-// CI results of a watched PR's head commit. Empty means no checks were reported yet.
+// CI results of a watched PR's head commit. Empty means unknown, such as while its checks are not all read. None means
+// GitHub reports no checks on it at all, which can also be a moment before the first one starts.
 const (
+	WatchedCINone    = "none"
 	WatchedCIPending = "pending"
 	WatchedCIPassed  = "passed"
 	WatchedCIFailed  = "failed"

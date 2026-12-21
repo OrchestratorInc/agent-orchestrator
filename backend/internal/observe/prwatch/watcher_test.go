@@ -134,6 +134,9 @@ func TestWatchesFireWhenTheirEventHappens(t *testing.T) {
 		{name: "same commits", event: domain.PRWatchNewCommits, first: base, second: change(func(p *ports.WatchedPR) { p.UpdatedAt = "2" })},
 		{name: "ci failed", event: domain.PRWatchCIFinished, first: base, second: change(func(p *ports.WatchedPR) { p.CI = ports.WatchedCIFailed }), want: "CI finished and failed."},
 		{name: "review requested", event: domain.PRWatchReviewRequested, first: base, second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), want: "The user's review is requested."},
+		{name: "review request open since the start", event: domain.PRWatchReviewRequested, first: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" })},
+		{name: "review requested anew", event: domain.PRWatchReviewRequested, first: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r2" }), want: "The user's review is requested."},
+		{name: "no checks yet", event: domain.PRWatchCIFinished, first: change(func(p *ports.WatchedPR) { p.CI = ports.WatchedCINone }), second: change(func(p *ports.WatchedPR) { p.CI = ports.WatchedCINone })},
 		{name: "merged", event: domain.PRWatchClosed, first: base, second: change(func(p *ports.WatchedPR) { p.Merged = true }), want: "It was merged."},
 		{name: "review requested again", event: domain.PRWatchAddressed, first: base, second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r2" }), want: "The user's review was requested again."},
 		{name: "request open since the start", event: domain.PRWatchAddressed, first: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" }), second: change(func(p *ports.WatchedPR) { p.ReviewRequestID = "r1" })},
@@ -340,5 +343,47 @@ func TestPRWatchKeepsWhatWasReadWhenACheckPageFails(t *testing.T) {
 	f.pass(time.Hour)
 	if f.matched != 1 {
 		t.Fatal("a merged PR was not judged because a check page failed")
+	}
+}
+
+func TestACIWatchFinishesOnAPRWithoutChecks(t *testing.T) {
+	const key = "acme/web#1"
+	f := newFixture(t)
+	f.watch("w", key, domain.PRWatchCIFinished)
+	noChecks := ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1", CI: ports.WatchedCINone}
+	f.provider.prs[key] = noChecks
+	f.pass(0)
+	f.pass(Interval)
+	if f.matched != 0 {
+		t.Fatal("finished before its checks had time to start")
+	}
+	// A new head starts the wait again.
+	noChecks.HeadSHA = "b"
+	f.provider.prs[key] = noChecks
+	f.pass(noChecksGrace)
+	if f.matched != 0 {
+		t.Fatal("a new head without checks finished at once")
+	}
+	f.pass(noChecksGrace)
+	if got := f.store.find("w"); f.matched != 1 || !strings.Contains(got.Outcome, "No CI checks ran") {
+		t.Fatalf("outcome = %q, matched %d", got.Outcome, f.matched)
+	}
+}
+
+func TestABaselineDoesNotWaitForAPass(t *testing.T) {
+	ref, _ := domain.ParsePRWatchRef("acme/web#1")
+	f := newFixture(t)
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a"}
+	f.watcher.passMu.Lock()
+	defer f.watcher.passMu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := f.watcher.Baseline(t.Context(), ref); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("a new watch waited for a running pass")
 	}
 }

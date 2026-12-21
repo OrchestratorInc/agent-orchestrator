@@ -80,11 +80,13 @@ user's GitHub account can see. `<pr-event>` is:
   outdated, or their review is requested again. Set it after a review was
   posted. For a review without line comments only the new request counts, so
   use `new_commits` there if you want to look at the next push.
-- `review_requested`: the user's own review is requested (not a team's). Fires
-  at once if it already is.
+- `review_requested`: the user's own review is requested (not a team's) after
+  you set the watch. A request already open then does not count; check for one
+  yourself first.
 - `new_commits`: commits were pushed after you set the watch.
 - `ci_finished`: the checks of the latest commit finished, with the result.
-  Fires at once if they already have.
+  Fires at once if they already have. On a commit with no checks at all it
+  fires once none has started for about 10 minutes.
 - `closed`: it was merged or closed.
 
 Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly

@@ -19,6 +19,14 @@ func TestWatchedPRCurrentChecks(t *testing.T) {
 	if got := watchedPR(pr).CI; got != ports.WatchedCIPassed {
 		t.Fatal(got)
 	}
+	// A head commit without any check has no rollup; a PR read without its commits says nothing about CI.
+	bare := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": nil}}}}}
+	if got := watchedPR(bare).CI; got != ports.WatchedCINone {
+		t.Fatalf("no checks = %q", got)
+	}
+	if got := watchedPR(map[string]any{}).CI; got != "" {
+		t.Fatalf("no commits read = %q", got)
+	}
 }
 
 func TestWatchedThreadsCursor(t *testing.T) {

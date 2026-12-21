@@ -66,10 +66,23 @@ SET attempts = attempts + 1
 WHERE id = sqlc.arg(id);
 
 -- name: ListOpenOrchestratorPRWatches :many
+-- The watches to poll: not matched yet, in orchestrators that are not archived and still have PR Watch.
 SELECT f.* FROM orchestrator_follow_ups AS f
 JOIN projects AS p ON p.id = f.project_id
 WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
+  AND json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1
 ORDER BY f.created_at, f.id;
+
+-- name: ListAllOpenOrchestratorPRWatches :many
+-- Every open PR watch, matched or not and in any project, for the PR watch limits.
+SELECT * FROM orchestrator_follow_ups
+WHERE status = 'open' AND target_kind = 'pr'
+ORDER BY created_at, id;
+
+-- name: CancelOpenOrchestratorPRWatchesByProject :execrows
+UPDATE orchestrator_follow_ups
+SET status = 'canceled', closed_at = sqlc.arg(closed_at)
+WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr';
 
 -- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups

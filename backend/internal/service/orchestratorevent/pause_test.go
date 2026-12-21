@@ -489,3 +489,66 @@ func TestPRWatchOrchestratorLimit(t *testing.T) {
 		t.Fatalf("over the raised limit: %v", err)
 	}
 }
+
+func TestPRWatchLimitsCountWatchesThatFiredButAreNotDelivered(t *testing.T) {
+	f := newFlow(t)
+	f.editConfig(func(c *domain.ProjectConfig) {
+		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true, PRWatchLimit: 1}
+	})
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	in := CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"}
+	watch, err := svc.Create(f.ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It matched while the orchestrator could not be woken, so it is due but still open.
+	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", f.now); err != nil || !ok {
+		t.Fatalf("match = %v, %v", ok, err)
+	}
+	var api *apierr.Error
+	if _, err := svc.Create(f.ctx, in); !errors.As(err, &api) || api.Code != "PR_ALREADY_WATCHED" {
+		t.Fatalf("same watch again: %v", err)
+	}
+	other := in
+	other.PR = "acme/web#2"
+	if _, err := svc.Create(f.ctx, other); !errors.As(err, &api) || api.Code != "PR_WATCH_LIMIT_REACHED" {
+		t.Fatalf("second PR over a limit of 1: %v", err)
+	}
+}
+
+func TestTurningPRWatchOffStopsItsWatches(t *testing.T) {
+	f := newFlow(t)
+	identity := domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
+	f.editConfig(func(c *domain.ProjectConfig) { c.Identity = &identity })
+	svc := f.followUps()
+	svc.SetPRWatching(func(context.Context, domain.PRWatchRef) (string, error) { return "", nil })
+	watch, err := svc.Create(f.ctx, CreateFollowUpInput{SessionID: f.orchestratorID(), PR: "acme/web#1", State: "closed", Instruction: "Check merge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		t.Helper()
+		watches, err := f.store.ListOpenPRWatches(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(watches)
+	}
+	if open() != 1 {
+		t.Fatal("the watch is not polled")
+	}
+	// A config written without the identity service still stops the polling.
+	f.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatch = false })
+	if open() != 0 {
+		t.Fatal("a watch is polled for an orchestrator without PR Watch")
+	}
+	f.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatch = true })
+	identity.PRWatch = false
+	if _, err := f.store.SetProjectIdentity(f.ctx, "proj", identity, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.followUp(watch.ID); got.Status != domain.FollowUpCanceled {
+		t.Fatalf("watch = %s after PR Watch was turned off, want canceled", got.Status)
+	}
+}

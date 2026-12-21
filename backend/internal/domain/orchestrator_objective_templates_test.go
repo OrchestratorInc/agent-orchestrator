@@ -11,7 +11,7 @@ func TestObjectiveTemplateDefaults(t *testing.T) {
 	if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") || !strings.Contains(rules, "Watch only") || !strings.Contains(rules, `"addressed"`) {
 		t.Fatalf("PR Reviewer rules = %q", rules)
 	}
-	var cfg ProjectConfig
+	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Review my PRs"}}
 	cfg.SeedObjectiveRoutines("pr-reviewer", time.Now())
 	if err := ValidateRoutines(cfg.Routines); err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestObjectiveTemplateDefaults(t *testing.T) {
 		if _, ok := OrchestratorObjectiveTemplateRules(template); ok || OrchestratorObjectiveTemplateNeedsPRWatch(template) {
 			t.Errorf("%s comes set up", template)
 		}
-		var other ProjectConfig
+		other := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Do " + template}}
 		other.SeedObjectiveRoutines(template, time.Now())
 		if len(other.Routines) != 1 || other.Routines[0].Name != dailyProgressName || other.Routines[0].Schedule != "0 9 * * *" {
 			t.Errorf("%s routines = %+v", template, other.Routines)
@@ -66,7 +66,13 @@ func TestObjectiveRoutinesPreserveUserSchedules(t *testing.T) {
 
 func TestObjectiveCustomSchedule(t *testing.T) {
 	now := time.Now()
+	// Without an objective there is nothing to check on.
 	cfg := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true}}
+	cfg.SeedObjectiveRoutines("", now)
+	if len(cfg.Routines) != 0 {
+		t.Fatal(cfg.Routines)
+	}
+	cfg.Identity.Objective = "Keep the docs current"
 	cfg.SeedObjectiveRoutines("", now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != dailyProgressName {
 		t.Fatal(cfg.Routines)

@@ -1387,8 +1387,19 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 }
 
 // ResumeAgent relaunches an exited agent without restoring a terminated
-// session or recreating its workspace.
+// session or recreating its workspace. It is the user's resume: an
+// orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	out, err := s.ResumeAgentQuietly(ctx, id)
+	if err == nil {
+		s.greetReturningOrchestrator(ctx, out.Session)
+	}
+	return out, err
+}
+
+// ResumeAgentQuietly is ResumeAgent for Orchestrator's own resumes, such as
+// after a host move or to deliver a notice, which add no turn of their own.
+func (s *Service) ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
 	res, err := s.manager.ResumeAgentWithMode(ctx, id)
 	if err != nil {
 		// Known conditions (open elsewhere, resume in progress, terminated) keep
@@ -1414,7 +1425,6 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 	if err != nil {
 		return ResumeAgentOutcome{}, err
 	}
-	s.greetReturningOrchestrator(ctx, session)
 	return ResumeAgentOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 
@@ -1848,7 +1858,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgent(ctx, id)
+	_, err := s.ResumeAgentQuietly(ctx, id)
 	return err
 }
 

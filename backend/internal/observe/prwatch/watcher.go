@@ -27,6 +27,8 @@ const (
 	Backoff = 15 * time.Minute
 	// retryAfterError is how long watching stops after any other failed request.
 	retryAfterError = 5 * time.Minute
+	// noChecksGrace is how long a head must stay without any check before a CI watch counts its CI as finished.
+	noChecksGrace = 10 * time.Minute
 	// passTimeout ends a pass well before the next worker poll starts.
 	passTimeout = 15 * time.Second
 	// maxMisses is how often in a row a PR may be unreadable before the orchestrator is told.
@@ -66,7 +68,10 @@ type Deps struct {
 
 // Watcher looks at watched PRs. Creation and polling share one request budget.
 type Watcher struct {
-	mu          sync.Mutex
+	// passMu runs one pass at a time. budgetMu guards the request budget below and is never held during a request, so a
+	// new watch's baseline neither waits for a pass nor holds a lock while GitHub answers.
+	passMu      sync.Mutex
+	budgetMu    sync.Mutex
 	limit       int
 	remaining   int
 	d           Deps
@@ -88,6 +93,9 @@ type seen struct {
 	Misses     int       `json:"misses,omitempty"`
 	// Looked is set once the PR was read, so the rest is something to compare with.
 	Looked bool `json:"looked,omitempty"`
+	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
+	NoChecks   string    `json:"noChecks,omitempty"`
+	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
 }
 
 type target struct {
@@ -140,8 +148,6 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 
 // Baseline snapshots change-sensitive fields before a watch is accepted.
 func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	now := w.d.Now().UTC()
 	if !w.allowed(ctx, now, 1) {
 		return "", errors.New("PR watching is temporarily paused")
@@ -165,16 +171,19 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, 
 }
 
 func (w *Watcher) allowed(ctx context.Context, now time.Time, cost int) bool {
+	w.budgetMu.Lock()
 	if now.Sub(w.spentSince) >= time.Hour {
 		w.spent, w.spentSince = 0, now
 	}
-	return ctx.Err() == nil && !now.Before(w.pausedUntil) && (w.limit == 0 || w.spent+cost <= w.limit/budgetShare) && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+	inBudget := !now.Before(w.pausedUntil) && (w.limit == 0 || w.spent+cost <= w.limit/budgetShare)
+	w.budgetMu.Unlock()
+	return ctx.Err() == nil && inBudget && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
 }
 
 // Pass looks at the PRs whose turn it is, at most one batch of them.
 func (w *Watcher) Pass(ctx context.Context) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.passMu.Lock()
+	defer w.passMu.Unlock()
 	now := w.d.Now().UTC()
 	if !w.allowed(ctx, now, 1) {
 		return nil
@@ -220,7 +229,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if matched && w.d.Matched != nil {
 		w.d.Matched()
 	}
-	w.d.Logger.Debug("pr watch: looked", "prs", len(refs), "thread_reads", len(threads), "spent_this_hour", w.spent, "remaining", w.remaining)
+	w.budgetMu.Lock()
+	spent, remaining := w.spent, w.remaining
+	w.budgetMu.Unlock()
+	w.d.Logger.Debug("pr watch: looked", "prs", len(refs), "thread_reads", len(threads), "spent_this_hour", spent, "remaining", remaining)
 	return errors.Join(errs...)
 }
 
@@ -350,7 +362,7 @@ func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t p
 // threadsPerPage is how many review threads one read returns.
 const threadsPerPage = 100
 
-// spender counts each response of a read and allows another request only while watching may spend more. Callers hold mu.
+// spender counts each response of a read and allows another request only while watching may spend more.
 func (w *Watcher) spender(ctx context.Context, now time.Time) func(ports.WatchAllowance) bool {
 	return func(allowance ports.WatchAllowance) bool {
 		w.count(allowance, now)
@@ -359,6 +371,8 @@ func (w *Watcher) spender(ctx context.Context, now time.Time) func(ports.WatchAl
 }
 
 func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
+	w.budgetMu.Lock()
+	defer w.budgetMu.Unlock()
 	w.spent += max(1, allowance.Cost)
 	if allowance.Limit > 0 {
 		w.limit, w.remaining = allowance.Limit, allowance.Remaining
@@ -370,6 +384,8 @@ func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
 
 // pause stops watching, and only watching, after a failed request.
 func (w *Watcher) pause(err error, now time.Time) {
+	w.budgetMu.Lock()
+	defer w.budgetMu.Unlock()
 	var limited interface {
 		GetRetryAfter() time.Duration
 		GetResetAt() time.Time
@@ -406,6 +422,17 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 		}
 		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
 	}
+	// A head with no checks may get its first one in a moment, so CI counts as finished only once it stayed without any.
+	f.seen.NoChecks, f.seen.NoChecksAt = "", time.Time{}
+	if pr.CI == ports.WatchedCINone && pr.HeadSHA != "" {
+		f.seen.NoChecks, f.seen.NoChecksAt = pr.HeadSHA, now
+		if before.NoChecks == pr.HeadSHA {
+			f.seen.NoChecksAt = before.NoChecksAt
+		}
+		if f.MatchEvent == domain.PRWatchCIFinished && before.NoChecks == pr.HeadSHA && now.Sub(before.NoChecksAt) >= noChecksGrace {
+			return w.d.Store.MatchPRWatch(ctx, f.ID, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
+		}
+	}
 	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
 		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
 	}
@@ -424,7 +451,9 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool) string {
 	switch event {
 	case domain.PRWatchReviewRequested:
-		if pr.ReviewRequestID != "" {
+		// A request already open when the watch was made is not news; a new one, or one made again after it was
+		// withdrawn, is.
+		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
 			return "The user's review is requested."
 		}
 	case domain.PRWatchNewCommits:

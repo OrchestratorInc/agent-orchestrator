@@ -18,9 +18,10 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	// Serialize admission and insertion with all other writes to the watch list.
+	// Serialize admission and insertion with all other writes to the watch list. Count every open watch, including one
+	// that matched but is not delivered yet and one in an archived orchestrator, so no limit can be passed later.
 	if f.TargetKind == domain.FollowUpTargetPR {
-		open, err := s.qw.ListOpenOrchestratorPRWatches(ctx)
+		open, err := s.qw.ListAllOpenOrchestratorPRWatches(ctx)
 		if err != nil {
 			return domain.OrchestratorFollowUp{}, err
 		}
@@ -239,7 +240,8 @@ func (s *Store) CloseOrchestratorFollowUpAttempt(ctx context.Context, id string,
 	return closed, nil
 }
 
-// ListOpenPRWatches returns every open PR watch that has not matched yet, in projects that are not archived.
+// ListOpenPRWatches returns every open PR watch that has not matched yet, in orchestrators that are not archived and
+// still have PR Watch.
 func (s *Store) ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error) {
 	rows, err := s.qr.ListOpenOrchestratorPRWatches(ctx)
 	if err != nil {

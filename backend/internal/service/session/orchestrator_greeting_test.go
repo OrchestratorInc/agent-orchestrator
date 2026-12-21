@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 func TestOrchestratorGreetingPromptUsesNameObjectiveAndQuestionTool(t *testing.T) {
@@ -121,5 +122,34 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	project.Config.Identity.ObjectiveTemplate = ""
 	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "2 to 4 options") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
 		t.Fatalf("a written objective should say hi and still offer options:\n%s", got)
+	}
+}
+
+func TestOnlyTheUsersResumeGreets(t *testing.T) {
+	st := newFakeStore()
+	project := domain.ProjectRecord{ID: "qa"}
+	project.Config.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Test my PRs"}
+	st.projects["qa"] = project
+	rec := domain.SessionRecord{ID: "qa-1", ProjectID: "qa", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	st.sessions["qa-1"] = rec
+	c := &greetingCommander{fakeCommander: &fakeCommander{restoreResult: sessionmanager.RestoreResult{Session: rec, Mode: sessionmanager.RestoreModeNative}}, notes: make(chan [2]string, 4)}
+	svc := &Service{store: st, manager: c}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	// A host move or a notice resumes it for Orchestrator: no turn of its own.
+	if _, err := svc.ResumeAgentQuietly(t.Context(), "qa-1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case note := <-c.notes:
+		t.Fatalf("a quiet resume greeted: %v", note)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := svc.ResumeAgent(t.Context(), "qa-1"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.notes:
+	case <-time.After(time.Second):
+		t.Fatal("the user's resume did not greet")
 	}
 }

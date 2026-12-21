@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	_ "embed"
+	"fmt"
 	"slices"
 	"strings"
 

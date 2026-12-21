@@ -90,9 +90,10 @@ func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now
 		"Follow your objective rules for the morning check. Review open follow-ups and start allowed work. Give a brief of up to five lines with links, decisions needed first, then what finished or started. Stay quiet if nothing changed and nothing needs attention.", true))
 }
 
-// SeedObjectiveRoutines applies defaults once at creation. Respect supplied schedules.
+// SeedObjectiveRoutines applies defaults once at creation, or when the objective changes. Respect supplied schedules.
+// Without an objective there is nothing to check on, so it adds nothing.
 func (cfg *ProjectConfig) SeedObjectiveRoutines(template string, now time.Time) {
-	if len(cfg.Routines) != 0 {
+	if len(cfg.Routines) != 0 || cfg.Identity == nil || strings.TrimSpace(cfg.Identity.Objective) == "" {
 		return
 	}
 	if brief, ok := orchestratorObjectiveTemplateBriefs[template]; ok {
