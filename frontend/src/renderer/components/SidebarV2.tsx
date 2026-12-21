@@ -2269,7 +2269,7 @@ const ProjectItem = memo(function ProjectItem({
 						"group/menu-item relative group-data-[collapsible=icon]:mb-0",
 						// An open group ends with room below it, so the next project's
 						// label reads as the start of a new group, not one more row.
-						expanded && sessions.length > 0 && "pb-2 group-data-[collapsible=icon]:pb-0",
+						expanded && sessions.length > 0 && "pb-3 group-data-[collapsible=icon]:pb-0",
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
@@ -3412,7 +3412,7 @@ function ScratchpadSection({
 			className={cn(
 				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
 				// Open, it ends with the same room as an open project group.
-				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-2.5" : "mb-1",
+				!collapsed && (startingTitle || listedSessions.length > 0) ? "mb-3.5" : "mb-1",
 			)}
 			data-scratchpad-section=""
 		>
