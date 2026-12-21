@@ -53,7 +53,6 @@ import type {
   CreateSecretInput,
   Secret,
   SecretList,
-  SecretUseList,
   UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
@@ -347,10 +346,6 @@ export class CloudClient {
     await this.request<unknown>(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}`), {
       method: "DELETE", ifMatch: revision, signal: options.signal,
     });
-  }
-
-  listSecretUses(orgId: string, scope: SecretScope, name: string, options: RequestOptions = {}): Promise<SecretUseList> {
-    return this.request(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}/uses`), options);
   }
 
   getProjectIntakeStatus(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectIntakeStatus> {

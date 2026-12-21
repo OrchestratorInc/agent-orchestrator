@@ -6870,7 +6870,7 @@ export interface components {
             /** @enum {string} */
             scope: "project" | "personal";
             mode: components["schemas"]["SecretMode"];
-            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. */
+            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is refused, since anyone can own a subdomain there. */
             hosts: string[];
             /** @description The HTTP methods the secret proxy allows; empty is any. */
             methods: string[];
@@ -6880,7 +6880,7 @@ export interface components {
             rateLimitPerMinute: number;
             /** @description What the sandbox holds instead of the value, ao-secret://NAME. */
             placeholder: string;
-            /** @description The value's last four characters, only for a value of 16 or more; never more. */
+            /** @description The value's last four characters, only for a value of 16 or more and only to a caller who may change the secret; never more. */
             hint?: string;
             /** Format: date-time */
             updatedAt: string;
@@ -6901,17 +6901,17 @@ export interface components {
             mode?: components["schemas"]["SecretMode"];
             /** @description Required (at least one) for a proxy secret. */
             hosts?: string[];
-            methods?: string[];
+            methods?: ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")[];
             injection?: components["schemas"]["SecretInjection"];
             file?: boolean;
             rateLimitPerMinute?: number;
         };
-        /** @description The secret's whole rules, as CreateSecretInput's; value only to rotate it. */
+        /** @description The secret's whole rules, as CreateSecretInput's; value to rotate it. A change that lets the value go somewhere it could not before (to machine mode, a host the old list did not match, or a different injection) needs the value again: without it the answer is 422 SECRET_VALUE_REQUIRED. */
         UpdateSecretInput: {
             value?: string;
             mode?: components["schemas"]["SecretMode"];
             hosts?: string[];
-            methods?: string[];
+            methods?: ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")[];
             injection?: components["schemas"]["SecretInjection"];
             file?: boolean;
             rateLimitPerMinute?: number;
@@ -13794,6 +13794,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -13940,6 +13949,15 @@ export interface operations {
             };
             /** @description PRECONDITION_FAILED: the secret changed, or was removed and added again, since the revision in If-Match. Load it again and retry. */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

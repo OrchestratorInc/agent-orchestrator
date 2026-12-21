@@ -102,7 +102,6 @@ import type { CloudCpCreditLedger,
 	CloudCpSecretScope,
 	CloudCpCreateSecretRequest,
 	CloudCpUpdateSecretRequest,
-	CloudCpSecretUseList,
 	CloudCpProjectIntakeStatus,
 	CloudCpAutomation,
 	CloudCpAutomationList,
@@ -335,7 +334,6 @@ export interface CloudCpClient {
 	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
 	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
 	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
-	listSecretUses(orgId: string, scope: CloudCpSecretScope, name: string, options?: CloudCpRequestOptions): Promise<CloudCpSecretUseList>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
@@ -1396,8 +1394,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, headers: { "If-Match": revision }, signal: o?.signal }),
 		deleteSecret: (orgId, scope, name, revision, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
-		listSecretUses: (orgId, scope, name, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}/uses`, { signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>

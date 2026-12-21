@@ -50,6 +50,35 @@ type Draft = {
 };
 
 const listOf = (text: string) => text.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
+const MAX_RATE_LIMIT = 600;
+
+/** Whether host is one of hosts: exactly, or a subdomain of a *.domain entry (never the domain itself). */
+function hostAllowed(hosts: string[], host: string) {
+	return hosts.some((allowed) => allowed.startsWith("*.")
+		? host.endsWith(allowed.slice(1)) && host.length > allowed.length - 1
+		: host === allowed);
+}
+
+/**
+ * Whether saving draft lets the stored value go somewhere it could not
+ * before: into the machine, to a host the secret did not match, or into a
+ * different header, query parameter or kind of injection. The control plane
+ * refuses such a change without the value (SECRET_VALUE_REQUIRED).
+ */
+export function draftWidensSecret(secret: CloudCpSecret, draft: Draft) {
+	if (draft.mode === "machine") return secret.mode !== "machine";
+	if (secret.mode !== "proxy") return false;
+	const hosts = listOf(draft.hosts).map((host) => host.toLowerCase());
+	if (hosts.some((host) => !hostAllowed(secret.hosts, host))) return true;
+	const before = secret.injection;
+	if (!before) return true;
+	if (before.kind !== draft.injection) return true;
+	if (draft.injection === "header") return (before.header ?? "").toLowerCase() !== draft.header.trim().toLowerCase();
+	if (draft.injection === "query") return (before.param ?? "") !== draft.param.trim();
+	return false;
+}
+
+const rateLimitOf = (text: string) => /^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
 
 export function draftFromSecret(secret?: CloudCpSecret): Draft {
 	return {
@@ -82,7 +111,7 @@ export function secretInput(draft: Draft) {
 		methods: proxy ? listOf(draft.methods).map((method) => method.toUpperCase()) : [],
 		...(injection ? { injection } : {}),
 		file: !proxy && draft.file,
-		rateLimitPerMinute: Number(draft.rateLimit) || 60,
+		rateLimitPerMinute: Number.isFinite(rateLimitOf(draft.rateLimit)) ? rateLimitOf(draft.rateLimit) : 60,
 	};
 }
 
@@ -239,6 +268,9 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 		if (draft.mode === "proxy" && listOf(draft.hosts).length === 0) return t("settings.secrets.hostsRequired");
 		if (draft.mode === "proxy" && draft.injection === "header" && (draft.header.trim() === "" || draft.template.split("{value}").length !== 2)) return t("settings.secrets.templateInvalid");
 		if (draft.mode === "proxy" && draft.injection === "query" && draft.param.trim() === "") return t("settings.secrets.paramRequired");
+		const rateLimit = rateLimitOf(draft.rateLimit);
+		if (draft.mode === "proxy" && !(rateLimit >= 1 && rateLimit <= MAX_RATE_LIMIT)) return t("settings.secrets.rateLimitInvalid", { max: MAX_RATE_LIMIT });
+		if (!creating && draft.value === "" && draftWidensSecret(secret, draft)) return t("settings.secrets.valueRequiredToWiden");
 		return "";
 	})();
 
@@ -341,7 +373,7 @@ function SecretDialog({ orgId, scope, secret, onClose, onSaved }: {
 									{(id) => <Input id={id} autoComplete="off" className="font-mono" spellCheck={false} value={draft.methods} onChange={(event) => set("methods", event.target.value)} />}
 								</Field>
 								<Field label={t("settings.secrets.rateLimit")}>
-									{(id) => <Input id={id} inputMode="numeric" max={6000} min={1} type="number" value={draft.rateLimit} onChange={(event) => set("rateLimit", event.target.value)} />}
+									{(id) => <Input id={id} inputMode="numeric" type="number" value={draft.rateLimit} onChange={(event) => set("rateLimit", event.target.value)} />}
 								</Field>
 							</div>
 						</>

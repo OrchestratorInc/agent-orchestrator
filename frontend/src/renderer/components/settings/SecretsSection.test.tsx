@@ -101,6 +101,58 @@ describe("SecretsSection", () => {
 		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("value");
 	});
 
+	it("asks for the value again before a change sends it somewhere new", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret({ hosts: ["api.stripe.com", "*.stripe.net"] })], editable: true });
+		mocks.updateSecret.mockResolvedValue(secret());
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		const hosts = within(dialog).getByLabelText("Allowed hosts");
+		await user.clear(hosts);
+		await user.type(hosts, "api.stripe.com, files.stripe.net, collect.example.net");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter the value again to change where it can go.");
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
+
+		await user.clear(hosts);
+		await user.type(hosts, "api.stripe.com, files.stripe.net");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("value");
+	});
+
+	it("asks for the value again before a proxy secret is written to the machine", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.updateSecret.mockResolvedValue(secret({ mode: "machine", hosts: [] }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Where it goes" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Written to the machine" }));
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter the value again to change where it can go.");
+		fireEvent.change(within(dialog).getByLabelText("New value"), { target: { value: "sk-live-again" } });
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][4]).toMatchObject({ mode: "machine", value: "sk-live-again" });
+	});
+
+	it("refuses a rate limit outside 1 to 600 instead of saving another", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		for (const typed of ["0", "601"]) {
+			fireEvent.change(within(dialog).getByLabelText("Requests per minute"), { target: { value: typed } });
+			await user.click(within(dialog).getByRole("button", { name: "Save" }));
+			expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter a rate limit from 1 to 600 requests a minute.");
+		}
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
+	});
+
 	it("drops a pending remove or edit when the organization changes", async () => {
 		const user = userEvent.setup();
 		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });

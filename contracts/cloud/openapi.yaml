@@ -2321,6 +2321,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "412":
           description: >-
             PRECONDITION_FAILED: the secret changed, or was removed and added
@@ -2441,6 +2450,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "412":
           description: >-
             PRECONDITION_FAILED: the secret changed, or was removed and added
@@ -14080,7 +14098,11 @@ components:
           type: array
           items:
             type: string
-          description: The hosts the secret proxy may send it to; *.example.com matches subdomains only.
+          description: >-
+            The hosts the secret proxy may send it to; *.example.com matches
+            subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or
+            on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is
+            refused, since anyone can own a subdomain there.
         methods:
           type: array
           items:
@@ -14094,13 +14116,15 @@ components:
         rateLimitPerMinute:
           type: integer
           minimum: 1
-          maximum: 6000
+          maximum: 600
         placeholder:
           type: string
           description: What the sandbox holds instead of the value, ao-secret://NAME.
         hint:
           type: string
-          description: The value's last four characters, only for a value of 16 or more; never more.
+          description: >-
+            The value's last four characters, only for a value of 16 or more
+            and only to a caller who may change the secret; never more.
         updatedAt:
           type: string
           format: date-time
@@ -14147,9 +14171,10 @@ components:
           description: Required (at least one) for a proxy secret.
         methods:
           type: array
-          maxItems: 9
+          maxItems: 7
           items:
             type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
         injection:
           $ref: "#/components/schemas/SecretInjection"
         file:
@@ -14157,11 +14182,16 @@ components:
         rateLimitPerMinute:
           type: integer
           minimum: 1
-          maximum: 6000
+          maximum: 600
     UpdateSecretInput:
       type: object
       additionalProperties: false
-      description: The secret's whole rules, as CreateSecretInput's; value only to rotate it.
+      description: >-
+        The secret's whole rules, as CreateSecretInput's; value to rotate it.
+        A change that lets the value go somewhere it could not before (to
+        machine mode, a host the old list did not match, or a different
+        injection) needs the value again: without it the answer is 422
+        SECRET_VALUE_REQUIRED.
       properties:
         value:
           type: string
@@ -14178,9 +14208,10 @@ components:
             maxLength: 253
         methods:
           type: array
-          maxItems: 9
+          maxItems: 7
           items:
             type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
         injection:
           $ref: "#/components/schemas/SecretInjection"
         file:
@@ -14188,7 +14219,7 @@ components:
         rateLimitPerMinute:
           type: integer
           minimum: 1
-          maximum: 6000
+          maximum: 600
     SecretUse:
       type: object
       additionalProperties: false
