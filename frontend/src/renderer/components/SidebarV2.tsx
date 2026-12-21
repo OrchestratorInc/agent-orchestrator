@@ -1245,6 +1245,9 @@ export const SidebarV2 = memo(function SidebarV2({
 					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
 						{!settingsPage ? (
 							<>
+								<SidebarStripButton data-telemetry-id="sidebar.new_session" label={t("shell.newChat")} onClick={openNewChat} shortcut="new-session">
+									<Plus aria-hidden="true" />
+								</SidebarStripButton>
 								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
 									<CalendarClock aria-hidden="true" />
 								</SidebarStripButton>
@@ -1267,11 +1270,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							</>
 						) : null}
 						<span className="flex-1" />
-						{!settingsPage ? (
-							<SidebarStripButton data-telemetry-id="sidebar.new_session" label={t("shell.newChat")} onClick={openNewChat} shortcut="new-session">
-								<Plus aria-hidden="true" />
-							</SidebarStripButton>
-						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button

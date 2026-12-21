@@ -1025,11 +1025,11 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const buttons = within(toolbar).getAllByRole("button");
-		expect(buttons[0]).toHaveAccessibleName("Automations");
-		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(buttons[0]).toHaveAccessibleName("New chat");
+		expect(buttons[1]).toHaveAccessibleName("Automations");
+		expect(buttons[2]).toHaveAccessibleName("Artifacts");
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
-		expect(buttons.at(-3)).toHaveAccessibleName("Usage");
-		expect(buttons.at(-2)).toHaveAccessibleName("New chat");
+		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
 
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
