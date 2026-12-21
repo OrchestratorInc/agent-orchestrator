@@ -3183,7 +3183,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<time
 										className={cn(
 											"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-											showRowActions && "group-hover/orch-row:invisible group-has-[[data-orchestrator-menu]:focus-visible]/orch-row:invisible",
+											showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
 											menuOpen && "invisible",
 										)}
 										data-session-message-age=""
