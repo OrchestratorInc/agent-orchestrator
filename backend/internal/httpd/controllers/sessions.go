@@ -537,7 +537,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if errors.Is(err, ports.ErrWalledHarness) {
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_HARNESS_UNSUPPORTED", ports.ErrWalledHarness.Error(), nil)
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_HARNESS_UNSUPPORTED", "Walled sessions run only Claude for now. The computer's owner can pick Full access in Settings › Remote hosts.", nil)
 		return
 	}
 	if err != nil {

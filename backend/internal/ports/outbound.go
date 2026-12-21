@@ -586,7 +586,7 @@ var (
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
 	// ErrWalledHarness refuses a walled session for an agent other than Claude.
-	ErrWalledHarness = errors.New("Walled sessions run only Claude for now. The computer's owner can pick Full access in Settings › Remote hosts.")
+	ErrWalledHarness = errors.New("walled sessions run only Claude")
 	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
 	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
