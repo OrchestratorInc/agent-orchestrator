@@ -3133,6 +3133,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	const dragging = Boolean(reorder?.isDragging || listIsDragging);
+	const showRowActions = !dragging && !contextMenuOpen;
 	const preview = useSessionPreviewHover(Boolean(menuOpen || contextMenuOpen || dragging));
 	const setPreviewRow = preview.rowRef;
 	const setSortableNode = reorder?.setNodeRef;
@@ -3207,15 +3208,16 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								</span>
 							</Pressable>
 							<span
-								className={cn(
-									"pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5",
-									!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
-								)}
+								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5"
 								data-orchestrator-meta=""
 							>
 								{displayTimeIso ? (
 									<time
-										className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
+										className={cn(
+											"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
+											showRowActions && "group-hover/orch-row:invisible group-has-[[data-orchestrator-menu]:focus-visible]/orch-row:invisible",
+											menuOpen && "invisible",
+										)}
 										data-session-message-age=""
 										dateTime={displayTimeIso}
 										title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
@@ -3246,8 +3248,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<Button
 										aria-label={t("shell.orchestratorActions", { name: bot.name })}
 										className={cn(
-											"absolute right-1 top-1 z-[1] size-6 opacity-0",
-											!dragging && "group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+											"absolute right-1.5 top-1 z-[1] size-5 opacity-0",
+											showRowActions && "group-hover/orch-row:opacity-100 focus-visible:opacity-100",
+											menuOpen && "opacity-100",
 											ROW_ACTION_BUTTON_CLASS,
 										)}
 										data-orchestrator-menu=""
