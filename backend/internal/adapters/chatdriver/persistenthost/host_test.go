@@ -1435,6 +1435,9 @@ func TestSharedCodexIsolatesApprovalReplayAndThreadShutdown(t *testing.T) {
 		if !tr.SharedCodex {
 			t.Fatal("dedicated server")
 		}
+		if pid, _, dedicated := SessionHost(cfg.DataDir, id); dedicated || pid == 0 {
+			t.Fatalf("%s: host = %d, dedicated = %v", id, pid, dedicated)
+		}
 		_ = tr.Stdin.(net.Conn).SetReadDeadline(time.Now().Add(5 * time.Second))
 		return tr
 	}
@@ -1576,6 +1579,9 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 	}
 	if err := Shutdown(ctx, dir, "b"); err != nil {
 		t.Fatal(err)
+	}
+	if pid, _, dedicated := SessionHost(dir, "a"); dedicated || pid == 0 {
+		t.Fatalf("the only chat left in a pool: host = %d, dedicated = %v", pid, dedicated)
 	}
 	sendFrame(t, a, `{"id":7,"result":{"decision":"allow"}}`)
 	if !bytes.Contains(read(a, "a"), []byte("allow")) {

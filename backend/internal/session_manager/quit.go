@@ -57,7 +57,7 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 					}
 				}
 			} else {
-				_, stopErr = m.exitAgent(ctx, rec.ID, true, false)
+				_, stopErr = m.exitAgent(ctx, rec.ID, true, false, nil)
 				if errors.Is(stopErr, ErrAgentExited) {
 					stopErr = nil
 				}
