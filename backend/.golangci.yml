@@ -46,6 +46,7 @@ linters:
     - usestdlibvars # use stdlib consts (http.MethodGet, etc.)
     - predeclared # shadowing predeclared identifiers
     - nakedret # naked returns in long funcs
+    - exhaustive # switch over an enum misses a value and has no default
     - depguard # migrated packages use stack-recording errors
     - forbidigo # keep daemon subprocesses on the centralized hidden-process path
     # --- security ---
@@ -95,6 +96,8 @@ linters:
         - sprintfQuotedString # the backticks in reviewer prompts are markdown, not Go quoting
     dupl:
       threshold: 140
+    exhaustive:
+      default-signifies-exhaustive: true
     depguard:
       rules:
         stack-errors:
@@ -337,6 +340,208 @@ linters:
       # The reflect/unsafe field-inspection test is intentional.
       - path: wiring_test\.go
         linters: [gosec]
+      - path: _test\.go$
+        linters: [exhaustive]
+      # Switches that skipped enum values before exhaustive was on, per enum type.
+      # Only shorten these lists: handle every value, or add a default.
+      - path: ^internal/adapters/chatdriver/acp/client\.go$
+        text: 'type acp\.PlanEntryStatus: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/acp/subagent_records\.go$
+        text: 'type acp\.RecordedEndStatus: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/acp/client\.go$
+        text: 'type acp\.ToolKind: '
+        linters: [exhaustive]
+      - path: ^internal/service/agent/codex_secure_fs_windows\.go$
+        text: 'type agent\.codexWindowsACLPolicy: '
+        linters: [exhaustive]
+      - path: ^internal/mcpserver/canvas_static\.go$
+        text: 'type atom\.Atom: '
+        linters: [exhaustive]
+      - path: ^(internal/cli/doctor|internal/cli/serve|internal/cli/setup|internal/cli/stop)\.go$
+        text: 'type cli\.daemonState: '
+        linters: [exhaustive]
+      - path: ^internal/cli/setup\.go$
+        text: 'type cli\.setupSignIn: '
+        linters: [exhaustive]
+      - path: ^internal/cli/task\.go$
+        text: 'type cli\.terminalStop: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/codexappserver/account\.go$
+        text: 'type codexproto\.AccountType: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/codexappserver/normalize\.go$
+        text: 'type codexproto\.CollabAgentToolCallStatus: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/codexappserver/history\.go$
+        text: 'type codexproto\.UserInputType: '
+        linters: [exhaustive]
+      - path: ^pkg/contract/status\.go$
+        text: 'type contract\.ActivityState: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/scm/github/watched_prs|internal/domain/pr)\.go$
+        text: 'type contract\.CIState: '
+        linters: [exhaustive]
+      - path: ^internal/observe/scm/observer\.go$
+        text: 'type contract\.Mergeability: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/scm/github/watched_prs\.go$
+        text: 'type contract\.PRCheckStatus: '
+        linters: [exhaustive]
+      - path: ^internal/observe/scm/observer\.go$
+        text: 'type contract\.ReviewDecision: '
+        linters: [exhaustive]
+      - path: ^internal/devices/budget\.go$
+        text: 'type devices\.MemoryPressure: '
+        linters: [exhaustive]
+      - path: ^(internal/service/chat/prompt_suggestion|internal/service/sessionsearch/service|internal/telemetrymeta/browser_tool)\.go$
+        text: 'type domain\.ActivityKind: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/agent/minimaxcode/activity|internal/review/run_lifecycle|internal/session_manager/interface_transition|internal/session_manager/manager)\.go$
+        text: 'type domain\.ActivityState: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/chatdriver/acp/announced_subagents|internal/adapters/chatdriver/acp/stored_subagents)\.go$
+        text: 'type domain\.ActivityStatus: '
+        linters: [exhaustive]
+      - path: ^(internal/domain/project_agents|internal/service/agent/readiness)\.go$
+        text: 'type domain\.AgentAuthenticationState: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/chatdriver/acp/opencode_subagents|internal/cli/hooks|internal/domain/agent_account|internal/domain/projectconfig|internal/lifecycle/manager|internal/service/agent/readiness_coordinator|internal/service/chat/service|internal/service/connectors/sources|internal/service/sessionimport/service|internal/service/sessionimport/transcript|internal/service/sessionsearch/native|internal/service/usage/collector|internal/session_manager/effort_static|internal/session_manager/move_transcript|internal/session_manager/session_import|internal/session_manager/terminal_fork)\.go$
+        text: 'type domain\.AgentHarness: '
+        linters: [exhaustive]
+      - path: ^internal/service/agent/readiness_coordinator\.go$
+        text: 'type domain\.AgentInstallationState: '
+        linters: [exhaustive]
+      - path: ^internal/service/automation/hook\.go$
+        text: 'type domain\.AutomationCallStatus: '
+        linters: [exhaustive]
+      - path: ^internal/domain/cleanup\.go$
+        text: 'type domain\.CleanupSkipCode: '
+        linters: [exhaustive]
+      - path: ^internal/service/agent/codex_account_service\.go$
+        text: 'type domain\.CodexAuthMethod: '
+        linters: [exhaustive]
+      - path: ^(internal/service/agent/codex_accounts|internal/service/agent/codex_capacity)\.go$
+        text: 'type domain\.CodexCapabilityState: '
+        linters: [exhaustive]
+      - path: ^(internal/domain/orchestrator_pr_watch|internal/observe/prwatch/watcher)\.go$
+        text: 'type domain\.FollowUpEvent: '
+        linters: [exhaustive]
+      - path: ^internal/service/orchestratorevent/outcomes\.go$
+        text: 'type domain\.FollowUpFireMode: '
+        linters: [exhaustive]
+      - path: ^internal/httpd/controllers/notifications\.go$
+        text: 'type domain\.NotificationEventKind: '
+        linters: [exhaustive]
+      - path: ^internal/service/orchestratorevent/filter\.go$
+        text: 'type domain\.OrchestratorEventKind: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/agent/autohand/autohand|internal/adapters/agent/cline/cline|internal/adapters/agent/codewhale/codewhale|internal/adapters/agent/commandcode/commandcode|internal/adapters/agent/continueagent/continueagent|internal/adapters/agent/devin/devin|internal/adapters/agent/gemini/gemini|internal/adapters/agent/grok/grok|internal/adapters/agent/kilocode/acp|internal/adapters/agent/kimchi/kimchi|internal/adapters/agent/kimi/kimi|internal/adapters/agent/kiro/kiro|internal/adapters/agent/mimocode/mimocode|internal/adapters/agent/muse/muse|internal/adapters/agent/opencode/opencode|internal/adapters/agent/opencodev2/opencodev2|internal/adapters/agent/qwen/qwen|internal/adapters/agent/vibe/vibe|internal/adapters/chatdriver/acp/client|internal/adapters/chatdriver/acp/driver|internal/adapters/chatdriver/bridgeacp/recipes|internal/adapters/chatdriver/clineacp/driver|internal/adapters/chatdriver/kimchiacp/driver|internal/httpd/worker_guard|internal/service/session/move)\.go$
+        text: 'type domain\.PermissionMode: '
+        linters: [exhaustive]
+      - path: ^internal/httpd/controllers/conversation_provider_switch\.go$
+        text: 'type domain\.ProviderSwitchRefusalKind: '
+        linters: [exhaustive]
+      - path: ^(internal/domain/orchestrator_follow_up|internal/domain/report|internal/service/orchestratorevent/filter|internal/service/orchestratorevent/outcomes)\.go$
+        text: 'type domain\.ReportState: '
+        linters: [exhaustive]
+      - path: ^(internal/cli/review|internal/lifecycle/review_done)\.go$
+        text: 'type domain\.ReviewRunStatus: '
+        linters: [exhaustive]
+      - path: ^internal/session_manager/interface_transition\.go$
+        text: 'type domain\.SessionInterfaceTransitionPhase: '
+        linters: [exhaustive]
+      - path: ^internal/service/session/service\.go$
+        text: 'type domain\.SessionKind: '
+        linters: [exhaustive]
+      - path: ^internal/service/sessionsearch/native\.go$
+        text: 'type domain\.SessionSearchKind: '
+        linters: [exhaustive]
+      - path: ^internal/service/chat/controller\.go$
+        text: 'type domain\.ThreadStatus: '
+        linters: [exhaustive]
+      - path: ^(internal/service/botmention/service|internal/service/chat/controller|internal/service/chat/handoff_note|internal/service/chat/session_fork|internal/service/subagent/watcher)\.go$
+        text: 'type domain\.TurnState: '
+        linters: [exhaustive]
+      - path: ^internal/hostupdate/hostupdate\.go$
+        text: 'type hostupdate\.kind: '
+        linters: [exhaustive]
+      - path: ^internal/lifecycle/review_done\.go$
+        text: 'type lifecycle\.chatNoticeDelivery: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/unrealagent/provider\.go$
+        text: 'type llm\.ItemType: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/unrealagent/provider\.go$
+        text: 'type operation\.Status: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/agent/modelcatalog/catalog\.go$
+        text: 'type ports\.AgentAuthStatus: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/chatdriver/codexappserver/citations|internal/adapters/chatdriver/codexappserver/subagents|internal/adapters/chatdriver/codexappserver/usage_limit|internal/adapters/chatdriver/hermesacp/history|internal/service/chat/background|internal/service/chat/controller|internal/service/chat/delta_batch|internal/service/chat/side)\.go$
+        text: 'type ports\.ChatEventKind: '
+        linters: [exhaustive]
+      - path: ^internal/review/run_lifecycle\.go$
+        text: 'type ports\.ProbeResult: '
+        linters: [exhaustive]
+      - path: ^internal/observe/activity/quiet\.go$
+        text: 'type ports\.TerminalSurfaceWorkState: '
+        linters: [exhaustive]
+      - path: ^internal/observe/usage/parser_agy\.go$
+        text: 'type protowire\.Number: '
+        linters: [exhaustive]
+      - path: ^internal/service/prpreview/service\.go$
+        text: 'type prpreview\.failureKind: '
+        linters: [exhaustive]
+      - path: ^internal/httpd/auth\.go$
+        text: 'type requestscope\.CredentialKind: '
+        linters: [exhaustive]
+      - path: ^internal/observe/scm/observer\.go$
+        text: 'type scm\.dispatchOutcome: '
+        linters: [exhaustive]
+      - path: ^internal/service/session/workspace_review\.go$
+        text: 'type session\.WorkspaceDiffScope: '
+        linters: [exhaustive]
+      - path: ^internal/session_manager/manager\.go$
+        text: 'type sessionguard\.Outcome: '
+        linters: [exhaustive]
+      - path: ^internal/session_manager/attribution\.go$
+        text: 'type sessionmanager\.attributionChoice: '
+        linters: [exhaustive]
+      - path: ^internal/service/sessionsearch/native\.go$
+        text: 'type sessionsearch\.nativeOutcome: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/unrealagent/provider\.go$
+        text: 'type sessionstore\.ItemKind: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/agent/stakpak/auth\.go$
+        text: 'type stakpak\.apiCheckResult: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/agent/stakpak/auth\.go$
+        text: 'type stakpak\.probeVerdict: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/chatdriver/localshell/block_scan\.go$
+        text: 'type syntax\.BinCmdOperator: '
+        linters: [exhaustive]
+      - path: ^pkg/orchestratorshell/allow\.go$
+        text: 'type syntax\.BinTestOperator: '
+        linters: [exhaustive]
+      - path: ^pkg/orchestratorshell/allow\.go$
+        text: 'type syntax\.ParExpOperator: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/chatdriver/localshell/block|internal/adapters/chatdriver/localshell/block_scan|pkg/orchestratorshell/allow)\.go$
+        text: 'type syntax\.RedirOperator: '
+        linters: [exhaustive]
+      - path: ^internal/service/systeminstall/official_versions\.go$
+        text: 'type systeminstall\.officialSourceKind: '
+        linters: [exhaustive]
+      - path: ^internal/adapters/agent/openinterpreter/terminal_activity\.go$
+        text: 'type terminalui\.ComposerState: '
+        linters: [exhaustive]
+      - path: ^(internal/adapters/agent/goose/auth|internal/adapters/agent/modelcatalog/config)\.go$
+        text: 'type yaml\.Kind: '
+        linters: [exhaustive]
       # Spawning git/agent subprocesses with computed args is the point.
       - linters: [gosec]
         text: "G204"
