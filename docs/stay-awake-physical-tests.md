@@ -29,14 +29,15 @@ Mobile access is not required.
   an update with an old registered helper, logout and shutdown. Confirm normal
   sleep and owned settings recover; preserve and report uncertain state.
 - Test logout/login, normal quit, updater replacement and shutdown/reboot.
-  Preserve recovery journals until the changes are reconciled. On upgrade from
-  helper protocol 2, 3 or 4, follow ADR 0006's lid-open/off/unload/re-enable
-  instructions. A protocol-5 helper from an older build stays registered until
-  logout or the same steps. Before recording upgrade results, confirm the
-  program in `launchctl print gui/$(id -u)/com.aoagents.mobile-wake` is
-  `ao-wake-` plus the first 24 hex digits of this build's helper SHA-256.
-  Low Power Mode or muted audio left on by an older helper may need turning
-  off by hand in System Settings.
+  Preserve recovery journals until the changes are reconciled. An older
+  helper stays registered until logout. To replace it sooner, open the lid,
+  turn Stay Awake and closed-lid wake off, run
+  `launchctl bootout gui/$(id -u)/com.aoagents.mobile-wake`, then turn them on
+  again. Before recording upgrade results, confirm the program in
+  `launchctl print gui/$(id -u)/com.aoagents.mobile-wake` is `ao-wake-` plus
+  the first 24 hex digits of this build's helper SHA-256. Low Power Mode or
+  muted audio left on by an older helper may need turning off by hand in
+  System Settings.
 
 Cover representative supported macOS versions on Apple Silicon. Core wake is
 capability-gated for macOS 13–27; a successful compiler target does not substitute
