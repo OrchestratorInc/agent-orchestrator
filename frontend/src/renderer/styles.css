@@ -9164,7 +9164,7 @@ html[data-new-desktop-ui] .center-panel-shell--mac .center-panel-titlebar {
 	);
 }
 
-html[data-new-desktop-ui] [data-rail-collapsed="true"] [data-sidebar-rail-footer] :is(button, a) {
+html[data-new-desktop-ui] [data-rail-collapsed="true"] :is([data-sidebar-rail-footer], [data-sidebar-rail-action]) :is(button, a) {
 	width: var(--sidebar-rail-button);
 	height: var(--sidebar-rail-button);
 }

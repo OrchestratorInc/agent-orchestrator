@@ -151,8 +151,6 @@ import {
 	SidebarMenuSubItem,
 	useSidebar,
 } from "./ui/sidebar";
-import { BuildInfoTooltip } from "./BuildInfoTooltip";
-import { AOMascot } from "./AOMascot";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
@@ -413,31 +411,26 @@ const SIDEBAR_BRAND_TRAILING_GAP = 12;
 /** Narrowest the sidebar may get: SIDEBAR_MIN_WIDTH, widened to show the whole
  *  brand label. Measured, because the label's left edge moves with window zoom
  *  (the traffic-light reserve is divided by the zoom factor) and native
- *  fullscreen (no reserve). The label alone fits in less than the footer's
- *  Settings row needs, so never go below SIDEBAR_MIN_WIDTH. */
+ *  fullscreen (no reserve). */
 function sidebarMinWidth(): number {
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	const footer = footerStripFit();
-	if (!brand) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, footer));
+	const toolbar = toolbarFit();
+	if (!brand) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, toolbar));
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
-	// shrink the floor to whatever the sidebar already is. Without a separate
-	// label (the Windows header), the whole brand element is the label.
+	// shrink the floor to whatever the sidebar already is.
 	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
 	const fit = label
 		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
 		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
-	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit, footer));
+	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit, toolbar));
 }
 
-/** The sidebar width the footer's bottom row needs to show every control: its
- *  buttons grow with Threads and Devices, and the footer clips
- *  what does not fit. 0 when the row is not on screen. */
-function footerStripFit(): number {
+function toolbarFit(): number {
 	const strip = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-nav-strip]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
@@ -743,8 +736,6 @@ export const SidebarV2 = memo(function SidebarV2({
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
-	// The collapsed rail: the bottom row fades out with the
-	// labels, so its destinations move to icons at the top, as in the icon rail.
 	const isCollapsedRail = isCollapsed && collapsible === "rail";
 	useTelemetrySurface("sidebar", !isCollapsed || isIconRail);
 	const [expandedChromeVisible, setExpandedChromeVisible] = useState(!isCollapsed);
@@ -928,22 +919,16 @@ export const SidebarV2 = memo(function SidebarV2({
 		reclampOnWindowResize: true,
 		onExpand: () => setOpen(true),
 	});
-	// A width saved before the footer row grew, a control joining the row
-	// (Threads turning up, Projects back after a workspace error), or the row
-	// coming back after Settings (which hides it, so it was not measured while
-	// narrowing) or a collapse can leave the row wider than the sidebar: re-clamp
-	// to the measured floor then. The hook's own re-clamp is called directly: a
-	// synthetic window resize would reach every other resize listener too.
-	const footerStripShown = !settingsPage && state === "expanded";
+	const toolbarShown = !settingsPage && state === "expanded";
 	useEffect(() => {
-		if (!footerStripShown) return;
+		if (!toolbarShown) return;
 		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
 		if (!strip) return;
 		if (strip.scrollWidth > strip.clientWidth + 0.5) reclampSidebarWidth();
 		const observer = new MutationObserver(reclampSidebarWidth);
 		observer.observe(strip, { childList: true });
 		return () => observer.disconnect();
-	}, [footerStripShown, reclampSidebarWidth]);
+	}, [toolbarShown, reclampSidebarWidth]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);
@@ -1239,38 +1224,30 @@ export const SidebarV2 = memo(function SidebarV2({
 			)}
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
-				{/*
-				 * Brand → home. Design contracts (do not regress):
-				 * - Click navigates home; do NOT add hover/focus *fill* (styles.css
-				 *   opts `[data-sidebar-brand]` out of `.sidebar-focusless` wash).
-				 * - Keyboard focus uses the dedicated outline rule in styles.css —
-				 *   never `focus-visible:outline-none` (global kill would leave it blind).
-				 * - No separate "home" affordance on the mark — the whole brand is the control.
-				 */}
-				{/* The brand row: the mark and name on the left, Search on the right.
-				    On macOS/Linux the titlebar above it holds only the sidebar toggle,
-				    right-aligned over Search. */}
 				{!isIconRail && !isCollapsedRail ? (
-					<div className="flex w-full shrink-0 items-center gap-1 pb-2 pl-1.25 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:pl-0">
-						<Pressable
-							data-telemetry-id="sidebar.home"
-							aria-label={t("shell.goHome")}
-							className="group/brand flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:pb-2"
-							data-sidebar-brand=""
-							onClick={() => selection.goHome()}
-							type="button"
-						>
-							<span className="sidebar-expanded-chrome inline-flex min-w-0 items-center gap-1.5 text-base font-semibold leading-tight tracking-tight-lg text-foreground">
-								<BuildInfoTooltip>
-									<span className="inline-flex min-w-0 items-center gap-1.5">
-										{/* Optical alignment: the baton pushes the body below the SVG box centre,
-										    and "Orchestrator" has no descenders so its line box sits slightly low. */}
-										<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
-										<span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
-									</span>
-								</BuildInfoTooltip>
-							</span>
-						</Pressable>
+					<div className="flex w-full shrink-0 items-center gap-0.5 pb-2" data-sidebar-nav-strip="">
+						{!settingsPage ? (
+							<>
+								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
+									<CalendarClock aria-hidden="true" />
+								</SidebarStripButton>
+								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
+									<Package aria-hidden="true" />
+								</SidebarStripButton>
+								{threads.supported ? (
+									<SidebarStripButton
+										active={selection.isThreads}
+										badge={threads.count > 0}
+										label={threads.count > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threads.count })}` : t("threads.title")}
+										onClick={selection.goThreads}
+									>
+										<MessagesSquare aria-hidden="true" />
+									</SidebarStripButton>
+								) : null}
+								<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
+							</>
+						) : null}
+						<span className="flex-1" />
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -1361,6 +1338,34 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
+					<SidebarMenuItem className="ml-0.5 flex" data-sidebar-rail-action="">
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Pressable
+									data-telemetry-id="sidebar.usage"
+									aria-current={selection.isUsage ? "page" : undefined}
+									aria-label={t("usage.title")}
+									className={FOOTER_RAIL_BUTTON_CLASS}
+									onClick={selection.goUsage}
+									tabIndex={isCollapsed ? 0 : -1}
+									type="button"
+								>
+									<NavRowHighlight active={selection.isUsage} />
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
+										<Gauge aria-hidden="true" />
+									</span>
+								</Pressable>
+							</TooltipTrigger>
+							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
+						</Tooltip>
+					</SidebarMenuItem>
+					<SidebarMenuItem className="ml-0.5 flex" data-sidebar-rail-action="">
+						<FooterDevicesMenu
+							onOpenDevicesPage={selection.goMobileDevices}
+							rail
+							tabIndex={isCollapsed ? 0 : -1}
+						/>
+					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
@@ -1553,10 +1558,6 @@ export const SidebarV2 = memo(function SidebarV2({
 			</>
 			)}
 
-			{/* Footer: update rows on top, then the sidebar's one row of buttons:
-			    the app menu (account, Settings, Usage), then Automations,
-			    Artifacts, Threads, Mobile and Settings. No divider. Bottom spacing
-			    stays inside the footer so there is no empty strip beneath it. */}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1605,26 +1606,19 @@ export const SidebarV2 = memo(function SidebarV2({
 							{footerBell}
 						</div>
 					) : (
-						<SidebarNavStrip
-							artifactsActive={selection.isArtifacts}
-							automationsActive={selection.isAutomations}
-							onOpenArtifacts={selection.goArtifacts}
-							onOpenAutomations={selection.goAutomations}
-							onOpenThreads={threads.supported ? selection.goThreads : undefined}
-							onOpenSettings={() => selection.goGlobalSettings()}
-							threadsActive={selection.isThreads}
-							threadsUnread={threads.count}
-							notifications={footerBell}
-							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
-							leading={
-								<FooterAppMenu
-									onOpenSettings={() => selection.goGlobalSettings()}
-									onOpenUsage={selection.goUsage}
-									tabIndex={isCollapsed ? -1 : 0}
-									usageActive={selection.isUsage}
-								/>
-							}
-						/>
+						<div className={FOOTER_BOTTOM_ROW_CLASS}>
+							<FooterAppMenu
+								onOpenSettings={() => selection.goGlobalSettings()}
+								onOpenUsage={selection.goUsage}
+								tabIndex={isCollapsed ? -1 : 0}
+								usageActive={selection.isUsage}
+							/>
+							<span className="flex-1" />
+							{footerBell}
+							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings">
+								<Settings aria-hidden="true" />
+							</SidebarStripButton>
+						</div>
 					)}
 				</div>
 				{/* Keep the collapsed icon rail in its own slot instead of pairing it
@@ -1645,31 +1639,6 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Pressable
-									data-telemetry-id="sidebar.usage"
-									aria-current={selection.isUsage ? "page" : undefined}
-									aria-label={t("usage.title")}
-									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={selection.goUsage}
-									tabIndex={isCollapsed ? 0 : -1}
-									type="button"
-								>
-									<NavRowHighlight active={selection.isUsage} />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-										<Gauge aria-hidden="true" />
-									</span>
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
-						</Tooltip>
-						{/* The footer's Devices menu, opening beside the rail. */}
-						<FooterDevicesMenu
-							onOpenDevicesPage={selection.goMobileDevices}
-							rail
-							tabIndex={isCollapsed ? 0 : -1}
-						/>
 						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -3549,7 +3518,6 @@ type SessionRowDisplay = {
 };
 const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false });
 
-/** One strip of icons for the sidebar's destinations, ending in the Sessions ⋯ menu. */
 function SidebarStripButton({
 	label,
 	active = false,
@@ -3584,64 +3552,6 @@ function SidebarStripButton({
 			</TooltipTrigger>
 			<TooltipContent shortcut={shortcut} side="top">{label}</TooltipContent>
 		</Tooltip>
-	);
-}
-
-function SidebarNavStrip({
-	automationsActive,
-	onOpenAutomations,
-	artifactsActive,
-	onOpenArtifacts,
-	threadsActive,
-	threadsUnread,
-	onOpenThreads,
-	onOpenSettings,
-	devices,
-	notifications,
-	leading,
-}: {
-	automationsActive: boolean;
-	onOpenAutomations: () => void;
-	artifactsActive: boolean;
-	onOpenArtifacts: () => void;
-	threadsActive: boolean;
-	threadsUnread: number;
-	/** Absent until the control plane has the threads view. */
-	onOpenThreads?: () => void;
-	onOpenSettings: () => void;
-	/** The Devices menu (paired phones, pairing, Stay Awake), just before the bell and Settings. */
-	devices?: ReactNode;
-	notifications?: ReactNode;
-	/** The app menu (account, Settings, Usage) at the row's start. */
-	leading?: ReactNode;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className={FOOTER_BOTTOM_ROW_CLASS} data-sidebar-nav-strip="">
-			{leading}
-			<span className="flex-1" />
-			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
-				<CalendarClock aria-hidden="true" />
-			</SidebarStripButton>
-			<SidebarStripButton active={artifactsActive} label={t("artifacts.title")} onClick={onOpenArtifacts}>
-				<Package aria-hidden="true" />
-			</SidebarStripButton>
-			{onOpenThreads ? (
-				<SidebarStripButton
-					active={threadsActive}
-					badge={threadsUnread > 0}
-					label={threadsUnread > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threadsUnread })}` : t("threads.title")}
-					onClick={onOpenThreads}
-				>
-					<MessagesSquare aria-hidden="true" />
-				</SidebarStripButton>
-			) : null}
-			{devices}
-			{notifications}
-			<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={onOpenSettings} shortcut="open-settings">
-				<Settings aria-hidden="true" />
-			</SidebarStripButton>
-		</div>
 	);
 }
 

@@ -1004,20 +1004,35 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(useSidebarViewStore.getState().orchestratorProjectIds).toEqual(["proj-b"]);
 	});
 
-	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {
+	it("keeps the toolbar destinations in the collapsed rail", () => {
 		renderSidebar({ workspaces: [project], initialOpen: false });
-		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
-		const topNav = document.querySelector("[data-sidebar-topnav]");
+		expect(document.querySelector("[data-sidebar-nav-strip]")).toBeNull();
+		const topNav = document.querySelector<HTMLElement>("[data-sidebar-topnav]")!;
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
+		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
+		expect(within(topNav).getByTestId("rail-devices-menu")).toBeInTheDocument();
 	});
 
-	it("leaves those destinations to the bottom row while the sidebar is open", () => {
+	it("groups destinations with Search and keeps the account, bell and Settings in the footer", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 		renderSidebar({ workspaces: [project] });
-		expect(document.querySelector("[data-sidebar-brand]")).toBeInTheDocument();
-		expect(document.querySelector("[data-sidebar-topnav]")).not.toHaveTextContent("Automations");
+		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
+		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
+		const buttons = within(toolbar).getAllByRole("button");
+		expect(buttons[0]).toHaveAccessibleName("Automations");
+		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(buttons.at(-2)).toHaveAccessibleName(/^Devices/);
+		expect(buttons.at(-1)).toHaveAccessibleName("Search");
+
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
-		expect(within(footer).getByRole("button", { name: "Automations" })).toBeInTheDocument();
-		expect(within(footer).getByRole("button", { name: "Artifacts" })).toBeInTheDocument();
+		expect(within(footer).getByTestId("footer-app-menu")).toBeInTheDocument();
+		expect(within(footer).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
+		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
+
+		await user.click(within(toolbar).getByRole("button", { name: "Search" }));
+		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
 });

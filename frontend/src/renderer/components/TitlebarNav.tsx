@@ -1,6 +1,6 @@
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
@@ -8,6 +8,7 @@ import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const isMac = isMacPlatform();
@@ -43,17 +44,44 @@ export function useCanGoForward(): boolean {
   return canGoForward;
 }
 
-/** Stable, so a re-render never puts back the default over the measured left. */
-const V2_TOGGLE_FALLBACK_STYLE = { left: "calc(var(--sidebar-width) - 40px)" } as const;
+export function TitlebarBrand({ onHome, brandRef }: { onHome?: () => void; brandRef?: React.Ref<HTMLSpanElement> }) {
+  const { t } = useTranslation();
+  const label = (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+      <span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
+    </span>
+  );
+  return (
+    <span
+      className="flex w-max min-w-0 select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
+      data-sidebar-brand=""
+      ref={brandRef}
+    >
+      <BuildInfoTooltip>
+        {onHome ? (
+          <Pressable
+            aria-label={t("shell.goHome")}
+            className="inline-flex min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            data-telemetry-id="sidebar.home"
+            onClick={onHome}
+          >
+            {label}
+          </Pressable>
+        ) : label}
+      </BuildInfoTooltip>
+    </span>
+  );
+}
 
 export function TitlebarNav({
-  brandInSidebar = false,
+  onHome,
   onBack,
   historyLocked = false,
   isFullScreen = false,
   zoomFactor = 1,
 }: {
-  brandInSidebar?: boolean;
+  onHome?: () => void;
   onBack?: () => void;
   historyLocked?: boolean;
   isFullScreen?: boolean;
@@ -115,7 +143,7 @@ export function TitlebarNav({
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!showBrand || brandInSidebar) return;
+    if (!showBrand) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const brand = brandRef.current;
     if (!sidebar || !brand) return;
@@ -137,51 +165,7 @@ export function TitlebarNav({
     return () => {
       observer.disconnect();
     };
-  }, [isFullScreen, showBrand, zoomFactor, brandInSidebar]);
-
-  // The sidebar's width variable is written to the sidebar's own elements, not
-  // to this row, so v2's toggle reads the sidebar's width from the element. It
-  // writes its own left straight from the observer, not through React state: the
-  // observer runs in the frame the sidebar resized, before paint, so the toggle
-  // moves in that frame instead of a render behind the drag.
-  const v2NavRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (!brandInSidebar || !showBrand) return;
-    const nav = v2NavRef.current;
-    const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    if (!nav || !sidebar) return;
-    const place = (width: number) => {
-      if (width > 0) nav.style.left = `${Math.round(width) - 40}px`;
-    };
-    place(sidebar.offsetWidth);
-    // The observer's own size, so a drag forces no extra layout read.
-    const observer = new ResizeObserver((entries) => {
-      place(entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth);
-    });
-    observer.observe(sidebar);
-    return () => observer.disconnect();
-  }, [brandInSidebar, showBrand]);
-
-  // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
-  // button (the sidebar header's 12px inset, then the 28px button). The brand
-  // is the sidebar's own top row, and the arrows wait for the sidebar to shut.
-  // Until the sidebar is measured it sits at the default width.
-  if (brandInSidebar && showBrand) {
-    return (
-      <nav
-        aria-label={t("shell.titlebarNavLabel")}
-        className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
-        data-slot="titlebar-nav"
-        ref={v2NavRef}
-        // Until the sidebar is measured; the effect above then owns it.
-        style={V2_TOGGLE_FALLBACK_STYLE}
-      >
-        <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
-          <PanelLeft className="size-icon-md" aria-hidden="true" />
-        </TitlebarButton>
-      </nav>
-    );
-  }
+  }, [isFullScreen, showBrand, zoomFactor]);
 
   return (
     <nav
@@ -209,22 +193,7 @@ export function TitlebarNav({
           inert={!showBrand}
           style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
         >
-          {/* Not a button on purpose. Only the label opts out of window drag (for
-              the build-info tooltip); the rest of the row stays draggable. */}
-          <span
-            className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
-            data-sidebar-brand=""
-            ref={brandRef}
-          >
-            <BuildInfoTooltip>
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                {/* Optical alignment: the baton pushes Ruto's body below the SVG box centre,
-                    and "Orchestrator" has no descenders so its line box sits slightly low. */}
-                <AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
-                <span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
-              </span>
-            </BuildInfoTooltip>
-          </span>
+          <TitlebarBrand brandRef={brandRef} onHome={onHome} />
         </div>
         <div
           aria-hidden={arrowsVisible ? undefined : true}

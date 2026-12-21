@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
-import { useCanGoForward } from "./TitlebarNav";
+import { TitlebarBrand, useCanGoForward } from "./TitlebarNav";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,7 +80,7 @@ function TopMenu({
   );
 }
 
-export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
+export function WindowTitlebar({ onBack, onHome }: { onBack?: () => void; onHome?: () => void }) {
   const { t } = useTranslation();
   // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
   const shortcutsKeys = useShortcutKeys("keyboard-shortcuts");
@@ -117,9 +117,6 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
 
   return (
     <header className="window-titlebar">
-      {/* Sidebar collapse toggle — same ui-store path as the macOS TitlebarNav
-			    cluster, so it stays in sync with the SidebarProvider. The brand
-			    logo + name stay in the sidebar header instead of duplicating here. */}
       <Tooltip>
         <TooltipTrigger asChild>
           <Pressable
@@ -144,6 +141,7 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
             : t("shell.expandSidebar")}
         </TooltipContent>
       </Tooltip>
+      {isSidebarOpen && onHome ? <TitlebarBrand onHome={onHome} /> : null}
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex">

@@ -52,32 +52,20 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("places Orchestrator V2's toggle from the sidebar's own width, so a resized or restored width moves it", () => {
-		const sidebar = document.createElement("div");
-		sidebar.setAttribute("data-slot", "sidebar-container");
-		Object.defineProperty(sidebar, "offsetWidth", { configurable: true, value: 320 });
-		document.body.append(sidebar);
-		try {
-			render(<TitlebarNav brandInSidebar />);
-			expect(screen.getByRole("navigation", { name: "Window navigation" }).style.left).toBe("280px");
-		} finally {
-			sidebar.remove();
-		}
-	});
-
-	it("leaves only the toggle, at the sidebar's right end, while Orchestrator V2 is on and the sidebar is open", () => {
-		const { container, rerender } = render(<TitlebarNav brandInSidebar />);
+	it("keeps V2 Home beside the toggle in the traffic-light row and restores history when collapsed", () => {
+		const onHome = vi.fn();
+		const { container } = render(<TitlebarNav onHome={onHome} />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
-		// The brand is the sidebar's own top row, and the arrows wait for the sidebar to shut.
-		expect(container.querySelector("[data-brand-label]")).toBeNull();
-		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
-		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
-		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
-		// Shut, it is the usual cluster beside the traffic lights.
-		useUiStore.setState({ isSidebarOpen: false });
-		rerender(<TooltipProvider><TitlebarNav brandInSidebar /></TooltipProvider>);
-		expect(screen.getByRole("navigation", { name: "Window navigation" })).toHaveClass("left-titlebar-cluster-left");
+		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
+		expect(nav).toContainElement(screen.getByRole("button", { name: "Collapse sidebar" }));
+		const home = screen.getByRole("button", { name: "Go to home" });
+		expect(nav).toContainElement(home);
+		expect(home).toHaveTextContent("Orchestrator");
+		fireEvent.click(home);
+		expect(onHome).toHaveBeenCalledOnce();
+
+		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+		expect(container.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("inert");
 		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
 	});
 

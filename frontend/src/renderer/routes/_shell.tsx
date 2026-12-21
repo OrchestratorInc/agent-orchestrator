@@ -423,6 +423,7 @@ function ShellLayout() {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const onBrandHome = orchestratorV2 ? () => void navigate({ to: "/" }) : undefined;
 	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
@@ -1876,7 +1877,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} />
+				<WindowTitlebar onBack={settingsPage?.close} onHome={onBrandHome} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -1938,7 +1939,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
-							brandInSidebar={orchestratorV2}
+							onHome={onBrandHome}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
 							isFullScreen={isFullScreen}
