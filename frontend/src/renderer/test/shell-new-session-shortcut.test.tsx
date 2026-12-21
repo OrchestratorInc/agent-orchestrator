@@ -121,7 +121,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		router: {
 			history: { canGoBack: vi.fn(() => true), back: vi.fn(), forward: vi.fn() },
-			subscribe: vi.fn(() => () => {}),
+			subscribe: vi.fn((_event: string, _listener: (event: { pathChanged: boolean; toLocation: { pathname: string; href: string } }) => void) => () => {}),
 		},
 		getPathForFile: vi.fn((file: File) => `/dropped/${file.name}`),
 		onOpenFolderPath: vi.fn((listener: (path: string) => void) => {
@@ -2235,6 +2235,38 @@ describe("shell session deep links", () => {
 		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
 		expect(useUiStore.getState().globalToast?.title).toContain("Session not found");
 		expect(getSession).not.toHaveBeenCalled();
+	});
+
+	it("preserves an external lookup when the Chat destination is offline", async () => {
+		const url = "ao://sessions/remote/worker";
+		const session = { id: "external", projectId: "proj-cloud", orgId: "org-1" };
+		const getSession = vi.fn(async () => ({ session }));
+		shellMocks.state.remoteWorkspaces = [{ id: "remote", hostId: "offline", sessions: [{ id: "worker" }] }] as WorkspaceSummary[];
+		const click = await renderCloudChat(getSession, url);
+		await act(async () => {
+			emitSessionDeepLink("ao-app://sessions/proj-cloud/external");
+			click(url);
+		});
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-cloud", sessionId: "external" },
+		});
+	});
+
+	it("drops a pending Chat lookup when the user switches sessions", async () => {
+		const url = "ao://sessions/proj-cloud/slow";
+		const getSession = vi.fn(async () => ({ session: { id: "slow", projectId: "proj-cloud", orgId: "org-1" } }));
+		shellMocks.router.subscribe.mockClear();
+		const click = await renderCloudChat(getSession, url);
+		await act(async () => {
+			click(url);
+			const pathname = "/projects/proj-2/sessions/sess-cross";
+			for (const [event, listener] of shellMocks.router.subscribe.mock.calls) {
+				if (event === "onBeforeNavigate") listener({ pathChanged: true, toLocation: { pathname, href: pathname } });
+			}
+		});
+		expect(getSession).toHaveBeenCalled();
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
 	it.each(["external", "local Chat"])("keeps a queued %s link through Cloud discovery", async (source) => {
