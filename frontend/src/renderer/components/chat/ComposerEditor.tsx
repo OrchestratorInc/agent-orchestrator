@@ -803,14 +803,13 @@ function $caretBoundary(editor: LexicalEditor): { atStart: boolean; atEnd: boole
 	};
 }
 
-/** True when the character before the caret would run into an inserted chip's text. */
-function $joinsPreviousWord(selection: RangeSelection): boolean {
-	const { anchor } = selection;
-	const node = anchor.getNode();
+/** True when the character before the point would run into an inserted chip's text. */
+function $joinsPreviousWord(point: RangeSelection["anchor"]): boolean {
+	const node = point.getNode();
 	const before = $isTextNode(node)
-		? node.getTextContent().slice(0, anchor.offset) || (node.getPreviousSibling()?.getTextContent() ?? "")
-		: $isElementNode(node) && anchor.offset > 0
-			? (node.getChildAtIndex(anchor.offset - 1)?.getTextContent() ?? "")
+		? node.getTextContent().slice(0, point.offset) || (node.getPreviousSibling()?.getTextContent() ?? "")
+		: $isElementNode(node) && point.offset > 0
+			? (node.getChildAtIndex(point.offset - 1)?.getTextContent() ?? "")
 			: "";
 	return /\S$/.test(before);
 }
@@ -833,7 +832,7 @@ function $reserveImages(): string | undefined {
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
-	if ($joinsPreviousWord(selection)) nodes.unshift($createTextNode(" "));
+	if ($joinsPreviousWord(selection.anchor)) nodes.unshift($createTextNode(" "));
 	selection.insertNodes(nodes);
 	return reservation.getKey();
 }
@@ -892,11 +891,8 @@ function $textBefore(container: LexicalNode, target: LexicalNode): number {
 	return count;
 }
 
-/** Where the selection's focus sits in $serializeComposer's text. */
-function $caretOffset(): number | undefined {
-	const selection = $getSelection();
-	if (!$isRangeSelection(selection)) return undefined;
-	const point = selection.focus;
+/** Where a point sits in $serializeComposer's text. */
+function $pointOffset(point: RangeSelection["anchor"]): number | undefined {
 	const node = point.getNode();
 	let offset = 0;
 	for (const paragraph of $getRoot().getChildren()) {
@@ -904,11 +900,52 @@ function $caretOffset(): number | undefined {
 			const within = point.type === "element" && $isElementNode(node)
 				? node.getChildren().slice(0, point.offset).reduce((sum, child) => sum + child.getTextContent().length, 0)
 				: point.offset;
-			return offset + $textBefore(paragraph, node) + within;
+			return offset + (paragraph.is(node) ? 0 : $textBefore(paragraph, node)) + within;
 		}
 		offset += paragraph.getTextContent().length + 1;
 	}
 	return undefined;
+}
+
+/** Where the selection's focus sits in $serializeComposer's text. */
+function $caretOffset(): number | undefined {
+	const selection = $getSelection();
+	return $isRangeSelection(selection) ? $pointOffset(selection.focus) : undefined;
+}
+
+function $nodeOffset(target: LexicalNode): number | undefined {
+	let offset = 0;
+	for (const paragraph of $getRoot().getChildren()) {
+		if (paragraph.is(target)) return offset;
+		if ($isElementNode(paragraph) && paragraph.isParentOf(target)) return offset + $textBefore(paragraph, target);
+		offset += paragraph.getTextContent().length + 1;
+	}
+	return undefined;
+}
+
+function $pointInDictation(point: RangeSelection["anchor"], run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	const offset = $pointOffset(point);
+	const anchor = $getNodeByKey(run.anchor);
+	if (offset === undefined || !anchor) return false;
+	const start = $nodeOffset(anchor);
+	if (start === undefined) return false;
+	const length = run.keys.reduce((sum, key) => sum + ($getNodeByKey(key)?.getTextContent().length ?? 0), 0);
+	return offset >= start && offset <= start + length;
+}
+
+function $selectionInDictation(selection: BaseSelection | null, run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	return $isRangeSelection(selection) && $pointInDictation(selection.anchor, run) && $pointInDictation(selection.focus, run);
+}
+
+function $joinsPreviousWordAfterCleanup(point: RangeSelection["anchor"], run: { anchor: NodeKey; keys: NodeKey[] }): boolean {
+	const offset = $pointOffset(point);
+	const anchor = $getNodeByKey(run.anchor);
+	const start = anchor ? $nodeOffset(anchor) : undefined;
+	if (offset === undefined || start === undefined) return $joinsPreviousWord(point);
+	const length = run.keys.reduce((sum, key) => sum + ($getNodeByKey(key)?.getTextContent().length ?? 0), 0);
+	const text = $serializeComposer();
+	const before = offset <= start ? text.slice(0, offset) : text.slice(0, start) + text.slice(start + length, offset);
+	return /\S$/.test(before);
 }
 
 /**
@@ -1449,6 +1486,7 @@ const EditorBridge = forwardRef<
 						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", original };
 						dictation.current = run;
 					}
+					const follow = !continuing || $selectionInDictation($getSelection(), run);
 					const letters = Array.from(run.prefix + text);
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
@@ -1467,7 +1505,7 @@ const EditorBridge = forwardRef<
 					});
 					for (const extra of nodes.slice(letters.length)) extra.remove();
 					run.keys = keys;
-					last.selectEnd();
+					if (follow) last.selectEnd();
 				}, continuing ? { discrete: true, tag: HISTORY_MERGE_TAG } : { discrete: true });
 			},
 			endDictation: (keep) => {
@@ -1482,12 +1520,19 @@ const EditorBridge = forwardRef<
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
 					const text = letters.map((letter) => letter.getTextContent()).join("");
-					if (keep && text && anchor) {
+					const selection = $getSelection();
+					const moved = !$selectionInDictation(selection, run);
+					if (text && $isRangeSelection(selection) && (moved || !anchor)) {
+						const body = run.prefix && text.startsWith(run.prefix) ? text.slice(run.prefix.length) : text;
+						const start = selection.isBackward() ? selection.focus : selection.anchor;
+						const prefix = $joinsPreviousWordAfterCleanup(start, run) && !/^\s/.test(body) ? " " : "";
+						selection.insertText(prefix + body);
+					} else if (text && anchor) {
 						const plain = $createTextNode(text);
 						anchor.insertAfter(plain);
 						plain.selectEnd();
 					}
-					for (const node of [anchor, ...letters]) node?.remove();
+					for (const node of [anchor, ...letters]) if (node?.isAttached()) node.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
 				editor.setEditable(editable);
 				flushPendingRef.current();
