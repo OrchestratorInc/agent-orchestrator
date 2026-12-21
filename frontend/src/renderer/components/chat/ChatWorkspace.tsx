@@ -7358,6 +7358,7 @@ export function Timeline({
 		/>
 		</RevealedChatActivity.Provider>,
 		subagentPanel.container,
+		"subagent-panel",
 	) : null;
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
