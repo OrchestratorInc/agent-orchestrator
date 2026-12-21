@@ -158,7 +158,7 @@ func newMultiSCMProviderWithCooldown(gitlabCfg config.GitLabConfig, cooldown *ht
 	return scmmulti.New(named...)
 }
 
-// newMultiSCMMerger builds a multi-merger for PR merge actions, registering
+// newMultiSCMMergerWithCooldown builds a multi-merger for PR merge actions, registering
 // both GitHub and GitLab providers. When one provider is unavailable (missing
 // token), the multi-merger still routes to the healthy one — same
 // degrade-gracefully pattern as newMultiSCMProvider. Returns nil when no

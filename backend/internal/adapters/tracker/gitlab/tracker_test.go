@@ -1053,3 +1053,39 @@ func TestSharedCooldownBetweenSCMAndTracker(t *testing.T) {
 		t.Fatalf("scmProv sent outbound HTTP during tracker cooldown: hits=%d, want 2", hits)
 	}
 }
+
+type bodyFunc func([]byte) (int, error)
+
+func (f bodyFunc) Read(p []byte) (int, error) { return f(p) }
+func (bodyFunc) Close() error                 { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRateLimitSurvivesInterruptedBody(t *testing.T) {
+	gate := httpkit.NewHostCooldownGate()
+	coolingDuringRead := false
+	hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"Retry-After": {"90"}},
+			Body: bodyFunc(func([]byte) (int, error) {
+				_, _, coolingDuringRead = gate.Check("gitlab.com")
+				return 0, io.ErrUnexpectedEOF
+			}),
+		}, nil
+	})}
+	tr, err := New(Options{HTTPClient: hc, Token: scmgitlab.StaticTokenSource("tok"), Cooldown: gate})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = tr.List(ctx(), domain.TrackerRepo{Provider: domain.TrackerProviderGitLab, Native: "group/repo"}, domain.ListFilter{State: domain.ListOpen})
+	var rle *RateLimitError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &rle) || rle.GetRetryAfter() != 90*time.Second {
+		t.Fatalf("List err = %v, want *RateLimitError with 90s hint", err)
+	}
+	if !coolingDuringRead {
+		t.Fatal("cooldown must be recorded before the 429 body is read")
+	}
+}

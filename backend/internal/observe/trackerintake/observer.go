@@ -280,12 +280,18 @@ func (o *Observer) pollProject(ctx context.Context, now time.Time, project domai
 	}
 	issues, err := tracker.List(ctx, repo, filter)
 	if err != nil {
-		if backoff, rl := rateLimitBackoff(now, err, o.failureBackoff); rl {
-			until := now.Add(backoff)
+		local := isLocalCooldown(err)
+		minBackoff := o.failureBackoff
+		if local {
+			minBackoff = 0
+		}
+		failedAt := o.clock().UTC()
+		if backoff, rl := rateLimitBackoff(failedAt, err, minBackoff); rl {
+			until := failedAt.Add(backoff)
 			if prev, exists := o.providerBackoffUntil[phKey]; !exists || until.After(prev) {
 				o.providerBackoffUntil[phKey] = until
 			}
-			if isLocalCooldown(err) {
+			if local {
 				o.logger.Debug("tracker intake: list issues skipped during cooldown", "project", project.ID, "repo", repo.Native, "host", repo.Host, "until", o.providerBackoffUntil[phKey], "err", err)
 			} else {
 				o.logger.Warn("tracker intake: rate limited while listing issues", "project", project.ID, "repo", repo.Native, "host", repo.Host, "until", o.providerBackoffUntil[phKey], "err", err)

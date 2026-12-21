@@ -323,6 +323,14 @@ func TestHostCooldownGate(t *testing.T) {
 		t.Fatal("www.gitlab.com and gitlab.com must share cooldown")
 	}
 
+	gate.Record("www.gitlab.com:443", time.Minute, time.Time{})
+	if _, _, cooling := gate.Check("gitlab.com:443"); !cooling {
+		t.Fatal("www.gitlab.com:443 and gitlab.com:443 must share cooldown")
+	}
+	if _, _, cooling := gate.Check("gitlab.com:8443"); cooling {
+		t.Fatal("gitlab.com ports must not share cooldown")
+	}
+
 	resetAt := now.Add(3 * time.Minute)
 	if got := gate.Record("reset.example", 0, resetAt); !got.Equal(resetAt) {
 		t.Fatalf("resetAt cooldown until = %v, want %v", got, resetAt)

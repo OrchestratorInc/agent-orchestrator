@@ -439,14 +439,18 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	nextPath := httpkit.ParseLinkNext(resp.Header.Get("Link"), he.baseURL)
-	respBody, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusTooManyRequests {
 		rle := httpkit.BuildRateLimitError(resp, "", ErrRateLimited)
 		t.cooldown.Record(host, rle.RetryAfter, rle.ResetAt)
 	}
+	nextPath := httpkit.ParseLinkNext(resp.Header.Get("Link"), he.baseURL)
+	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, "", errors.Errorf("gitlab tracker: read response body: %w", readErr)
+		err := errors.Errorf("gitlab tracker: read response body: %w", readErr)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			err = errors.Join(err, classifyError(resp, respBody))
+		}
+		return nil, "", err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return respBody, nextPath, nil

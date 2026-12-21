@@ -295,7 +295,12 @@ func TestSharedCooldownShortCircuitsAcrossClients(t *testing.T) {
 	})
 	hc := &http.Client{Transport: transport}
 	c1 := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example/api/v4", Cooldown: gate})
-	c2 := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example/api/v4", Cooldown: gate})
+	tokenLookups := 0
+	tokens := &GLabTokenSource{GLab: func(context.Context) (string, error) {
+		tokenLookups++
+		return "tok", nil
+	}}
+	c2 := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example/api/v4", Cooldown: gate, Token: tokens})
 	other := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example:8443/api/v4", Cooldown: gate})
 
 	if _, err := c1.doGET(context.Background(), "/projects/1", nil); !errors.Is(err, ErrRateLimited) {
@@ -331,6 +336,10 @@ func TestSharedCooldownShortCircuitsAcrossClients(t *testing.T) {
 
 	if calls != 1 {
 		t.Fatalf("outbound calls during active cooldown = %d, want 1", calls)
+	}
+	// `glab auth status` queries GitLab itself, so a lookup would bypass the gate.
+	if tokenLookups != 0 {
+		t.Fatalf("token lookups during active cooldown = %d, want 0", tokenLookups)
 	}
 	if _, err := other.doGET(context.Background(), "/projects/1", nil); err != nil {
 		t.Fatalf("different port should not be blocked: %v", err)

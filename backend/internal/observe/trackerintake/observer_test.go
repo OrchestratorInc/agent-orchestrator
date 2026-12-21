@@ -860,3 +860,50 @@ func TestPollWarnsOnceForMissingTrackerScope(t *testing.T) {
 		t.Fatalf("DEBUG count = %d, want 1; logs:\n%s", got, logs)
 	}
 }
+
+type rateLimitedTracker struct {
+	fakeTracker
+	list func() error
+}
+
+func (t *rateLimitedTracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
+	_, _ = t.fakeTracker.List(ctx, repo, filter)
+	return nil, t.list()
+}
+
+func TestPollRateLimitDeadline(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name  string
+		err   hintedRateLimitError
+		delay time.Duration
+		want  time.Duration
+	}{
+		{"local cooldown ignores the failure floor", hintedRateLimitError{retryAfter: 20 * time.Second, local: true}, 0, 20 * time.Second},
+		{"deadline starts when List returns", hintedRateLimitError{retryAfter: 10 * time.Minute}, 25 * time.Second, 10*time.Minute + 25*time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			now := start
+			store := &fakeStore{projects: []domain.ProjectRecord{
+				{ID: "gl", RepoOriginURL: "https://gitlab.com/acme/one.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+			}}
+			tracker := &rateLimitedTracker{list: func() error {
+				now = now.Add(tt.delay)
+				return tt.err
+			}}
+			observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{Clock: func() time.Time { return now }})
+			for _, step := range []struct {
+				at    time.Duration
+				calls int
+			}{{0, 1}, {tt.want - time.Second, 1}, {tt.want, 2}} {
+				now = start.Add(step.at)
+				if err := observer.Poll(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if len(tracker.repos) != step.calls {
+					t.Fatalf("List calls at +%v = %d, want %d", step.at, len(tracker.repos), step.calls)
+				}
+			}
+		})
+	}
+}

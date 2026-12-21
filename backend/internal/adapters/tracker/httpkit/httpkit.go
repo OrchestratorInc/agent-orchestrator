@@ -98,8 +98,8 @@ func CooldownHostFromURL(rawURL string) string {
 
 func normalizeCooldownHost(host string) string {
 	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "www.gitlab.com" {
-		return "gitlab.com"
+	if h == "www.gitlab.com" || strings.HasPrefix(h, "www.gitlab.com:") {
+		return strings.TrimPrefix(h, "www.")
 	}
 	return h
 }

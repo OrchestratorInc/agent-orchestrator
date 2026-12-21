@@ -164,23 +164,30 @@ func NewClient(opts ClientOptions) *Client {
 	}
 }
 
-func (c *Client) doHTTP(req *http.Request) (*http.Response, error) {
-	host := httpkit.CooldownHostFromURL(req.URL.String())
-	if resetAt, retryAfter, cooling := c.cooldown.Check(host); cooling {
-		return nil, &RateLimitError{
-			ResetAt:       resetAt,
-			RetryAfter:    retryAfter,
-			Message:       "host cooldown active",
-			LocalCooldown: true,
-		}
+func (c *Client) checkCooldown(req *http.Request) error {
+	resetAt, retryAfter, cooling := c.cooldown.Check(httpkit.CooldownHostFromURL(req.URL.String()))
+	if !cooling {
+		return nil
 	}
-	resp, err := c.http.Do(req)
+	return &RateLimitError{
+		ResetAt:       resetAt,
+		RetryAfter:    retryAfter,
+		Message:       "host cooldown active",
+		LocalCooldown: true,
+	}
+}
+
+func (c *Client) doHTTP(ctx context.Context, req *http.Request) (*http.Response, error) {
+	if err := c.checkCooldown(req); err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		rle := httpkit.BuildRateLimitError(resp, "", ErrRateLimited)
-		c.cooldown.Record(host, rle.RetryAfter, rle.ResetAt)
+		c.cooldown.Record(httpkit.CooldownHostFromURL(req.URL.String()), rle.RetryAfter, rle.ResetAt)
 	}
 	return resp, nil
 }
@@ -200,7 +207,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := c.doHTTP(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -259,7 +266,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 		return RESTResponse{}, err
 	}
 
-	resp, err := c.doHTTP(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: %s %s: %w", method, path, err)
 	}
@@ -306,7 +313,7 @@ func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType str
 	if err := c.authorize(ctx, req); err != nil {
 		return RESTResponse{}, err
 	}
-	resp, err := c.doHTTP(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: POST %s: %w", path, err)
 	}
@@ -342,7 +349,7 @@ func (c *Client) doGET(ctx context.Context, path string, q url.Values) (RESTResp
 		req.Header.Set("If-None-Match", prevETag)
 	}
 
-	resp, err := c.doHTTP(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -397,7 +404,7 @@ func (c *Client) doGETRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := c.doHTTP(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +473,7 @@ func (c *Client) doGETPaginated(ctx context.Context, path string, q url.Values, 
 			return false, err
 		}
 		req.Header.Set("User-Agent", c.userAgent)
-		resp, err := c.doHTTP(req)
+		resp, err := c.doHTTP(ctx, req)
 		if err != nil {
 			return false, err
 		}
@@ -616,7 +623,11 @@ func readResponseBody(resp *http.Response, path string) ([]byte, error) {
 	return body, nil
 }
 
+// authorize checks the cooldown first because `glab auth status` itself queries GitLab.
 func (c *Client) authorize(ctx context.Context, req *http.Request) error {
+	if err := c.checkCooldown(req); err != nil {
+		return err
+	}
 	if c.tokens == nil {
 		return nil
 	}
