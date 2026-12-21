@@ -21,6 +21,8 @@ test('docs reference sources trigger validation and main deploy', () => {
   const patterns = [...deploy.matchAll(/^      - "([^"]+)"$/gm)].map(match => match[1]);
   for (const path of [
     'backend/cmd/docsref/main.go',
+    'backend/internal/cli/task.go',
+    'backend/internal/skillassets/using-ao/SKILL.md',
     'backend/internal/adapters/agent/registry/registry.go',
     'backend/internal/adapters/agent/codewhale/codewhale.go',
     'backend/internal/adapters/chatdriver/registry/registry.go',

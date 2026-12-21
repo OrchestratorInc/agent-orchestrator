@@ -1,0 +1,87 @@
+package domain
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// PR events a PR watch waits for.
+const (
+	// PRWatchAddressed fires when every review comment of the user is replied to, resolved or outdated, or a review is requested again.
+	PRWatchAddressed FollowUpEvent = "addressed"
+	// PRWatchReviewRequested fires when the user's review is requested.
+	PRWatchReviewRequested FollowUpEvent = "review_requested"
+	// PRWatchNewCommits fires when the PR's head commit changes.
+	PRWatchNewCommits FollowUpEvent = "new_commits"
+	// PRWatchCIFinished fires when the checks of the PR's head commit have finished.
+	PRWatchCIFinished FollowUpEvent = "ci_finished"
+	// PRWatchClosed fires when the PR is merged or closed.
+	PRWatchClosed FollowUpEvent = "closed"
+)
+
+// MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
+const MaxWatchedPRs = 50
+
+// DefaultPRWatchLimit is how many different PRs one orchestrator watches at once until the user asks for more.
+const DefaultPRWatchLimit = 5
+
+// ValidPRWatchEvent reports a PR event a watch can wait for.
+func ValidPRWatchEvent(e FollowUpEvent) bool {
+	switch e {
+	case PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished, PRWatchClosed:
+		return true
+	}
+	return false
+}
+
+// ForPR reports a watch on a pull request.
+func (f OrchestratorFollowUp) ForPR() bool {
+	return f.TargetKind == FollowUpTargetPR
+}
+
+func (f OrchestratorFollowUp) validatePR() error {
+	_, ok := ParsePRWatchRef(f.RelatedRef)
+	if !ok || f.Kind != FollowUpEventWatch || f.FireMode != FollowUpOnEvent || f.TargetSessionID != "" || f.MatchState != "" ||
+		!f.DueAt.IsZero() || !ValidPRWatchEvent(f.MatchEvent) {
+		return ErrInvalidFollowUp
+	}
+	return nil
+}
+
+// PRWatchRef names a GitHub pull request.
+type PRWatchRef struct {
+	Owner  string
+	Name   string
+	Number int
+}
+
+var prWatchRefPattern = regexp.MustCompile(`^(?:https://github\.com/)?([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/([A-Za-z0-9._-]+)(?:#|/pull/)([1-9][0-9]{0,8})(?:/[a-z]*)?$`)
+
+// ParsePRWatchRef reads "owner/repo#12" or a github.com pull request link.
+func ParsePRWatchRef(text string) (PRWatchRef, bool) {
+	m := prWatchRefPattern.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return PRWatchRef{}, false
+	}
+	number, err := strconv.Atoi(m[3])
+	if err != nil {
+		return PRWatchRef{}, false
+	}
+	return PRWatchRef{Owner: m[1], Name: m[2], Number: number}, true
+}
+
+// String is the ref as "owner/repo#12".
+func (r PRWatchRef) String() string {
+	return r.Owner + "/" + r.Name + "#" + strconv.Itoa(r.Number)
+}
+
+// Key is the ref for comparing, as GitHub ignores case in owner and repository names.
+func (r PRWatchRef) Key() string {
+	return strings.ToLower(r.String())
+}
+
+// URL is the pull request's page.
+func (r PRWatchRef) URL() string {
+	return "https://github.com/" + r.Owner + "/" + r.Name + "/pull/" + strconv.Itoa(r.Number)
+}

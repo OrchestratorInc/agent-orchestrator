@@ -7,6 +7,8 @@ vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSe
 
 import {
 	applyConversationRows,
+	applyLiveChatDelta,
+	clearLiveChatDeltas,
 	conversationQueryKey,
 	conversationRowsDigest,
 	conversationRowsHave,
@@ -296,5 +298,49 @@ describe("applyConversationRows for a local chat", () => {
 		applyConversationRows(client, undefined, frame({ from: 13, set: { settings: { model: "gpt" }, controller: "ready" } }), vi.fn());
 		expect(pages()[0].settings).toEqual(picked);
 		expect(pages()[0].controller.state).toBe("ready");
+	});
+});
+
+describe("applyConversationRows on a local chat streaming live deltas", () => {
+	let client: QueryClient;
+	const key = conversationQueryKey("s1");
+	const live = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0]!;
+	const r2 = () => live().items.find((item) => item.id === "r2") as { text: string; revision: number } | undefined;
+	const storedHave = `s1~13~${referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 1]])}`;
+
+	beforeEach(() => {
+		client = new QueryClient();
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage, olderPage], pageParams: [undefined, 11] });
+		applyLiveChatDelta(client, {
+			sessionId: "s1", conversationId: "c1", branchId: "b1", turnId: "t2", messageId: "r2",
+			sequence: 16, revision: 2, delta: " more", streaming: true, createdAt: "",
+		});
+	});
+	afterEach(() => {
+		clearLiveChatDeltas(client);
+		client.clear();
+	});
+
+	it("patches the stored rows, keeps the streamed text on screen and reports what the daemon stored", () => {
+		expect(r2()).toMatchObject({ text: "partial more", revision: 2 });
+		// The daemon digests stored rows; streamed text over them must not count.
+		expect(conversationRowsHave(client, "s1")).toBe(storedHave);
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		applyConversationRows(client, undefined, sync({ set: { ...envelope, title: "Renamed" } }));
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(live().title).toBe("Renamed");
+		expect(r2()).toMatchObject({ text: "partial more", revision: 2 });
+		expect(conversationRowsHave(client, "s1")).toBe(storedHave);
+	});
+
+	it("drops the streamed text once the stored row catches up", () => {
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		applyConversationRows(client, undefined, sync({
+			messages: [wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial more!", 2)] as never,
+			rowsDigest: referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 2]]),
+		}));
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(r2()).toMatchObject({ text: "partial more!", revision: 2 });
+		expect(conversationRowsHave(client, "s1")).toBe(`s1~13~${referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 2]])}`);
 	});
 });

@@ -31,7 +31,9 @@ test("renderer: packaged bundle launches and paints @T0 @INS", async ({ page }) 
 	// on-image install itself stays in the pod INS script.
 	await installFakeBridge(page, { version: "9.9.9-test" });
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 	await page.goto("/#/settings");
 	await expect(page.getByTestId("settings-page")).toBeVisible();
 	await page.getByRole("button", { name: "Updates" }).click();
@@ -61,7 +63,9 @@ test("renderer: first-run home renders with the app launched @T0 @INS", async ({
 	// (proof the shell booted). The empty-state testid (`board-welcome`) is wired
 	// for the real empty-dir pod run.
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 	await expect(page.getByTestId("daemon-status")).toBeAttached();
 	await expect(page.getByText("Projects", { exact: true })).toBeVisible();
 });
@@ -176,7 +180,9 @@ test("renderer: route nav home to board to session detail and back @T0 @BRD", as
 	});
 	// home
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	// Home is the New session page, and stays Home (not /new). Recents need data, so they are not required.
+	await expect(page.locator('[data-telemetry-surface="new_chat"]')).toBeVisible();
+	await expect(page).not.toHaveURL(/\/new\b/);
 
 	// → project board
 	await page.locator('[data-sidebar="menu-button"]').filter({ hasText: "ao-demo" }).first().click();

@@ -604,7 +604,7 @@ export interface MediaRef {
 	bytes: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
 	path: string;
-	/** A photo's size in pixels, when the daemon could read it; holds its box while it loads. */
+	/** A photo's or video's size in pixels, when the daemon could read it; holds its box while it loads. */
 	width?: number;
 	height?: number;
 }

@@ -338,6 +338,7 @@ export type ArchiveModalRequest = {
 
 // Monotonic across closes, so a request is never mistaken for the last one.
 let archiveModalNonce = 0;
+let newTaskRequestNonce = 0;
 
 // Selection (which project/session is open) now lives in the URL — the router
 // is the single source of truth, read via route params. This store holds only
@@ -367,7 +368,7 @@ export type UiState = {
 	autoUpdateRemoteHosts: boolean;
 	/** Memory and CPU monitoring (card chips, memory light, Diagnostics page). Only takes effect in Developer mode. Default off. */
 	diagnostics: boolean;
-	/** Voice dictation in the chat composer and Settings. Only takes effect in Developer mode. Default off. */
+	/** Voice dictation in the chat composer and Settings; off is the kill switch. Default on. */
 	dictation: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
@@ -535,6 +536,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** Whether the New orchestrator pop-up is open. */
+	newOrchestratorOpen: boolean;
+	openNewOrchestrator: () => void;
+	closeNewOrchestrator: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
 	openLeaveShare: (target: LeaveShareTarget) => void;
@@ -620,6 +625,7 @@ export type UiState = {
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	clearNewTaskRequest: () => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -893,7 +899,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
-	dictation: getLocalStorage()?.getItem(dictationStorageKey) === "true",
+	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
@@ -1197,6 +1203,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ moveSessionTarget: session });
 	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	newOrchestratorOpen: false,
+	openNewOrchestrator: () => set({ newOrchestratorOpen: true }),
+	closeNewOrchestrator: () => set({ newOrchestratorOpen: false }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
 	closeLeaveShare: () => set({ leaveShareTarget: null }),
@@ -1770,8 +1779,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			);
 			return;
 		}
-		set((state) => ({ newTaskRequest: { projectId, hostId, report: options?.report, nonce: (state.newTaskRequest?.nonce ?? 0) + 1 } }));
+		set((state) => {
+			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
+			return { newTaskRequest: { projectId, hostId, report: options?.report, nonce: newTaskRequestNonce } };
+		});
 	},
+	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

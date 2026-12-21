@@ -217,7 +217,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
-	if _, err := m.exitAgent(ctx, id, stopTurn); err != nil && !errors.Is(err, ErrAgentExited) {
+	if _, err := m.exitAgent(ctx, id, stopTurn, true); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
 	}
 

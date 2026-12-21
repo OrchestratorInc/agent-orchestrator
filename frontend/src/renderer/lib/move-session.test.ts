@@ -59,6 +59,21 @@ describe("moveSession", () => {
 		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
 	});
 
+	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {
+		const moveNamed = async (displayName: string) => {
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, displayName } }),
+				"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			}, []);
+			const cp = cloud();
+			await moveSession({ sessionId: "app-1", moveId: "m-name", target }, { source, cloud: cp });
+			return cp.createSession.mock.calls[0][1].displayName;
+		};
+		expect(await moveNamed(`${"a".repeat(99)}😀 done`)).toBe("a".repeat(99));
+		expect(await moveNamed(`${"a".repeat(98)}😀 done`)).toBe(`${"a".repeat(98)}😀`);
+	});
+
 	it("keeps a session in Chat in Chat, with its approval mode, when Cloud runs its agent in Chat; otherwise in the terminal, and says so", async () => {
 		const chatExport = { ...exported, manifest: { ...exported.manifest, mode: "chat", permissions: "accept-edits" } };
 		const run = async (chat: boolean) => {

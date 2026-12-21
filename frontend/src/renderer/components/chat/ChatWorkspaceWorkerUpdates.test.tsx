@@ -1716,11 +1716,11 @@ describe("Orchestrator V2 chat", () => {
 		]);
 		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
 		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
-		for (const told of ["B needs a database choice. I recommend Postgres.", "While you were away"]) {
+		for (const told of ["B needs a database choice. I recommend Postgres.", "A merged the schema"]) {
 			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
 		}
-		expect(screen.getByText("While you were away")).toBeInTheDocument();
-		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+		expect(screen.queryByText("While you were away")).not.toBeInTheDocument();
 		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
 			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
 		}
@@ -1730,7 +1730,7 @@ describe("Orchestrator V2 chat", () => {
 		const turn = "t9";
 		renderInMode("v2", [
 			...items,
-			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome."),
+			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nWhat you write after your last command reaches the user as a notification. Start it with [digest] to put it in their digest instead, or end with no text if nothing here needs them."),
 			{ kind: "activity", id: "t9-spawn-cmd", turnId: turn, sequence: 91, revision: 0, activityKind: "command", status: "completed", summary: "ao spawn --orchestrator proj --name 'Green preview'", detail: { command: "ao spawn --orchestrator proj --name 'Green preview'", output: "spawned session proj-9" }, createdAt: at(9) },
 			{ kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: turn, sequence: 92, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" }, createdAt: at(9) },
 			{ ...reply(turn, 9, "The seconds fix is ready for review in PR #28. Phone keypads have no colon key."), sequence: 93 },

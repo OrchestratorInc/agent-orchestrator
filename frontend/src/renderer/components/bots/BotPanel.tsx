@@ -58,7 +58,7 @@ function NameField({ bot }: { bot: BotView }) {
 				aria-label={t("bots.name")}
 				value={name}
 				maxLength={64}
-				disabled={ops.updating}
+				disabled={ops.updating || ops.readOnly}
 				// Plain text, with no fill even while it is being edited.
 				data-field="none"
 				onChange={(event) => setName(event.target.value)}
@@ -105,12 +105,13 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
 						<Button
+							type="button"
 							variant="destructive-ghost"
 							size="icon-xs"
 							className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
 							aria-label={t("bots.repos.remove", { name: repo.name })}
-							title={t("bots.repos.remove", { name: repo.name })}
-							disabled={ops.savingRepos}
+							title={repo.fixed ? t("bots.repos.fixed", { name: repo.name }) : t("bots.repos.remove", { name: repo.name })}
+							disabled={ops.savingRepos || repo.fixed}
 							onClick={() => {
 								setRemoveError(undefined);
 								void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(setRemoveError);
@@ -126,7 +127,6 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
 					) : (
 						<BotRepoAdder
-							orchestrator={bot.orchestrator}
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
@@ -228,8 +228,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					shadow
-					disabled={ops.updating}
+					disabled={ops.updating || ops.readOnly}
 					onChange={(color) => ops.update({ color })}
 				/>
 				<NameField bot={bot} />
@@ -241,7 +240,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					<BotSessionList />
 				</Section>
 			) : null}
-			<BotReposSection bot={bot} capped />
+			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);
 }
