@@ -244,6 +244,24 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
+		// The worker's own AO review passes on this PR are read at most once. A
+		// failed read shows the body, as for any other reviewer.
+		var own aoReviews
+		ownLoaded := false
+		postedByAO := func(review domain.PullRequestReview) bool {
+			if domain.HasReviewRunMarker(review.Body) {
+				return true
+			}
+			if !ownLoaded {
+				ownLoaded = true
+				var err error
+				if own, _, err = m.aoReviewIDs(ctx, id, o.URL); err != nil {
+					slog.Default().WarnContext(ctx, "lifecycle: list AO review runs for review feedback", "session", id, "err", err)
+				}
+			}
+			return own.matches(review)
+		}
+
 		if hasUnresolvedComments(o.Comments) {
 			comments := unresolvedReviewComments(o.Comments)
 			for _, comment := range comments {
@@ -275,7 +293,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					!contract.IsActionableReview(review.State, review.IsBot, review.Body) {
 					continue
 				}
-				msg := formatReviewChangesRequestedMessage(review)
+				msg := formatReviewChangesRequestedMessage(review, !postedByAO(review))
 				if ident != "your PR" {
 					msg = strings.Replace(msg, "your PR", ident, 1)
 				}
@@ -1090,7 +1108,11 @@ func reviewCommentsSignature(comments []ports.PRCommentObservation) string {
 	return strings.Join(parts, "\x01")
 }
 
-func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string {
+// formatReviewChangesRequestedMessage renders one changes-requested review.
+// withBody is false for a review an AO review pass posted: its required
+// changes are its inline comments, and its summary holds optional suggestions
+// the worker must not take as required work.
+func formatReviewChangesRequestedMessage(review domain.PullRequestReview, withBody bool) string {
 	var msg strings.Builder
 	author := domain.SanitizeControlChars(review.Author)
 	if strings.TrimSpace(author) == "" {
@@ -1104,7 +1126,7 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string
 	if !review.SubmittedAt.IsZero() {
 		fmt.Fprintf(&msg, " Submitted at %s.", providerEventTime(review.SubmittedAt))
 	}
-	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
+	if body := domain.SanitizeControlChars(review.Body); withBody && strings.TrimSpace(body) != "" {
 		fmt.Fprintf(&msg, "\n\nReview body:\n%s", body)
 	}
 	if review.URL != "" {
