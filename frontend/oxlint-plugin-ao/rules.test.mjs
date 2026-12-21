@@ -9,6 +9,7 @@ import { motionTokenMessage } from "./rules/motion-tokens.mjs";
 import { gradientMessage } from "./rules/no-decorative-gradient.mjs";
 import { hoverMotionMessage } from "./rules/no-hover-motion.mjs";
 import { chipAlignOverrideMessage, inlineBaselineAlignMessage } from "./rules/no-misaligned-inline-chip.mjs";
+import { declares, packageOf } from "./rules/no-undeclared-package.mjs";
 import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
 import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
 import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
@@ -114,6 +115,25 @@ describe("ao/require-suppression-reason", () => {
 	});
 });
 
+describe("ao/no-undeclared-package", () => {
+	it.each([
+		["react", "react"],
+		["react-dom/server", "react-dom"],
+		["@scope/name/deep.js", "@scope/name"],
+		["./local", null],
+		["@/components/ui/button", null],
+		["fs/promises", null],
+		["node:fs", null],
+		["virtual:thing", null],
+	])("reads the package of %j", (source, name) => {
+		expect(packageOf(source)).toBe(name);
+	});
+	it("accepts a listed package, its types and the package itself", () => {
+		const manifest = { name: "@ao/app", dependencies: { react: "1" }, devDependencies: { "@types/hast": "1", "@types/scope__name": "1" } };
+		expect(["react", "hast", "@scope/name", "@ao/app", "mdast"].filter((name) => !declares(manifest, name))).toEqual(["mdast"]);
+	});
+});
+
 // The rules only count if Oxlint loads the plugin and runs them on real source.
 describe("the plugin under Oxlint", () => {
 	const frontend = resolve(import.meta.dirname, "..");
@@ -133,14 +153,17 @@ describe("the plugin under Oxlint", () => {
 					"ao/motion-tokens": "error",
 					"ao/no-uppercase-labels": "error",
 					"ao/no-raw-button": "error",
+					"ao/no-undeclared-package": "error",
 					"ao/no-unscoped-has": "error",
 					"ao/require-suppression-reason": "error",
 				},
 			}),
 		);
+		writeFileSync(join(dir, "package.json"), "{}");
 		writeFileSync(
 			join(dir, "fixture.tsx"),
 			[
+				'import { left } from "left-pad";',
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
@@ -180,6 +203,7 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-raw-button)",
+			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
 			"ao(require-suppression-reason)",
