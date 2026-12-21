@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { activityStepLabel, fileBasename, liveStepText, stepTense } from "../../../shared/chat/activity-summary";
 import { urlHost } from "../../../shared/chat/url-host";
+import { stepOutcome } from "./stepOutcome";
 import type { ConversationActivity } from "./types";
 
 function step(kind: ConversationActivity["activityKind"], status: ConversationActivity["status"], detail: ConversationActivity["detail"], summary = ""): ConversationActivity {
@@ -67,5 +68,23 @@ describe("fileBasename", () => {
 		expect(fileBasename("/repo/src/main.ts")).toBe("main.ts");
 		expect(fileBasename("C:\\repo\\src\\main.ts")).toBe("main.ts");
 		expect(fileBasename("src/lib/")).toBe("lib");
+	});
+});
+
+describe("how a step ended", () => {
+	const twoFiles = { files: [{ path: "a.ts", status: "modified" as const, additions: 3, deletions: 1 }, { path: "b.ts", status: "modified" as const, additions: 0, deletions: 0 }] };
+
+	it("keeps an interrupted multi-file edit's outcome", () => {
+		expect(stepOutcome(step("file_change", "cancelled", twoFiles), false)).toEqual({ tone: "stopped", text: "stopped" });
+		expect(stepOutcome(step("file_change", "recovered" as ConversationActivity["status"], twoFiles), false)).toEqual({ tone: "stopped", text: "outcome unknown" });
+		expect(stepOutcome(step("file_change", "failed", twoFiles), true)).toEqual({ tone: "failed", text: "failed" });
+	});
+
+	it("says nothing for an edit that finished fine", () => {
+		expect(stepOutcome(step("file_change", "completed", twoFiles), false)).toBeUndefined();
+	});
+
+	it("names a non-zero exit before anything else", () => {
+		expect(stepOutcome(step("command", "failed", { command: "grep x", exitCode: 1 }), true)).toEqual({ tone: "exit", text: "exit 1" });
 	});
 });

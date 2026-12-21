@@ -565,9 +565,15 @@ describe("state in words", () => {
 		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
 		expect(command).toContain("<StepState activity={activity} failed={failed} />");
 		expect(tool).toContain("<StepState activity={activity} failed={failed} />");
-		expect(state).toContain('if (failed) return <Text style={styles.runFailed}>failed</Text>;');
-		// A non-zero exit is an outcome, not an error: a grep with no match exits 1.
-		expect(state).toContain("if (exit !== undefined) return <Text style={styles.stepExit}>exit {exit}</Text>;");
+		expect(state).toContain('outcome.tone === "exit" ? styles.stepExit : outcome.tone === "failed" ? styles.runFailed : styles.activityStopped');
+	});
+
+	it("shows an edit's line counts beside how it ended, not instead of it", () => {
+		const edit = source.slice(source.indexOf("function FileChangeActivity"), source.indexOf("function FileChangeRow"));
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(edit).toContain("<StepState activity={activity} failed={failed} />");
+		expect(edit).toContain("{files.length > 0 && !stepInProgress(activity) ? <DiffStat");
+		expect(state).not.toContain("DiffStat");
 	});
 
 	it("heads the empty conversation", () => {

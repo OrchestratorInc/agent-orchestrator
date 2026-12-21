@@ -52,7 +52,7 @@ import { userMessageSurfaceStyle } from "./chatChrome";
 import { MenuRowWidthScope, useMenuRowWidth } from "../useMenuRowWidth";
 import { requestPresentation } from "./chatPresentation";
 import { workingElapsedLabel } from "./conversationChrome";
-import { activityStepLabel, groupSimilarActivities, isFailedCall, nonzeroExit, repeatableLabel, runMark, stepFiles, stepInProgress, summarizeSubgroup, type StepFile, type StepLabel } from "../../../shared/chat/activity-summary";
+import { activityStepLabel, groupSimilarActivities, isFailedCall, nonzeroExit, repeatableLabel, runMark, stepFiles, stepInProgress, summarizeSubgroup, type StepLabel } from "../../../shared/chat/activity-summary";
 import { runGlyph, stepGlyph, stepTargetIsCode } from "./stepGlyph";
 import { summarizeAOActions } from "./aoActions";
 import { liveStepText } from "../../../shared/chat/activity-summary";
@@ -146,6 +146,7 @@ import {
 	type ConversationGroup,
 	type PageSeams,
 } from "./timelineModel";
+import { stepOutcome } from "./stepOutcome";
 import { fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userFacingError } from "../connectionError";
@@ -1759,21 +1760,16 @@ function DiffStat({ additions, deletions }: { additions: number; deletions: numb
 }
 
 /**
- * Where a step stands, in words beside its line: a spinner while it runs, "exit 1"
- * for a command that exited non-zero (a grep with no match is not an error),
- * "failed", "outcome unknown", "stopped". A step that finished fine says nothing.
+ * Where a step stands, in words beside its line: a spinner while it runs, then how it
+ * ended (see stepOutcome). A step that finished fine says nothing.
  */
-function StepState({ activity, failed, files }: { activity: ConversationActivity; failed: boolean; files?: readonly StepFile[] }) {
+function StepState({ activity, failed }: { activity: ConversationActivity; failed: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	if (stepInProgress(activity)) return <Spinner size={iconSize.sm} color={t.textTertiary} />;
-	if (files?.length) return <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} />;
-	const exit = nonzeroExit(activity);
-	if (exit !== undefined) return <Text style={styles.stepExit}>exit {exit}</Text>;
-	if (failed) return <Text style={styles.runFailed}>failed</Text>;
-	if ((activity.status as string) === "recovered") return <Text style={styles.activityStopped}>outcome unknown</Text>;
-	if (activity.status === "cancelled") return <Text style={styles.activityStopped}>stopped</Text>;
-	return null;
+	const outcome = stepOutcome(activity, failed);
+	if (!outcome) return null;
+	return <Text style={outcome.tone === "exit" ? styles.stepExit : outcome.tone === "failed" ? styles.runFailed : styles.activityStopped}>{outcome.text}</Text>;
 }
 
 function commandHasBody(activity: ConversationActivity): boolean {
@@ -1901,8 +1897,8 @@ function FileChangeActivity({ activity }: { activity: ConversationActivity }) {
 	return <View style={styles.activityWrap}>
 		<Pressable disabled={!expandable} accessibilityRole={expandable ? "button" : undefined} accessibilityState={expandable ? { expanded: open } : undefined} onPress={() => setOpen((value) => !value)} hitSlop={STEP_ROW_SLOP} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.activityRow, !expandable && styles.activityRowStatic, pressed && feedback.pressed]}>
 			<StepLine activity={activity} step={step} failed={failed} />
-			{single && !stepInProgress(activity) ? <DiffStat additions={single.additions} deletions={single.deletions} /> : null}
-			<StepState activity={activity} failed={failed} files={single ? undefined : files} />
+			{files.length > 0 && !stepInProgress(activity) ? <DiffStat additions={files.reduce((sum, file) => sum + file.additions, 0)} deletions={files.reduce((sum, file) => sum + file.deletions, 0)} /> : null}
+			<StepState activity={activity} failed={failed} />
 			{expandable ? <FoldChevron open={open} color={t.textFaint} size={iconSize.xs} /> : null}
 		</Pressable>
 		{open ? <StepBodyLine>
