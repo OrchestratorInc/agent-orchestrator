@@ -1755,7 +1755,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
 			// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
-			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
+			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path, file.name)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
