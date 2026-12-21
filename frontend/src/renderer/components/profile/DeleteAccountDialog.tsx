@@ -8,6 +8,7 @@ import { CloudCpError, type CloudCpAccountDeletionOrganization, type CloudCpAcco
 import { deleteCloudAccount, getAccountDeletionPreview } from "../../lib/cloud-profile";
 import { useCloudSession } from "../../lib/cloud-session";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 
@@ -30,6 +31,10 @@ function deletionError(error: unknown, t: TFunction): string {
 			return t("profile.delete.rateLimited");
 		case "account_changed":
 			return t("profile.accountChanged");
+		case "reauthentication_required":
+			return t("profile.delete.reauthenticate");
+		case "provider_unavailable":
+			return t("profile.delete.failed");
 	}
 	if (error.status === 404 || error.status === 405 || error.status === 501) return t("profile.delete.unavailable");
 	// Only this answer says nothing was deleted; any other may have lost a deletion that went through.
@@ -56,7 +61,10 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 					</li>
 				) : null}
 				{preview.organizationsLeft.length > 0 ? (
-					<li>{t("profile.delete.itemOrgsLeft", { names: names(preview.organizationsLeft) })}</li>
+					<li>
+						{t("profile.delete.itemOrgsLeft", { names: names(preview.organizationsLeft) })}{" "}
+						{t("profile.delete.itemTeamSessions")}
+					</li>
 				) : null}
 			</ul>
 		</div>
@@ -66,13 +74,14 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 /**
  * Deleting the Cloud account for good: it says what goes, refuses while the
  * account is the only owner of an organization others are in, and asks for
- * the account's email typed back. Once deleted it signs out.
+ * the account's email typed back, after a sign-in in the last few minutes,
+ * which the control plane requires. Once deleted it signs out.
  */
 export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { ready, baseUrl, userId } = useCloudCp();
-	const { signOutAccount } = useCloudSession();
+	const { session, signIn, signOutAccount } = useCloudSession();
 	const inputRef = useRef<HTMLInputElement>(null);
 	// What was typed, and the error shown, belong to one account on one
 	// control plane: another signed in meanwhile starts from nothing.
@@ -86,8 +95,10 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	const setError = (message: string | null) => setShownError(message === null ? null : { scope, message });
 	// The account deleted here, until this app is signed out of it; another
 	// account signed in meanwhile does not see it.
-	const [deletedAccount, setDeletedAccount] = useState<string | null>(null);
-	const deleted = deletedAccount !== null && deletedAccount === userId ? deletedAccount : null;
+	const [deletedAccount, setDeletedAccount] = useState<{ account: string; finishing: boolean } | null>(null);
+	const deleted = deletedAccount !== null && deletedAccount.account === userId ? deletedAccount.account : null;
+	// The control plane refused for want of a recent sign-in.
+	const [refusedFor, setRefusedFor] = useState<string | null>(null);
 
 	const preview = useQuery({
 		queryKey: ["cloud-account-deletion", baseUrl, userId],
@@ -103,9 +114,22 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 		setError(null);
 	}, [open]);
 
+	// A new sign-in (the same account, stored anew) may now delete it.
+	const storedAt = session?.storedAt;
+	const refetchPreview = preview.refetch;
+	const firstStore = useRef(storedAt);
+	useEffect(() => {
+		if (storedAt === firstStore.current) return;
+		firstStore.current = storedAt;
+		setRefusedFor(null);
+		setShownError(null);
+		if (open && ready) void refetchPreview();
+	}, [storedAt, open, ready, refetchPreview]);
+
 	const data = preview.data;
 	const blocked = (data?.blockers.length ?? 0) > 0;
 	const matches = data !== undefined && typed.trim().toLowerCase() === data.confirmation.toLowerCase();
+	const needsSignIn = data?.reauthenticationRequired === true || refusedFor === scope;
 
 	const leave = () => {
 		onOpenChange(false);
@@ -131,17 +155,22 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 				await signOutDeleted(deleted);
 				return;
 			}
-			if (!data || !matches || blocked) return;
+			if (!data || !matches || blocked || needsSignIn) return;
 			const account = userId;
+			let finishing = false;
 			try {
-				await deleteCloudAccount(baseUrl, typed.trim(), { account });
+				finishing = (await deleteCloudAccount(baseUrl, typed.trim(), { account })).status === "finishing";
 			} catch (failure) {
 				if (!(failure instanceof CloudCpError && failure.code === "account_deleted")) throw failure;
 			}
-			setDeletedAccount(account);
+			setDeletedAccount({ account, finishing });
 			await signOutDeleted(account);
 		} catch (failure) {
 			if (failure instanceof CloudCpError && failure.code === "account_deletion_blocked") void preview.refetch();
+			if (failure instanceof CloudCpError && failure.code === "reauthentication_required") {
+				setRefusedFor(scope);
+				return;
+			}
 			setError(deletionError(failure, t));
 		} finally {
 			setBusy(false);
@@ -150,7 +179,11 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 
 	let body;
 	if (deleted) {
-		body = <p role="status" className="text-control leading-5 text-muted-foreground">{t("profile.delete.deleted")}</p>;
+		body = (
+			<p role="status" className="text-control leading-5 text-muted-foreground">
+				{t(deletedAccount?.finishing ? "profile.delete.deletedFinishing" : "profile.delete.deleted")}
+			</p>
+		);
 	} else if (data) {
 		body = (
 			<div className="flex flex-col gap-3">
@@ -159,6 +192,15 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 					<p role="alert" className="text-control leading-5 text-destructive">
 						{t("profile.delete.blocked", { names: names(data.blockers) })}
 					</p>
+				) : needsSignIn ? (
+					<div className="flex flex-col items-start gap-2">
+						<p role="status" className="text-control leading-5 text-muted-foreground">
+							{t("profile.delete.reauthenticate")}
+						</p>
+						<Button variant="outline" size="sm" onClick={() => signIn()}>
+							{t("profile.delete.signInAgain")}
+						</Button>
+					</div>
 				) : (
 					<div className="flex flex-col gap-1.5">
 						<Label htmlFor="delete-account-confirmation">
@@ -199,9 +241,9 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 			confirmLabel={deleted ? t("shell.signOut") : t("profile.delete.confirm")}
 			busy={busy}
 			busyLabel={t("profile.delete.deleting")}
-			confirmDisabled={!deleted && (!matches || blocked)}
+			confirmDisabled={!deleted && (!matches || blocked || needsSignIn)}
 			initialFocus="cancel"
-			initialFocusRef={data && !blocked ? inputRef : undefined}
+			initialFocusRef={data && !blocked && !needsSignIn ? inputRef : undefined}
 			error={error}
 			onConfirm={() => void confirm()}
 			onOpenChange={onOpenChange}

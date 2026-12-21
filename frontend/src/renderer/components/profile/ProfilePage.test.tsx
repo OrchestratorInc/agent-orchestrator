@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 	remove: vi.fn(),
 	deleteAccount: vi.fn(),
 	signOut: vi.fn(),
+	signIn: vi.fn(),
+	storedAt: "2026-12-21T09:00:00.000Z",
 	navigate: vi.fn(),
 	billing: { offering: { selfServeBilling: true }, data: { plan: "pro" } as unknown },
 }));
@@ -29,6 +31,20 @@ function useUserId(): string {
 		mocks.listeners.add(listener);
 		return () => mocks.listeners.delete(listener);
 	}, () => mocks.userId);
+}
+
+function useStoredAt(): string {
+	return useSyncExternalStore((listener) => {
+		mocks.listeners.add(listener);
+		return () => mocks.listeners.delete(listener);
+	}, () => mocks.storedAt);
+}
+
+function signInAgain(storedAt: string) {
+	act(() => {
+		mocks.storedAt = storedAt;
+		for (const listener of mocks.listeners) listener();
+	});
 }
 
 function signInAs(userId: string) {
@@ -42,7 +58,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cloud.example.test", userId: useUserId() }),
 }));
 vi.mock("../../lib/cloud-session", () => ({
-	useCloudSession: () => ({ configured: true, status: "authenticated", session: { user: { id: useUserId(), email: "ada@example.com" } }, signIn: vi.fn(), signOutAccount: mocks.signOut }),
+	useCloudSession: () => ({ configured: true, status: "authenticated", session: { user: { id: useUserId(), email: "ada@example.com" }, storedAt: useStoredAt() }, signIn: mocks.signIn, signOutAccount: mocks.signOut }),
 }));
 vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => mocks.billing,
@@ -183,6 +199,35 @@ describe("ProfilePage", () => {
 		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
 		expect(summary).not.toHaveTextContent("subscriptions of Ada's workspace, Side project");
 		expect(mocks.client.getAccountDeletion).toHaveBeenCalledWith(expect.objectContaining({ account: "user-1" }));
+	});
+
+	it("asks for a fresh sign-in before deleting, then lets the account be deleted", async () => {
+		mocks.client.getAccountDeletion.mockResolvedValue({ ...preview, reauthenticationRequired: true });
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		expect(await within(dialog).findByText("For your security, sign in again before you delete your account.")).toBeVisible();
+		expect(within(dialog).queryByLabelText("Type ada@example.com to confirm")).toBeNull();
+		expect(within(dialog).getByRole("button", { name: "Delete account" })).toBeDisabled();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Sign in again" }));
+		expect(mocks.signIn).toHaveBeenCalledTimes(1);
+
+		mocks.client.getAccountDeletion.mockResolvedValue({ ...preview, reauthenticationRequired: false });
+		signInAgain("2026-12-21T09:30:00.000Z");
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		expect(within(dialog).getByRole("button", { name: "Delete account" })).toBeEnabled();
+	});
+
+	it("asks for a fresh sign-in when the control plane refuses for want of one", async () => {
+		mocks.deleteAccount.mockRejectedValueOnce(new CloudCpError("Sign in again", { status: 403, code: "reauthentication_required" }));
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		expect(await within(dialog).findByRole("button", { name: "Sign in again" })).toBeVisible();
+		expect(within(dialog).getByRole("button", { name: "Delete account" })).toBeDisabled();
+		expect(mocks.signOut).not.toHaveBeenCalled();
 	});
 
 	it("asks for the email again when another account with the same email signs in", async () => {

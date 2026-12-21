@@ -2221,6 +2221,11 @@ export interface CloudCpDataRetention {
 	options: number[];
 	/** When the user last chose the period; null while they never chose one. */
 	updatedAt: string | null;
+	/**
+	 * False while the deployment only records what retention would remove and
+	 * removes nothing. Absent from a control plane that does not say.
+	 */
+	enforced?: boolean;
 }
 
 /** PUT /me/default-interface: the user's current default worker session interface. */
@@ -2284,6 +2289,11 @@ export interface CloudCpAccountDeletionPreview {
 	blockers: CloudCpAccountDeletionOrganization[];
 	sessions: number;
 	personalSkills: number;
+	/**
+	 * True until the person has signed in within the last few minutes, which
+	 * deleting requires. Absent from a control plane that does not require it.
+	 */
+	reauthenticationRequired?: boolean;
 }
 
 /** POST /me/deletion's answer: deleted, or deleted with cleanup still running. */

@@ -115,10 +115,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description What deleting the caller's account would do, changing nothing: the organizations deleted with it (those only the caller belongs to, their subscription canceled), the ones the caller leaves (the organization keeps its projects and sessions, and the caller's seat is released), how many of the caller's sessions lose their content, and what blocks the deletion. A service key cannot read it (403). */
+        /** @description What deleting the caller's account would do, changing nothing: the organizations deleted with it (those only the caller belongs to, their subscription canceled), the ones the caller leaves (the organization keeps its projects and sessions, and the caller's seat is released), how many of the caller's sessions lose their content, what blocks the deletion, and whether the caller must sign in again first. A service key cannot read it (403). */
         get: operations["getAccountDeletion"];
         put?: never;
-        /** @description Deletes the caller's account for good, once confirmation is the account's email (getAccountDeletion's confirmation, compared without case). When an organization it deletes has a paid subscription and the deployment has no billing to cancel it, nothing is deleted (account_deletion_incomplete). Otherwise, at once and together: every session the caller started (a child session an orchestrator started counts as the orchestrator's creator's) is ended and its artifacts and attachments deleted; the organizations only the caller belongs to are disabled, their subscriptions marked canceled; the caller leaves every other organization and team, where the automations that run as the caller are disabled and the caller's issue intake, custom models and their keys, and repository capabilities are deleted or revoked; the caller's personal skills, agent and provider connections, service keys, push devices, remote hosts, artifact shares and pending invitations are deleted or revoked; and the account is anonymized, so no token of it is accepted again. The rest finishes in the background and is retried until done: canceling those subscriptions at Stripe, the content of those sessions (as at the end of a data retention period), the stored pictures and skills (every object under the account's own prefix), the caller's GitHub authorization (revoked at GitHub, then the connection deleted), and the account at the sign-in provider. Every deletion is written to the audit log of each organization it touches. A caller that already deleted their account is signed out (401), so a retry after a lost answer does not delete twice. A service key cannot delete an account (403). Rate limited per account (429 rate_limited, Retry-After). */
+        /** @description Deletes the caller's account for good, once confirmation is the account's email (getAccountDeletion's confirmation, compared without case) and the caller signed in, entering their credentials, within the last 10 minutes: a token alone, however it was refreshed, is not enough (403 reauthentication_required). When an organization it deletes has a paid subscription and the deployment has no billing to cancel it, nothing is deleted (409 account_deletion_incomplete). Otherwise, at once and together: every session the caller started (a child session an orchestrator started counts as the orchestrator's creator's) is ended and its artifacts and attachments deleted, and no one can restore or fork it again; in each organization only the caller belongs to, every project is deleted and the organization is renamed and disabled, its subscription marked canceled; the caller leaves every other organization and team, where the automations that run as the caller are disabled and the caller's issue intake, custom models and their keys, and repository capabilities are deleted or revoked; the caller's personal skills, agent and provider connections, service keys and push devices are deleted, the invitations to them are revoked and no longer name their email; and the account is anonymized, so no token of it is accepted again. The rest finishes in the background and is retried until done: canceling those subscriptions at Stripe, the content of those sessions (as at the end of a data retention period), the caller's artifact shares and remote hosts (revoked) and stored pictures and skills (every object under the account's own prefix), the caller's GitHub authorization (revoked at GitHub, then the connection deleted), the organizations deleted with it (their stored files, their Stripe customer, their WorkOS organization, then their content keys, so nothing they sealed opens again), and the account at the sign-in provider. Every deletion is written to the audit log of each organization it touches. A caller that already deleted their account is signed out (401), so a retry after a lost answer does not delete twice. A service key cannot delete an account (403). Rate limited per account (429 rate_limited, Retry-After). */
         post: operations["deleteAccount"];
         delete?: never;
         options?: never;
@@ -5834,6 +5834,8 @@ export interface components {
             options: number[];
             /** @description When the caller last chose the period, going back to the default included; null while they have never chosen one. */
             updatedAt: string | null;
+            /** @description False while this deployment only records what retention would remove and removes nothing yet; content is then kept past the period. Absent from control planes that do not say, which enforce it. */
+            enforced?: boolean;
         };
         /** @description The caller's profile. */
         Profile: {
@@ -5898,6 +5900,8 @@ export interface components {
             sessions: number;
             /** @description The caller's personal skills, deleted. */
             personalSkills: number;
+            /** @description True until the caller has signed in, entering their credentials, within the last 10 minutes, which deleteAccount requires (403 reauthentication_required). Absent from control planes that do not require it. */
+            reauthenticationRequired?: boolean;
         };
         DeleteAccountInput: {
             /** @description The account's email, as getAccountDeletion's confirmation gives it. */
@@ -11968,7 +11972,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description account_deletion_blocked. The caller is the only owner of an organization other people belong to; details.organizations names them. Make someone else an owner, or remove the other members, first. */
+            /** @description reauthentication_required. The caller has not signed in within the last details.maxAgeSeconds seconds; they sign in again, then send the request again. forbidden for a service key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description account_deletion_blocked. The caller is the only owner of an organization other people belong to; details.organizations names them. Make someone else an owner, or remove the other members, first. account_deletion_incomplete. An organization it would delete has a paid subscription and billing is off here, so it could not be canceled; nothing was deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11986,7 +11999,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description account_deletion_incomplete. An organization it would delete has a paid subscription and billing is off here, or the deletion could not be saved; nothing was deleted, and the request can be sent again. */
+            /** @description account_deletion_incomplete. The deletion could not be saved; nothing was deleted, and the request can be sent again. provider_unavailable. When the caller signed in could not be checked; nothing was deleted. */
             503: {
                 headers: {
                     [name: string]: unknown;

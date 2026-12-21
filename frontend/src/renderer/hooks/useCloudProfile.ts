@@ -39,7 +39,8 @@ export function useCloudProfile(enabled = true): CloudProfile {
 		queryKey: key,
 		enabled: expected,
 		retry: false,
-		staleTime: 60_000,
+		// A control plane without profiles (null) is not asked again.
+		staleTime: (query) => (query.state.data === null ? Infinity : 60_000),
 		queryFn: async ({ signal }) => {
 			try {
 				const profile = await client.getProfile({ signal });
