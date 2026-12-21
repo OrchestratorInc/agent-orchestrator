@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func (r *outcomeRig) setDigest(on bool) {
@@ -77,7 +78,7 @@ func TestDigestOffHeldTellSurvivesARestart(t *testing.T) {
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Title != "B needs you." || len(r.pendingDigestTexts()) != 0 {
+	if len(r.notes) != 1 || r.notes[0].Text != "B needs you." || len(r.pendingDigestTexts()) != 0 {
 		t.Fatalf("after restart: notes %+v, pending %v", r.notes, r.pendingDigestTexts())
 	}
 }
@@ -140,7 +141,7 @@ func TestHeldRoutineTellKeepsItsResultAcrossARestart(t *testing.T) {
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 	r.tick(r.h)
 	r.tick(r.h)
-	if len(r.notes) != 1 || r.notes[0].Title != "Brief is in." || r.notes[0].Body != "PR #9107 for #3687 is failing CI." {
+	if len(r.notes) != 1 || r.notes[0].Text != "Brief is in." || r.notes[0].Detail != "PR #9107 for #3687 is failing CI." {
 		t.Fatalf("after restart: notes %+v, want the headline with the routine's result under it once", r.notes)
 	}
 }
@@ -169,7 +170,7 @@ func TestHeldRoutineTellIsNotSwallowedByTheDigest(t *testing.T) {
 		r.now = r.now.Add(domain.TellQuietWindow + time.Second)
 		r.tick(r.h)
 		r.tick(r.h)
-		if len(r.notes) != 1 || r.notes[0].Title != "Brief is in." || r.notes[0].Body != "PR #9107 for #3687 is failing CI." {
+		if len(r.notes) != 1 || r.notes[0].Text != "Brief is in." || r.notes[0].Detail != "PR #9107 for #3687 is failing CI." {
 			t.Fatalf("restart %v: notes %+v, want the headline with the routine's result under it once", restart, r.notes)
 		}
 		for _, d := range r.digests() {
@@ -207,8 +208,12 @@ func TestOrphanedHeldTellWaitsWhileTheUserWrites(t *testing.T) {
 		t.Fatalf("sent while the user writes: %+v", r.notes)
 	}
 	r.now = r.now.Add(domain.TellQuietWindow + time.Second)
+	r.recordErr = errors.New("chat write failed")
+	if err := r.h.Tick(r.ctx); err == nil || len(r.notes) != 0 || len(r.pendingDigestTexts()) != 1 {
+		t.Fatalf("failed chat write: err %v, notes %+v, pending %v, want the tell still pending", err, r.notes, r.pendingDigestTexts())
+	}
 	r.tick(r.h)
-	if len(r.notes) != 1 {
+	if len(r.notes) != 1 || len(r.pendingDigestTexts()) != 0 {
 		t.Fatalf("after the user stopped: notes %+v, want the tell", r.notes)
 	}
 }

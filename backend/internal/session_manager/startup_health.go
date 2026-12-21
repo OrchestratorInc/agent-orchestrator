@@ -19,9 +19,6 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.NeedsImportResume() {
 		return nil
 	}
-	if m.isBotSession(rec) {
-		return m.checkBotSessionHealth(ctx, rec)
-	}
 	if rec.BorrowsWorkspace() {
 		return m.checkSubagentHealth(ctx, rec)
 	}
@@ -54,7 +51,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
-			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+			workspaceInfo(rec), false, true, "")
 		if rec.Kind == domain.KindOrchestrator &&
 			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
 			return m.relaunchChangedOrchestrator(ctx, rec)

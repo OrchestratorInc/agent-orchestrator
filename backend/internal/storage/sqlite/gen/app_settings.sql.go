@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, standalone_default FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -35,12 +35,13 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.LimitHistory,
 		&i.CommitAttribution,
 		&i.SkillSharing,
-		&i.BotsExperience,
 		&i.Canvas,
 		&i.ClaudeInChrome,
 		&i.ArchiveOnMerge,
 		&i.OrchestratorMode,
 		&i.NotificationsRevamp,
+		&i.OrchestratorNeedsYouNotifications,
+		&i.OrchestratorRoutineNotifications,
 		&i.StandaloneDefault,
 	)
 	return i, err
@@ -99,20 +100,6 @@ type SetArchiveOnMergeParams struct {
 
 func (q *Queries) SetArchiveOnMerge(ctx context.Context, arg SetArchiveOnMergeParams) error {
 	_, err := q.db.ExecContext(ctx, setArchiveOnMerge, arg.ArchiveOnMerge, arg.UpdatedAt)
-	return err
-}
-
-const setBotsExperience = `-- name: SetBotsExperience :exec
-UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1
-`
-
-type SetBotsExperienceParams struct {
-	BotsExperience bool
-	UpdatedAt      time.Time
-}
-
-func (q *Queries) SetBotsExperience(ctx context.Context, arg SetBotsExperienceParams) error {
-	_, err := q.db.ExecContext(ctx, setBotsExperience, arg.BotsExperience, arg.UpdatedAt)
 	return err
 }
 
@@ -243,6 +230,23 @@ type SetOrchestratorModeParams struct {
 
 func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorModeParams) error {
 	_, err := q.db.ExecContext(ctx, setOrchestratorMode, arg.OrchestratorMode, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorNotifications = `-- name: SetOrchestratorNotifications :exec
+UPDATE app_settings
+SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
+WHERE id = 1
+`
+
+type SetOrchestratorNotificationsParams struct {
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
+	UpdatedAt                         time.Time
+}
+
+func (q *Queries) SetOrchestratorNotifications(ctx context.Context, arg SetOrchestratorNotificationsParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorNotifications, arg.OrchestratorNeedsYouNotifications, arg.OrchestratorRoutineNotifications, arg.UpdatedAt)
 	return err
 }
 

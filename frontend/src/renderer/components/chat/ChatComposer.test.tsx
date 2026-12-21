@@ -41,6 +41,7 @@ import {
 	placeLexicalCaret,
 	placeLexicalCaretAtEnd,
 	placeLexicalCaretInLine,
+	selectFirstLineText,
 	typeAndPressInLexicalEditor,
 	typeInLexicalEditor,
 	clearLexicalEditor,
@@ -187,7 +188,7 @@ describe("send key preference", () => {
 		await userEvent.keyboard(`{${modifier}>}{Enter}{/${modifier}}`);
 
 		expect(onSend).not.toHaveBeenCalled();
-		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review");
+		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("Review");
 	});
 
 	it("accepts a next-message suggestion with Tab and sends it with Cmd+Enter in newline mode", async () => {
@@ -2461,10 +2462,9 @@ describe("slash commands", () => {
 		await typeInComposer(field, "/rev");
 		const options = screen.getAllByRole("option");
 		expect(options).toHaveLength(3);
-		// The prefix match leads; the mid-name match follows; Orchestrator's Review feature comes last.
-		expect(options[0]?.textContent).toMatch(/^ReviewLook it over/);
-		expect(options[1]?.textContent).toMatch(/^Code Review/);
-		expect(options[2]?.textContent).toMatch(/^Review.*pull request/);
+		expect(options[0]?.textContent).toMatch(/^Review.*pull request/);
+		expect(options[1]?.textContent).toMatch(/^ReviewLook it over/);
+		expect(options[2]?.textContent).toMatch(/^Code Review/);
 	});
 
 	// The whole point of gating on the provider's answer: with nothing to offer,
@@ -2595,10 +2595,10 @@ describe("slash commands", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(()=>expect(onSend).toHaveBeenCalledWith(expect.stringContaining("/btw explain this")));
 	});
-	it("inserts the highlighted skill on Enter instead of sending", async () => {
+	it("can still select the same-named skill below the built-in", async () => {
 		const { onSend, field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
-		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard("{ArrowDown}{Enter}");
 
 		expect(onSend).not.toHaveBeenCalled();
 		const token = field.querySelector('[data-composer-token="skill"]');
@@ -2617,7 +2617,7 @@ describe("slash commands", () => {
 
 		expect(onSend).not.toHaveBeenCalled();
 		await waitFor(() => {
-			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/review");
+			expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("Review");
 		});
 		expect(field.querySelectorAll('[data-composer-token="skill"]')).toHaveLength(1);
 	});
@@ -2686,17 +2686,29 @@ describe("slash commands", () => {
 
 	it("does not duplicate existing whitespace after an accepted completion", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
-		await typeInComposer(field, "/rev x");
+		await typeInComposer(field, "/shi x");
 		await placeLexicalCaret(field, 4);
 		await userEvent.keyboard("{Enter}");
 
-		expect(composerWireText(field)).toBe("/review x");
+		expect(composerWireText(field)).toBe("/ship x");
+	});
+
+	it("keeps /review selectable and sends the built-in instruction by default", async () => {
+		const { onSend, field } = renderComposer({
+			skills: [...SKILLS, { name: "rev", displayName: "rev", source: "user" }],
+		});
+		await typeInComposer(field, "/rev");
+		await typeInComposer(field, "iew");
+		expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+		await userEvent.keyboard("{Enter}{Enter}");
+
+		expect(onSend).toHaveBeenCalledWith("Start Orchestrator's built-in review of this session's pull request.");
 	});
 
 	it("sends a skill chip as its plain slash command", async () => {
 		const { onSend, field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
-		await userEvent.keyboard("{Enter}{Enter}");
+		await userEvent.keyboard("{ArrowDown}{Enter}{Enter}");
 
 		expect(onSend).toHaveBeenCalledWith("/review");
 	});
@@ -3082,6 +3094,35 @@ describe("attachments", () => {
 		await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
 		expect(field.querySelector('[data-composer-token="image"]')).toBeNull();
 		expect(field.textContent).toBe("");
+	});
+
+	it("attaches clipboard-history image items without dropping their accompanying text", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		const image = png("history.png");
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				items: [{ kind: "file", type: "image/png", getAsFile: () => image }],
+				getData: (type: string) => type === "text/plain" ? "inspect this" : "",
+			},
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledWith(
+			[expect.objectContaining({ name: "history.png", mimeType: "image/png" })],
+			expect.anything(),
+		));
+		await waitFor(() => expect(composerWireText(field)).toContain("inspect this"));
+	});
+
+	it("keeps the selected draft text when an image is attached", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/attachment-a.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage });
+		await typeInComposer(field, "keep this draft");
+		await selectFirstLineText(field);
+		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull());
+		expect(composerWireText(field)).toContain("keep this draft");
 	});
 
 	it("places a pasted image inline at the caret and drops it with its attachment", async () => {

@@ -69,7 +69,7 @@ func titleForIntent(intent Intent) string {
 func bodyForIntent(intent Intent) string {
 	switch intent.Type {
 	case domain.NotificationNeedsInput:
-		return "Your agent is waiting on you to continue."
+		return cmp.Or(strings.TrimSpace(intent.Body), "Your agent is waiting on you to continue.")
 	case domain.NotificationReadyToMerge:
 		if session := sessionLabel(intent); session != "session" {
 			return fmt.Sprintf("PR from session %s is ready to merge. CI passed with no blocking review feedback.", session)

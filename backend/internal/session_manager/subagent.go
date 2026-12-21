@@ -56,8 +56,6 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	switch {
 	case !found || parent.IsTerminated:
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
-	case m.isBotSession(parent):
-		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
 	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
 	}
@@ -175,7 +173,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
 	bg = carrySpawnTrace(ctx, bg)
-	done, _ := m.registerBotStart(id, cancel)
+	done, _ := m.registerAsyncChatStart(id, cancel)
 	handedOff = true
 	launch := subagentLaunch{cfg: cfg, project: project, record: rec, systemPrompt: systemPrompt}
 	m.runInBackground(func() {
@@ -189,6 +187,24 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil
+}
+
+func (m *Manager) registerAsyncChatStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	defer m.asyncChatSpawnsMu.Unlock()
+	if _, running := m.asyncChatSpawns[id]; running {
+		return func() {}, false
+	}
+	m.asyncChatSpawns[id] = run
+	return func() {
+		m.asyncChatSpawnsMu.Lock()
+		if m.asyncChatSpawns[id] == run {
+			delete(m.asyncChatSpawns, id)
+		}
+		close(run.done)
+		m.asyncChatSpawnsMu.Unlock()
+	}, true
 }
 
 func subagentName(prompt string) string {
@@ -298,6 +314,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	var commitErr error
+	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, ws.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProjectID:               in.record.ProjectID,
@@ -321,6 +338,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -333,6 +351,9 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 				ctx, id, metadata, started.Conversation, started.ProviderBoundary,
 				started.CommitProviderHistory, nil, started.LiveReconnect)
 			commitErr = err
+			if commitErr == nil && !started.LiveReconnect {
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
+			}
 			return ChatControllerCommit{
 				Conversation: conversation,
 				ControllerOwner: chatControllerOwner(
@@ -394,6 +415,7 @@ func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch,
 func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
 	hooks := ports.WorkspaceHookConfig{
 		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
+		ChatMode: !in.record.BorrowsWorkspace(),
 	}
 	// Cursor keeps one instructions file per folder, which would replace the owner's; its Chat driver passes them itself.
 	if in.cfg.Harness != domain.HarnessCursor {
@@ -430,7 +452,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 		ws.Branch = ""
 	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
-		generation, domain.SessionInterfaceTransitionHistoryStrict, awake...)
+		generation, awake...)
 }
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {

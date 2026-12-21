@@ -263,7 +263,6 @@ type SerializedComposerTokenNode = Spread<
 	SerializedLexicalNode
 >;
 
-const COMPOSER_TEXT = "px-[7px] py-1 text-body! leading-6";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
@@ -693,6 +692,19 @@ function $selectionLineContext(selection: RangeSelection): { beforeInLine: strin
 	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
 }
 
+function $afterSelectionStartsWithSpace(selection: RangeSelection): boolean {
+	const end = selection.isBackward() ? selection.anchor : selection.focus;
+	const node = end.getNode();
+	let nextText = "";
+	if (end.type === "text" && $isTextNode(node)) {
+		nextText = node.getTextContent().slice(end.offset);
+		if (!nextText) nextText = node.getNextSibling()?.getTextContent() ?? "";
+	} else if ($isElementNode(node)) {
+		nextText = node.getChildAtIndex(end.offset)?.getTextContent() ?? "";
+	}
+	return /^[ \t]/.test(nextText);
+}
+
 function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
@@ -789,6 +801,14 @@ function $reserveImages(): string | undefined {
 	if (!$isRangeSelection(selection)) {
 		// A drop or the file picker can leave no selection; the end is the natural place.
 		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return undefined;
+	if (!selection.isCollapsed()) {
+		const { focus } = selection;
+		const node = focus.getNode();
+		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
+		else $getRoot().selectEnd();
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
@@ -1116,9 +1136,18 @@ const EditorBridge = forwardRef<
 		}
 		if (!hasLink) return false;
 
+		const lastNode = nodes[nodes.length - 1];
+		const trailingChip = lastNode instanceof ComposerTokenNode ? lastNode : undefined;
+		const spaceAfter = Boolean(trailingChip && $afterSelectionStartsWithSpace(selection));
+		if (trailingChip && !spaceAfter) nodes.push($createTextNode(" "));
+
 		event.preventDefault();
 		$addUpdateTag(HISTORY_PUSH_TAG);
 		selection.insertNodes(nodes);
+		if (trailingChip && spaceAfter) {
+			const next = trailingChip.getNextSibling();
+			if ($isTextNode(next) && /^[ \t]/.test(next.getTextContent())) next.select(1, 1);
+		}
 		return true;
 	}, COMMAND_PRIORITY_LOW), [editor]);
 
@@ -1672,10 +1701,11 @@ export const ComposerEditor = forwardRef<
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
+	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				COMPOSER_TEXT,
+				composerText,
 				"text-muted-foreground",
 				suggestion
 					? cn("whitespace-pre-wrap break-words", restingHeight)
@@ -1691,7 +1721,7 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -1726,7 +1756,7 @@ export const ComposerEditor = forwardRef<
 							className={cn(
 								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
 								restingHeight,
-								COMPOSER_TEXT,
+								composerText,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								dictating && "caret-transparent",

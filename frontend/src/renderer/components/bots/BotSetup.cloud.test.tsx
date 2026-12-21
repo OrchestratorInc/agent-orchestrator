@@ -10,7 +10,7 @@ const { saveRepos, sources } = vi.hoisted(() => ({
 	sources: { current: {} as Record<string, unknown> },
 }));
 
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: [] }) }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: [] }), useRemoteHostWorkspacesQuery: () => ({ data: undefined }) }));
 vi.mock("./BotRepoAdder", () => ({ useBotRepoAdding: () => ({ openFolder: vi.fn(), openClone: vi.fn(), elements: null }) }));
 vi.mock("./bot-ops", () => ({
 	useBotOps: () => ({ repoKind: "github", cloudOrgId: "org-1", saveRepos, savingRepos: false, recentRepos: [] }),

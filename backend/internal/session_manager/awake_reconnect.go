@@ -40,9 +40,6 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	defer release()
-	if m.isBotSession(rec) {
-		return m.reconnectBot(ctx, "awake reconnect", rec, &target)
-	}
 	if rec.BorrowsWorkspace() {
 		_, err := m.resumeSubagent(ctx, "awake reconnect", rec, false, true, "", target)
 		return err
@@ -51,6 +48,6 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 	if err != nil {
 		return err
 	}
-	_, err = m.resumeChatController(ctx, "awake reconnect", rec, project, workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict, target)
+	_, err = m.resumeChatController(ctx, "awake reconnect", rec, project, workspaceInfo(rec), false, true, "", target)
 	return err
 }
