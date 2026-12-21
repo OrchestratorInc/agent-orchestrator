@@ -99,7 +99,7 @@ import { TurnArtifactsContext, useTurnArtifactSourceFor } from "./TurnArtifacts"
 import { TurnRecoveryContext, type TurnRecovery } from "./UsageLimitNotice";
 import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
-import { sessionLink } from "./automationMessages";
+import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
@@ -745,6 +745,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const target = sessionLink(url);
 		if (target) {
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: currentHostId } });
+			return;
+		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: currentHostId } });
 			return;
 		}
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);

@@ -13,7 +13,11 @@ import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgen
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: unavailableGet }) }));
-vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }) }));
+const ensureReadiness = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: () => ({ data: { agents: readiness.agents } }),
+	useEnsureAgentReadiness: (options: unknown) => { ensureReadiness(options); return true; },
+}));
 const hostSettings = vi.hoisted(() => ({ value: undefined as { chatHarnesses: string[] } | undefined }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: hostSettings.value }) }));
 const cloudModels = vi.hoisted(() => vi.fn());
@@ -81,6 +85,7 @@ describe("AgentModelPicker", () => {
 	beforeEach(() => {
 		useUiStore.setState({ developerMode: false });
 		unavailableGet.mockReset().mockResolvedValue({ data: { agents: [] }, error: undefined });
+		ensureReadiness.mockReset();
 		readiness.agents = [];
 		hostSettings.value = undefined;
 		window.localStorage.clear();
@@ -769,6 +774,20 @@ describe("AgentModelPicker", () => {
 		await vi.waitFor(() => expect(rail.queryByRole("radio", { name: /^Hermes/ })).not.toBeInTheDocument());
 		expect(rail.getAllByRole("radio").map((radio) => radio.getAttribute("aria-label") ?? radio.textContent))
 			.toEqual(["Claude Code", "Codex", "AGY", "Grok"]);
+	});
+
+	it("checks the agents it has not checked yet when the menu opens", async () => {
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "kimi"] };
+		readiness.agents = [
+			agentReadiness("claude-code", "Claude Code"),
+			agentReadiness("codex", "Codex"),
+			agentReadiness("kimi", "Kimi", { authentication: "unknown" }),
+		] satisfies AgentReadinessSnapshot[];
+		const user = userEvent.setup();
+		open();
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: false }));
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(ensureReadiness).toHaveBeenLastCalledWith(expect.objectContaining({ agentIds: ["kimi"], enabled: true }));
 	});
 
 	it("hides agents that are not installed or signed in", async () => {

@@ -8,7 +8,7 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
-import { applyConversationRows, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, conversationRowsHave, forgetRemoteConversationRereads, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce, remoteConversationReading, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
+import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, conversationRowsHave, forgetRemoteConversationRereads, LOCAL_INITIAL_PAGE_SIZE, type LiveChatDelta, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce, remoteConversationReading, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -110,6 +110,26 @@ function listedWorkspaceIds(data: unknown): { projects: Set<string>; sessions: S
 	return { projects, sessions };
 }
 
+function isLiveChatDelta(value: unknown): value is LiveChatDelta {
+	if (typeof value !== "object" || value === null) return false;
+	const v = value as Record<string, unknown>;
+	return (
+		typeof v.sessionId === "string" &&
+		v.sessionId.length > 0 &&
+		typeof v.conversationId === "string" &&
+		v.conversationId.length > 0 &&
+		typeof v.messageId === "string" &&
+		v.messageId.length > 0 &&
+		typeof v.sequence === "number" &&
+		typeof v.revision === "number" &&
+		typeof v.delta === "string" &&
+		typeof v.streaming === "boolean" &&
+		typeof v.createdAt === "string" &&
+		(v.branchId === undefined || typeof v.branchId === "string") &&
+		(v.turnId === undefined || typeof v.turnId === "string")
+	);
+}
+
 /**
  * Wires live server state into the TanStack Query cache. Three sources feed it:
  *   - daemon lifecycle over Electron IPC (coming up/down changes session availability)
@@ -124,6 +144,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 		connect() {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+			let conversationRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
 			const pendingTurnSettingsSessions = new Set<string>();
 			const pendingTaskSessions = new Set<string>();
@@ -291,7 +312,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let localPlanTimer: ReturnType<typeof setTimeout> | undefined;
 			const followedLocalChats = () => followedChats(conversationQueryRoot, localClosedAt);
 			const localEventsUrl = (streamUrl: string, after: string, chats: string[]) => {
-				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(LOCAL_INITIAL_PAGE_SIZE), outputLimit: String(OUTPUT_LIMIT) });
+				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(LOCAL_INITIAL_PAGE_SIZE), outputLimit: String(OUTPUT_LIMIT), deltas: "1" });
 				if (chats.length) query.set("chatSessions", chats.join(","));
 				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId) ?? []);
 				if (have.length) query.set("chatHave", have.join(","));
@@ -647,12 +668,37 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// The scheduled flush body. Extracted so a leading-edge event can run
 			// it immediately without waiting out a full window.
 			let lastFlushAt = Number.NEGATIVE_INFINITY;
+			let lastConversationFlushAt = Number.NEGATIVE_INFINITY;
+			const flushPendingConversations = () => {
+				if (pendingConversationSessions.size === 0) return;
+				notifyManager.batch(() => {
+					for (const sessionId of pendingConversationSessions) {
+						refreshLocalChat(sessionId);
+					}
+					pendingConversationSessions.clear();
+				});
+			};
+			const scheduleConversationFlush = () => {
+				if (conversationRefreshTimer !== undefined || pendingConversationSessions.size === 0) return;
+				const sinceLastFlush = Date.now() - lastConversationFlushAt;
+				if (sinceLastFlush >= INVALIDATE_WINDOW_MS) {
+					lastConversationFlushAt = Date.now();
+					flushPendingConversations();
+					return;
+				}
+				conversationRefreshTimer = setTimeout(() => {
+					conversationRefreshTimer = undefined;
+					lastConversationFlushAt = Date.now();
+					flushPendingConversations();
+				}, INVALIDATE_WINDOW_MS - sinceLastFlush);
+			};
 			const flushPending = () => {
 				notifyManager.batch(() => {
 					if (allConversationsInvalidationPending) {
 						invalidate(conversationQueryRoot);
 						invalidate(reviewerConversationQueryRoot);
 						allConversationsInvalidationPending = false;
+						pendingConversationSessions.clear();
 					}
 					if (backgroundMembershipInvalidationPending) {
 						invalidate(backgroundTasksQueryRoot);
@@ -698,10 +744,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 						pendingEditorHandoffSessions.clear();
 					}
-					for (const sessionId of pendingConversationSessions) {
-						refreshLocalChat(sessionId);
-					}
-					pendingConversationSessions.clear();
 					for (const sessionId of pendingTurnSettingsSessions) {
 						if (readConversationConfigOptionsNow(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
 					}
@@ -775,12 +817,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
 				if (event === undefined) {
-					// A lifecycle refresh -- reconnect, daemon status change, base-URL change --
-					// carries no event, so we cannot know which conversations moved. Normally the
-					// replay that follows tells us, but when the event log has been truncated the
-					// daemon starts us at head and no CDC arrives at all. EventSource cannot read
-					// the header reporting that clamp, so refresh every conversation instead of
-					// leaving an open chat frozen on its pre-gap snapshot.
+					clearLiveChatDeltas(queryClient);
 					allConversationsInvalidationPending = true;
 					allEditorHandoffsInvalidationPending = true;
 					allEventScopedCachesInvalidationPending = true;
@@ -793,6 +830,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							payload?: unknown;
 						};
 						if (decoded.type === "session_created" || decoded.type === "session_deleted") backgroundMembershipInvalidationPending = true;
+						if (decoded.type === "session_deleted" && typeof decoded.sessionId === "string" && decoded.sessionId) {
+							clearLiveChatDeltas(queryClient, decoded.sessionId);
+						}
 						// The SSE endpoint sends the complete durable CDC event. Routing
 						// fields such as sessionId live on that envelope, while trigger-built
 						// details such as conversationId live inside its payload. Do not
@@ -931,7 +971,22 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
 					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
 				}
-				scheduleFlush();
+				const hasGeneralPending =
+					allConversationsInvalidationPending ||
+					backgroundMembershipInvalidationPending ||
+					pendingTaskSessions.size > 0 ||
+					shellTerminalsInvalidationPending ||
+					workspaceInvalidationPending ||
+					allEventScopedCachesInvalidationPending ||
+					allEditorHandoffsInvalidationPending ||
+					pendingEditorHandoffSessions.size > 0 ||
+					pendingTurnSettingsSessions.size > 0 ||
+					pendingReviewSessions.size > 0 ||
+					pendingReviewerConversations.size > 0 ||
+					pendingInterfaceTransitionSessions.size > 0 ||
+					pendingModelCatalogScopes.size > 0;
+				if (hasGeneralPending) scheduleFlush();
+				if (pendingConversationSessions.size > 0) scheduleConversationFlush();
 			};
 
 			// Kept artifacts change when a session or project leaves the list, or a
@@ -940,7 +995,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// leaves takes its sessions' PR summaries too.
 			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
 			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
-				if (disposed || cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				if (disposed) return;
+				if (
+					cacheEvent.type === "removed" &&
+					cacheEvent.query.queryKey.length === 2 &&
+					cacheEvent.query.queryKey[0] === conversationQueryRoot[0] &&
+					typeof cacheEvent.query.queryKey[1] === "string"
+				) {
+					clearLiveChatDeltas(queryClient, cacheEvent.query.queryKey[1]);
+					return;
+				}
+				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
 				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
 				const previous = listed;
 				listed = listedWorkspaceIds(cacheEvent.query.state.data);
@@ -965,7 +1030,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 					}
 				}
-				if (projectLeft || projectArrived || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
+				let sessionLeft = false;
+				for (const id of previous.sessions) {
+					if (!next.sessions.has(id)) {
+						sessionLeft = true;
+						clearLiveChatDeltas(queryClient, id);
+					}
+				}
+				if (projectLeft || projectArrived || sessionLeft) invalidate(keptArtifactsQueryKey);
 			});
 
 			// Consecutive scheduled rebuilds since the stream last opened. Paces
@@ -1026,7 +1098,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// other daemon ignores the extra parameters.
 					const stream: LocalStream = { requested: useCursor ? followedLocalChats() : [], sawFirst: false };
 					localStream = stream;
-					source = new EventSource(useCursor ? localEventsUrl(streamUrl, planned ? resumeAfter : "latest", stream.requested) : streamUrl);
+					source = new EventSource(useCursor ? localEventsUrl(streamUrl, planned ? resumeAfter : "latest", stream.requested) : `${streamUrl}?deltas=1`);
 					const connectedSource = source;
 					let opened = false;
 					const sawFrame = (event?: Event) => {
@@ -1065,7 +1137,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						if (planned) connectedSource.close();
 						if (source?.readyState === EVENTSOURCE_CLOSED) {
 							// Closed before it ever opened: maybe this daemon rejects the cursor.
-							if (!opened && useCursor) probeCursorSupport(baseUrl, `${streamUrl}?after=latest`);
+							if (!opened && useCursor) probeCursorSupport(baseUrl, `${streamUrl}?after=latest&deltas=1`);
 							scheduleRetry();
 						}
 						const attempt = ++healthAttempt;
@@ -1097,6 +1169,16 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						if (typeof id !== "string" || !id) return;
 						pendingTaskSessions.add(id);
 						scheduleFlush();
+					});
+					source.addEventListener("chat_delta", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let parsed: unknown;
+						try { parsed = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (!isLiveChatDelta(parsed)) return;
+						if (applyLiveChatDelta(queryClient, parsed)) {
+							refreshLocalChat(parsed.sessionId);
+						}
 					});
 					source.addEventListener("cursor", sawFrame);
 					source.addEventListener("heartbeat", (event) => {
@@ -1186,6 +1268,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				healthAttempt += 1;
 				disposed = true;
 				if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+				if (conversationRefreshTimer !== undefined) clearTimeout(conversationRefreshTimer);
 				if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
 				pendingConversationSessions.clear();
 				pendingTurnSettingsSessions.clear();
@@ -1217,6 +1300,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				localGraceTimers.clear();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
+				clearLiveChatDeltas(queryClient);
 				setEventsConnectionState("idle");
 			};
 		},

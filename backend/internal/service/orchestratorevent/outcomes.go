@@ -325,6 +325,8 @@ func followUpSummary(f domain.OrchestratorFollowUp) string {
 		due = " at " + f.DueAt.Local().Format("15:04 Jan 2")
 	}
 	switch {
+	case f.ForPR():
+		return fmt.Sprintf("%s: PR watch on %s for %s: %s", f.ID, f.RelatedRef, f.MatchEvent, f.Instruction)
 	case f.ForUser() && f.FireMode == domain.FollowUpUnlessEventBy:
 		return fmt.Sprintf("%s: with the user, unless they have %s by%s: %s", f.ID, userEventText(f.MatchEvent), due, f.Instruction)
 	case f.ForUser() && f.Kind == domain.FollowUpEventWatch:

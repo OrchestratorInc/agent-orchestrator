@@ -17,6 +17,7 @@ export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-o
 export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
+const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
 const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects"];
@@ -130,11 +131,16 @@ type SidebarViewState = {
 	 */
 	orchestratorsHeight: number | null;
 	setOrchestratorsHeight: (height: number | null) => void;
+	notificationsHeight: number | null;
+	setNotificationsHeight: (height: number | null) => void;
 };
 
+function normalizeHeight(height: unknown): number | null {
+	return typeof height === "number" && Number.isFinite(height) && height >= 1 ? Math.round(height) : null;
+}
+
 function readHeight(key: string): number | null {
-	const saved = read(key);
-	return typeof saved === "number" && Number.isFinite(saved) && saved > 0 ? saved : null;
+	return normalizeHeight(read(key));
 }
 
 /**
@@ -226,9 +232,15 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		}
 		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity });
 	},
+	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
+	setNotificationsHeight: (height) => {
+		const next = normalizeHeight(height);
+		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, next);
+		set({ notificationsHeight: next });
+	},
 	orchestratorsHeight: readHeight(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY),
 	setOrchestratorsHeight: (height) => {
-		const next = height !== null && Number.isFinite(height) && height > 0 ? Math.round(height) : null;
+		const next = normalizeHeight(height);
 		write(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY, next);
 		set({ orchestratorsHeight: next });
 	},

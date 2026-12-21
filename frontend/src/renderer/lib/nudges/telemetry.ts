@@ -13,7 +13,7 @@ function nudgeProperties(nudge: Nudge, surface: NudgeSurface): Record<string, un
 		nudge: nudge.kind,
 		surface,
 		...(nudge.kind === "near_limit" ? { level: nudge.level, scope: nudge.scope, plan: nudge.plan } : {}),
-		...(nudge.kind === "upgrade" || nudge.kind === "reengage" ? { plan: nudge.plan } : {}),
+		...(nudge.kind === "upgrade" ? { plan: nudge.plan } : {}),
 	};
 }
 

@@ -430,7 +430,7 @@ describe("createEventTransport", () => {
 
 		expect(EventSourceStub.instances).toHaveLength(1);
 		expect(cdcSources()).toHaveLength(1);
-		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&deltas=1");
 		// All CDC event types plus onmessage are wired up.
 		expect(cdcSources()[0].listeners).toContain("session_updated");
 		expect(cdcSources()[0].listeners).toContain("review_run_created");
@@ -539,7 +539,7 @@ describe("createEventTransport", () => {
 		pushStatus({ state: "ready", port: 3001, pid: 10 });
 
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&deltas=1");
 	});
 
 	it("leaves a scheduled retry's backoff alone on a status echo", () => {
@@ -592,7 +592,7 @@ describe("createEventTransport", () => {
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&deltas=1");
 	});
 
 	it("does not make a new daemon port serve the dead port's backoff delay", () => {
@@ -1103,7 +1103,7 @@ describe("createEventTransport", () => {
 			expect(cdcSources()).toHaveLength(1);
 			vi.advanceTimersByTime(5_000);
 			expect(cdcSources()).toHaveLength(2);
-			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1121,11 +1121,11 @@ describe("createEventTransport", () => {
 			// An older daemon answers 400, so the stream closes without ever opening.
 			source.readyState = 2;
 			source.onerror?.();
-			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest", expect.anything());
+			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1", expect.anything());
 
 			await vi.advanceTimersByTimeAsync(5_000);
 			const latest = EventSourceStub.instances.filter((s) => s.url.includes("/api/v1/events")).at(-1);
-			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events");
+			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events?deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1163,7 +1163,7 @@ describe("createEventTransport", () => {
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&deltas=1");
 		expect(getEventsConnectionState()).toBe("idle");
 
 		cdcSources()[1].readyState = 1;
@@ -2042,7 +2042,7 @@ describe("pushed local chat rows", () => {
 		try {
 			const query = params(local()[0]);
 			// The local live page's shape: its page size and output cap.
-			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatPageSize: "30", outputLimit: "512", chatSessions: "local-chat" });
+			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatPageSize: "30", outputLimit: "512", deltas: "1", chatSessions: "local-chat" });
 			expect(query.get("chatHave")).toMatch(/^local-chat~1~1-[0-9a-f]{16}$/);
 
 			local()[0].emit("chat_rows_ready", ready(["local-chat"]), "5");
@@ -2299,6 +2299,68 @@ describe("board PR summaries and kept artifacts", () => {
 		} finally {
 			disconnect();
 			client.clear();
+		}
+	});
+
+	it("patches active conversation cache at 0ms on chat_delta and decouples conversation flush from global lastFlushAt", () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const key = ["conversation", "chat-1"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-1",
+				sessionId: "chat-1",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [{ id: "t1", state: "running", requestedAt: "2026-12-18T12:00:00Z" }],
+				items: [{ kind: "message", id: "u1", turnId: "t1", sequence: 1, revision: 0, role: "user", origin: "human", text: "hi", streaming: false, createdAt: "2026-12-18T12:00:00Z" }],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const observer = new InfiniteQueryObserver(client, {
+			queryKey: key,
+			queryFn: async () => ({}),
+			initialPageParam: undefined as number | undefined,
+			getNextPageParam: () => undefined,
+			staleTime: Infinity,
+			refetchOnMount: false,
+		});
+		const unsub = observer.subscribe(() => {});
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emitLocal("session_created", { sessionId: "chat-1", payload: { id: "chat-1" } });
+			vi.advanceTimersByTime(10);
+			cdcSources()[0].emit("chat_delta", JSON.stringify({
+				sessionId: "chat-1",
+				conversationId: "conv-1",
+				branchId: "b1",
+				turnId: "t1",
+				messageId: "a1",
+				sequence: 2,
+				revision: 0,
+				delta: "Hello",
+				streaming: true,
+				createdAt: "2026-12-18T12:00:01Z",
+			}));
+			const pageAfterDelta = (client.getQueryData(key) as { pages: Array<{ items: Array<{ id: string; text?: string; revision: number }> }> }).pages[0];
+			expect(pageAfterDelta.items.at(-1)).toMatchObject({ id: "a1", text: "Hello", revision: 0 });
+
+			invalidate.mockClear();
+			emitLocal("session_updated", { sessionId: "chat-2", payload: { conversationId: "conv-2" } });
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["conversation", "chat-2"] }, { cancelRefetch: false });
+		} finally {
+			unsub();
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
 		}
 	});
 });
