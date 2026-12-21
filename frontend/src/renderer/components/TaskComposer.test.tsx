@@ -4898,18 +4898,18 @@ it("starts a Cloud task on the agent's saved endpoint without a login of its own
 		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "claude-code", modelConnectionId: "endpoint-1" });
 	});
 
-it("clears a failed endpoint refresh only when the endpoint's own list is read again", async () => {
+it("clears a failed endpoint refresh only when the endpoint itself lists its models again", async () => {
 		const queryClient = cloudFixture("claude-code", {}, []);
 		const customKey = [...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId];
-		const endpointList = () => ({
+		const endpointList = (listedAt: string) => ({
 			connections: [{
 				id: "endpoint-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
-				listStatus: "unsupported", models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
+				listStatus: "ok", listedAt, models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
 				harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
 				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
 			}],
 		});
-		queryClient.setQueryData(customKey, endpointList());
+		queryClient.setQueryData(customKey, endpointList("2026-12-01T00:00:00Z"));
 		h.cloudOfferingLoaded = true;
 		h.cloudDefaultProvider = "freestyle";
 		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
@@ -4921,17 +4921,14 @@ it("clears a failed endpoint refresh only when the endpoint's own list is read a
 		// The test client has no endpoint refresh, so this one fails.
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh models" }));
 		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
-		// A read of the harness's own catalog is not a read of the endpoint's list.
-		await act(async () => {
-			queryClient.setQueriesData({ queryKey: ["cloud-agent-models"] }, () => accountCatalog([{ id: "opus", displayName: "Opus", default: true }]));
-			// Query observers hear of a cache write on the next timer tick.
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		});
+		// Query observers hear of a cache write on the next timer tick.
+		const write = (change: () => void) => act(async () => { change(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+		// Neither a read of the harness's own catalog nor a write of the connection
+		// list that leaves this endpoint's listing as it was is a read of its models.
+		await write(() => queryClient.setQueriesData({ queryKey: ["cloud-agent-models"] }, () => accountCatalog([{ id: "opus", displayName: "Opus", default: true }])));
+		await write(() => queryClient.setQueryData(customKey, endpointList("2026-12-01T00:00:00Z")));
 		expect(screen.getByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
-		await act(async () => {
-			queryClient.setQueryData(customKey, endpointList());
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		});
+		await write(() => queryClient.setQueryData(customKey, endpointList("2026-12-21T12:00:00Z")));
 		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
 	});
 
