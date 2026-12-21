@@ -243,6 +243,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	visible := sampleRecord("mer")
 	visible.Harness = domain.HarnessCodex
 	visible.Metadata.Effort = "high"
+	visible.StartedByUser = true
 	if ok, err := s.PromoteTaskPreparation(ctx, created.ID, visible); err != nil || !ok {
 		t.Fatalf("promote preparation = %v, %v", ok, err)
 	}
@@ -250,7 +251,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get promoted session = %v, %v", ok, err)
 	}
-	if got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" {
+	if !got.StartedByUser || got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" {
 		t.Fatalf("promoted session = %+v", got)
 	}
 }
@@ -3096,7 +3097,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config

@@ -338,6 +338,7 @@ export type ArchiveModalRequest = {
 
 // Monotonic across closes, so a request is never mistaken for the last one.
 let archiveModalNonce = 0;
+let newTaskRequestNonce = 0;
 
 // Selection (which project/session is open) now lives in the URL — the router
 // is the single source of truth, read via route params. This store holds only
@@ -624,6 +625,7 @@ export type UiState = {
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	clearNewTaskRequest: () => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -1777,8 +1779,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			);
 			return;
 		}
-		set((state) => ({ newTaskRequest: { projectId, hostId, report: options?.report, nonce: (state.newTaskRequest?.nonce ?? 0) + 1 } }));
+		set((state) => {
+			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
+			return { newTaskRequest: { projectId, hostId, report: options?.report, nonce: newTaskRequestNonce } };
+		});
 	},
+	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

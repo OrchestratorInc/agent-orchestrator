@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -119,7 +120,7 @@ func (s *Store) PutSource(ctx context.Context, id domain.SessionID, workspacePat
 		return rollback(errors.Errorf("open canonical attachment: %w", err))
 	}
 	defer func() { _ = canonical.Close() }()
-	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false, noLimit); err != nil {
+	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false); err != nil {
 		return rollback(errors.Errorf("write workspace attachment: %w", err))
 	}
 	return nil
@@ -465,7 +466,7 @@ func (s *Store) MaterializeWorkspace(ctx context.Context, id domain.SessionID, w
 			}
 			prepared = true
 		}
-		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true, noLimit)
+		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true)
 		closeErr := file.Close()
 		if copyErr != nil {
 			return false, errors.Errorf("materialize attachment %q: %w", entry.Name(), copyErr)
@@ -765,7 +766,7 @@ func validNamePart(part string, allowDot bool) bool {
 }
 
 // writeReaderAtomicUnder is writeReaderAtomicRoot for a directory path.
-func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool, maxBytes int64) error {
+func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -774,7 +775,7 @@ func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, sou
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, maxBytes)
+	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, noLimit)
 }
 
 // writeReaderAtomicRoot streams source into dir/name through a temporary file.
@@ -867,7 +868,7 @@ func openRegularFile(ctx context.Context, root *os.Root, name string, maxBytes i
 	if !info.Mode().IsRegular() {
 		return nil, nil, fs.ErrNotExist
 	}
-	file, err := root.Open(name)
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}

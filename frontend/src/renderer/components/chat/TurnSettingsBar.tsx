@@ -400,7 +400,7 @@ export function TurnSettingsBar({
 	// The unified bar keeps the permission picker beside the Plan chip.
 	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
-	const planOn = planning || Boolean(settings.planMode);
+	const showPlanPill = unified && (Boolean(settings.planMode) || (planning && !(standaloneExecutionMode && onChangeConfigOption)));
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
 	const leavePlan = () => {
 		if (settings.planMode) onChange?.({ ...settings, planMode: undefined });
@@ -416,6 +416,7 @@ export function TurnSettingsBar({
 	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
+	const showPendingPermissions = Boolean(showPermissions && pending && agentSwitch && pendingModes?.length !== 0);
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
@@ -619,10 +620,10 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || (unified && planOn) ? (
+				{showRightDropdown || children || showPlanPill || showPendingPermissions ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
-						{showPermissions && pending && agentSwitch ? (
+						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
 								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
@@ -710,7 +711,7 @@ export function TurnSettingsBar({
 								{rememberAction}
 							</Picker>
 						) : null}
-						{unified && planOn ? (
+						{showPlanPill ? (
 							<Button
 								type="button"
 								variant="quiet"
@@ -1121,6 +1122,7 @@ function ExecutionModePicker({
 				showCaret={false}
 				disabled={disabled}
 				aria-label="Model mode for the next turn"
+				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
 				className={TRIGGER_CLASS}
 			>

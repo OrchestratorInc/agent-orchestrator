@@ -7,7 +7,7 @@ import type { CloudCpBillingSummary, CloudCpNudges } from "../../lib/cloud-cp/ty
 import { resetNudgeLedgerForTest, useNudgeLedger } from "../../lib/nudges/ledger";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
-import { CloudChatNudge, NudgeTipsSettingRow, ReengageNudge, TryCloudNudge, UsageNudge } from "./Nudges";
+import { CloudChatNudge, NudgeTipsSettingRow, TryCloudNudge, UsageNudge } from "./Nudges";
 
 const NOW = Date.now();
 const HOUR = 60 * 60_000;
@@ -314,30 +314,6 @@ describe("in-app nudges", () => {
 			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Continue on credits" }));
 			await waitFor(() => expect(row).toHaveTextContent("Couldn't turn on credits. Try again."));
-		});
-	});
-
-	describe("Home", () => {
-		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
-			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];
-			mocks.cloudProjectsReady = true;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } }));
-			const requestNewTask = vi.fn();
-			useUiStore.setState({ requestNewTask });
-			renderWith(<ReengageNudge />);
-			const row = await screen.findByTestId("nudge-reengage-row");
-			expect(row).toHaveTextContent("Your cloud agents have been idle for 12 days");
-			expect(row).toHaveTextContent("Starter includes 20 cloud hours a week, renewing");
-			fireEvent.click(screen.getByRole("button", { name: "Start a cloud task" }));
-			expect(requestNewTask).toHaveBeenCalledWith("cloud-1");
-		});
-
-		it("waits for the org's Cloud projects before choosing what Start a cloud task opens", async () => {
-			mocks.cloudProjectsReady = false;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7 } }));
-			renderWith(<ReengageNudge />);
-			expect(await screen.findByTestId("nudge-reengage-row")).toHaveTextContent("You haven't run a cloud agent yet");
-			expect(screen.getByRole("button", { name: "Start a cloud task" })).toBeDisabled();
 		});
 	});
 

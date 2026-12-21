@@ -47,6 +47,10 @@ export type ChatDraftScopeActivationResult =
 	| { ok: true; replaced: boolean; previousIncarnation?: string }
 	| { ok: false; reason: "obsolete" | "storage" };
 
+export type ChatDraftScopeInspection =
+	| { state: "active" | "needs-claim" | "needs-replacement" }
+	| { state: "failed"; reason: "obsolete" | "storage" };
+
 export interface ChatDraftAttachment {
 	id: string;
 	path: string;
@@ -660,6 +664,39 @@ function finishScopeActivation(
 	};
 }
 
+export function inspectChatDraftScope(
+	scopeInput: ChatDraftScopeInput,
+	storage: DraftStorage | undefined = rendererStorage(),
+): ChatDraftScopeInspection {
+	const scope = normalizeScope(scopeInput);
+	if (!scope.sessionId || !scope.incarnation || !storage) {
+		return { state: "failed", reason: "storage" };
+	}
+	const leaseRead = readScopeLease(scope.sessionId, storage);
+	if (!leaseRead.ok) return { state: "failed", reason: "storage" };
+	const lease = leaseRead.lease;
+	if (lease?.incarnation === scope.incarnation) {
+		return lease.state === "active" ? { state: "active" } : { state: "needs-replacement" };
+	}
+	let previousIncarnation = lease?.incarnation;
+	if (!previousIncarnation) {
+		let raw: string | null;
+		try {
+			raw = storage.getItem(storageKey(scope.sessionId));
+		} catch {
+			return { state: "failed", reason: "storage" };
+		}
+		previousIncarnation = storedDraftIncarnation(raw, scope.sessionId);
+		if (!previousIncarnation || previousIncarnation === scope.incarnation) {
+			return { state: "needs-claim" };
+		}
+	}
+	if (!isStrictlyNewerIncarnation(scope.sessionId, scope.incarnation, previousIncarnation)) {
+		return { state: "failed", reason: "obsolete" };
+	}
+	return { state: "needs-replacement" };
+}
+
 /**
  * Establish the one daemon-authoritative incarnation allowed to own a logical
  * session's renderer draft. Replacement is a monotonic, recoverable transition:
@@ -908,35 +945,39 @@ function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is Cha
 }
 
 type DraftReadResult = { ok: true; draft: ChatSessionDraft } | { ok: false; draft: ChatSessionDraft };
+type InternalDraftReadResult =
+	| { ok: true; draft: ChatSessionDraft; leaseActive: boolean }
+	| { ok: false; draft: ChatSessionDraft; leaseActive: false };
 
-export function loadChatSessionDraft(
+function loadChatSessionDraftInternal(
 	scopeInput: ChatDraftScopeInput,
 	storage: DraftStorage | undefined = rendererStorage(),
-): DraftReadResult {
+): InternalDraftReadResult {
 	const scope = normalizeScope(scopeInput);
 	const empty = emptyDraft(scope);
-	if (!scope.sessionId || !scope.incarnation || !storage) return { ok: false, draft: empty };
+	if (!scope.sessionId || !scope.incarnation || !storage) return { ok: false, draft: empty, leaseActive: false };
 	const leaseRead = readScopeLease(scope.sessionId, storage);
-	if (!leaseRead.ok) return { ok: false, draft: empty };
+	if (!leaseRead.ok) return { ok: false, draft: empty, leaseActive: false };
+	const leaseActive = Boolean(leaseRead.lease);
 	if (
 		leaseRead.lease &&
 		(leaseRead.lease.incarnation !== scope.incarnation || leaseRead.lease.state !== "active")
 	) {
-		return { ok: false, draft: empty };
+		return { ok: false, draft: empty, leaseActive: false };
 	}
 	let raw: string | null;
 	try {
 		raw = storage.getItem(storageKey(scope.sessionId));
 	} catch {
-		return { ok: false, draft: empty };
+		return { ok: false, draft: empty, leaseActive: false };
 	}
-	if (!raw) return { ok: true, draft: empty };
+	if (!raw) return { ok: true, draft: empty, leaseActive };
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
 		// Corrupt renderer data is recoverable; the next proven write replaces it.
-		return { ok: true, draft: empty };
+		return { ok: true, draft: empty, leaseActive };
 	}
 	if (
 		parsed &&
@@ -945,12 +986,21 @@ export function loadChatSessionDraft(
 		(parsed as { sessionId?: unknown }).sessionId === scope.sessionId &&
 		"incarnation" in parsed &&
 		(parsed as { incarnation?: unknown }).incarnation !== scope.incarnation
-	) return { ok: false, draft: empty };
- if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && parsed.schemaVersion === 2) parsed = { ...parsed, schemaVersion: CHAT_DRAFT_SCHEMA_VERSION };
- return {
-  ok: true,
-  draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
+	) return { ok: false, draft: empty, leaseActive: false };
+	if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && parsed.schemaVersion === 2) parsed = { ...parsed, schemaVersion: CHAT_DRAFT_SCHEMA_VERSION };
+	return {
+		ok: true,
+		draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
+		leaseActive,
 	};
+}
+
+export function loadChatSessionDraft(
+	scopeInput: ChatDraftScopeInput,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftReadResult {
+	const loaded = loadChatSessionDraftInternal(scopeInput, storage);
+	return loaded.ok ? { ok: true, draft: loaded.draft } : { ok: false, draft: loaded.draft };
 }
 
 /**
@@ -1024,9 +1074,9 @@ function claimOrProveDraftScope(
 	);
 }
 
-function persistDraft(draft: ChatSessionDraft, storage: DraftStorage | undefined): DraftWriteResult {
+function persistDraft(draft: ChatSessionDraft, storage: DraftStorage | undefined, leaseVerified = false): DraftWriteResult {
 	if (!draft.sessionId || !storage) return { ok: false, draft };
-	if (!claimOrProveDraftScope(draft, storage)) return { ok: false, draft };
+	if (!leaseVerified && !claimOrProveDraftScope(draft, storage)) return { ok: false, draft };
 	try {
 		if (hasContent(draft)) storage.setItem(storageKey(draft.sessionId), JSON.stringify(draft));
 		else storage.removeItem(storageKey(draft.sessionId));
@@ -1502,11 +1552,11 @@ function mutateDraft(
 	scope: ChatDraftScopeInput,
 	mutate: (draft: ChatSessionDraft) => ChatSessionDraft,
 	storage: DraftStorage | undefined,
-	loaded: DraftReadResult = loadChatSessionDraft(scope, storage),
+	loaded: InternalDraftReadResult = loadChatSessionDraftInternal(scope, storage),
 ): DraftWriteResult {
 	const next = mutate(loaded.draft);
 	if (!loaded.ok) return { ok: false, draft: next };
-	return persistDraft(next, storage);
+	return persistDraft(next, storage, loaded.leaseActive);
 }
 
 export function writeChatComposerResetContext(scope: ChatDraftScopeInput, resetContext: boolean, storage: DraftStorage | undefined = rendererStorage()): DraftWriteResult {
@@ -1527,7 +1577,7 @@ export function writeChatComposerText(
 	storage: DraftStorage | undefined = rendererStorage(),
 	expectedRevision?: number,
 ): DraftWriteResult {
-	const loaded = loadChatSessionDraft(scope, storage);
+	const loaded = loadChatSessionDraftInternal(scope, storage);
 	// A delayed retry of a failed save must not overwrite a newer surface's draft.
 	if (loaded.ok && expectedRevision !== undefined && loaded.draft.composer.revision !== expectedRevision) {
 		return { ok: true, draft: loaded.draft };
@@ -1557,7 +1607,7 @@ export function writeChatAttachments(
 	attachments: ChatDraftAttachment[],
 	storage: DraftStorage | undefined = rendererStorage(),
 ): DraftWriteResult {
-	const loaded = loadChatSessionDraft(scope, storage);
+	const loaded = loadChatSessionDraftInternal(scope, storage);
 	const current = loaded.draft;
 	if (loaded.ok && attachmentsEqual(current.composer.attachments, attachments)) {
 		return { ok: true, draft: current };
@@ -1584,7 +1634,7 @@ export function writeChatExcerptReferences(
 	excerpts: ChatDraftExcerptReference[],
 	storage: DraftStorage | undefined = rendererStorage(),
 ): DraftWriteResult {
-	const loaded = loadChatSessionDraft(scope, storage);
+	const loaded = loadChatSessionDraftInternal(scope, storage);
 	if (loaded.ok && JSON.stringify(loaded.draft.composer.excerpts ?? []) === JSON.stringify(excerpts)) {
 		return { ok: true, draft: loaded.draft };
 	}
@@ -1613,7 +1663,7 @@ export function writeChatFileReferences(
 	fileReferences: ChatFileReference[],
 	storage: DraftStorage | undefined = rendererStorage(),
 ): DraftWriteResult {
-	const loaded = loadChatSessionDraft(scope, storage);
+	const loaded = loadChatSessionDraftInternal(scope, storage);
 	// Preparation owns an exact snapshot before asynchronous attachment reads.
 	// Refuse a new selection rather than letting that snapshot overwrite it.
 	if (getChatComposerMutation(scope).pending) return { ok: false, draft: loaded.draft };

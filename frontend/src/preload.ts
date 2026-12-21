@@ -8,6 +8,8 @@ import { APP_MENU_ACTION_CHANNEL, SET_APP_MENU_AVAILABILITY_CHANNEL, type AppMen
 import { SCROLL_PHASE_CHANNEL, type ScrollPhase } from "./shared/scroll-phase";
 import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseRequest, type SideCloseState } from "./shared/side-close";
 import {
+	CHAT_DRAFT_FLUSH_REQUEST_CHANNEL,
+	CHAT_DRAFT_FLUSH_RESULT_CHANNEL,
 	SET_CHAT_DRAFT_RISK_CHANNEL,
 	type ChatDraftBoundaryKind,
 	type ChatDraftDialogCopy,
@@ -244,6 +246,20 @@ ipcRenderer.on(OPEN_SETTINGS_SHORTCUT_CHANNEL, (_event, section?: unknown) => {
 	}
 });
 
+let activeChatDraftFlushListener: ((requestId: number) => void) | null = null;
+ipcRenderer.on(CHAT_DRAFT_FLUSH_REQUEST_CHANNEL, (_event, requestId: unknown) => {
+	if (typeof requestId !== "number") return;
+	if (activeChatDraftFlushListener) {
+		try {
+			activeChatDraftFlushListener(requestId);
+		} catch {
+			ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, []);
+		}
+	} else {
+		ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, []);
+	}
+});
+
 let currentTelemetryPolicy: TelemetryPolicyView | null = null;
 const telemetryPolicyListeners = new Set<(view: TelemetryPolicyView) => void>();
 const rendererQueuePurgeListeners = new Set<() => void | Promise<void>>();
@@ -428,6 +444,15 @@ const api = {
 		},
 		setChatDraftRisk: (risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => {
 			ipcRenderer.send(SET_CHAT_DRAFT_RISK_CHANNEL, risks, copy);
+		},
+		onChatDraftFlushRequest: (listener: (requestId: number) => void) => {
+			activeChatDraftFlushListener = listener;
+			return () => {
+				if (activeChatDraftFlushListener === listener) activeChatDraftFlushListener = null;
+			};
+		},
+		resolveChatDraftFlush: (requestId: number, risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => {
+			ipcRenderer.send(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, requestId, risks, copy);
 		},
 		onOpenSettingsShortcut: (listener: (section?: string) => void) => {
 			activeOpenSettingsListener = listener;

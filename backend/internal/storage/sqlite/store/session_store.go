@@ -372,6 +372,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		ProvisionState:      rec.ProvisionState.WithDefault(),
 		ClientRequestID:     rec.ClientRequestID,
 		ClientRequestHash:   rec.ClientRequestHash,
+		StartedByUser:       boolInt(rec.StartedByUser),
 		ID:                  id,
 	})
 	if err != nil {
@@ -1459,6 +1460,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
 		ParentSessionID:           idValue(row.ParentSessionID),
+		StartedByUser:             row.StartedByUser != 0,
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
 		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
@@ -1669,6 +1671,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
+		StartedByUser:                    boolInt(rec.StartedByUser),
 		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
