@@ -562,7 +562,9 @@ export const SessionInspector = memo(function SessionInspector({
 		return [...browserView.tabs, { id: PENDING_BROWSER_TAB_ID, title: "", url: "", active: true }];
 	})();
 	const liveBrowserTabById = new Map(liveBrowserTabs.map((tab) => [tab.id, tab]));
-	const realActiveBrowserTabId = browserView?.activeTabId || browserView?.tabs[0]?.id;
+	const realActiveBrowserTabId = browserView?.activeTabId && liveBrowserTabById.has(browserView.activeTabId)
+		? browserView.activeTabId
+		: browserView?.tabs[0]?.id;
 	const activeBrowserTabId = hasOptimisticBrowserTab
 		? PENDING_BROWSER_TAB_ID
 		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);

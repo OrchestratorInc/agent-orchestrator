@@ -852,8 +852,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
+	const [floatingDetailsSession, setFloatingDetailsSession] = useState<string>();
+	const floatingDetailsOpen = floatingDetailsSession === uiSessionId;
 	const quickDetailsShown = useUiStore((state) =>
-		state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
+		(state.isQuickDetailsOpen || floatingDetailsOpen) && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
 	);
 	// Wanted even while the inspector covers it, so its room can hand over to
 	// the rail's column.
@@ -3311,8 +3313,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		terminated,
 	]);
 
-	// A subagent row opens its tab like any tab switch, so leaving the Browser canvas
-	// resizes the inspector to the utility width instead of snapping to it.
 	const revealSubagentsPanel = useCallback(() => {
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
@@ -3486,15 +3486,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		};
 	}, [quickDetailsEntry]);
 	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
-	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
+	useEffect(() => {
+		if (floatingDetailsSession && (canDockQuickDetails || !quickDetailsShown || !floatingDetailsOpen)) setFloatingDetailsSession(undefined);
+	}, [canDockQuickDetails, floatingDetailsOpen, floatingDetailsSession, quickDetailsShown]);
+	const isQuickDetailsVisible = quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
-		toggleQuickDetails(uiSessionId, { closeInspector: true });
-	}, [toggleQuickDetails, uiSessionId]);
+		if (canDockQuickDetails) toggleQuickDetails(uiSessionId, { closeInspector: true });
+		else setFloatingDetailsSession((current) => current === uiSessionId ? undefined : uiSessionId);
+	}, [canDockQuickDetails, toggleQuickDetails, uiSessionId]);
 
 	const handleCloseQuickDetails = useCallback(() => {
-		setQuickDetailsOpen(false);
-	}, [setQuickDetailsOpen]);
+		if (canDockQuickDetails) setQuickDetailsOpen(false);
+		else setFloatingDetailsSession(undefined);
+	}, [canDockQuickDetails, setQuickDetailsOpen]);
 
 	const handleOpenQuickDetailsInspectorView = useCallback(
 		(view: InspectorView) => {

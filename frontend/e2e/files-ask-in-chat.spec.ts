@@ -129,7 +129,7 @@ test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page 
 	await openChatSession(page, after, filePath, `See \`${filePath}\`.`, false, {
 		kind: "markdown", name, path: name, rawUrl, size: markdown.length, updatedAt: "2026-10-27T00:00:01Z",
 	});
-	const preview = page.getByText("Draft artifact preview", { exact: true });
+	const preview = page.getByRole("button", { name: /^Open report\.md, created in/, includeHidden: true }).getByText("Draft artifact preview", { exact: true });
 	await expect(preview).toBeVisible();
 	await page.getByRole("button", { name: `Open ${filePath} in Files` }).click();
 	const file = page.getByTestId("session-file-workspace");

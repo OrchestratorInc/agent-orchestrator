@@ -99,6 +99,7 @@ test("@P0 files filter and review rows stay clear of each other in a narrow insp
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "files");
+	await inspector.getByRole("button", { name: "Filter files" }).click();
 	await expect(page.getByRole("button", { name: `Collapse ${filePath}` })).toBeVisible();
 
 	// Wide: every row action is inline.
@@ -133,6 +134,7 @@ test("@P0 files filter stays below open tabs while focused", async ({ page }) =>
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "reviews");
 	await openInspectorPanel(page, "files");
+	await inspector.getByRole("button", { name: "Filter files" }).click();
 	await expect(inspector.getByRole("tab", { name: "Reviews" })).toBeVisible();
 	const filter = inspector.getByRole("textbox", { name: "Filter files" });
 	await expect.poll(() => filterIsBelowTabs(page)).toBe(true);

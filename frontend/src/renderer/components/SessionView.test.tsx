@@ -5771,7 +5771,9 @@ describe("SessionView", () => {
 
 	it("shows Quick Details outside Developer mode and hides its trigger while the inspector is open", () => {
 		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1300);
 		render(<SessionView sessionId="sess-1" />);
+		width.mockRestore();
 
 		const quickDetailsButton = screen.getByTestId("quick-details-trigger");
 		expect(quickDetailsButton).toBeInTheDocument();
@@ -6190,6 +6192,7 @@ describe("SessionView", () => {
 		const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => splitWidth);
 		try {
 			render(<SessionView sessionId="sess-1" />);
+			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
 			await waitFor(() => expect(inspectorWidthVariable()).toBe("300px"));
 			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));

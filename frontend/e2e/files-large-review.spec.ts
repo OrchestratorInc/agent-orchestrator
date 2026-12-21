@@ -49,6 +49,7 @@ test("@P0 thousands of changed files stay bounded and responsive", async ({ page
 	await inspector.getByRole("button", { name: "Next files", exact: true }).click();
 	await expect(inspector.getByText("Files 97–192 of 5123")).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(192);
+	await inspector.getByRole("button", { name: "Filter files", exact: true }).click();
 	await inspector.getByRole("textbox", { name: "Filter files", exact: true }).fill("file-05122.ts");
 	await expect(inspector.getByRole("button", { name: `Collapse ${files[5122].path}`, exact: true })).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(193);

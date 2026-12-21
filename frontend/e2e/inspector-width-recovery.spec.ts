@@ -29,8 +29,8 @@ async function isBelowTabs(page: Page, field: Locator) {
 async function narrowSwitchAndWiden(page: Page, inspector: Locator, field: Locator) {
 	await expect.poll(() => isBelowTabs(page, field)).toBe(true);
 	const strip = inspector.locator(".session-inspector__tablist");
-	const tab = await strip.getByRole("tab", { selected: true }).getAttribute("aria-label");
-	if (!tab) throw new Error("Missing active inspector tab");
+	const tab = strip.getByRole("tab").nth(1);
+	await expect(tab).toHaveAttribute("aria-selected", "true");
 	const wide = await settledInspectorWidth(page);
 	expect(wide).toBeGreaterThan(440);
 
@@ -38,7 +38,10 @@ async function narrowSwitchAndWiden(page: Page, inspector: Locator, field: Locat
 	await expect.poll(() => inspectorWidth(page)).toBeLessThan(301);
 	await expect.poll(() => isBelowTabs(page, field)).toBe(true);
 	await strip.getByRole("tab", { name: "Summary" }).click();
-	await strip.getByRole("tab", { name: tab, exact: true }).click();
+	await tab.click();
+	if (await inspector.getByRole("button", { name: "Filter files" }).isVisible()) {
+		await inspector.getByRole("button", { name: "Filter files" }).click();
+	}
 	await expect.poll(() => isBelowTabs(page, field)).toBe(true);
 	return wide;
 }
@@ -70,6 +73,7 @@ test("@P0 Files grows back after a narrow-window tab switch", async ({ page }) =
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "files");
+	await inspector.getByRole("button", { name: "Filter files" }).click();
 	const filter = inspector.getByRole("textbox", { name: "Filter files" });
 	await expect(filter).toBeVisible();
 
@@ -102,6 +106,7 @@ test("@P0 Browser grows back when the sidebar collapses after the window narrowe
 });
 
 test("@P0 toggling the sidebar leaves the Browser rail's width alone", async ({ page }) => {
+	await page.setViewportSize({ width: 1800, height: 900 });
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	await openInspector(page);
 	await openInspectorPanel(page, "browser");
