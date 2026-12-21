@@ -152,8 +152,18 @@ describe("ao://sessions links in the conversation", () => {
 		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
 		const body = openLink.slice(openLink.indexOf("const artifact = artifactLink(url);"), openLink.indexOf("}, ["));
 		expect(body).toContain("if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {");
-		expect(body).toContain("void client.getSession(orgId, artifact.sessionId).then(() => rememberSessionOrg(artifact.sessionId, orgId), () => undefined).finally(openArtifact);");
+		expect(body).toContain("void client.getSession(orgId, artifact.sessionId).then(");
+		expect(body).toMatch(/\(\) => \{\s*if \(!current\(\)\) return;\s*rememberSessionOrg\(artifact\.sessionId, orgId\);\s*openArtifact\(\);/);
 		expect(body).not.toContain("isShared");
+	});
+
+	it("drops a Cloud artifact lookup that finishes after the reader left or tapped another link, and opens nothing on a failed read", () => {
+		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		expect(body).toContain("const request = ++linkOpenRequest.current;");
+		expect(body).toContain("const current = () => request === linkOpenRequest.current && here();");
+		expect(body).toMatch(/\(cause\) => \{\s*if \(!current\(\)\) return;\s*if \(cause instanceof CloudError && \(cause\.status === 404 \|\| cause\.status === 403\)\) openArtifact\(\);\s*else Alert\.alert\("Couldn't open this artifact", cloudErrorMessage\(cause\)\);/);
+		expect(cloudScreenSource.indexOf("const linkOpenStillHere = useStillHere(")).toBeLessThan(cloudScreenSource.indexOf("const openLink = useCallback"));
 	});
 });
 

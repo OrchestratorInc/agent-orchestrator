@@ -68,7 +68,7 @@ import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { cloudErrorMessage } from "./errors";
+import { CloudError, cloudErrorMessage } from "./errors";
 import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
 import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
@@ -730,7 +730,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
 	// goes to the browser, or GitHub's app for a GitHub page.
+	const linkOpenRequest = useRef(0);
+	const linkOpenStillHere = useStillHere(sessionId, () => navigation.isFocused?.() !== false);
 	const openLink = useCallback((url: string) => {
+		const request = ++linkOpenRequest.current;
 		const target = sessionLink(url);
 		if (target) {
 			// A session a shared one names is its organization's too.
@@ -744,11 +747,24 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				openArtifact();
 				return;
 			}
-			void client.getSession(orgId, artifact.sessionId).then(() => rememberSessionOrg(artifact.sessionId, orgId), () => undefined).finally(openArtifact);
+			const here = linkOpenStillHere();
+			const current = () => request === linkOpenRequest.current && here();
+			void client.getSession(orgId, artifact.sessionId).then(
+				() => {
+					if (!current()) return;
+					rememberSessionOrg(artifact.sessionId, orgId);
+					openArtifact();
+				},
+				(cause) => {
+					if (!current()) return;
+					if (cause instanceof CloudError && (cause.status === 404 || cause.status === 403)) openArtifact();
+					else Alert.alert("Couldn't open this artifact", cloudErrorMessage(cause));
+				},
+			);
 			return;
 		}
 		void openGitHub(url);
-	}, [client, isShared, org?.id, orgId, router, sessionId]);
+	}, [client, isShared, linkOpenStillHere, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);
