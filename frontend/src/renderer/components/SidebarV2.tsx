@@ -2828,12 +2828,6 @@ function OrchestratorsSection({
 	);
 }
 
-/**
- * A group's label row in the Sessions list (a project, or Projectless): the
- * whole row is one button that opens or shuts the group, the name in muted
- * type with its session count and a chevron after it on hover, and the
- * group's own actions at the right end, also on hover.
- */
 function SidebarGroupHeader({
 	label,
 	count,
@@ -2893,10 +2887,12 @@ function SidebarGroupHeader({
 				{icon}
 				<span className="min-w-0 truncate" data-group-label="">{label}</span>
 				{marks}
-				<span className="flex shrink-0 items-center gap-0.5 text-passive opacity-0 group-hover/group-header:opacity-100 group-focus-visible/group-header:opacity-100" data-group-count="">
-					{count > 0 ? <span className="tabular-nums">{count}</span> : null}
-					<ChevronDown aria-hidden="true" className={cn("size-icon-sm", !expanded && "-rotate-90")} />
-				</span>
+				<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-passive", !expanded && "-rotate-90")} />
+				{count > 0 ? (
+					<span className="invisible shrink-0 text-passive tabular-nums group-hover/group-header:visible group-focus-within/group-header:visible" data-group-count="">
+						{count}
+					</span>
+				) : null}
 			</Pressable>
 			{children ? (
 				<div
