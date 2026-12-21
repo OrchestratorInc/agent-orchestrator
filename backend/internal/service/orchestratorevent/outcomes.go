@@ -255,7 +255,11 @@ func (o *Outcomes) status(ctx context.Context, projectID domain.ProjectID) strin
 		if workers > maxStatusWorkers {
 			continue
 		}
-		line := "- " + statusLink(projectID, rec) + ": " + activityText(rec)
+		line := "- " + statusLink(projectID, rec)
+		if rec.StartedByUser {
+			line += " (started by the user)"
+		}
+		line += ": " + activityText(rec)
 		if latest, ok, err := o.d.Store.GetLatestReportBySession(ctx, rec.ID); err == nil && ok {
 			line += fmt.Sprintf("; last report %s %s ago", cmp.Or(string(latest.State), "information"), shortDuration(now.Sub(latest.CreatedAt)))
 		}
