@@ -31,6 +31,7 @@ import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
+import { SidebarToastProvider } from "../components/SidebarToastSlot";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
@@ -353,7 +354,6 @@ const macTrafficLightBand = hidesShellTopbar();
  */
 const ShellCenter = memo(function ShellCenter({
 	isSessionRoute,
-	isHomeRoute,
 	isNewChatRoute,
 	selfFramedCenterPanel,
 	startingOrchestrator,
@@ -363,7 +363,6 @@ const ShellCenter = memo(function ShellCenter({
 	startingHarness,
 }: {
 	isSessionRoute: boolean;
-	isHomeRoute: boolean;
 	isNewChatRoute: boolean;
 	selfFramedCenterPanel: boolean;
 	startingOrchestrator: boolean;
@@ -382,15 +381,14 @@ const ShellCenter = memo(function ShellCenter({
 		<div className={startingOrchestrator ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingOrchestrator || undefined}><Outlet /></div>
 		{startingChat ? <CenterPanelShell notifications>{startingChat}</CenterPanelShell> : null}
 	</>;
-	// Pages own their header content; the panel owns the shared workspace controls,
-	// so every page carries the bell except the welcome start page.
+	// Pages own their header content; the panel owns the shared workspace controls.
 	if (selfFramedCenterPanel) return selfFramedOutlet;
 	return (
 		<CenterPanelShell
 			className={panelClassName}
-			notifications={!isHomeRoute || startingOrchestrator}
-			// The home and unsent new chat pages have no top bar, so their panel takes the band back.
-			topbar={pageHasTopbar({ isHomeRoute, isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
+			notifications
+			// The unsent new chat page (Home too) has no top bar, so its panel takes the band back.
+			topbar={pageHasTopbar({ isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
 		>
 			<ShellOutlet startingChat={startingChat} />
 		</CenterPanelShell>
@@ -752,12 +750,11 @@ function ShellLayout() {
 				}
 			});
 	}, [queryClient, scopedProjectId]);
-	// The root route is the intentionally minimal home surface, regardless of
-	// whether projects have already been registered.
+	// Home is the New session page with its recents.
 	const isHomeRoute = routeKind === "home";
 	// The new chat page is a session that does not exist yet, so it takes the
 	// session frame and the session view replaces it without the chrome moving.
-	const isNewChatRoute = routeKind === "new";
+	const isNewChatRoute = routeKind === "new" || isHomeRoute;
 	// The new chat page keeps its host in the search, not the path.
 	const newChatHost = useRouterState({
 		select: (state) => (isNewChatRoute ? (state.location.search as { host?: string }).host : undefined),
@@ -777,9 +774,9 @@ function ShellLayout() {
 	// rounded center panel. Settings owns its complete frame and remains
 	// self-framed.
 	const selfFramedCenterPanel = isSettingsRoute;
-	// macOS, home and settings reserve only the traffic-light band above the sidebar;
+	// macOS and settings reserve only the traffic-light band above the sidebar;
 	// other routes reserve a full toolbar row.
-	const trafficLightBand = isHomeRoute || selfFramedCenterPanel || macTrafficLightBand;
+	const trafficLightBand = selfFramedCenterPanel || macTrafficLightBand;
 	const restartingProjectIds = useUiStore((state) => state.restartingProjectIds);
 	const setProjectRestarting = useUiStore((state) => state.setProjectRestarting);
 	const orchestratorReplacementErrors = useUiStore((state) => state.orchestratorReplacementErrors);
@@ -1795,6 +1792,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
@@ -1903,7 +1901,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
 								isSessionRoute={Boolean(routeParams.sessionId) || isNewChatRoute}
-								isHomeRoute={isHomeRoute}
 								isNewChatRoute={isNewChatRoute}
 								selfFramedCenterPanel={selfFramedCenterPanel}
 								startingOrchestrator={openingOrchestrator}
@@ -1953,6 +1950,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}
+			</SidebarToastProvider>
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

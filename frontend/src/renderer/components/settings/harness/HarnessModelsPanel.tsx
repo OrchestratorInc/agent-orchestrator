@@ -18,6 +18,7 @@ import { Switch } from "../../ui/switch";
 import { KEY_FIELD_CLASS } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS, HarnessStatusDot } from "./harness-ui";
+import { HarnessDefaultModelRow } from "./DefaultModelSettings";
 
 const MODELS_PAGE_SIZE = 10;
 
@@ -224,6 +225,10 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</span>;
 	};
 	return <div className="flex min-h-0 flex-1 flex-col gap-3">
+		{/* A custom endpoint saves its own default model with Make default; a default
+		    saved here still wins over it, so it stays shown until it is cleared. */}
+		{!endpointDefaults || settings?.harnessDefaults?.[agentId]?.defaultModel || settings?.harnessDefaults?.[agentId]?.defaultEffort
+			? <HarnessDefaultModelRow agentId={agentId} hostId={hostId} /> : null}
 		{showProviders ? <div className="shrink-0 space-y-2">
 			<h3 className="text-sm font-medium text-settings-label">{t("settings.harness.models.provider")}</h3>
 			<SettingsOptionMenu

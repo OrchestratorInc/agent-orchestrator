@@ -296,6 +296,12 @@ describe("GlobalSettingsForm", () => {
 		});
 	});
 
+	it("shows the Dictation page without Developer Mode", () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		renderForm("dictation");
+		expect(screen.getByTestId("dictation-section")).toBeInTheDocument();
+	});
+
 	it("offers navigation gestures off by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		renderForm("general");

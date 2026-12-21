@@ -1116,6 +1116,23 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	touch-action: none;
 }
 
+.notification-row-clear {
+	--radius-control: calc(var(--radius-lg) - var(--space-1));
+}
+
+.sidebar-notifications-section {
+	display: flex;
+	flex-direction: column;
+	height: 30vh;
+	min-height: 72px;
+	max-height: 50vh;
+	margin-top: var(--space-2);
+}
+
+.sidebar-notifications-section > .sidebar-section-divider {
+	-webkit-app-region: no-drag;
+}
+
 .sidebar-section-divider:focus-visible {
 	outline: none;
 }
@@ -10743,6 +10760,11 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
 }
 
+.toast-stack[data-sidebar-rail] {
+	margin-left: var(--sidebar-width-rail);
+	max-width: calc(100vw - var(--sidebar-width-rail) - 2 * var(--space-3));
+}
+
 .toast-slot {
 	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
@@ -10779,6 +10801,11 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .toast-card {
 	--popover: var(--ao-float-fill);
+}
+
+[data-slot="sidebar-inner"] .toast-card {
+	--toast-radius: var(--radius-lg);
+	box-shadow: none;
 }
 
 /* A card that opens something brightens under the pointer, and shows the
