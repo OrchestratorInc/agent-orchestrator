@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -849,6 +850,38 @@ func TestSnapshotOutputLimitKeepsHeadAndTail(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s status = %d, want 400", bad, resp.StatusCode)
 		}
+	}
+}
+
+// omitCommandCopies leaves out only exact repeats of the command and names them.
+func TestSnapshotOmitsCommandCopies(t *testing.T) {
+	script := "cd app && " + strings.Repeat("npm test && ", 10) + "true"
+	row := func(id, summary string, detail map[string]any) domain.ConversationActivity {
+		raw, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return domain.ConversationActivity{ID: id, Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusCompleted, Summary: summary, Detail: raw, CreatedAt: time.Now().UTC()}
+	}
+	snapshot := chatsvc.Snapshot{SessionID: domain.SessionID("p1-1"), Mode: domain.SessionModeChat, Activities: []domain.ConversationActivity{
+		row("copies", script, map[string]any{"command": script, "rawCommand": script, "input": map[string]any{"command": script, "description": "Run the tests"}}),
+		row("differs", "Run the tests", map[string]any{"command": script, "rawCommand": "bash -lc '" + script + "'", "input": map[string]any{"command": script + " "}}),
+	}}
+	plain := conversationSnapshotBodyQuery(t, snapshot, "")["activities"].([]any)
+	lean := conversationSnapshotBodyQuery(t, snapshot, "?omitCommandCopies=true")["activities"].([]any)
+
+	copies := lean[0].(map[string]any)
+	if want := []any{"summary", "rawCommand", "input.command"}; !reflect.DeepEqual(copies["commandCopies"], want) {
+		t.Fatalf("commandCopies = %#v, want %#v", copies["commandCopies"], want)
+	}
+	if want := map[string]any{"command": script, "input": map[string]any{"description": "Run the tests"}}; copies["summary"] != "" || !reflect.DeepEqual(copies["detail"], want) {
+		t.Fatalf("row with copies = %#v", copies)
+	}
+	if !reflect.DeepEqual(lean[1], plain[1]) {
+		t.Fatalf("row without copies changed: %#v", lean[1])
+	}
+	if whole := plain[0].(map[string]any); whole["summary"] != script || whole["commandCopies"] != nil {
+		t.Fatalf("row changed without being asked: %#v", whole)
 	}
 }
 

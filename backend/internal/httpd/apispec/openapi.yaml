@@ -13307,6 +13307,18 @@ paths:
           type:
           - "null"
           - integer
+      - description: Leave out the activity fields that repeat detail.command exactly.
+          Each row names what it left out in commandCopies; the client puts detail.command
+          back there.
+        in: query
+        name: omitCommandCopies
+        schema:
+          description: Leave out the activity fields that repeat detail.command exactly.
+            Each row names what it left out in commandCopies; the client puts detail.command
+            back there.
+          type:
+          - "null"
+          - boolean
       - description: 'With afterSequence: the client already holds every row after
           afterSequence up to this sequence, settled. When settledDigest matches the
           daemon''s copies of those rows, they are left out and the response echoes
@@ -30048,6 +30060,10 @@ components:
           - user_input
           - ao_action
           type: string
+        commandCopies:
+          items:
+            type: string
+          type: array
         createdAt:
           type: string
         detail:

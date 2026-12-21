@@ -1085,6 +1085,11 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			capActivityOutput(activity.Detail, int(outputLimit))
 		}
 	}
+	if query.Get("omitCommandCopies") == "true" {
+		for i := range response.Activities {
+			omitCommandCopies(&response.Activities[i])
+		}
+	}
 	// Excerpt verification is owned by AO, independently of provider capabilities.
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
@@ -1114,6 +1119,30 @@ func capActivityOutput(detail map[string]any, limit int) {
 	}
 	detail["output"] = output[:head] + outputElision + output[tail:]
 	detail["outputBytes"] = len(output)
+}
+
+// minOmittedCommand is the shortest command whose copies outweigh naming them.
+const minOmittedCommand = 64
+
+// omitCommandCopies leaves out the fields that repeat detail.command exactly and
+// names them in CommandCopies, so the client can put them back.
+func omitCommandCopies(activity *ConversationActivityResponse) {
+	command, ok := activity.Detail["command"].(string)
+	if !ok || len(command) < minOmittedCommand {
+		return
+	}
+	if activity.Summary == command {
+		activity.Summary = ""
+		activity.CommandCopies = append(activity.CommandCopies, "summary")
+	}
+	if activity.Detail["rawCommand"] == command {
+		delete(activity.Detail, "rawCommand")
+		activity.CommandCopies = append(activity.CommandCopies, "rawCommand")
+	}
+	if input, ok := activity.Detail["input"].(map[string]any); ok && input["command"] == command {
+		delete(input, "command")
+		activity.CommandCopies = append(activity.CommandCopies, "input.command")
+	}
 }
 
 // settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit

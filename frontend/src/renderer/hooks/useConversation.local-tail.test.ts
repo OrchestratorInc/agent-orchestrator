@@ -49,7 +49,7 @@ describe("refreshLocalConversationTail", () => {
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(getMock).toHaveBeenCalledOnce();
 		// A local tail cuts each output to its head and tail and asks for at most a live page.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, omitCommandCopies: true, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const data = cached()!;
 		expect(data.pages).toHaveLength(2);
 		expect(data.pages[1]).toBe(older);
@@ -75,6 +75,17 @@ describe("refreshLocalConversationTail", () => {
 		getMock.mockResolvedValueOnce(wire({ activities: [{ ...done, detail: { command: "make test", output: "the whole output" } }] }));
 		await expect(fetchActivityOutput("s1", undefined, 5, "a2")).resolves.toBe("the whole output");
 		expect(getMock.mock.lastCall![1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1 });
+	});
+
+	it("puts the command back into the fields the daemon left out for repeating it", async () => {
+		const row = { kind: "activity", id: "a2", turnId: "t2", sequence: 5, revision: 2, activityKind: "command", status: "completed", createdAt: "" };
+		const lean = { ...row, summary: "", commandCopies: ["summary", "rawCommand", "input.command"], detail: { command: "make test", input: { description: "Run the tests" } } };
+		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)], activities: [lean] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		expect(cached()!.pages[0].items.find((item) => item.id === "a2")).toMatchObject({
+			summary: "make test",
+			detail: { command: "make test", rawCommand: "make test", input: { command: "make test", description: "Run the tests" } },
+		});
 	});
 
 	it("merges a settled turn above the floor without falling back to a full page", async () => {
