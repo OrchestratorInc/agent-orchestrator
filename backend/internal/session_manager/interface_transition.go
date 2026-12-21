@@ -312,7 +312,10 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
-		err := m.waitForResumeToEnd(ctx, transition.SessionID)
+		err := m.waitForPreviousTransition(ctx, transition.SessionID)
+		if err == nil {
+			err = m.waitForResumeToEnd(ctx, transition.SessionID)
+		}
 		if err == nil {
 			if store, ok := m.store.(interfaceTransitionStore); ok {
 				if current, found, getErr := store.GetActiveSessionInterfaceTransition(ctx, transition.SessionID); getErr == nil && (!found || current.ID != transition.ID) {
@@ -338,6 +341,22 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	m.transitionMu.Unlock()
 	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
+}
+
+// A cancelled switch still has to reopen Chat, and the fence does not record whose it is.
+func (m *Manager) waitForPreviousTransition(ctx context.Context, id domain.SessionID) error {
+	m.transitionMu.Lock()
+	run := m.transitions[id]
+	m.transitionMu.Unlock()
+	if run == nil {
+		return nil
+	}
+	select {
+	case <-run.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func providerHistoryRecoveryAuthorized(
