@@ -890,6 +890,13 @@ describe("harness updates while sessions run", () => {
 		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } }));
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 		expect(installs).toHaveLength(1);
+		// An advisory read before the refusal can land after it: the retry's own probe still sees the session.
+		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
+		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
+		await waitFor(() => expect(client.getQueryData(updateAdvisoryQueryKey("claude-code"))).toMatchObject({ inUse: { level: "blocked" } }));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(installs).toHaveLength(1);
+		advisories["claude-code"] = claudeAdvisory;
 		installResponse = (agent) => ({ data: { target: agent, status: "installing" } });
 		act(() => client.setQueryData(updateAdvisoryQueryKey("claude-code"), claudeAdvisory));
 		await waitFor(() => expect(installs).toHaveLength(2));

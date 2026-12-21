@@ -230,7 +230,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		if (!target) return;
 		autoAttemptedReleases.add(target.key);
 		autoDeferredReleases.delete(target.key);
+		// The click-time probe is cached before this check runs: a session it
+		// still reports blocks the start without a request the daemon would refuse.
 		void startUpdate(target.agentId, target.advisory, target.methodId, () => useHarnessAutoUpdateStore.getState().enabled
+			&& !advisoryInUse(queryClient.getQueryData<AgentUpdateAdvisory>(updateAdvisoryQueryKey(target.agentId)))
 			&& [...startingRef.current].every((agentId) => agentId === target.agentId)
 			&& !installRequestPending()
 			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
