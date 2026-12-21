@@ -5940,6 +5940,8 @@ type MovePreviewResponse struct {
 	Changes       []MoveChange       `json:"changes"`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
+	// Artifacts are outside the worktree, so a move carries none of them.
+	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5985,6 +5987,7 @@ type MoveExportResponse struct {
 	HandoffNote string                  `json:"handoffNote"`
 	Changes     int                     `json:"changes"`
 	Submodules  []string                `json:"submodules,omitempty"`
+	Artifacts   *domain.ArtifactTotals  `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveImportRequest starts a session AO Cloud pushed in one of this machine's
