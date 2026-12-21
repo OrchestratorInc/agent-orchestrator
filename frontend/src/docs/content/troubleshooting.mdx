@@ -25,13 +25,13 @@ ao doctor --json
 
 <Accordions>
 	<Accordion title="The app opens but no projects appear">
-		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` or `AO_RUN_FILE` override can point a development launch at a different daemon instance.
+		Confirm you opened the expected Orchestrator data home. All state defaults under `~/.ao`; an `AO_DATA_DIR` override points the app and daemon at a different, separate data directory, and `AO_RUN_FILE` at a different run file.
 	</Accordion>
 	<Accordion title="The CLI says the daemon is not running">
 		Open the desktop app, or run `ao serve` to start the daemon without it. Product CLI commands are thin clients and need a running daemon. A stale `~/.ao/running.json` is not enough; Orchestrator also verifies the recorded process. `ao status` shows whether the daemon is ready, stopped, or stale. If `ao serve` exits 1 because the run file names a daemon for a different data directory, set `AO_RUN_FILE` and `AO_PORT` along with `AO_DATA_DIR`.
 	</Accordion>
 	<Accordion title="The daemon port is occupied">
-		The primary daemon uses loopback port `3001` by default and fails fast if it cannot bind. Stop the conflicting local process or use a deliberate development `AO_PORT` override. Never change the bind host to expose the daemon.
+		The primary daemon uses loopback port `3001` by default and fails fast if it cannot bind. Stop the conflicting local process, or run the daemon on another loopback port: `ao serve --port 3002` (or `AO_PORT=3002`; with the service, `ao service install --port 3002`). Other `ao` commands find the port from `~/.ao/running.json`, so they need no extra setting. The desktop app uses `AO_PORT` when it is set in its environment. Never change the bind host to expose the daemon.
 	</Accordion>
 	<Accordion title="The UI looks stale after a daemon restart">
 		Leave the app open briefly so its SSE connection can reconnect and invalidate current queries. If it does not recover, restart the desktop app. The event stream supports replay, but a full app restart is the safest user-level recovery.

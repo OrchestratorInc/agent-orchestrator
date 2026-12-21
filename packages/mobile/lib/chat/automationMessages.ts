@@ -621,6 +621,25 @@ export function sessionLink(href: string): { projectId: string; sessionId: strin
 	}
 }
 
+/** The artifact an `ao://sessions/{project}/{session}/artifacts/{path}` link names, read as the desktop's parseArtifactLink reads it. */
+export function artifactLink(href: string): { projectId: string; sessionId: string; path: string } | undefined {
+	if (!href.startsWith("ao://sessions/") || /[?#]/.test(href)) return undefined;
+	const segments = href.slice("ao://sessions/".length).split("/");
+	if (segments.length < 4 || segments[2] !== "artifacts") return undefined;
+	const decoded: string[] = [];
+	for (const segment of segments) {
+		let value: string;
+		try {
+			value = decodeURIComponent(segment);
+		} catch {
+			return undefined;
+		}
+		if (!value.trim() || value === "." || value === ".." || /[/\\]/.test(value)) return undefined;
+		decoded.push(value);
+	}
+	return { projectId: decoded[0]!, sessionId: decoded[1]!, path: decoded.slice(3).join("/") };
+}
+
 /**
  * Where a link in text an agent or a reviewer wrote may go. That text can repeat
  * whatever the agent read, so a link opens only a session's chat or a page on

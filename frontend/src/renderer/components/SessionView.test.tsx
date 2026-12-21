@@ -13,6 +13,7 @@ import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/p
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
+import { aoBridge } from "../lib/bridge";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
@@ -795,8 +796,9 @@ vi.mock("./CloudSessionNotificationReader", () => ({
 		<span data-conversation-shown={conversationShown ? "true" : "false"} data-testid="cloud-notification-reader" />
 	),
 }));
-const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
+const { browserDestroy, browserOpenLink, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
+	browserOpenLink: vi.fn(async (_url: string) => undefined),
 	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean } | undefined },
 	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
 }));
@@ -829,6 +831,7 @@ vi.mock("../hooks/useBrowserView", () => ({
 			annotationMode: false,
 			setAnnotationMode: vi.fn(),
 			destroy: browserDestroy,
+			openLink: browserOpenLink,
 		};
 	},
 }));
@@ -861,6 +864,7 @@ vi.mock("./DeviceRevealWatcher", () => ({
 }));
 vi.mock("./SessionInspector", async () => {
 	const { createContext, useContext } = await import("react");
+	const { AppLink } = await import("./AppLink");
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
@@ -938,6 +942,7 @@ vi.mock("./SessionInspector", async () => {
 				<button type="button" onClick={onWorkerMessageSent}>
 					send review feedback
 				</button>
+				<AppLink href="https://github.com/acme/app/pull/7">open pr on github</AppLink>
 				{view === "files" ? filesView : null}
 				{view === "artifacts" ? (
 					<ArtifactsViewMock onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} />
@@ -1606,6 +1611,26 @@ describe("SessionView", () => {
 		expect(file).toHaveAttribute("data-source", "snapshot:7:");
 	});
 
+	it.each([
+		["opens a running Cloud worker's links in its own Browser tab", undefined, true],
+		["leaves an ended Cloud worker's links to the system browser, as a local one's", true, false],
+	] as const)("%s", (_name, isTerminated, inApp) => {
+		browserOpenLink.mockClear();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("link", { name: "open pr on github" }));
+		const url = "https://github.com/acme/app/pull/7";
+		expect(browserOpenLink.mock.calls).toEqual(inApp ? [[url]] : []);
+		expect(openExternal.mock.calls).toEqual(inApp ? [] : [[url]]);
+		openExternal.mockRestore();
+	});
+
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
 		// Opened before the list has it (created through the API, or in a project
 		// the list has not fetched yet), the view shows the direct lookup, which
@@ -2142,7 +2167,7 @@ describe("SessionView", () => {
 		await waitFor(() => expect(chatViewPostMock.mock.calls.filter(([, input]) => input.body.active)).toHaveLength(2));
 	});
 
-	it("lets a hidden window's stalled Chat lease lapse and renews it on return", async () => {
+	it("pauses Chat lease renewal while hidden and renews it on return", async () => {
 		workerSession("sess-1").mode = "chat";
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		let hidden = false;
@@ -2151,11 +2176,11 @@ describe("SessionView", () => {
 		try {
 			render(<SessionView sessionId="sess-1" />);
 			await waitFor(() => expect(renewals()).toBe(1));
-			hidden = true;
-			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
 			expect(renewals()).toBe(2);
-			vi.setSystemTime(Date.now() + 60_000);
-			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			hidden = true;
+			act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 			expect(renewals()).toBe(2);
 			hidden = false;
 			act(() => { document.dispatchEvent(new Event("visibilitychange")); });

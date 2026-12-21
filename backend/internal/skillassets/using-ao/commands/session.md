@@ -83,6 +83,12 @@ ao session ls [flags]
 | `-p, --project string` | Filter by project ID | - |
 | `-q, --quiet` | Print only session ids, one per line | - |
 
+`--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
+`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
+(`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
+(orchestrators, terminated sessions) and how to show it.
+
 **Examples:**
 
 ```bash
@@ -118,7 +124,13 @@ ao session get <id> [flags]
 
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
+`--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
+`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`review`, `mergeability`). This is where to find a worker's PR URL.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
+
+Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
 
 The output ends with the session's `artifacts:`, one file per line. A published file shows its share link, as `(share link: <url>)` and as `shareUrl` in `artifactFiles` with `--json`. A link you made opens only for the user until they make it public from the desktop app's Share menu. With `--host cloud` the files do not show their links; list them with `ao artifact shares <session> --host cloud`. To publish one, see `ao artifact share` in the `commands/artifact.md` guide.
 
@@ -198,7 +210,7 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 | 1 | The agent's turn failed (`turn_failed`), the session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
 | 5 | Your grant does not allow reading that session | Tell the user; do not retry |
 
-`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+`--json` prints `{"sessionId","url","state","status","waitedSeconds","timedOut"}`.
 
 After a daemon restart, a session's activity is not trusted until the daemon
 has verified it; `wait` keeps waiting until then. A check that fails in the

@@ -598,6 +598,8 @@ type OrchestratorFollowUp struct {
 	RelatedRef         string
 	Attempts           int64
 	MaxAttempts        int64
+	PRSeen             string
+	Outcome            string
 }
 
 type OrchestratorRoutineRun struct {
@@ -940,6 +942,7 @@ type Session struct {
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
 }
 
 type SessionAgentAccount struct {
