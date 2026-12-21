@@ -1076,7 +1076,8 @@ covers it), a cancelled request or a cancelled sign-in sends nothing.
 - `check` is `install` or `auth`.
 - `reason` is `signed_out` or `another_login` (the account's folder now holds a
   different login than the one it was saved with); `fallback` is true when
-  another signed-in account of the same agent started the session instead.
+  another signed-in account of the same agent was selected for the session
+  instead; the session's start can still fail after that.
 - `stale_fallback` is true when AO kept showing the last model list it loaded;
   `explicit_refresh` is true when the user asked for the refresh.
 
