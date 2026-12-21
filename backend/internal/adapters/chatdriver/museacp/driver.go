@@ -46,9 +46,10 @@ func sessionMode(permission ports.PermissionMode) string {
 	switch ports.NormalizePermissionMode(permission) {
 	case ports.PermissionModeDefault:
 		return "promptUnmatched"
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+	case ports.PermissionModeAcceptEdits:
 		return "onRequest"
-	case ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		// The ACP host sets the sandbox at launch. This mode only changes approvals.
 		return "allowAll"
 	default:
 		return ""

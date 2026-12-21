@@ -52,7 +52,7 @@ func TestSessionModeMapsMuseVocabulary(t *testing.T) {
 	tests := map[ports.PermissionMode]string{
 		ports.PermissionModeDefault:           "promptUnmatched",
 		ports.PermissionModeAcceptEdits:       "onRequest",
-		ports.PermissionModeAuto:              "onRequest",
+		ports.PermissionModeAuto:              "allowAll",
 		ports.PermissionModeBypassPermissions: "allowAll",
 	}
 	for permission, want := range tests {
