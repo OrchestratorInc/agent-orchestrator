@@ -181,7 +181,11 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"project_instructions_update",
 		`ao project set-config mer --agent-rules "<text>"`,
 		"## Git and PRs/MRs",
-		"Do not merge or rebase the base branch, or a stacked parent's branch, into your PR/MR unless it has a merge conflict, someone asks, or the base branch requires PRs/MRs to be up to date before merging (then update it once, when it is otherwise ready). To retry a flaky check, use the CI provider's retry (for GitHub Actions, `gh run rerun <run-id> --failed`; for GitLab or external checks, their own retry); never push an empty commit to re-trigger CI.",
+		"push a batch of fixes once",
+		"Do not merge or rebase the base branch",
+		"requires PRs/MRs to be up to date before merging",
+		"`gh run rerun <run-id> --failed`",
+		"never push an empty commit to re-trigger CI",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing %q:\n%s", want, got)
@@ -369,6 +373,7 @@ func TestBuildSystemPrompt_OrchestratorRoutesOwnedAndExternalReviews(t *testing.
 		"To review implementation owned by a worker, use Orchestrator's native reviewer",
 		"`ao review trigger <worker-session-id>`",
 		"`ao review ls <worker-session-id>`",
+		"or to retry the check if it is flaky and needs no code fix",
 		"When asked to review someone else's PR, spawn one normal worker session for that review alone with `ao spawn --claim-pr <pr-ref> --no-takeover --review`",
 		"Use one session per review, because those switches cover every PR the session owns",
 		"never starts its native reviewer on it",
@@ -419,7 +424,7 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	}
 
 	on := build(true, true)
-	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
+	for _, want := range append(common, "This project asks workers to request it", "Address all of them, push once, and run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
 		if !strings.Contains(on, want) {
 			t.Fatalf("opted-in worker prompt missing %q:\n%s", want, on)
 		}

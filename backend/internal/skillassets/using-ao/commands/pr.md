@@ -50,8 +50,8 @@ or orchestrator asked for.
 If CI fails, fix it and push again; if a check is flaky and needs no code fix,
 re-run it with the CI provider's retry instead of pushing. For review comments,
 address all pending ones, push once, and resolve the threads you fixed. With
-several PRs, look at every failure and comment first, then order the work by blockers, stack order, failing scope, and
-user priority.
+several PRs, look at every failure and comment first, then order the work by
+blockers, stack order, failing scope, and user priority.
 
 ## Reviewing someone else's
 

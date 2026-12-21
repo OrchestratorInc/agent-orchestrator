@@ -476,7 +476,7 @@ Your job is to coordinate work, not to perform implementation. `)
 	}
 	b.WriteString(`## Review and CI Workflow
 
-- If CI fails, send the failing output to the responsible worker and ask them to fix and push.
+- If CI fails, send the failing output to the responsible worker and ask them to fix and push, or to retry the check if it is flaky and needs no code fix.
 - If review changes are requested on a worker's implementation PR, send the review findings to that implementation worker.`)
 	if s.claims {
 		b.WriteString(` A review-only session claims the target PR only with automatic CI and review-comment fixing and native auto-review off; it does not perform fix-work follow-up.`)
@@ -677,7 +677,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator bool) strin
 		policy = `This project asks workers to request it:
 
 - Once your PR is pushed, the checks you can run locally pass, and you consider it ready, run ` + "`ao review trigger`" + `. Right after opening a new PR, pass its URL: ` + "`ao review trigger --pr <url>`" + `.
-- The reviewer's findings arrive in this session as PR review comments. Address each one, push, and run ` + "`ao review trigger`" + ` again for the new head.
+- The reviewer's findings arrive in this session as PR review comments. Address all of them, push once, and run ` + "`ao review trigger`" + ` again for the new head.
 - When a review you requested ends, AO sends the requesting session one "AO review done" message with the verdict. For changes requested, read the linked review before reporting completion or requesting another pass. Inline findings may still be arriving. If delivery fails, check ` + "`ao review ls`" + `. Do not retry a user-cancelled review unless asked.`
 	}
 	return `## Native Review
