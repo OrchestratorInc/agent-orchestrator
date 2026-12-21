@@ -1529,8 +1529,9 @@ func computerUseOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/computer-use/status", id: "getComputerUseStatus", tag: "computer-use",
-			summary: "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
-			resps:   statusResps,
+			summary:    "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
+			pathParams: []any{controllers.ComputerUseStatusQuery{}},
+			resps:      statusResps,
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/daemon/start", id: "startComputerUseDaemon", tag: "computer-use",
