@@ -1,12 +1,14 @@
 package artifactversions
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -98,5 +100,66 @@ func TestSnapshotTurnKeepsOnlyTheLatestTurns(t *testing.T) {
 		if _, err := os.Stat(sessionartifacts.KeptBlobPath(h.dir, sum(body))); err != nil {
 			t.Errorf("content a kept turn names was removed: %q: %v", body, err)
 		}
+	}
+}
+
+func (h *harness) register(paths ...string) {
+	h.t.Helper()
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir})
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", paths); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A registered deliverable past the listing cap is still in the turn's list,
+// so a fork of that turn keeps it.
+func TestSnapshotTurnKeepsADeliverablePastTheFileCap(t *testing.T) {
+	h := newHarness(t)
+	for i := range sessionartifacts.MaxFiles + 5 {
+		h.write(fmt.Sprintf("assets/%05d.png", i), fmt.Sprint(i))
+	}
+	h.write("z-report.html", "<p>report</p>")
+	h.register("z-report.html")
+	if err := h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-b"}); err != nil {
+		t.Fatal(err)
+	}
+	files, found, err := sessionartifacts.TurnArtifacts(h.dir, "turn-b")
+	if err != nil || !found {
+		t.Fatalf("turn artifacts = %v, %v", found, err)
+	}
+	if got, err := os.ReadFile(sessionartifacts.KeptBlobPath(h.dir, files["z-report.html"])); err != nil || string(got) != "<p>report</p>" {
+		t.Fatalf("z-report.html = %q, %v", got, err)
+	}
+}
+
+// A registered deliverable that can't be kept leaves no list, so a fork goes
+// by the version store instead of copying a list without it.
+func TestSnapshotTurnRecordsNoListWithoutARegisteredFile(t *testing.T) {
+	h := newHarness(t)
+	h.write("notes.md", "notes")
+	h.write("big.bin", "")
+	if err := os.Truncate(filepath.Join(h.dir, "big.bin"), MaxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	h.register("big.bin")
+	if err := h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-b"}); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+	if _, found, err := sessionartifacts.TurnArtifacts(h.dir, "turn-b"); err != nil || found {
+		t.Fatalf("turn artifacts = %v, %v; want none", found, err)
+	}
+}
+
+func TestSnapshotTurnRecordsNoListForABundlePastTheFileCap(t *testing.T) {
+	h := newHarness(t)
+	for i := range sessionartifacts.MaxFiles + 1 {
+		h.write(fmt.Sprintf("z.icon/%05d.svg", i), fmt.Sprint(i))
+	}
+	h.register("z.icon")
+	if err := h.cap.SnapshotTurn(h.ctx, h.sess, []string{"turn-b"}); err == nil {
+		t.Fatal("SnapshotTurn kept a cut-short registered bundle")
+	}
+	if _, found, err := sessionartifacts.TurnArtifacts(h.dir, "turn-b"); err != nil || found {
+		t.Fatalf("turn artifacts = %v, %v; want none", found, err)
 	}
 }
