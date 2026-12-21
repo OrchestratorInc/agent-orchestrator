@@ -1,9 +1,12 @@
 import { Folder, Plus, X } from "@/components/app-icons";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, botRepoInputs, useReplaceBotRepos } from "../../hooks/useBots";
+import { apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
 import { BotRepoAdder } from "./BotRepoAdder";
+import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
+import { type BotView, useBotOps } from "./bot-ops";
 
 /**
  * The repos under the composer on a bot's first page: each repo with a remove
@@ -11,11 +14,17 @@ import { useBotRepoAdd } from "./BotRepoSetup";
  * Every change saves to the bot at once; a folder that isn't a Git repo on a
  * remote yet gets a setup card below the row and joins once it's set up.
  */
-export function BotRepoTray({ bot }: { bot: Bot }) {
+export function BotRepoTray({ bot }: { bot: BotView }) {
 	const { t } = useTranslation();
-	const replace = useReplaceBotRepos();
-	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
-	const adding = useBotRepoAdd(bot, setRepos);
+	const ops = useBotOps();
+	const adding = useBotRepoAdd(bot, ops.saveRepos);
+	const [removeError, setRemoveError] = useState<unknown>();
+	const trayTrigger = (
+		<Button type="button" variant="quiet" size="xs" className="text-muted-foreground">
+			<Plus aria-hidden="true" />
+			{t("bots.repos.trayAdd")}
+		</Button>
+	);
 	return (
 		<div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label={t("bots.repos.title")}>
 			{bot.repos.map((repo) => (
@@ -27,25 +36,35 @@ export function BotRepoTray({ bot }: { bot: Bot }) {
 						variant="quiet"
 						size="icon-xs"
 						aria-label={t("bots.repos.remove", { name: repo.name })}
-						disabled={replace.isPending}
-						onClick={() => void setRepos(botRepoInputs(bot.repos.filter((item) => item.id !== repo.id))).catch(() => undefined)}
+						disabled={ops.savingRepos}
+						onClick={() => {
+							setRemoveError(undefined);
+							void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(setRemoveError);
+						}}
 					>
 						<X aria-hidden="true" />
 					</Button>
 				</span>
 			))}
-			<BotRepoAdder
-				disabled={replace.isPending || adding.settingUp}
-				existingPaths={bot.repos.map((repo) => repo.path)}
-				onAdd={adding.add}
-				trigger={
-					<Button type="button" variant="quiet" size="xs" className="text-muted-foreground">
-						<Plus aria-hidden="true" />
-						{t("bots.repos.trayAdd")}
-					</Button>
-				}
-			/>
-			{adding.element ? <div className="basis-full pt-1">{adding.element}</div> : null}
+			{removeError ? (
+				<p role="alert" className="basis-full px-1 text-xs text-error">
+					{apiErrorMessage(removeError, t("bots.saveFailed"))}
+				</p>
+			) : null}
+			{ops.repoKind === "github" ? (
+				// A cloud orchestrator's repos are GitHub repositories: From GitHub, or a folder that joins as one.
+				<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={trayTrigger} cardClassName="basis-full pt-1" />
+			) : (
+				<>
+					<BotRepoAdder
+						disabled={ops.savingRepos || adding.settingUp}
+						existingPaths={bot.repos.map((repo) => repo.path)}
+						onAdd={adding.add}
+						trigger={trayTrigger}
+					/>
+					{adding.element ? <div className="basis-full pt-1">{adding.element}</div> : null}
+				</>
+			)}
 		</div>
 	);
 }

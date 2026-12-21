@@ -26,6 +26,7 @@ import { useAncestorsUntilFlag } from "../../hooks/useElementFlag";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { ShortcutKeys, shortcutKeysDescription } from "../ShortcutKeys";
 import { RadioGroup } from "radix-ui";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -223,13 +224,12 @@ export function KeyboardShortcutsContent({
 		return () => body.removeEventListener("scroll", toTop);
 	}, [bounded]);
 
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.dictation);
 	const splitPanes = useSplitPanesEnabled();
 	const filteredShortcuts = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);
 		return APP_SHORTCUTS.filter((shortcut) => {
-			// Dictation is in preview behind Developer mode.
-			if (shortcut.id === "dictate" && !developerMode) return false;
+			if (shortcut.id === "dictate" && !dictation) return false;
 			if (isSplitPaneShortcut(shortcut.id) && !splitPanes) return false;
 			if (modifiedOnly && !Object.hasOwn(overrides, shortcut.id)) return false;
 			const labels = effectiveShortcutBindings(shortcut.id, isMac, overrides)
@@ -238,7 +238,7 @@ export function KeyboardShortcutsContent({
 			const haystack = searchText(`${shortcutLabel(shortcut.id, t)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
 			return needles.every((needle) => haystack.includes(needle));
 		});
-	}, [developerMode, isMac, overrides, query, modifiedOnly, splitPanes, t]);
+	}, [dictation, isMac, overrides, query, modifiedOnly, splitPanes, t]);
 
 	const mutate = async (id: AppShortcutId, operation: () => Promise<void>) => {
 		if (savingRef.current) return false;
@@ -419,7 +419,7 @@ export function KeyboardShortcutsContent({
 							<Button type="button" variant="quiet" size="default" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-icon-md" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
 						</div>
 						<span className="text-xs text-settings-muted" aria-live="polite">{t("shortcut.resultCount", { count: filteredShortcuts.length })}</span>
-						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
+						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "harness-list-scrollbar")}>
 						{filteredShortcuts.length > 0 ? <>
 				{SHORTCUT_CATEGORIES.map((category) => {
 					const shortcuts = filteredShortcuts.filter((shortcut) => shortcut.category === category);
@@ -433,7 +433,7 @@ export function KeyboardShortcutsContent({
 								const isRecording = recording?.id === shortcut.id;
 								const isExpanded = expanded === shortcut.id;
 								const label = shortcutLabel(shortcut.id, t);
-								return <div className={cn("shortcut-item", isRecording && "is-recording")} key={shortcut.id}>
+								return <div key={shortcut.id}>
 									<div className={cn(HARNESS_CARD_ROW_CLASS, "flex-wrap gap-x-4 gap-y-2")}>
 										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm leading-5 text-settings-label [overflow-wrap:anywhere]"><span>{label}</span>{modified ? <span className="shortcut-modified">{t("shortcut.modified")}</span> : null}{savingId === shortcut.id ? <span className="text-control text-muted-foreground" role="status">{t("shortcut.saving")}</span> : null}</div>
 										<div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -484,7 +484,7 @@ export function KeyboardShortcutsContent({
 					</section>;
 				})}
 						</> : null}
-				{filteredShortcuts.length === 0 ? <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				{filteredShortcuts.length === 0 ? <div className="shortcut-empty">{modifiedOnly && !query ? <RutoIllustration scene="shortcuts" size="panel" /> : <Search className="size-icon-display" aria-hidden="true" />}<p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>

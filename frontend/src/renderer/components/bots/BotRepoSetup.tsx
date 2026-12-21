@@ -3,16 +3,14 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-	applyBotRepoSetup,
-	type Bot,
-	type BotRepoCheck,
-	type BotRepoPlan,
-	type BotRepoSetupProgress,
-	type BotRepoSetupResult,
-	botRepoInputs,
-	checkBotRepo,
-	useBotRepoPlan,
-} from "../../hooks/useBots";
+	applyRepoSetup as applyBotRepoSetup,
+	checkRepo as checkBotRepo,
+	type RepoCheck as BotRepoCheck,
+	type RepoPlan as BotRepoPlan,
+	type RepoSetupProgress as BotRepoSetupProgress,
+	type RepoSetupResult as BotRepoSetupResult,
+	useRepoPlan as useBotRepoPlan,
+} from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -24,9 +22,10 @@ import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
+import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
-export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
+export type BotRepoToSetUp = { path: string; check: BotRepoCheck; hostId?: string };
 /** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
 export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
 
@@ -40,19 +39,21 @@ type Visibility = "private" | "public";
 /**
  * Adding one folder to a bot that already exists (side panel, composer tray):
  * a ready folder is saved at once; one that isn't gets a setup card
- * (`element`) and is saved once it's set up. `setRepos` saves the bot's
- * whole repo list.
+ * (`element`) and is saved once it's set up. `saveRepos` saves the bot's
+ * whole repo list, by folder. An aborted `signal` stops the add up to the save.
  */
-export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botRepoInputs>) => Promise<unknown>): {
-	add: (path: string) => Promise<void>;
+export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Promise<unknown>): {
+	add: (path: string, signal?: AbortSignal) => Promise<void>;
 	settingUp: boolean;
 	element: ReactNode;
 } {
+	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
-	const add = async (path: string) => {
+	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
-		const check = await checkBotRepo(path);
-		if (check.ready) await setRepos([...botRepoInputs(bot.repos), { path }]);
+		const check = await checkBotRepo(path, hostId);
+		if (signal?.aborted) return;
+		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
 		else setToSetUp([{ path, check }]);
 	};
 	const element = toSetUp ? (
@@ -61,7 +62,7 @@ export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botR
 			onReady={() => {
 				const [item] = toSetUp;
 				setToSetUp(undefined);
-				if (item) void setRepos([...botRepoInputs(bot.repos), { path: item.path }]).catch(() => undefined);
+				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(() => undefined);
 			}}
 			onPickOther={() => setToSetUp(undefined)}
 		/>
@@ -266,6 +267,10 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 }) {
 	const { t } = useTranslation();
 	const { check } = item;
+	// The folder is on the orchestrator's machine, so its daemon plans and runs the setup.
+	// The New orchestrator pop-up has no orchestrator yet, so there the folder names its machine.
+	const opsHostId = useOptionalBotOps()?.host?.id;
+	const hostId = item.hostId ?? opsHostId;
 	const fields = (check.gaps ?? []).flatMap((gap) => gap.options).find((option) => option.id === "create_github")?.inputs ?? [];
 	const owners = check.owners ?? [];
 	const [owner, setOwner] = useState(owners[0] ?? "");
@@ -281,7 +286,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 	// covers only the list it was given for.
 	const [secretsYes, setSecretsYes] = useState<string>();
 	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name));
+	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name), hostId);
 	const secrets = plan.data?.secrets ?? [];
 	const secretsKey = secrets.join("\n");
 	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
@@ -300,7 +305,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 		const onProgress = (event: BotRepoSetupProgress) =>
 			setRun((current) => current && { ...current, progress: { ...current.progress, [event.step]: event.state } });
 		try {
-			const result = await applyBotRepoSetup(input, onProgress);
+			const result = await applyBotRepoSetup(input, onProgress, hostId);
 			if (!result.check.ready) throw new AoError("BOT_REPO_SETUP_NOT_READY", t("bots.repoSetup.applyFailed"));
 			onDone(result);
 		} catch (err) {
@@ -335,8 +340,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				error={run.failed}
 				footer={
 					<>
-						<Button variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
-						<Button variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
+						<Button type="button" variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
+						<Button type="button" variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
 					</>
 				}
 			/>
@@ -496,8 +501,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			<div className="flex justify-end gap-2 px-1">
-				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button
+				<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
+				<Button type="button"
 					variant="primary"
 					size="sm"
 					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}

@@ -8,24 +8,23 @@
 
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleArrowUp, Clock, Cloud, Gauge } from "@/components/app-icons";
-import { useCloudProjectsQuery } from "../../hooks/useWorkspaceQuery";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
-import { formatNudgeDay, formatNudgeLeft, formatNudgeReset, nudgePlanName } from "../../lib/nudges/format";
+import { formatNudgeLeft, formatNudgeReset, nudgePlanName } from "../../lib/nudges/format";
 import {
 	useNearLimitNudge,
 	useNudgeTipsEnabled,
-	useReengageNudge,
 	useReportNudgeShown,
 	useTryCloudNudge,
 	useUpgradeNudge,
 	type ShownNudge,
 } from "../../lib/nudges/hooks";
-import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type UpgradeNudge } from "../../lib/nudges/rules";
+import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type UpgradeNudge } from "../../lib/nudges/rules";
 import type { NudgeSurface } from "../../lib/nudges/telemetry";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -185,9 +184,11 @@ function NearLimitActions({ shown }: { shown: ShownNudge<NearLimitNudge> }) {
 	const { t } = useTranslation();
 	const { nudge } = shown;
 	const credits = useContinueOnCredits(shown);
+	const navigate = useNavigate();
+	// See usage opens Usage on Cloud > AO Cloud (the plan's hours), not Plans: Upgrade is its own button.
 	const seeUsage = () => {
 		shown.act("see_usage");
-		openCloudUpgrade("nudge");
+		void navigate({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
 	};
 	if (nudge.level === "warn") {
 		return <Button type="button" size="xs" variant="link" className="h-auto p-0 text-xs" onClick={seeUsage}>{t("nudges.seeUsage")}</Button>;
@@ -376,47 +377,6 @@ export function TryCloudNudge({ hidden }: { hidden?: boolean }) {
 			</Button>
 			{visible.dismiss ? <Dismiss onClick={visible.dismiss} label={t("nudges.dontShowAgain")} /> : null}
 		</div>
-	);
-}
-
-function reengageCopy(nudge: ReengageNudge, t: TFunction, locale: string): { title: string; detail: string } {
-	const plan = nudgePlanName(nudge.plan);
-	const title = nudge.idleDays === undefined ? t("nudges.reengage.titleNever") : t("nudges.reengage.title", { count: nudge.idleDays });
-	const date = formatNudgeDay(nudge.renewsAt, locale);
-	const hours = nudge.weeklyHours ? Math.round(nudge.weeklyHours * 10) / 10 : undefined;
-	const detail = hours
-		? date ? t("nudges.reengage.body", { plan, hours, date }) : t("nudges.reengage.bodyNoDate", { plan, hours })
-		: t("nudges.reengage.bodyPlain", { plan });
-	return { title, detail };
-}
-
-/** On Home, under the actions: a paying org whose cloud went quiet. */
-export function ReengageNudge() {
-	const { t, i18n } = useTranslation();
-	const shown = useReengageNudge();
-	// The org's own Cloud projects (never one shared from another org), read before
-	// choosing between a new task in one and creating the first.
-	const cloudProjects = useCloudProjectsQuery({ enabled: shown !== null });
-	useReportNudgeShown(shown);
-	if (!shown) return null;
-	const copy = reengageCopy(shown.nudge, t, i18n.language);
-	const start = () => {
-		if (!cloudProjects.isSuccess) return;
-		shown.act("start_task");
-		const project = cloudProjects.data.find((candidate) => !candidate.standaloneAgent);
-		if (project) useUiStore.getState().requestNewTask(project.id);
-		else useUiStore.getState().requestCreateCloudProject();
-	};
-	return (
-		<NudgeRow
-			testId="nudge-reengage-row"
-			icon={<Cloud />}
-			title={copy.title}
-			detail={copy.detail}
-			actions={<Button type="button" size="sm" variant="secondary" disabled={!cloudProjects.isSuccess} onClick={start}>{t("nudges.reengage.action")}</Button>}
-			onDismiss={shown.dismiss}
-			dismissLabel={t("nudges.dismiss")}
-		/>
 	);
 }
 

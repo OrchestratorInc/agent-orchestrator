@@ -36,6 +36,21 @@ type DestinationCheck =
 
 export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
+/** Each machine remembers its own last folder. */
+export function cloneParentKey(hostId?: string) {
+	return hostId ? `${LAST_CLONE_DESTINATION_KEY}.${hostId}` : LAST_CLONE_DESTINATION_KEY;
+}
+
+export function lastCloneParent(hostId?: string): { parent: string; remembered: boolean } {
+	try {
+		const parent = window.localStorage.getItem(cloneParentKey(hostId));
+		if (parent) return { parent, remembered: true };
+	} catch {
+		// Storage can be blocked; the default folder still works.
+	}
+	return { parent: "~/ao/projects", remembered: false };
+}
+
 export default function CloneRepositoryDialog({
 	firstRun = false,
 	backdrop = false,
@@ -492,8 +507,8 @@ export default function CloneRepositoryDialog({
 					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 						<div className="flex items-center justify-end gap-3">
 							{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
-							<Button type="submit" variant="primary" disabled={!canContinue}>
-								{cloning && !activity ? <><LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+							<Button loading={cloning || Boolean(activity)} loadingLabel={t(activity ? "createProject.cloneWorking" : "createProject.cloning")} type="submit" variant="primary" disabled={!canContinue}>
+								{t(error ? "createProject.retry" : "createProject.cloneContinue")}
 							</Button>
 						</div>
 					</div>
@@ -509,7 +524,7 @@ export default function CloneRepositoryDialog({
 	);
 }
 
-const clonePhaseKeys: Record<CloneProgress["phase"], MessageKey> = {
+export const clonePhaseKeys: Record<CloneProgress["phase"], MessageKey> = {
 	enumerating_objects: "createProject.clonePhaseEnumeratingObjects",
 	counting_objects: "createProject.clonePhaseCountingObjects",
 	compressing_objects: "createProject.clonePhaseCompressingObjects",

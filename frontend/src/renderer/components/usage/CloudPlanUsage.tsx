@@ -1,8 +1,8 @@
 /**
  * The Usage page's AO Cloud plan usage, above the Cloud token report: the
  * plan, one status banner, the rolling window and the week as rings, session
- * hours per day, and how many session slots are taken. Plans are bought in
- * Settings → Upgrade; every Upgrade button here opens it.
+ * hours per day, how many session slots are taken, and the usage credits.
+ * Plans are bought in Settings → Upgrade; every Upgrade button here opens it.
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -30,36 +30,62 @@ import {
 	planPill,
 	plansApply,
 	planUsageBanner,
-	projectedWeeklyLimitAt,
 	runningSlots,
 	type MeterTone,
 	type PlanUsageBanner,
 } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { CreditsSection } from "../settings/CreditsSection";
 import { Button } from "../ui/button";
+import { UsageSkeleton } from "./UsageSkeleton";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
 const CHART_RANGES = [7, 30] as const;
+const CREDIT_POLL_WINDOW_MS = 3 * 60_000;
 type ChartRange = (typeof CHART_RANGES)[number];
 
-/** Amber, filled: upgrading is the fix. */
-const CAUTION_FILLED = "border-transparent bg-caution text-caution-foreground hover:bg-caution/90 dark:bg-caution dark:hover:bg-caution/90";
 /** Amber, outlined: upgrading is one fix among free ones. */
 const CAUTION_OUTLINE = "border-caution/60 text-caution hover:bg-caution/10 dark:hover:bg-caution/10";
 
 export function CloudPlanUsage({ now, className }: { now: Date; className?: string }) {
-	const billing = useCloudBilling({ refreshMs: 60_000 });
+	const [pollUntil, setPollUntil] = useState(0);
+	const billing = useCloudBilling({ refreshMs: 60_000, pollUntil });
 	const summary = billing.data;
-	if (!billing.offering.selfServeBilling || !summary || !plansApply(summary)) return null;
-	return <PlanUsage summary={summary} orgId={billing.orgId} canManage={billing.offering.canManageBilling} now={now} className={className} />;
+	const { t } = useTranslation();
+	if (!billing.offering.selfServeBilling) return null;
+	if (!summary) {
+		if (billing.isError) {
+			return (
+				<div role="alert" className={cn("flex items-center justify-center gap-2 py-16", className)}>
+					<p className="text-xs text-destructive">{t("settings.billing.loadFailed")}</p>
+					<Button type="button" variant="quiet" size="sm" onClick={() => void billing.refetch()}>{t("settings.billing.retry")}</Button>
+				</div>
+			);
+		}
+		return billing.isLoading ? <UsageSkeleton view="limits" /> : null;
+	}
+	if (!plansApply(summary)) return null;
+	return (
+		<PlanUsage
+			summary={summary}
+			orgId={billing.orgId}
+			canManage={billing.offering.canManageBilling}
+			canChangeOverflow={billing.offering.org?.role === undefined || billing.offering.canManageBilling}
+			onCheckoutOpened={() => setPollUntil(Date.now() + CREDIT_POLL_WINDOW_MS)}
+			now={now}
+			className={className}
+		/>
+	);
 }
 
-function PlanUsage({ summary, orgId, canManage, now, className }: {
+function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpened, now, className }: {
 	summary: CloudCpBillingSummary;
 	orgId: string;
 	canManage: boolean;
+	canChangeOverflow: boolean;
+	onCheckoutOpened: () => void;
 	now: Date;
 	className?: string;
 }) {
@@ -82,6 +108,10 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 	const shownBanner = banner && !(dismissKey && dismissed.includes(dismissKey)) ? banner : null;
 	const weeklyFull = banner?.kind === "weeklyReached";
 	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
+	// Admins may spend a manual reset any time there is usage to clear. At the weekly
+	// limit the red banner offers it instead; a failed payment comes first.
+	const headerReset = canManage && metered && resetsLeft > 0 && Boolean(usage && (usage.weeklyUsedMinutes > 0 || usage.windowUsedMinutes > 0))
+		&& banner?.kind !== "weeklyReached" && banner?.kind !== "payment";
 
 	const openUpgrade = () => useUiStore.getState().openGlobalSettings("billing");
 	const run = async (name: string, action: () => Promise<void>) => {
@@ -110,15 +140,24 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 		<section aria-label={t("usage.plan.region")} className={className}>
 			<div className="mb-4 flex min-h-control-md items-center gap-2">
 				<span className="truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">{planPill(summary, t, locale)}</span>
-				{shownBanner === null ? (
-					<Button type="button" size="sm" variant="outline" className="ms-auto" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+				{headerReset || shownBanner === null ? (
+					<div className="ms-auto flex items-center gap-2">
+						{headerReset ? (
+							<Button type="button" size="sm" variant="ghost" disabled={pending !== null} onClick={() => setConfirmReset(true)}>
+								{t("usage.plan.resetNow", { left: resetsLeft })}
+							</Button>
+						) : null}
+						{shownBanner === null ? (
+							<Button type="button" size="sm" variant="outline" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+						) : null}
+					</div>
 				) : null}
 			</div>
 			{shownBanner ? (
 				<Banner
 					banner={shownBanner}
 					tone={isRedBanner(shownBanner) ? "red" : "amber"}
-					text={bannerText(shownBanner, summary, daily.data?.days ?? [], now, t, locale)}
+					text={bannerText(shownBanner, summary, now, t, locale)}
 					onDismiss={dismissKey ? () => dismiss(dismissKey) : undefined}
 					t={t}
 				>
@@ -140,8 +179,6 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 						</>
 					) : shownBanner.kind === "windowReached" ? (
 						<Button type="button" size="sm" variant="outline" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
-					) : shownBanner.kind === "weeklyHigh" ? (
-						<Button type="button" size="sm" variant="outline" className={CAUTION_FILLED} onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
 					) : shownBanner.kind === "slotsFull" ? (
 						<>
 							<Button type="button" size="sm" variant="ghost" onClick={() => void navigate({ to: "/sessions" })}>{t("usage.plan.archive")}</Button>
@@ -186,6 +223,11 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 					</div>
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
+			) : null}
+			{summary.credits?.enabled ? (
+				<div className="mt-6">
+					<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={canChangeOverflow} onCheckoutOpened={onCheckoutOpened} />
+				</div>
 			) : null}
 			<ConfirmDialog
 				open={confirmReset}
@@ -233,7 +275,7 @@ function Banner({ banner, tone, text, onDismiss, children, t }: {
 	);
 }
 
-function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, days: readonly CloudCpDailySessionHours[], now: Date, t: TFunction, locale: string): string {
+function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, now: Date, t: TFunction, locale: string): string {
 	const usage = summary.usage;
 	switch (banner.kind) {
 		case "payment":
@@ -242,21 +284,8 @@ function bannerText(banner: PlanUsageBanner, summary: CloudCpBillingSummary, day
 			return t("usage.plan.banner.weeklyReached", { date: usage?.weeklyResetsAt ? formatWeekdayTime(usage.weeklyResetsAt, locale) : "—" });
 		case "windowReached":
 			return t("usage.plan.banner.windowReached", { resets: usage?.windowResetsAt ? formatRelative(usage.windowResetsAt, t, now.getTime()) : t("settings.billing.resetsNow") });
-		case "weeklyHigh": {
-			const at = usage ? projectedWeeklyLimitAt(usage, days, now) : null;
-			const next = at
-				? t("usage.plan.banner.pace", { date: formatWeekdayTime(at, locale) })
-				: t("usage.plan.banner.resets", { date: usage?.weeklyResetsAt ? formatWeekdayTime(usage.weeklyResetsAt, locale) : "—" });
-			return `${t("usage.plan.banner.weeklyHigh", { percent: banner.percent })} ${next}`;
-		}
 		case "slotsFull":
 			return t("usage.plan.banner.slotsFull", { slots: banner.slots });
-		case "windowHigh":
-			return t("usage.plan.banner.windowHigh", {
-				percent: banner.percent,
-				hours: usage?.windowHours ?? 0,
-				resets: usage?.windowResetsAt ? formatRelative(usage.windowResetsAt, t, now.getTime()) : t("settings.billing.resetsNow"),
-			});
 	}
 }
 

@@ -118,6 +118,22 @@ describe("mobile Sentry consent and payload", () => {
 		expect(JSON.stringify(clean)).not.toMatch(/private|secret|raw-account|repo/);
 	});
 
+	it("tags an error with the registered experiments running", async () => {
+		const sentry = await import("./sentry");
+		sentry.setMobileSentryContext({});
+		sentry.setMobileSentryConsent(true);
+		await sentry.initMobileSentry();
+		const capture = async () => {
+			sentry.captureMobileException(new Error("private"), { category: "render_crash" });
+			return sentry.sanitizeMobileSentryEvent({ type: undefined, tags: sdk.captureException.mock.calls.at(-1)?.[1]?.tags, exception: { values: [{ type: "Error", value: "x" }] } });
+		};
+		expect((await capture())?.tags).not.toHaveProperty("ao.experiments");
+		sentry.setMobileSentryExperiments(["sample", "My Secret Project"]);
+		expect((await capture())?.tags).toMatchObject({ "ao.experiments": "sample" });
+		sentry.setMobileSentryExperiments([]);
+		expect((await capture())?.tags).not.toHaveProperty("ao.experiments");
+	});
+
 	it("keeps the scrubbed message and groups normalized variants", async () => {
 		const sentry = await import("./sentry");
 		sentry.setMobileSentryConsent(true);
