@@ -713,11 +713,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	padding-right: calc(var(--topbar-trailing-width, 0px) + var(--gap-topbar-control) + var(--gap-topbar-control) - 1px);
 }
 
-.center-panel-shell--floating-topbar .session-inspector__tab-button {
-	width: var(--size-topbar-control);
-	height: var(--size-topbar-control);
-}
-
 .center-panel-shell--floating-topbar .session-inspector__topbar--modular {
 	padding-left: 0;
 }
@@ -893,26 +888,22 @@ html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspect
 	background-color: var(--color-interactive-hover);
 }
 
-.session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active] {
 	color: var(--secondary-foreground);
 }
 
 @supports (color: contrast-color(red)) {
-	.session-inspector__tab-button[aria-selected="true"],
 	:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active] {
 		color: contrast-color(color-mix(in srgb-linear, var(--secondary) 49.796664%, black));
 	}
 }
 
-.session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	inset: 0;
 	background-color: var(--secondary);
 	box-shadow: var(--shadow-control-inset);
 }
 
-.session-inspector__tab-button[aria-selected="true"]:hover,
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
@@ -937,7 +928,6 @@ html[data-theme="light"] .browser-popout-overlay--tab-pills [data-terminal-tab-f
 
 /* Muted gray icons wash out on the light chrome; bar icons use the full
  * foreground there. Disabled controls keep their own reduced opacity. */
-html[data-theme="light"] .center-panel-shell--floating-topbar .session-inspector__tab-button:not([aria-selected="true"]),
 html[data-theme="light"] .center-panel-shell--floating-topbar .workspace-topbar-actions .group\/button:not(.button-raised):not(:disabled),
 html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar-actions .group\/button:not(.button-raised):not(:disabled) {
 	color: var(--color-foreground);
@@ -5345,7 +5335,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 .chat-scroll-marker {
 	position: absolute;
-	right: 3px;
+	left: 3px;
 	top: 50%;
 	width: 7px;
 	height: 2px;
@@ -5357,11 +5347,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		width var(--duration-moderate) var(--ease-out),
 		background-color var(--duration-fast) var(--ease-out),
 		opacity var(--duration-fast) var(--ease-out);
-}
-
-[data-minimap-side="left"] .chat-scroll-marker {
-	right: auto;
-	left: 3px;
 }
 
 .chat-scroll-marker-hit {
@@ -5412,10 +5397,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 .chat-scroll-preview {
-	transform: translate(-6px, -50%);
-}
-
-[data-minimap-side="left"] .chat-scroll-preview {
 	transform: translate(6px, -50%);
 }
 
@@ -5576,10 +5557,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
  * inspector tabs, so their start padding gives that pixel back. */
 .center-panel-shell--floating-topbar [data-slot="inspector-container"] .session-inspector__topbar {
 	padding-left: calc(var(--gap-topbar-control) - 1px);
-}
-
-.center-panel-shell--floating-topbar [data-slot="inspector-container"] .session-inspector__topbar > .session-inspector__tablist {
-	padding-left: 0;
 }
 
 .session-split[data-inspector-expanded] .workspace-topbar-actions .topbar-divider {
@@ -6067,71 +6044,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	max-width: none;
 }
 
-/* In browser mode, center the address field in the space between the tabs and
-   the pinned actions. Intrinsic side tracks follow the tab count, so the field
-   stays centered in that gap as Files or Artifacts tabs appear. */
-.session-inspector__topbar--browser {
-	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr) max-content;
-	column-gap: var(--space-1);
-	padding-left: 0;
-}
-
-.session-inspector__topbar--browser > .session-inspector__tablist {
-	grid-column: 1;
-	padding-left: var(--space-1);
-}
-
-.session-inspector__topbar > .browser-panel__topbar-host {
-	grid-column: 2;
-	width: min(100%, 240px);
-	justify-self: center;
-	transition: width var(--duration-fast) var(--ease-out);
-}
-
-.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing) > .browser-panel__topbar-host {
-	width: min(100%, 52cqw, 560px);
-}
-
-.session-inspector__topbar--browser > .session-inspector__trailing {
-	grid-column: 3;
-	justify-self: end;
-}
-
-/* Once zoom or a narrow window leaves too little horizontal room, put the URL
-   field on its own row. The inspector tabs and actions keep the first row, so
-   none of the controls can overlap. */
-@container inspector (max-width: 440px) {
-	.session-inspector__topbar--browser {
-		height: calc(var(--size-inspector-tabs) + var(--size-inspector-tabs));
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-rows: var(--size-inspector-tabs) var(--size-inspector-tabs);
-	}
-
-	.session-inspector__topbar--browser > .session-inspector__tablist {
-		grid-column: 1;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar--browser > .session-inspector__trailing {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar--browser > .browser-panel__topbar-host {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		width: 180px;
-		justify-self: center;
-		transition: width var(--duration-fast) var(--ease-out);
-	}
-
-	.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing)
-		> .browser-panel__topbar-host {
-		width: min(400px, calc(100cqw - 16px));
-	}
-}
-
 /* Files filter field. Visually matches the browser address field, but is its
    own rule set so browser styles never change because of the Files panel. */
 .inspector-field-input {
@@ -6159,75 +6071,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	.inspector-field-input {
 		transition: none;
 	}
-}
-
-/* Files tab: center the filter in the space between the tabs and the pinned
-   actions. Intrinsic side tracks let it adjust when the review tab appears.
-   It still widens on focus and takes its own row in narrow panels (below). */
-.session-inspector__topbar:has(> .files-panel__topbar-host) {
-	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr) max-content;
-	column-gap: var(--space-1);
-	padding-left: 0;
-}
-
-.session-inspector__topbar > .files-panel__topbar-host:focus-within {
-	width: min(100%, 52cqw, 560px);
-}
-
-.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__tablist {
-	grid-column: 1;
-	padding-left: var(--space-1);
-}
-
-.session-inspector__topbar > .files-panel__topbar-host {
-	grid-column: 2;
-	width: min(100%, 240px);
-	justify-self: center;
-	transition: width var(--duration-fast) var(--ease-out);
-}
-
-.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
-	grid-column: 3;
-	justify-self: end;
-}
-
-/* Like the browser's URL field: once zoom or a narrow window leaves too little
-   room, the filter takes its own row so it cannot slide under the tabs. */
-@container inspector (max-width: 440px) {
-	.session-inspector__topbar:has(> .files-panel__topbar-host),
-	.session-inspector__topbar:has(> .files-panel__topbar-host :focus) {
-		height: calc(var(--size-inspector-tabs) + var(--size-inspector-tabs));
-		grid-template-columns: minmax(0, 1fr) auto;
-		grid-template-rows: var(--size-inspector-tabs) var(--size-inspector-tabs);
-	}
-
-	.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__tablist {
-		grid-column: 1;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
-		grid-column: 2;
-		grid-row: 1;
-	}
-
-	.session-inspector__topbar > .files-panel__topbar-host {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		width: 180px;
-		justify-self: center;
-		transition: width var(--duration-fast) var(--ease-out);
-	}
-
-	.session-inspector__topbar > .files-panel__topbar-host:focus-within {
-		width: min(400px, calc(100cqw - 16px));
-	}
-}
-
-.session-inspector__tab-button {
-	flex: none;
-	gap: 0;
 }
 
 .session-inspector__toggle {
@@ -9217,7 +9060,6 @@ html[data-new-desktop-ui][data-native-fullscreen] [data-slot="titlebar-history"]
 
 /* Selected tabs are flat: a plain fill, no edge or bevel. Tabs are places,
  * not buttons. */
-html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"],
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	border-color: transparent;
 	box-shadow: none;
@@ -9235,7 +9077,6 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 }
 
 /* The selected tab is where you already are, so hovering it changes nothing. */
-html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	background-color: var(--secondary);
 }
@@ -9254,8 +9095,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) :is(.workspace-topbar-contai
 /* Dark: the theme's secondary sits too close to the frame to mark the tab you
  * are on, so the selected fill lifts a step toward the text colour, at rest
  * and on hover alike. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"],
-html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before,
 html[data-new-desktop-ui]:not([data-theme="light"]) :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
 	/* Mixed here, not on the root: translucent windows redefine --secondary

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installFakeBridge } from "./support/fake-bridge";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 
 const sessionId = "demo-working";
 const goFile = "backend/internal/session/lifecycle.go";
@@ -67,7 +67,7 @@ test("@P0 inline comments on several lines and files send one at a time or all t
 	await stubWorkspace(page, sent);
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
-	await inspector.getByRole("tab", { name: /Files?$/ }).click();
+	await openInspectorPanel(page, "files");
 	await expect(page.getByRole("button", { name: `Collapse ${goFile}` })).toBeVisible();
 
 	await commentOnLine(page, "func first() {}", "Rename first.");

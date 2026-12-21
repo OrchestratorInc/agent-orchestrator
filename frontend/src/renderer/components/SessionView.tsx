@@ -124,7 +124,6 @@ import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTa
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
 import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
 import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
-import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
@@ -343,7 +342,6 @@ function SessionInspectorRailHost({
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
 	renderQuickDetails,
-	restoreMinWidth,
 	sizing,
 	splitRef,
 	stopTerminalLiveResize,
@@ -354,7 +352,6 @@ function SessionInspectorRailHost({
 	onRestoreSessionLayout: () => void;
 	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
-	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
 	stopTerminalLiveResize: () => void;
@@ -399,7 +396,6 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
-			restoreMinWidth={restoreMinWidth}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
@@ -857,11 +853,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
 	const quickDetailsShown = useUiStore((state) =>
-		modularSidebarEnabled(state) && state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
+		state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
 	);
 	// Wanted even while the inspector covers it, so its room can hand over to
 	// the rail's column.
-	const quickDetailsWanted = useUiStore((state) => modularSidebarEnabled(state) && state.isQuickDetailsOpen);
+	const quickDetailsWanted = useUiStore((state) => state.isQuickDetailsOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
@@ -996,19 +992,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
-	// PRs open as tabs beside the chat and file tabs. The classic layout opens
-	// them here from the inspector's card; the modular sidebar opens them in
-	// its own PR tab, and one comes here when its tab is dragged across.
-	const modularSidebarOn = useModularSidebarEnabled();
-	const prTabState = usePRTabs(uiSessionId);
-	// A sidebar panel docked here belongs to the modular sidebar: with it off
-	// the panel is back in the sidebar, and its tab here is not drawn.
-	const prTabs = useMemo(
-		() => modularSidebarOn || !prTabState.open.some((id) => panelTabView(id))
-			? prTabState
-			: { ...prTabState, open: prTabState.open.filter((id) => !panelTabView(id)), active: panelTabView(prTabState.active) ? null : prTabState.active },
-		[modularSidebarOn, prTabState],
-	);
+	const prTabs = usePRTabs(uiSessionId);
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
@@ -1965,8 +1949,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [cloudReviewIsRunning, cloudReviewerHandleId, cloudReviewerHarness, cloudReviewerTrigger, session?.cloud, sessionId]);
 	const isOrchestrator = session ? isOrchestratorSession(session) : false;
 	const hasInspector = Boolean(session);
-	const sizing = useMemo(() => inspectorSizing(inspectorView, modularSidebarOn), [inspectorView, modularSidebarOn]);
-	const browserEntryWidthFloorRef = useRef<number | null>(null);
+	const sizing = useMemo(() => inspectorSizing(inspectorView), [inspectorView]);
 
 	// Arm the shared width transition before the selected inspector surface
 	// changes its CSS variable. Browser becomes a co-work canvas; utility views
@@ -2008,21 +1991,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const transitionInspectorView = useCallback(
 		(next: InspectorView) => {
 			if (next === inspectorView) return;
-			if (isBrowserInspectorView(next) && !modularSidebarOn) {
-				if (!isBrowserInspectorView(inspectorView)) {
-					const currentWidth = Number(window.localStorage.getItem(sizing.storageKey));
-					browserEntryWidthFloorRef.current = Number.isFinite(currentWidth) ? currentWidth : null;
-				}
-			} else {
-				browserEntryWidthFloorRef.current = null;
-			}
-			const nextSizing = inspectorSizing(next, modularSidebarOn);
+			const nextSizing = inspectorSizing(next);
 			if (!sizingGeometryEqual(sizing, nextSizing)) prepareWorkspaceProfile(nextSizing);
 			setInspectorViewForSession(uiSessionId, next);
 		},
 		[
 			inspectorView,
-			modularSidebarOn,
 			prepareWorkspaceProfile,
 			uiSessionId,
 			setInspectorViewForSession,
@@ -2327,7 +2301,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}),
 		[splitPanes],
 	);
-	// The tab dock: with the modular sidebar, a PR's tab drags between this
+	// The tab dock: a PR's tab drags between this
 	// strip and the sidebar's. Each kind of tab that can cross registers a
 	// mover; the dock's drop target asks them, so it knows nothing about PRs.
 	const dockStateRef = useRef<TabDockState | null>(null);
@@ -2338,7 +2312,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		labels: { toSidebar: t("tabDock.toSidebar"), toCenter: t("tabDock.toCenter") },
 	};
 	useEffect(() => {
-		if (!modularSidebarOn) return undefined;
 		const removeTarget = registerPaneDropTarget(createDockDropTarget({
 			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
 			labels: () => dockStateRef.current!.labels,
@@ -2380,7 +2353,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			removeTarget();
 			removeMover();
 		};
-	}, [modularSidebarOn, uiSessionId]);
+	}, [uiSessionId]);
 	const shownGroupId = shownGroup?.id;
 	const resizeSplit = useCallback(
 		(path: string, ratio: number) => {
@@ -3477,7 +3450,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		surface.setAttribute("data-native-rounded-body", "");
 		return () => surface.removeAttribute("data-native-rounded-body");
 	}, [mainViewVisible, hasSession]);
-	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
 	// once. For a session the new chat page marked, or one whose record arrives
@@ -3716,13 +3688,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut("model-picker", () => { openComposerModelPicker(); }, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
-	// Leaving a session drops its in-flight width transition and Browser floor;
+	// Leaving a session drops its in-flight width transition;
 	// the rail's host calls this when it restores another session's layout.
 	const resetInspectorWorkspaceResize = useCallback(() => {
 		if (workspaceResizeTimerRef.current !== null) window.clearTimeout(workspaceResizeTimerRef.current);
 		workspaceResizeTimerRef.current = null;
 		sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
-		browserEntryWidthFloorRef.current = null;
 	}, []);
 	const chatSession = useStableSessionForChat(session);
 	const handleOpenReviewerChat = useLatestCallback((target: { reviewId: string }) => selectReviewerChat(target.reviewId));
@@ -4229,7 +4200,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={
-							modularSidebar && session ? (inspectorOpen: boolean) => (
+							session ? (inspectorOpen: boolean) => (
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
@@ -4258,9 +4229,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									/>
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
-						}
-						restoreMinWidth={
-							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
 						}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
@@ -4310,7 +4278,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
-							browserView={hostId || modularSidebar || isBrowserInspectorView(inspectorView) ? browserView : undefined}
+							browserView={browserView}
 							session={session}
 							standaloneAgent={sessionWorkspace?.standaloneAgent === true}
 						/>
@@ -4318,7 +4286,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				) : null}
 			</div>
 			<PageTopbarTrailingAction>
-				{modularSidebar && hasInspector && session ? (
+				{hasInspector && session ? (
 					<QuickDetailsTriggerSlot
 						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}

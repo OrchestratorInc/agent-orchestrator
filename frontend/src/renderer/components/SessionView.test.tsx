@@ -1176,7 +1176,6 @@ describe("SessionView", () => {
 			activeShellTerminalHandleId: null,
 			developerMode: false,
 			prView: false,
-			modularSidebar: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1272,19 +1271,13 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("keeps a PR tab open beside the chat when the modular sidebar is turned on", () => {
+	it("keeps a PR tab open beside the chat when already docked there", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
 		try {
 			openPRTab("sess-1", url);
 			render(<SessionView sessionId="sess-1" />);
-			// Developer Mode off: the classic layout opens PRs beside the chat.
-			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
-
-			// The modular sidebar opens new PRs in its own tab, but a tab that is
-			// beside the chat (dragged there, or open already) stays.
-			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
@@ -1292,15 +1285,11 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("draws a docked sidebar panel's tab beside the chat only with the modular sidebar on", () => {
+	it("draws a docked sidebar panel's tab beside the chat", () => {
 		try {
-			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
 			openPRTab("sess-1", panelTabId("reviews"));
 			render(<SessionView sessionId="sess-1" />);
 			expect(document.querySelector('[data-docked-panel="reviews"]')).not.toBeNull();
-			// It is not a PR's tab: the session's PR list never closes it.
-			act(() => useUiStore.setState({ modularSidebar: false }));
-			expect(document.querySelector('[data-docked-panel="reviews"]')).toBeNull();
 		} finally {
 			resetPRTabs();
 		}
@@ -5780,14 +5769,9 @@ describe("SessionView", () => {
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 	});
 
-	it("hides quick details when the Modular sidebar Developer mode option is off, and hides the trigger while the right sidebar is open when enabled", () => {
-		useUiStore.setState({ developerMode: false, modularSidebar: false, inspectorSessions: {} });
+	it("shows Quick Details outside Developer mode and hides its trigger while the inspector is open", () => {
+		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
 		render(<SessionView sessionId="sess-1" />);
-
-		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("panel-quick-details")).not.toBeInTheDocument();
-
-		act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
 
 		const quickDetailsButton = screen.getByTestId("quick-details-trigger");
 		expect(quickDetailsButton).toBeInTheDocument();
@@ -6155,18 +6139,18 @@ describe("SessionView", () => {
 		} finally { raf.mockRestore(); }
 	});
 
-	it("grows Browser into a co-work canvas while utility surfaces (Files included) stay consistent", async () => {
+	it("shares the inspector width across Browser, Files and Summary", async () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
 		expect(inspectorWidthVariable()).toBe("500px");
 
 		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
 		await waitFor(() => {
-			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "browser");
-			expect(inspectorWidthVariable()).toBe("900px");
+			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
+			expect(inspectorWidthVariable()).toBe("500px");
 			expect(
 				screen.getByTestId("panel-group").style.getPropertyValue("--session-inspector-max-width"),
-			).toBe("min(68%, max(300px, calc(100% - 440px)))");
+			).toBe("min(55%, max(300px, calc(100% - 560px)))");
 		});
 
 		act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
@@ -6186,34 +6170,12 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("keeps Browser entry and utility return on one complete workspace spring", () => {
-		vi.useFakeTimers();
-		try {
-			render(<SessionView sessionId="sess-1" />);
-			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("900px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-
-			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("500px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("restores a separate user-sized Browser workspace without changing utility width", () => {
+	it("ignores the old separate Browser width", () => {
 		window.localStorage.setItem("ao.workspace.browser.canvasWidthPx", "820");
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		expect(inspectorWidthVariable()).toBe("820px");
+		expect(inspectorWidthVariable()).toBe("500px");
 		expect(useUiStore.getState().isSidebarOpen).toBe(true);
 
 		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
@@ -6238,7 +6200,7 @@ describe("SessionView", () => {
 			act(() => {
 				window.dispatchEvent(new Event("resize"));
 			});
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("900px"));
+			await waitFor(() => expect(inspectorWidthVariable()).toBe("500px"));
 
 			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			await waitFor(() => expect(inspectorWidthVariable()).toBe("500px"));
@@ -6367,7 +6329,7 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
 	});
 
-	it("resizes the orchestrator's inspector from Browser to Subagents when a subagent opens", () => {
+	it("keeps the orchestrator's inspector width switching from Browser to Subagents when a subagent opens", () => {
 		vi.useFakeTimers();
 		try {
 			workerSession("sess-orch").mode = "chat";
@@ -6378,13 +6340,12 @@ describe("SessionView", () => {
 				useUiStore.getState().setInspectorOpen("sess-orch", true);
 			});
 			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-mode", "browser");
+			expect(split).toHaveAttribute("data-workspace-mode", "utility");
 			act(() => vi.advanceTimersByTime(300));
 
 			fireEvent.click(screen.getByRole("button", { name: "open a subagent" }));
 
-			// The same spring a tab click runs, not a snap from the canvas width.
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
+			expect(split).not.toHaveAttribute("data-workspace-resizing");
 			expect(split).toHaveAttribute("data-workspace-mode", "utility");
 			expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("subagents");
 			expect(inspectorOpen("sess-orch")).toBe(true);

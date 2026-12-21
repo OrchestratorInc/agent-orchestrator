@@ -3966,8 +3966,6 @@
 	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
 	"settings.prView": "Vue PR",
 	"settings.prViewHint": "Ouvrir une pull request dans son propre onglet, avec sa description, ses commentaires, ses vérifications et sa pile.",
-	"settings.modularSidebar": "Barre latérale modulaire",
-	"settings.modularSidebarHint": "Utilise le panneau compact Détails rapides, le curseur de discussion à gauche et des onglets modulaires fermables dans la barre latérale droite.",
 	"settings.leftSidebarV2": "Barre latérale gauche v2",
 	"settings.leftSidebarV2Hint": "Essayez la nouvelle barre latérale gauche : une section Orchestrateurs, une liste de sessions à regrouper par projet ou par dossier, et des lignes de session sur deux lignes.",
 	"settings.notificationsRevamp": "Notifications repensées",

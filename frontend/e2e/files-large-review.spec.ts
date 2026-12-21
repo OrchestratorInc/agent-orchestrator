@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installFakeBridge } from "./support/fake-bridge";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 import { largeReviewFiles as files, largeReviewPatch as patch } from "./support/large-review-fixture";
 
 const sessionId = "demo-working";
@@ -39,7 +39,7 @@ test("@P0 thousands of changed files stay bounded and responsive", async ({ page
 		Object.assign(window, { finishReviewHeartbeat: () => { active = false; return gaps; } });
 	});
 	const started = Date.now();
-	await inspector.getByRole("tab", { name: /Files?$/ }).click();
+	await openInspectorPanel(page, "files");
 	await expect(inspector.getByText("Files 1–96 of 5123")).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(96);
 	const openedMs = Date.now() - started;
