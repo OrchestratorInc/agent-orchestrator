@@ -1445,6 +1445,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
+	NoteSpawnLaunch(ctx, mode, false)
 	// Resolve inherited effort too, so a harness that cannot use it stores the
 	// provider default instead of advertising a level it never launched with.
 	// Pi, Prime Agent, and OMP also validate against the model catalog so a
@@ -1465,7 +1466,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		agentConfig = resolved
 	}
 	cfg.RequestedMode = mode
-	NoteSpawnLaunch(ctx, mode, false)
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
 	// their selectable values in AgentConfig.Mode. Normalize a copy for the

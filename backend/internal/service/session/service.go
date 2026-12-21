@@ -741,6 +741,9 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	// The manager records step timings and the launch it chose here; the
 	// outcome event reads them, from the background for an async Chat start.
 	ctx, trace := sessionmanager.WithSpawnTrace(ctx)
+	if attempt := autoSpawnAttemptFrom(ctx); attempt != nil {
+		attempt.trace = trace
+	}
 	// The first-run chat's own agent never takes the install's first-session
 	// claim: the person's first session of their own keeps it.
 	exempt := !claimsFirstSession(cfg.RequestedOutput)

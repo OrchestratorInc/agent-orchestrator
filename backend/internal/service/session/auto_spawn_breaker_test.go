@@ -758,6 +758,33 @@ func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
 	}
 }
 
+func TestDefaultChatFallbackCountsAndRecoversAsTerminal(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{spawnHook: func(ctx context.Context) {
+		sessionmanager.NoteSpawnLaunch(ctx, domain.SessionModeTUI, false)
+	}}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	terminal := manualStart
+	terminal.RequestedMode = domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("spawn: %w: tmux required but not in PATH", ports.ErrRuntimePrerequisite)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after three Terminal fallback failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), terminal); err != nil {
+		t.Fatalf("manual Terminal start = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil {
+		t.Fatalf("intake after a manual Terminal success = %v, want the fallback's pause ended", err)
+	}
+}
+
 func TestChatPauseKeepsV2OrchestratorsInChat(t *testing.T) {
 	for _, v2 := range []bool{false, true} {
 		st := newFakeStore()
