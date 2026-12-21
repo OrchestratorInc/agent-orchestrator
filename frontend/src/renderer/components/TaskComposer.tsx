@@ -294,6 +294,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
 	// A late update result must not overwrite a newer launch, agent or project.
 	const composerGeneration = useRef(0);
+	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
+	const takeOverComposer = () => {
+		composerGeneration.current += 1;
+		setWatchedUpdate(undefined);
+	};
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
@@ -308,7 +313,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
 		if (prevBranchScopeRef.current === nextScope) return;
 		prevBranchScopeRef.current = nextScope;
-		composerGeneration.current += 1;
+		takeOverComposer();
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -1392,7 +1397,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
 
-		composerGeneration.current += 1;
+		takeOverComposer();
 		setIsSubmitting(true);
 		setError(undefined);
 		setStatus(undefined);
@@ -1581,7 +1586,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
-		composerGeneration.current += 1;
+		takeOverComposer();
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
@@ -1706,7 +1711,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// ran on), or choose a plan when the org can no longer start a trial.
 	const updateAgentForChat = useUpdateAgentForChat(hostId);
 	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
-	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
 	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
 	useEffect(() => {
 		if (!watchedUpdate) return;
