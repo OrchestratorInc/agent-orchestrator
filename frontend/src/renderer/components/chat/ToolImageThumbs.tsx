@@ -12,27 +12,49 @@ import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
-import { useChatArtifactFiles, useChatImageSrc, useChatSessionId, useCloudWorkspaceImageSrc } from "./chat-image-source";
+import { useCanInspectLocalFile, useChatArtifactFiles, useChatSessionId, useChatWorkspaceFileImageSrc, useCloudWorkspaceImageSrc, useLocalFileImageSrc } from "./chat-image-source";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { Pressable } from "../ui/pressable";
 
-const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+const IMAGE_PATH = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|webp|svg)$/i;
 
-/** The workspace-relative path of the image a tool call read, when it read one inside this session's workspace. */
-export function toolImagePath(activity: ConversationActivity, sessionId: string): string | undefined {
+export type ToolReadImage = {
+	path: string;
+	name: string;
+	workspacePath?: string;
+	bytes?: number;
+};
+
+function isAbsoluteLocalPath(path: string): boolean {
+	return path.startsWith("/") || path.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(path);
+}
+
+/** The image a completed read step inspected, whether inside the workspace or at an absolute local path. */
+export function toolReadImage(activity: ConversationActivity, sessionId: string): ToolReadImage | undefined {
 	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return undefined;
 	const detail = activity.detail;
-	if (!detail || !hasImageContent(detail.content)) return undefined;
+	if (!detail || detail.error) return undefined;
+	const imageBytes = imageContentBytes(detail.content);
+	if (imageBytes === undefined && detail.providerToolName !== "imageView") return undefined;
 	// Hermes moves the input to `arguments`, which wins over `input` as in mcp-tool.ts.
 	const args = (detail as { arguments?: unknown }).arguments;
 	const input = (args && typeof args === "object" ? args : detail.input && typeof detail.input === "object" ? detail.input : {}) as Record<string, unknown>;
 	const locations = (detail as { locations?: unknown }).locations;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
-	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find(
+	const summaryPath = /^File\s+(.+)$/.exec(activity.summary.trim())?.[1]?.trim();
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located, summaryPath].find(
 		(value): value is string => typeof value === "string" && value !== "",
 	);
 	if (!path || !IMAGE_PATH.test(path)) return undefined;
-	return workspaceRelative(path, detail.cwd, sessionId);
+	const workspacePath = workspaceRelative(path, detail.cwd, sessionId);
+	if (!workspacePath && (!isAbsoluteLocalPath(path) || /\.svg$/i.test(path))) return undefined;
+	const name = path.split(/[\\/]/).pop() || path;
+	return { path, name, workspacePath, bytes: imageBytes && imageBytes > 0 ? imageBytes : undefined };
+}
+
+/** The workspace-relative path of the image a tool call read, when it read one inside this session's workspace. */
+export function toolImagePath(activity: ConversationActivity, sessionId: string): string | undefined {
+	return toolReadImage(activity, sessionId)?.workspacePath;
 }
 
 /**
@@ -40,15 +62,22 @@ export function toolImagePath(activity: ConversationActivity, sessionId: string)
  * text, so it is never serialized to look. Items are `{type: "image"}` or wrap one as
  * `{type: "content", content: {type: "image"}}`.
  */
-function hasImageContent(content: unknown): boolean {
-	if (!Array.isArray(content)) return false;
-	return content.some((item) => {
-		if (!item || typeof item !== "object") return false;
-		const record = item as { type?: unknown; content?: unknown };
-		if (record.type === "image") return true;
-		const inner = record.content as { type?: unknown } | undefined;
-		return Boolean(inner && typeof inner === "object" && inner.type === "image");
-	});
+export function hasImageContent(content: unknown): boolean {
+	return imageContentBytes(content) !== undefined;
+}
+
+function imageContentBytes(content: unknown): number | undefined {
+	if (!Array.isArray(content)) return undefined;
+	for (const item of content) {
+		if (!item || typeof item !== "object") continue;
+		const record = item as { type?: unknown; bytes?: unknown; content?: unknown };
+		if (record.type === "image") return typeof record.bytes === "number" ? record.bytes : 0;
+		const inner = record.content as { type?: unknown; bytes?: unknown } | undefined;
+		if (inner && typeof inner === "object" && inner.type === "image") {
+			return typeof inner.bytes === "number" ? inner.bytes : 0;
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -64,6 +93,7 @@ const AO_WORKTREE = /^.*\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/(?:orchestrator\/)
  */
 function workspaceRelative(path: string, cwd: string | undefined, sessionId: string): string | undefined {
 	const normalized = path.replace(/\\/g, "/");
+	if (normalized === "~" || normalized.startsWith("~/")) return undefined;
 	const dir = cwd?.replace(/\\/g, "/").replace(/\/$/, "");
 	const inWorktree = dir ? AO_WORKTREE.exec(dir) : null;
 	// Where the step ran, within this session's worktree ("" at its root).
@@ -82,14 +112,19 @@ function workspaceRelative(path: string, cwd: string | undefined, sessionId: str
 }
 
 /** Up to `max` of the images these steps read, once each. */
-function toolImagePaths(activities: readonly ConversationActivity[], sessionId: string, max: number): string[] {
-	const paths: string[] = [];
+function toolReadImages(activities: readonly ConversationActivity[], sessionId: string, max: number, includeLocal: boolean): ToolReadImage[] {
+	const items: ToolReadImage[] = [];
+	const seen = new Set<string>();
 	for (const activity of activities) {
-		const path = toolImagePath(activity, sessionId);
-		if (path && !paths.includes(path)) paths.push(path);
-		if (paths.length === max) break;
+		const image = toolReadImage(activity, sessionId);
+		if (!image || (!image.workspacePath && !includeLocal)) continue;
+		const key = image.workspacePath ?? image.path;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		items.push(image);
+		if (items.length === max) break;
 	}
-	return paths;
+	return items;
 }
 
 /**
@@ -111,9 +146,13 @@ export function ToolImageThumbsRow({
 	children: (withThumbs: boolean) => ReactNode;
 }) {
 	const sessionId = useChatSessionId();
+	const canInspectLocal = useCanInspectLocalFile();
 	// Looked up again only when the steps change, not on every live tick.
-	const paths = useMemo(() => (sessionId ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, max]);
-	if (paths.length === 0) return <>{children(false)}</>;
+	const items = useMemo(
+		() => (sessionId ? toolReadImages(activities, sessionId, max, canInspectLocal) : []),
+		[activities, sessionId, max, canInspectLocal],
+	);
+	if (items.length === 0) return <>{children(false)}</>;
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
 		<div
@@ -126,33 +165,37 @@ export function ToolImageThumbsRow({
 			{children(true)}
 			<span data-tool-image-thumbs="" className="ml-1 flex shrink-0 items-center gap-1">
 				<MediaGalleryProvider>
-					{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+					{items.map((item) => <ToolImageThumb key={item.workspacePath ?? item.path} item={item} />)}
 				</MediaGalleryProvider>
 			</span>
 		</div>
 	);
 }
 
-function ToolImageThumb({ path }: { path: string }) {
-	return useChatArtifactFiles()?.cloud ? <CloudToolImageThumb path={path} /> : <LocalToolImageThumb path={path} />;
+function ToolImageThumb({ item }: { item: ToolReadImage }) {
+	if (useChatArtifactFiles()?.cloud) {
+		return item.workspacePath ? <CloudToolImageThumb path={item.workspacePath} name={item.name} /> : null;
+	}
+	return <LocalToolImageThumb item={item} />;
 }
 
-function LocalToolImageThumb({ path }: { path: string }) {
-	return <ToolImageThumbView path={path} src={useChatImageSrc(path)} />;
+function LocalToolImageThumb({ item }: { item: ToolReadImage }) {
+	const workspaceSrc = useChatWorkspaceFileImageSrc(item.workspacePath);
+	const local = useLocalFileImageSrc(item.workspacePath ? undefined : item.path);
+	return <ToolImageThumbView name={item.name} src={workspaceSrc ?? local.src} />;
 }
 
-function CloudToolImageThumb({ path }: { path: string }) {
-	return <ToolImageThumbView path={path} src={useCloudWorkspaceImageSrc(path)} />;
+function CloudToolImageThumb({ path, name }: { path: string; name: string }) {
+	return <ToolImageThumbView name={name} src={useCloudWorkspaceImageSrc(path)} />;
 }
 
-function ToolImageThumbView({ path, src }: { path: string; src: string | undefined }) {
+function ToolImageThumbView({ name, src }: { name: string; src: string | undefined }) {
 	const { t } = useTranslation();
 	// The source that failed, not a flag: a repaired image's new source gets its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const galleryId = useId();
-	const name = path.split("/").pop() || path;
 	const usable = Boolean(src && src !== failedSrc);
 	const openInGallery = useMediaGalleryItem(
 		galleryId,

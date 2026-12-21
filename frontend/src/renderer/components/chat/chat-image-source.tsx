@@ -7,10 +7,11 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
-import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
+import { aoBridge } from "../../lib/bridge";
+import { buildWorkspaceBlobUrl, isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { attachmentURL } from "./messageAttachments";
 import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
@@ -53,6 +54,49 @@ export function useChatImageSrc(src: string | undefined): string | undefined {
 	if (!source) return src;
 	if (source.remoteHost && !source.baseUrl && src && !isAbsoluteMarkdownAssetSrc(src)) return undefined;
 	return resolveMarkdownImageSrc(source.sessionId, "", src, source.version, source.baseUrl);
+}
+
+/** Resolve a literal workspace-relative image path without Markdown URL stripping (`#`, `?`, `%`). */
+export function useChatWorkspaceFileImageSrc(workspacePath: string | undefined): string | undefined {
+	const source = useContext(ChatImageSourceContext);
+	if (!source || !workspacePath) return undefined;
+	if (source.remoteHost && !source.baseUrl) return undefined;
+	return buildWorkspaceBlobUrl(source.sessionId, workspacePath, source.version, source.baseUrl);
+}
+
+/** Whether this chat can inspect local outside-workspace files through the desktop bridge. */
+export function useCanInspectLocalFile(): boolean {
+	const source = useContext(ChatImageSourceContext);
+	return Boolean(source && !source.remoteHost && !source.cloud && window.ao?.localFile);
+}
+
+/** Resolve a local desktop image outside the workspace through the main-process local-file bridge. */
+export function useLocalFileImageSrc(path: string | undefined): { src: string | undefined; pending: boolean } {
+	const source = useContext(ChatImageSourceContext);
+	const sessionId = source?.sessionId;
+	const key = sessionId && !source.remoteHost && !source.cloud && path && window.ao?.localFile ? `${sessionId}\0${path}` : undefined;
+	const [resolved, setResolved] = useState<{ key: string; src: string | undefined }>();
+
+	useEffect(() => {
+		if (!key || !sessionId || !path) return;
+		let cancelled = false;
+		void aoBridge.localFile.inspect({ sessionId, path }).then(
+			(result) => {
+				if (!cancelled) {
+					setResolved({ key, src: result.kind === "media" && result.mediaKind === "image" ? result.mediaUrl : undefined });
+				}
+			},
+			() => {
+				if (!cancelled) setResolved({ key, src: undefined });
+			},
+		);
+		return () => {
+			cancelled = true;
+		};
+	}, [key, path, sessionId]);
+
+	if (!key) return { src: undefined, pending: false };
+	return resolved?.key === key ? { src: resolved.src, pending: false } : { src: undefined, pending: true };
 }
 
 /** Resolve a workspace-relative video source through the Range-capable preview file route. */

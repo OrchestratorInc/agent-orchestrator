@@ -13,7 +13,7 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
 
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
-import { ToolImageThumbsRow } from "./ToolImageThumbs";
+import { ToolImageThumbsRow, hasImageContent, toolReadImage } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
@@ -25,7 +25,7 @@ import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
-import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
+import { useCanInspectLocalFile, useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
@@ -157,7 +157,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { FileDiffCard, FileReadCard, ImageReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
@@ -3470,8 +3470,8 @@ const toolFileRead = cachedRead((activity) => {
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
 	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, input.Path, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
-	// An image read keeps its card: there is no text to show.
-	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
+	// An image read renders its own image card instead of text lines.
+	if (hasImageContent(detail.content)) return undefined;
 	let raw = typeof detail.output === "string" && detail.output && detail.outputBytes === undefined ? detail.output : normalizeToolCode(toolContentText(detail.content));
 	// Claude Code appends its own notes to a read, on unnumbered lines after the file's;
 	// they are not the file. A reminder on a numbered line is the file's own text and stays.
@@ -4336,6 +4336,23 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
+	const sessionId = useChatSessionId();
+	const canInspectLocal = useCanInspectLocalFile();
+	const readImage = sessionId ? toolReadImage(activity, sessionId) : undefined;
+	if (readImage && (readImage.workspacePath || canInspectLocal)) {
+		const label = readImage.workspacePath ?? fileCardPath(readImage.path, { cwd: detail?.cwd, summary: activity.summary });
+		return (
+			<div className="pb-1.5">
+				<ImageReadCard
+					path={readImage.path}
+					label={label}
+					name={readImage.name}
+					workspacePath={readImage.workspacePath}
+					bytes={readImage.bytes}
+				/>
+			</div>
+		);
+	}
 	const read = toolFileRead(activity);
 	if (read) {
 		return (

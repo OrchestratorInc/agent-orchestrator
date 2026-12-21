@@ -1,8 +1,9 @@
 import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
 import { chatDiff, fileCardPath, readFileLines } from "./ChatFileCard";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -579,4 +580,89 @@ describe("file cards in the timeline", () => {
 		expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument();
 	});
 
+	it("shows an actual image card when expanding an image read, including literal # paths and outside-workspace desktop files", async () => {
+		const imageContent = [{ type: "content", content: { type: "image", mimeType: "image/png", bytes: 42_318 } }] as unknown as ConversationActivity["detail"];
+		const { container, unmount } = render(
+			<ChatImageSourceProvider sessionId="shop-2" assetBaseUrl="http://daemon.test">
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						summary: "Read docs/logo#dark.png",
+						detail: {
+							toolKind: "read",
+							providerToolName: "Read",
+							input: { file_path: `${root}/docs/logo#dark.png` },
+							content: imageContent as never,
+						},
+					})}
+				/>
+			</ChatImageSourceProvider>,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		const card = container.querySelector<HTMLElement>("[data-chat-image-read]");
+		expect(card).not.toBeNull();
+		expect(card).toHaveTextContent("logo#dark.png");
+		expect(card).toHaveTextContent("41.3 KB");
+		expect(new URL(card!.querySelector("img")!.getAttribute("src")!).searchParams.get("path")).toBe("docs/logo#dark.png");
+		expect(container.querySelector("[data-tool-box]")).toBeNull();
+		unmount();
+
+		const inspect = vi.spyOn(window.ao!.localFile, "inspect").mockResolvedValue({
+			kind: "media",
+			path: "/tmp/shot.png",
+			mediaKind: "image",
+			mediaUrl: "ao-local-file://media/tok123456789012345/shot.png",
+			size: 2048,
+			mtimeMs: 1,
+		});
+		try {
+			const outside = render(
+				<ChatImageSourceProvider sessionId="shop-2" assetBaseUrl="http://daemon.test">
+					<ActivityRow
+						activity={activity({
+							activityKind: "mcp_tool",
+							summary: "Read /tmp/shot.png",
+							detail: {
+								toolKind: "read",
+								providerToolName: "Read",
+								input: { file_path: "/tmp/shot.png" },
+								content: imageContent as never,
+							},
+						})}
+					/>
+				</ChatImageSourceProvider>,
+			);
+			fireEvent.click(outside.container.querySelector(".activity-row-toggle")!);
+			await vi.waitFor(() => {
+				expect(outside.container.querySelector("[data-chat-image-read] img")).toHaveAttribute(
+					"src",
+					"ao-local-file://media/tok123456789012345/shot.png",
+				);
+			});
+			outside.unmount();
+		} finally {
+			inspect.mockRestore();
+		}
+
+		const failed = render(
+			<ChatImageSourceProvider sessionId="shop-2" assetBaseUrl="http://daemon.test">
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						status: "failed",
+						summary: "Read missing.png",
+						detail: {
+							toolKind: "read",
+							providerToolName: "Read",
+							input: { file_path: `${root}/missing.png` },
+							error: "ENOENT: missing.png",
+						},
+					})}
+				/>
+			</ChatImageSourceProvider>,
+		);
+		fireEvent.click(failed.container.querySelector(".activity-row-toggle")!);
+		expect(failed.container.querySelector("[data-chat-image-read]")).toBeNull();
+		expect(failed.container).toHaveTextContent("ENOENT: missing.png");
+	});
 });
