@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -73,11 +74,11 @@ func takeSnapshot(
 	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
 		return nil // a new install has nothing to protect
 	} else if err != nil {
-		return fmt.Errorf("inspect database: %w", err)
+		return errors.Errorf("inspect database: %w", err)
 	}
 	from, to, pending, err := pendingMigrations(ctx, db)
 	if err != nil {
-		return fmt.Errorf("find pending migrations: %w", err)
+		return errors.Errorf("find pending migrations: %w", err)
 	}
 	if !pending {
 		return nil
@@ -88,20 +89,20 @@ func takeSnapshot(
 		return nil
 	}
 	if err := os.MkdirAll(backups, 0o750); err != nil {
-		return fmt.Errorf("create backups dir: %w", err)
+		return errors.Errorf("create backups dir: %w", err)
 	}
 
 	start := time.Now()
 	var busy, walFrames, checkpointed int
 	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &walFrames, &checkpointed); err != nil {
-		return fmt.Errorf("checkpoint WAL: %w", err)
+		return errors.Errorf("checkpoint WAL: %w", err)
 	}
 	if busy != 0 {
 		return errors.New("checkpoint WAL: another connection is using the database, so ao.db does not yet hold every committed write")
 	}
 	info, err := os.Stat(dbPath)
 	if err != nil {
-		return fmt.Errorf("inspect database: %w", err)
+		return errors.Errorf("inspect database: %w", err)
 	}
 
 	name := fmt.Sprintf("ao-pre-%04d-to-%04d.db", from, to)
@@ -146,19 +147,19 @@ func writeSnapshot(
 	need := n + n/10 + snapshotHeadroom
 	release, err := pinReader(ctx, db)
 	if err != nil {
-		return "", fmt.Errorf("no copy-on-write clone (%w) and could not pin ao.db for a copy: %w", cloneErr, err)
+		return "", errors.Errorf("no copy-on-write clone (%w) and could not pin ao.db for a copy: %w", cloneErr, err)
 	}
 	defer release()
 	free, err := freeSpace(filepath.Dir(dst))
 	if err != nil {
-		return "", fmt.Errorf("no copy-on-write clone (%w) and free space unknown: %w", cloneErr, err)
+		return "", errors.Errorf("no copy-on-write clone (%w) and free space unknown: %w", cloneErr, err)
 	}
 	if free < need {
-		return "", fmt.Errorf("%w: need %d bytes, %d free (no copy-on-write clone: %w)", errSnapshotNoSpace, need, free, cloneErr)
+		return "", errors.Errorf("%w: need %d bytes, %d free (no copy-on-write clone: %w)", errSnapshotNoSpace, need, free, cloneErr)
 	}
 	slog.Default().Info("sqlite: copying ao.db before migrating", "bytes", size, "clone_error", cloneErr)
 	if err := copyFile(src, dst); err != nil {
-		return "", fmt.Errorf("copy ao.db: %w", err)
+		return "", errors.Errorf("copy ao.db: %w", err)
 	}
 	return "copy", nil
 }
@@ -254,13 +255,13 @@ func pendingMigrations(ctx context.Context, db *sql.DB) (from, to int64, pending
 func listEmbeddedMigrationVersions() ([]int64, error) {
 	entries, err := fs.ReadDir(migrationsFS, "migrations")
 	if err != nil {
-		return nil, fmt.Errorf("list embedded migrations: %w", err)
+		return nil, errors.Errorf("list embedded migrations: %w", err)
 	}
 	versions := make([]int64, 0, len(entries))
 	for _, entry := range entries {
 		version, err := goose.NumericComponent(entry.Name())
 		if err != nil {
-			return nil, fmt.Errorf("embedded migration %s: %w", entry.Name(), err)
+			return nil, errors.Errorf("embedded migration %s: %w", entry.Name(), err)
 		}
 		versions = append(versions, version)
 	}
