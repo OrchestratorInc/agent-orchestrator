@@ -600,16 +600,100 @@ func TestResolveChatAgentConfigValidatesClaudeEffort(t *testing.T) {
 	}
 }
 
-// TestResolveAgentConfigValidatesPiEffort covers effort resolution for the Pi
-// and Prime Agent harnesses: a level the model advertises starts, no effort
+// TestResolveAgentConfigUnattendedEffortFallsBack covers a start no person is
+// waiting on (an agent's spawn or a schedule): an effort the harness or model
+// does not offer starts on the default level instead of failing every retry,
+// while the same request from a person is still refused.
+func TestResolveAgentConfigUnattendedEffortFallsBack(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+	}}}}
+	runID := domain.AutomationRunID("run-1")
+	unattended := []ports.SpawnConfig{
+		{ParentSessionID: "orch-1"},
+		{AutomationRunID: &runID},
+		{CreatedBy: domain.SessionCreatedByAutomation},
+	}
+	for _, base := range unattended {
+		// The model does not advertise the level.
+		cfg := base
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessPi
+		cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+		cfg.EffortOverride = true
+		resolved, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+		if err != nil || resolved.Effort != "" || resolved.Model != "openai/gpt-6.1-sol" {
+			t.Fatalf("%+v: unsupported model level = %#v, %v; want the model with its default level", base, resolved, err)
+		}
+
+		// The harness takes no effort at all.
+		cfg.Harness = domain.HarnessAgy
+		cfg.AgentConfig = ports.AgentConfig{Effort: "high"}
+		resolved, err = m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{})
+		if err != nil || resolved.Effort != "" {
+			t.Fatalf("%+v: effort for a harness without levels = %#v, %v; want a start without effort", base, resolved, err)
+		}
+
+		// The fallback starts on the model's default, not on the project's or
+		// role's level (supported or not) in place of the refused one.
+		cfg.Harness = domain.HarnessPi
+		for _, projectEffort := range []string{"max", "high"} {
+			cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+			project := domain.ProjectConfig{
+				AgentConfig: domain.AgentConfig{Effort: projectEffort},
+				Worker:      domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: projectEffort}},
+			}
+			resolved, err = m.resolveAgentConfig(context.Background(), cfg, project)
+			if err != nil || resolved.Effort != "" {
+				t.Fatalf("%+v: fallback with project effort %q = %#v, %v; want the model's default level", base, projectEffort, resolved, err)
+			}
+		}
+	}
+
+	// An unattended start that sends no effort but inherits one the model
+	// does not offer (tracker intake on a project tuned for another model)
+	// also starts on the default; the same project still refuses a person.
+	claude := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "claude-opus-5", IsDefault: true, Efforts: []string{"low", "medium", "high"}},
+	}}}}
+	// The role names the same model, so this is not a model switch (which
+	// clears inherited effort on its own) and reaches the fallback.
+	inherits := domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "claude-opus-5", Effort: "max"}}}
+	intake := ports.SpawnConfig{CreatedBy: domain.SessionCreatedByAutomation}
+	for _, cfg := range []ports.SpawnConfig{intake, {}} {
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessClaudeCode
+		cfg.AgentConfig = ports.AgentConfig{Model: "claude-opus-5"}
+		resolved, err := claude.resolveAgentConfig(context.Background(), cfg, inherits)
+		if cfg.CreatedBy == domain.SessionCreatedByAutomation {
+			if err != nil || resolved.Effort != "" || resolved.Model != "claude-opus-5" {
+				t.Fatalf("intake with inherited unsupported effort = %#v, %v; want the model with its default level", resolved, err)
+			}
+		} else if !errors.Is(err, ports.ErrUnsupportedEffort) {
+			t.Fatalf("person with inherited unsupported effort: error = %v, want ErrUnsupportedEffort", err)
+		}
+	}
+
+	// A person (and an automation's Run now) still gets the refusal.
+	runNow := ports.SpawnConfig{AutomationRunID: &runID, ManualStart: true}
+	for _, cfg := range []ports.SpawnConfig{{}, runNow} {
+		cfg.ProjectID, cfg.Kind, cfg.Harness = "p", domain.KindWorker, domain.HarnessPi
+		cfg.AgentConfig = ports.AgentConfig{Model: "openai/gpt-6.1-sol", Effort: "max"}
+		cfg.EffortOverride = true
+		if _, err := m.resolveAgentConfig(context.Background(), cfg, domain.ProjectConfig{}); !errors.Is(err, ports.ErrUnsupportedEffort) {
+			t.Fatalf("%+v: error = %v, want ErrUnsupportedEffort", cfg, err)
+		}
+	}
+}
+
+// TestResolveAgentConfigValidatesPiEffort covers effort resolution for the Pi,
+// Prime Agent, and OMP harnesses: a level the model advertises starts, no effort
 // needs no catalog, an explicitly requested unsupported level is rejected, and an
 // inherited level that is unsupported or has no resolvable model is cleared
 // rather than failing the launch.
 func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
-	// Pi and Prime Agent advertise per-model thinking levels as efforts and
+	// Pi, Prime Agent, and OMP advertise per-model thinking levels as efforts and
 	// consume them at launch via `--thinking`, so a level the model offers must
 	// select and start, while a level it does not offer is still rejected.
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 			{ID: "openai/gpt-6.1-sol", IsDefault: true, Efforts: []string{"minimal", "low", "medium", "high", "xhigh"}},
 		}}}}
@@ -666,7 +750,7 @@ func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
 
 	// With no model or catalog default, a terminal leaves inherited effort to
 	// the CLI's default model, as it did before catalog validation.
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 			{ID: "openai/gpt-6.1-sol", Efforts: []string{"low", "high"}},
 		}}}}
@@ -681,7 +765,7 @@ func TestResolveAgentConfigValidatesPiEffort(t *testing.T) {
 }
 
 func TestResolveTUIAgentConfigResetsPiEffortOnModelChangeWithoutCatalog(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOMP} {
 		t.Run(string(harness), func(t *testing.T) {
 			m := &Manager{}
 			project := domain.ProjectConfig{Worker: domain.RoleOverride{
@@ -773,7 +857,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, and open-interpreter") {
+		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
@@ -1082,7 +1166,7 @@ func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
 	}
 
 	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode,
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessAider,
 		RequestedMode: domain.SessionModeTUI,
 		AgentConfig:   ports.AgentConfig{Effort: "high"},
 	}, domain.ProjectConfig{})
@@ -1091,6 +1175,42 @@ func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
 	}
 	if resolved.Effort != "" {
 		t.Fatalf("non-effort harness effort = %q, want cleared", resolved.Effort)
+	}
+}
+
+// OpenCode's ACP Chat driver applies effort after the model, so a level the
+// selected model advertises starts, one it does not is still rejected, and the
+// terminal launch refuses an explicit level it cannot apply.
+func TestResolveAgentConfigValidatesOpenCodeEffort(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "anthropic/claude-sonnet-4-6", IsDefault: true, Efforts: []string{"low", "high"}},
+	}}}}
+	resolve := func(mode domain.SessionMode, effort string) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, RequestedMode: mode,
+			AgentConfig: ports.AgentConfig{Model: "anthropic/claude-sonnet-4-6", Effort: effort}, EffortOverride: true,
+		}, domain.ProjectConfig{})
+	}
+	for _, tc := range []struct {
+		name   string
+		mode   domain.SessionMode
+		effort string
+		want   string
+		err    bool
+	}{
+		{name: "chat advertised level", mode: domain.SessionModeChat, effort: "high", want: "high"},
+		{name: "chat unadvertised level", mode: domain.SessionModeChat, effort: "max", err: true},
+		{name: "terminal explicit level", mode: domain.SessionModeTUI, effort: "high", err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, err := resolve(tc.mode, tc.effort)
+			if refused := errors.Is(err, ports.ErrUnsupportedEffort); refused != tc.err {
+				t.Fatalf("err = %v, want ErrUnsupportedEffort = %t", err, tc.err)
+			}
+			if !tc.err && resolved.Effort != tc.want {
+				t.Fatalf("effort = %q, want %q", resolved.Effort, tc.want)
+			}
+		})
 	}
 }
 

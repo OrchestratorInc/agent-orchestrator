@@ -1,4 +1,6 @@
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS, CLOUD_SIGN_IN_LINK_RESULTS as SHARED_CLOUD_SIGN_IN_LINK_RESULTS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
+import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
@@ -18,7 +20,8 @@ import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
-import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiSurface } from "./ui-surfaces";
 import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
 import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
@@ -31,6 +34,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
+import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -44,6 +48,12 @@ const TELEMETRY_SCHEMA_VERSION = 3;
 const ACTIVE_STORAGE_KEY = "ao.telemetry.activeSlotsByDate";
 const ROUTE_VIEW_STORAGE_KEY = "ao.telemetry.routeViewsByDate";
 const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
+// Mirrors openOrchestratorOnProjectClickStorageKey in stores/ui-store.ts
+// without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
+const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
+const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
+const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
+export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -290,12 +300,13 @@ export type DailyActiveHeartbeatOptions = {
  * nothing about someone who had switched channels but not yet updated. The
  * setting is the truth; the version is a consequence of it.
  */
-export type ReleaseChannel = "stable" | "nightly" | "feature" | "unknown";
+export type ReleaseChannel = "stable" | "nightly" | "rc" | "feature" | "unknown";
 
 export function releaseChannelFrom(settings: { channel?: unknown; feature?: unknown } | null | undefined): ReleaseChannel {
 	if (!settings) return "unknown";
 	if (settings.feature != null) return "feature";
 	if (settings.channel === "nightly") return "nightly";
+	if (settings.channel === "rc") return "rc";
 	if (settings.channel === "latest") return "stable";
 	return "unknown";
 }
@@ -341,6 +352,7 @@ export function buildTelemetryContext(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 		// Classifies this install as the desktop app across every event, so a
@@ -513,7 +525,7 @@ export function clearCloudUser(): void {
  * the next launch chooses an install ID or a fresh anonymous ID from the
  * durable binding state.
  */
-type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags">;
+type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing" | "opt_in_capturing" | "reset" | "reloadFeatureFlags" | "stopSessionRecording">;
 
 /**
  * Stops capture and flag requests for an in-session opt-out. reset() reloads
@@ -521,6 +533,7 @@ type PostHogFlagControls = Pick<PostHogClient, "set_config" | "opt_out_capturing
  * disabled through configuration first.
  */
 export function stopPostHogForOptOut(client: PostHogFlagControls): void {
+	stopSessionReplay(client);
 	client.set_config({ advanced_disable_flags: true });
 	client.opt_out_capturing();
 	client.reset();
@@ -666,6 +679,24 @@ async function initialDaemonVersion(): Promise<boolean> {
 	}
 }
 
+let liveProjectClickOpensOrchestrator: boolean | undefined;
+
+export function setProjectClickOpensOrchestratorSnapshot(value: boolean): void {
+	liveProjectClickOpensOrchestrator = value;
+}
+
+/** Reads whether clicking a project row opens its orchestrator (default on). */
+function readProjectClickOpensOrchestrator(storage: DailyActiveStorage | undefined): boolean {
+	if (typeof liveProjectClickOpensOrchestrator === "boolean") {
+		return liveProjectClickOpensOrchestrator;
+	}
+	try {
+		return storage?.getItem(PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY) !== "false";
+	} catch {
+		return true;
+	}
+}
+
 /** Live sessions per display status for the ao.app.active heartbeat. */
 async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
 	const states = await Promise.resolve()
@@ -689,10 +720,38 @@ async function sendFirstOpen(): Promise<void> {
 			.catch(() => "unknown" as const);
 		if (claim === "claimed") {
 			posthog.capture("ao.app.first_opened", withTelemetryContext({}));
+			void sendWebDownloadMatch();
 			return;
 		}
 		if (claim !== "unknown") return;
 	}
+}
+
+const WEB_DOWNLOAD_MATCHED_EVENT = "ao.app.web_download_matched";
+
+// Right after the first open: main asks orchestrator.inc whether this network
+// just downloaded this build from the website, and on a hit this sends the
+// website visitor id, so the install can be joined to that visit. A rough
+// match by network and build; see docs/telemetry.md.
+async function sendWebDownloadMatch(): Promise<void> {
+	if (analyticsOptedOut || isDeniedEvent(WEB_DOWNLOAD_MATCHED_EVENT)) return;
+	const generation = optOutGeneration;
+	const match = await Promise.resolve()
+		.then(() => aoBridge.telemetry.claimWebDownload())
+		.catch(() => null);
+	// An opt-out while the request was out, even one undone since, discards it.
+	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
+	// Ask main for the stored choice too: an opt-out saved while the request was
+	// out may not have reached this renderer yet.
+	const optedOut = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getAnalyticsOptOut())
+		.catch(() => true);
+	if (optedOut || analyticsOptedOut || generation !== optOutGeneration) return;
+	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
+		website_distinct_id: match.websiteDistinctId,
+		minutes_since_download: match.minutesSinceDownload,
+		match_method: "network_build_6h",
+	}));
 }
 
 // The signed-in cloud org, tagged on every event and exception once /me has
@@ -1022,7 +1081,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 
 // Values the cloud funnel events may carry. Anything outside a vocabulary is
 // reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
+const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "boat", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
 const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
@@ -1060,6 +1119,13 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			if (typeof properties?.source === "string" && CLOUD_SIGN_IN_SOURCES.has(properties.source)) safe.source = properties.source;
 			// Signing in again as the account already signed in; absent on events sent before it was counted.
 			if (typeof properties?.same_account === "boolean") safe.same_account = properties.same_account;
+			break;
+		case "ao.renderer.cloud_sign_in_failed":
+			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			safe.source = enumValue(properties?.source, CLOUD_SIGN_IN_LINK_SOURCES, "browser");
+			break;
+		case "ao.renderer.cloud_sign_in_link_submitted":
+			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
 			break;
 		case "ao.renderer.cloud_web_visitor_link_requested":
 			// The website's own pseudonymous PostHog id, never anything typed.
@@ -1175,8 +1241,16 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 	return safe;
 }
 
+const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(SHARED_CLOUD_SIGN_IN_LINK_RESULTS);
+const CLOUD_SIGN_IN_LINK_SOURCES = new Set<string>(["browser", "paste"]);
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
+	"ao.renderer.cloud_sign_in_started",
+	"ao.renderer.cloud_sign_in_failed",
+	"ao.renderer.cloud_sign_in_link_prompt_shown",
+	"ao.renderer.cloud_sign_in_link_submitted",
 	"ao.renderer.cloud_web_visitor_link_requested",
 	"ao.renderer.cloud_offering_resolved",
 	"ao.renderer.cloud_project_created",
@@ -1210,7 +1284,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1309,6 +1383,10 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
+			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1321,7 +1399,24 @@ export async function sanitizeRendererProperties(
 			}
 			break;
 		case "ao.app.loaded":
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
 			break;
+		case "ao.projects.click_target_changed": {
+			if (typeof properties?.opens_orchestrator === "boolean") {
+				safe.opens_orchestrator = properties.opens_orchestrator;
+			}
+			const source = oneOf(properties?.source, PROJECT_CLICK_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.sessions.archive_on_merge_changed": {
+			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
+			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
 		case "ao.exit_feedback.dismissed":
@@ -1678,6 +1773,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
 		autocapture: false,
+		mask_all_text: true,
+		mask_all_element_attributes: true,
+		rageclick: false,
+		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
 		capture_performance: false,
@@ -1686,11 +1785,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// window that reads the document's scroll size on every scroll of every
 		// list in the app (chat, sidebar, menus).
 		disable_scroll_properties: true,
-		// Session replay is billed per recording, not per event, so it bypasses
-		// every limiter in this file. AO never watches replays, so keep the
-		// recorder off in the client instead of relying on the project-side
-		// toggle staying off.
+		// Default off, including while flags load. Only the explicit replay flag
+		// can start the recorder, in an official release build with analytics enabled.
 		disable_session_recording: true,
+		enable_recording_console_log: false,
 		// Feature flags load (the SDK default) so experiments can target
 		// installs. advanced_disable_flags is deliberately left out: an explicit
 		// init value would override the set_config an in-session opt-out uses to
@@ -1720,10 +1818,47 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		},
 		before_send: (event) => {
 			if (!event) return event;
+			// The kill switch also covers SDK-generated events ($autocapture,
+			// $rageclick, $snapshot), not just the ones AO captures by hand.
+			if (typeof event.event === "string" && isDeniedEvent(event.event)) return null;
+			if (event.event === "$snapshot") return analyticsOptedOut ? null : sanitizeReplaySnapshot(event);
+			if (event.event === "$autocapture" || event.event === "$rageclick") {
+				// The SDK keeps a link's href even with attribute masking on, and a
+				// PR or artifact link names private repos and paths. Drop it.
+				delete event.properties.$external_click_url;
+				// The structured form (the SDK default) carries it as attr__href.
+				const elements: unknown = event.properties.$elements;
+				if (Array.isArray(elements)) for (const element of elements) if (element && typeof element === "object") delete (element as Record<string, unknown>).attr__href;
+				const chain = event.properties.$elements_chain;
+				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
+				// Attribute masking hides data-telemetry-id too. Autocapture runs
+				// inside the DOM event, so the event being dispatched is the click.
+				// ponytail: window.event is undefined inside shadow DOM, which AO
+				// does not use; switch to a capture listener if that changes.
+				const target = globalThis.event?.target;
+				const id = target instanceof Element ? target.closest("[data-telemetry-id]")?.getAttribute("data-telemetry-id") : undefined;
+				if (isUiControl(id)) event.properties.control_id = id;
+				// The nearest marked UI area, so an unnamed click still says where.
+				const surface = target instanceof Element ? target.closest("[data-telemetry-surface]")?.getAttribute("data-telemetry-surface") : undefined;
+				if (isUiSurface(surface)) event.properties.surface = surface;
+			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;
 		},
 		session_recording: {
+			sampleRate: 0.1,
+			maskAllInputs: true,
+			maskTextSelector: "*",
+			// Replay has its own attribute policy, separate from autocapture.
+			maskAllElementAttributes: true,
+			recordHeaders: false,
+			recordBody: false,
+			recordCrossOriginIframes: false,
+			// Canvas frames are pixels, so text masking cannot reach them, and the
+			// terminal, PDF previews, device mirror and pairing QR codes all draw
+			// into canvases. The SDK lets a PostHog project setting turn canvas
+			// recording on unless the client pins it, so pin it off here.
+			captureCanvas: { recordCanvas: false },
 			maskCapturedNetworkRequestFn: (request) => {
 				if (request.name) {
 					request.name = sanitizeReplayRequestName(request.name);
@@ -1811,6 +1946,7 @@ export async function initTelemetry(): Promise<boolean> {
 		// source of truth and the bootstrap is only handed out when it is absent.
 		posthog.opt_in_capturing({ captureEventName: false });
 		posthogReady = true;
+		bindSessionReplay(posthog, import.meta.env.VITE_AO_OFFICIAL_BUILD === "true", () => !analyticsOptedOut && !isDeniedEvent("$snapshot"));
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
@@ -1842,14 +1978,25 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
+						withTelemetryContext(
+							await sanitizeRendererProperties("ao.app.active", {
+								channel: "renderer",
+								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								archive_on_merge: archiveOnMergeSnapshot(),
+								...(await heartbeatSessionStates()),
+							}),
+						),
 					),
 				),
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
 				postHogEventName("ao.app.loaded"),
-				withTelemetryContext(await sanitizeRendererProperties("ao.app.loaded")),
+				withTelemetryContext(
+					await sanitizeRendererProperties("ao.app.loaded", {
+						project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+					}),
+				),
 			);
 		}
 		// Launch timings are their own event, sent once the window is usable, so a
@@ -1997,6 +2144,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

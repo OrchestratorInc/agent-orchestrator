@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -309,7 +310,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			</SortableSquare>
 		);
 	});
-	const shown = loaded && rows.length >= 2;
+	const shown = loaded && rows.length > 0;
 	useEffect(() => {
 		drawn.current = shown;
 		shownScope.current = scope;
@@ -552,7 +553,7 @@ function SortableSquare({ id, index, drag, fade, children }: {
 	);
 }
 
-function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onMove, canMove }: {
+export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
 	row: HostedProjectRow;
 	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
 	machine?: string;
@@ -560,10 +561,12 @@ function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onM
 	picture?: string;
 	busy: boolean;
 	selected: boolean;
+	/** What pressing does, when it is not opening the orchestrator. */
+	hint?: string;
 	onOpen: (row: OrchestratorProjectRow) => void;
 	/** Moves the square a slot along, for a screen reader, which cannot drag. */
-	onMove: (by: number) => void;
-	canMove: { left: boolean; right: boolean };
+	onMove?: (by: number) => void;
+	canMove?: { left: boolean; right: boolean };
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -579,15 +582,15 @@ function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onM
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={`${row.project.name} orchestrator${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
-			accessibilityHint={running ? "Opens the orchestrator" : "Starts the orchestrator"}
+			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
 				...(canMove.left ? [{ name: "moveLeft", label: "Move left" }] : []),
 				...(canMove.right ? [{ name: "moveRight", label: "Move right" }] : []),
 			]}
 			onAccessibilityAction={(event: AccessibilityActionEvent) => {
-				if (event.nativeEvent.actionName === "moveLeft") onMove(-1);
-				else if (event.nativeEvent.actionName === "moveRight") onMove(1);
+				if (event.nativeEvent.actionName === "moveLeft") onMove?.(-1);
+				else if (event.nativeEvent.actionName === "moveRight") onMove?.(1);
 			}}
 			disabled={busy}
 			onPress={() => onOpen(row)}
@@ -609,6 +612,9 @@ function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onM
 						{logo && !busy ? (
 							<Image
 								source={{ uri: logo }}
+								contentFit="cover"
+								cachePolicy="memory"
+								recyclingKey={logo}
 								onLoad={() => {
 									drawnPictures.add(logo);
 									setLoadedUri(logo);
@@ -656,6 +662,8 @@ function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onM
 		</Pressable>
 	);
 }
+
+const NO_MOVES = { left: false, right: false };
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({

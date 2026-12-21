@@ -4,13 +4,14 @@ package gitdefault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -84,14 +85,14 @@ func New(binary string, run Runner) *Resolver {
 func (r *Resolver) RecordInitialBranch(ctx context.Context, repo string) error {
 	out, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
-		return fmt.Errorf("determine initial branch: %w", err)
+		return errors.Errorf("determine initial branch: %w", err)
 	}
 	branch := strings.TrimSpace(string(out))
 	if branch == "" {
 		return errors.New("determine initial branch: empty symbolic HEAD")
 	}
 	if _, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", ManagedDefaultConfigKey, branch); err != nil {
-		return fmt.Errorf("record initial branch: %w", err)
+		return errors.Errorf("record initial branch: %w", err)
 	}
 	return nil
 }
@@ -168,7 +169,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 				}
 				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceLiveRemoteHead}, nil
 			}
-			liveErr = fmt.Errorf("fetch remote default %q from %q: %w", branch, remote, fetchErr)
+			liveErr = errors.Errorf("fetch remote default %q from %q: %w", branch, remote, fetchErr)
 			// The live lookup still authoritatively named the branch. If that
 			// remote-tracking ref already exists, it is the best offline cache.
 			if r.refExists(ctx, repo, ref) {
@@ -229,7 +230,7 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 	}
 	if cached, ok := r.cachedRemoteHead(ctx, repo, remote); !ok || cached.Branch != branch {
 		if _, err := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch, authArgs...)...); err != nil {
-			return fmt.Errorf("fetch remote default %q from %q: %w", branch, remote, err)
+			return errors.Errorf("fetch remote default %q from %q: %w", branch, remote, err)
 		}
 	}
 	return r.setCachedRemoteHead(ctx, repo, remote, branch)
@@ -250,7 +251,7 @@ func (r *Resolver) initializedBeforeFirstPush(ctx context.Context, repo, remote 
 func (r *Resolver) selectRemote(ctx context.Context, repo string) (string, []string, error) {
 	out, err := r.run(ctx, r.binary, "-C", repo, "remote")
 	if err != nil {
-		return "", nil, fmt.Errorf("list remotes for repository %q: %w", repo, err)
+		return "", nil, errors.Errorf("list remotes for repository %q: %w", repo, err)
 	}
 	remotes := nonEmptyLines(string(out))
 	sort.Strings(remotes)
@@ -431,7 +432,7 @@ func (r *Resolver) resolveAOInitialized(ctx context.Context, repo string) (Resol
 			)
 		}
 		if _, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", ManagedDefaultConfigKey, branch); err != nil {
-			return Resolution{}, fmt.Errorf("backfill %s for repository %q: %w", ManagedDefaultConfigKey, repo, err)
+			return Resolution{}, errors.Errorf("backfill %s for repository %q: %w", ManagedDefaultConfigKey, repo, err)
 		}
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
@@ -482,7 +483,7 @@ func (r *Resolver) legacyAOInitializedBranch(ctx context.Context, repo string) (
 
 func (r *Resolver) validateBranch(ctx context.Context, repo, branch string) error {
 	if _, err := r.run(ctx, r.binary, "-C", repo, "check-ref-format", "--branch", branch); err != nil {
-		return fmt.Errorf("invalid default branch %q: %w", branch, err)
+		return errors.Errorf("invalid default branch %q: %w", branch, err)
 	}
 	return nil
 }
@@ -494,7 +495,7 @@ func (r *Resolver) refExists(ctx context.Context, repo, ref string) bool {
 
 func (r *Resolver) setCachedRemoteHead(ctx context.Context, repo, remote, branch string) error {
 	if _, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", remoteHeadRef(remote), remoteBranchRef(remote, branch)); err != nil {
-		return fmt.Errorf("cache remote %q HEAD for repository %q: %w", remote, repo, err)
+		return errors.Errorf("cache remote %q HEAD for repository %q: %w", remote, repo, err)
 	}
 	return nil
 }
@@ -549,7 +550,7 @@ func contains(values []string, want string) bool {
 }
 
 func unresolvedf(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrUnresolved, fmt.Sprintf(format, args...))
+	return errors.Errorf("%w: %s", ErrUnresolved, fmt.Sprintf(format, args...))
 }
 
 func runCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {

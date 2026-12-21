@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";

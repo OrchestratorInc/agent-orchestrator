@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+	routerNavigate: vi.fn(),
 	realPermissionDiscovery: false,
 	delete: vi.fn(),
 	get: vi.fn(),
@@ -114,6 +115,10 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useRouter: () => ({ navigate: h.routerNavigate }),
+}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -162,6 +167,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -1478,6 +1484,25 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ interfaceMode: "chat" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("caps a cloud task's name at 100 code units without splitting an emoji", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
+		const start = async (brief: string) => {
+			const view = render(<Wrap><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: brief } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const body = h.cloudCreateSession.mock.calls.at(-1)?.[1];
+			view.unmount();
+			h.cloudCreateSession.mockClear();
+			return body.displayName;
+		};
+
+		expect(await start(`${"a".repeat(99)}😀 done`)).toBe("a".repeat(99));
+		expect(await start(`${"a".repeat(98)}😀 done`)).toBe(`${"a".repeat(98)}😀`);
 	});
 
 	it("asks the control plane to name a cloud task from its brief only when it offers to", async () => {
@@ -4812,6 +4837,58 @@ it.each([
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
 	});
 
+it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {
+		const queryClient = cloudFixture("claude-code", {}, []);
+		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {
+			connections: [{
+				id: "endpoint-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
+				listStatus: "unsupported", models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
+				harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(screen.queryByText(/isn't connected to Orchestrator Cloud/)).not.toBeInTheDocument();
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-endpoint" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "claude-code", modelConnectionId: "endpoint-1" });
+	});
+
+it("opens a Codex endpoint task on the endpoint's default model, and a replay keeps the endpoint it ran on", async () => {
+		const queryClient = cloudFixture("codex", {}, []);
+		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {
+			connections: [{
+				id: "endpoint-2", name: "codex", baseUrl: "https://gateway.example/v1", protocol: "openai", authStyle: "auto", hasApiKey: true,
+				listStatus: "ok", models: [], defaultModelId: "private-model",
+				manualModels: [{ id: "custom-coder", displayName: "custom-coder", check: "ok" }, { id: "private-model", displayName: "private-model", check: "ok" }],
+				harnesses: ["opencode", "codex"], capabilities: { responses: true },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.launchSnapshot()).toMatchObject({ agent: "codex", model: "private-model", modelConnectionId: "endpoint-2" });
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-endpoint-2" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "codex", model: "private-model", modelConnectionId: "endpoint-2" });
+		// A retry of a send that ran on no endpoint repeats it exactly.
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-plain", replay: { agent: "codex", model: "gpt-5.4" } }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).not.toHaveProperty("modelConnectionId");
+	});
+
 it("creates a Coder project's session only on send too, through the same create", async () => {
 		const queryClient = freestyleFixture();
 		h.cloudProjects[0].config = { ...h.cloudProjects[0].config, sandboxProvider: "coder" };
@@ -5094,6 +5171,41 @@ describe("Chat launch permission capability boundary", () => {
 		await act(async () => { await task.launch("explicit policy"); });
 		expect(h.post).toHaveBeenLastCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "bypass-permissions" }) }));
 	});
+	it.each([
+		{ permissions: undefined, shown: "bypass-permissions" },
+		{ permissions: "accept-edits", shown: "accept-edits" },
+	])("shows $shown for a project set to $permissions when the app-wide default is bypass", async ({ permissions, shown }) => {
+		h.post.mockResolvedValue({ data: {} });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "bypass-permissions" } } } };
+			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code", agentConfig: { permissions } } } } } };
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.turnSettings.approvalMode).toBe(shown));
+		expect(task.launchSnapshot().approvalMode).toBeUndefined();
+	});
+	it("waits for this computer's settings before a launch, so the default it shows is the one the daemon applies", async () => {
+		let loadSettings!: (value: unknown) => void;
+		const settingsRead = new Promise((resolve) => { loadSettings = resolve; });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return settingsRead;
+			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code" } } } } };
+		});
+		h.post.mockResolvedValue({ data: {} });
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(task.canSubmit).toBe(false);
+		loadSettings({ data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "bypass-permissions" } } } });
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.turnSettings.approvalMode).toBe("bypass-permissions");
+	});
 	it.each(["proj-1", "__standalone__"])("uses Kimi native permissions and preserves the chosen policy when switching back in %s", async (projectId) => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "kimi"], agent: "codex" } };
@@ -5312,7 +5424,7 @@ describe("useTaskLaunch compute refusals", () => {
 		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: expect.any(Number) } });
 	});
 
 	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.

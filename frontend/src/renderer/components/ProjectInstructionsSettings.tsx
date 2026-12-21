@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient } from "../lib/api-client";
@@ -38,9 +39,11 @@ function draftsEqual(a: InstructionsDraft, b: InstructionsDraft): boolean {
  * A local project's standing instructions: text added to every worker's prompt
  * (agentRules) and to the orchestrator's prompt (orchestratorRules).
  */
-export function ProjectInstructionsSettings({ projectId, onSaveState }: {
+export function ProjectInstructionsSettings({ projectId, onSaveState, asOrchestrator = false }: {
 	projectId: string;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
+	/** Orchestrator V2: loading and errors name the orchestrator. */
+	asOrchestrator?: boolean;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -49,19 +52,19 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.loading")}</p>;
+	if (query.isLoading && !query.data) return <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}</p>;
 	if (!query.data) {
 		return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)">
-			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>
+			<p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p>
 			<Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button>
 		</div>;
 	}
 	const project = query.data;
-	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")) : undefined;
+	const refreshError = query.isError ? (query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")) : undefined;
 	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
 		const normalized = normalizeDraft(values);
 		const normalizedBaseline = normalizeDraft(baseline);

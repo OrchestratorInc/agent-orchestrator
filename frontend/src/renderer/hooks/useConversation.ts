@@ -1,4 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
  * Live conversation data for a Chat session.
@@ -23,20 +25,23 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
+import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
+import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
 import type {
 	ActivityKind,
@@ -76,6 +81,7 @@ type WireExcerptReference = components["schemas"]["ConversationExcerptReferenceR
 type WireConfigOption = components["schemas"]["ConversationConfigOptionResponse"];
 
 export interface ConversationSendInput {
+	resetContext?: boolean;
 	text: string;
 	attachments?: WireImageContent[];
 	resources?: WireResourceContent[];
@@ -93,6 +99,8 @@ export interface ConversationSendInput {
 
 type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
 	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	/** The message queued behind the agent still working; the switch runs when its turn comes. */
+	providerSwitchPending?: boolean;
 	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
 	/** Reads the chat again after `providerSwitchReadback` found nothing. */
 	retryProviderSwitchReadback?: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
@@ -114,12 +122,9 @@ export class ProviderSwitchFailed extends Error {
 	}
 }
 
-/**
- * A remote daemon's gateway answers 502–504 while the daemon may still finish the switch.
- * The daemon's own refusal (a PROVIDER_SWITCH_ code, 503 for "not installed") is definite.
- */
-const switchOutcomeUnknown = (status: number, error: unknown) =>
-	(status === 502 || status === 503 || status === 504) &&
+// A reset can queue a message before a server error. Explicit switch refusals precede intake.
+const switchOutcomeUnknown = (status: number, error: unknown, resetContext = false) =>
+	(resetContext ? status >= 500 : status >= 502 && status <= 504) &&
 	!String((error as { code?: unknown } | undefined)?.code ?? "").startsWith("PROVIDER_SWITCH_");
 
 interface ConversationSendMutationInput {
@@ -163,6 +168,23 @@ export function conversationConfigOptionsQueryKey(sessionId: string, hostId?: st
 	return hostId ? (["remote-conversation-config-options", hostId, sessionId] as const) : (["conversation-config-options", sessionId] as const);
 }
 
+export function conversationConfigOptionsWriteKey(sessionId: string, hostId?: string) {
+	return [...conversationConfigOptionsQueryKey(sessionId, hostId), "write"] as const;
+}
+
+export function conversationConfigOptionsWriting(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	return queryClient.isMutating({ mutationKey: conversationConfigOptionsWriteKey(sessionId, hostId) }) > 0;
+}
+
+const configOptionsChangedWhileWriting = new Set<string>();
+
+// A read landing inside a save could restore the old value, so it waits for the save to settle.
+export function readConversationConfigOptionsNow(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
+	if (!conversationConfigOptionsWriting(queryClient, sessionId, hostId)) return true;
+	configOptionsChangedWhileWriting.add(JSON.stringify(conversationConfigOptionsQueryKey(sessionId, hostId)));
+	return false;
+}
+
 const conversationDispatchTrackingQueryKey = ["conversation-dispatch-tracking"] as const;
 const conversationLocalEchosQueryKey = ["conversation-local-echos"] as const;
 type ConversationDispatchOperation = "edit" | "retry" | "send";
@@ -182,6 +204,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
 	/** A retained receipt can fail locally or have an uncertain dispatch. */
@@ -226,6 +249,7 @@ function switchEcho(
 function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): ConversationLocalEcho {
 	return {
 		clientMessageId,
+		...(input.resetContext ? { resetContext: true } : {}),
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,
@@ -435,12 +459,78 @@ export function invalidateConversationProviderCatalogs(queryClient: QueryClient,
 const LOCAL_INITIAL_PAGE_SIZE = 30;
 const LOCAL_OLDER_PAGE_SIZE = 200;
 // A remote page crosses a tunnel, often on the host's upload: a small live page,
-// larger pages on scroll, and each tool output cut to its head and tail.
+// larger pages on scroll.
 const REMOTE_LIVE_PAGE_SIZE = 30;
 const REMOTE_OLDER_PAGE_SIZE = 100;
-const REMOTE_OUTPUT_LIMIT = 512;
+// Each tool output in a page is cut to its head and tail; fetchActivityOutput reads a whole one.
+const OUTPUT_LIMIT = 512;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
-const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
+const MAX_FULL_CONVERSATIONS = 2;
+const MAX_CACHED_CONVERSATIONS = 5;
+const CONVERSATION_GC_TIME_MS = 10 * 60_000;
+interface ConversationLruEntry {
+	queryKey: readonly unknown[];
+	sessionId: string;
+	hostId?: string;
+}
+
+const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
+
+function hasActiveTurnOrDispatch(
+	queryClient: QueryClient,
+	entryUiKey: string,
+	data: InfiniteData<ConversationSnapshot> | undefined,
+): boolean {
+	const dispatchTracking = queryClient.getQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey);
+	if (dispatchTracking?.[entryUiKey]) return true;
+	const livePage = data?.pages[0];
+	if (!livePage) return false;
+	if (livePage.controller.state === "busy") return true;
+	return livePage.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+}
+
+function touchConversationLru(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	let lru = conversationLruByClient.get(queryClient);
+	if (!lru) {
+		lru = new Map();
+		conversationLruByClient.set(queryClient, lru);
+	}
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const queryKey = conversationQueryKey(sessionId, hostId);
+	lru.delete(uiKey);
+	lru.set(uiKey, { queryKey, sessionId, hostId });
+	if (lru.size <= MAX_FULL_CONVERSATIONS) return;
+	const entries = Array.from(lru.entries());
+	const total = entries.length;
+	for (let i = 0; i < total; i++) {
+		const [entryUiKey, entry] = entries[i]!;
+		if (entryUiKey === uiKey) continue;
+		const rankFromNewest = total - i;
+		if (rankFromNewest <= MAX_FULL_CONVERSATIONS) continue;
+		const query = queryClient.getQueryCache().find({ queryKey: entry.queryKey, exact: true });
+		if (!query) {
+			lru.delete(entryUiKey);
+			continue;
+		}
+		if (query.getObserversCount() > 0 || query.state.fetchStatus !== "idle") continue;
+		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
+		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
+		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
+			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
+			lru.delete(entryUiKey);
+		} else if (data && data.pages.length > 1) {
+			const wasInvalidated = query.state.isInvalidated;
+			queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entry.queryKey, {
+				pages: [data.pages[0]!],
+				pageParams: [data.pageParams[0]],
+			});
+			if (wasInvalidated) {
+				void queryClient.invalidateQueries({ queryKey: entry.queryKey, exact: true, refetchType: "none" });
+			}
+		}
+	}
+}
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
 /**
  * A send with no answer by now is treated as unanswered: the composer keeps it as
@@ -490,7 +580,7 @@ export interface ConversationQueryResult {
 	loadOlder: () => void;
 }
 
-type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
+type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; settledThrough?: number; settledDigest?: string };
 
 async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
@@ -502,12 +592,15 @@ async function fetchConversationWire(sessionId: string, hostId: string | undefin
 }
 
 function conversationPageQuery(hostId: string | undefined, beforeSequence?: number): ConversationPageQuery {
-	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE };
-	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT };
+	if (!hostId) return { beforeSequence, limit: beforeSequence ? LOCAL_OLDER_PAGE_SIZE : LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
+	return { beforeSequence, limit: beforeSequence ? REMOTE_OLDER_PAGE_SIZE : REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT };
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
-	return toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	// A sidebar hover reads the chat before it opens: its photos and videos load then too.
+	if (!hostId) warmChatMedia(page.items);
+	return page;
 }
 
 export async function fetchRecentConversation(sessionId: string, hostId?: string): Promise<ConversationSnapshot> {
@@ -537,6 +630,76 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 		if (unsettled || (item.turnId && live.has(item.turnId))) floor = Math.min(floor, item.sequence - 1);
 	}
 	return floor;
+}
+
+/** Just below the lowest running or pending activity or streaming message, else the newest sequence. */
+export function settledConversationFloor(page: ConversationSnapshot): number {
+	let floor = page.latestSequence;
+	for (const item of page.items) {
+		const unsettled = item.kind === "activity" ? item.status === "running" || item.status === "pending" : Boolean(item.streaming);
+		if (unsettled) floor = Math.min(floor, item.sequence - 1);
+	}
+	return floor;
+}
+
+/** Rows after a tail's floor that the page holds settled, named to the daemon by digest. */
+export interface SettledConversationRows {
+	through: number;
+	digest: string;
+}
+
+// FNV-1a 64 in two unsigned 32-bit halves: BigInt arithmetic costs about 2 ms per
+// 300 rows on the renderer thread, and this runs twice per streaming refresh.
+const FNV64_OFFSET_HI = 0xcbf29ce4;
+const FNV64_OFFSET_LO = 0x84222325;
+// The prime is 2^40 + 0x1b3.
+const FNV64_PRIME_LO = 0x1b3;
+const TWO_32 = 0x1_0000_0000;
+const utf8 = new TextEncoder();
+
+/**
+ * Must match the daemon's settledRowsDigest: the row count, then the 64-bit FNV-1a hash
+ * of each row's UTF-8 "id:sequence:revision;" in sequence order, as 16 hex digits.
+ */
+export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
+	let count = 0;
+	let hi = FNV64_OFFSET_HI;
+	let lo = FNV64_OFFSET_LO;
+	for (const item of page.items) {
+		if (item.sequence <= after || item.sequence > through) continue;
+		count++;
+		for (const byte of utf8.encode(`${item.id}:${item.sequence}:${item.revision};`)) {
+			lo = (lo ^ byte) >>> 0;
+			// (hi·2^32 + lo) · (2^40 + 0x1b3) mod 2^64. Every partial stays below 2^53.
+			const low = lo * FNV64_PRIME_LO;
+			const high = hi * FNV64_PRIME_LO + Math.floor(low / TWO_32) + ((lo << 8) >>> 0);
+			hi = high >>> 0;
+			lo = low >>> 0;
+		}
+	}
+	return `${count}-${hi.toString(16).padStart(8, "0")}${lo.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * The settled rows between the tail floor and the first row that can still change. The floor
+ * itself stays below the newest and open turns so the daemon keeps reporting those turns.
+ */
+export function settledConversationRows(page: ConversationSnapshot, floor: number): SettledConversationRows | undefined {
+	const through = settledConversationFloor(page);
+	if (through <= floor || !page.items.some((item) => item.sequence > floor && item.sequence <= through)) return undefined;
+	return { through, digest: settledRowsDigest(page, floor, through) };
+}
+
+/** Older daemons ignore these two fields and send every row. */
+function withSettledRows(query: ConversationPageQuery, settled: SettledConversationRows | undefined): ConversationPageQuery {
+	return settled ? { ...query, settledThrough: settled.through, settledDigest: settled.digest } : query;
+}
+
+/** A tail that left out rows other than the ones named cannot be merged. */
+function mergeConversationTailRead(prior: ConversationSnapshot, wire: WireSnapshot, floor: number, settled: SettledConversationRows | undefined): ConversationSnapshot | undefined {
+	if (wire.afterSequence !== floor) return undefined;
+	if (wire.settledThrough && wire.settledThrough !== settled?.through) return undefined;
+	return mergeRemoteConversationTail(prior, toSnapshot(wire), floor, wire.settledThrough ? settled : undefined);
 }
 
 function deepEqualValue(a: unknown, b: unknown): boolean {
@@ -654,27 +817,34 @@ function sameConversationTurn(
  * kept turn below the floor changing state, a branch switch, compaction, a new
  * copy of a list kept across turns (which supersedes the older copy), or a tail
  * that did not reach its floor can change rows below it, so those cases read the
- * whole live page instead.
+ * whole live page instead. So does a tail missing a turn the page holds as open or newest,
+ * and, with `settled`, a page whose rows up to `settled.through` don't match the digest.
  */
-export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number): ConversationSnapshot | undefined {
+export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number, settled?: SettledConversationRows): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	if (tail.latestSequence < prior.latestSequence) return undefined;
+	if (settled && (settled.through <= floor || settledRowsDigest(prior, floor, settled.through) !== settled.digest)) return undefined;
+	const keptThrough = settled?.through ?? floor;
 	const kept: ConversationItem[] = [];
-	const priorAboveFloor = new Map<string, ConversationItem>();
+	const priorAboveKept = new Map<string, ConversationItem>();
 	const priorIds = new Set<string>();
 	const keptTurnIds = new Set<string | undefined>();
+	// Settled rows left out above the floor were matched by digest, so only turns with rows
+	// at or below the floor may not change state.
+	const floorTurnIds = new Set<string | undefined>();
 	let keptSorted = true;
 	let lastKeptSeq = -Infinity;
 	for (const item of prior.items) {
 		priorIds.add(item.id);
-		if (item.sequence <= floor) {
+		if (item.sequence <= floor) floorTurnIds.add(item.turnId);
+		if (item.sequence <= keptThrough) {
 			kept.push(item);
 			keptTurnIds.add(item.turnId);
 			if (item.sequence < lastKeptSeq) keptSorted = false;
 			lastKeptSeq = item.sequence;
 		} else {
-			priorAboveFloor.set(`${item.kind}:${item.id}`, item);
+			priorAboveKept.set(`${item.kind}:${item.id}`, item);
 		}
 	}
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
@@ -685,22 +855,25 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 	const turnsCompatible = reusedTailTurns.every((turn) => {
 		const before = priorTurns.get(turn.id);
 		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
-		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
+		if (floorTurnIds.has(turn.id) && before?.state !== turn.state) return false;
 		return true;
 	});
 	if (!turnsCompatible) return undefined;
+	const reported = new Set(tail.turns.map((turn) => turn.id));
+	const newest = prior.items.findLast((item) => item.turnId)?.turnId;
+	if (prior.turns.some((turn) => (turn.state === "queued" || turn.state === "running" || turn.id === newest) && !reported.has(turn.id))) return undefined;
 	let tailSortedAfterFloor = keptSorted;
 	let lastTailSeq = lastKeptSeq;
 	const reusedTailItems: ConversationItem[] = [];
 	for (const item of tail.items) {
 		if (item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id)) return undefined;
-		const prev = priorAboveFloor.get(`${item.kind}:${item.id}`);
+		const prev = priorAboveKept.get(`${item.kind}:${item.id}`);
 		const resolved = prev && sameConversationItem(prev, item) ? prev : item;
 		if (resolved.sequence <= lastTailSeq) tailSortedAfterFloor = false;
 		lastTailSeq = resolved.sequence;
 		reusedTailItems.push(resolved);
 	}
-	// Fast path: kept items (<= floor) and tail items (> floor) are disjoint and already
+	// Fast path: kept items (<= keptThrough) and tail items (above it) are disjoint and already
 	// sorted by sequence, avoiding a full Map rebuild and O(N log N) re-sort on every tick.
 	if (tailSortedAfterFloor && !prior.batchedDeliveries?.length && !tail.batchedDeliveries?.length) {
 		const tailTurnIds = new Set(reusedTailTurns.map((t) => t.id));
@@ -737,16 +910,19 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	const answers = acceptedAnswers.get(hashKey(key));
 	let latest: ConversationSnapshot;
 	const priorControllerState = prior?.controller.state;
 	try {
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
-			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
-			const tail = toSnapshot(wire);
+			const settled = settledConversationRows(prior, floor);
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
-			const merged = wire.afterSequence === floor && current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
+			// The digest is rechecked against the current page: another write may land during the read.
+			const merged = current?.pages.length ? mergeConversationTailRead(current.pages[0], wire, floor, settled) : undefined;
 			if (merged && current) {
 				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
@@ -756,7 +932,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 				await rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, floor + 1);
 				return;
 			}
-			latest = wire.afterSequence ? await fetchConversationPage(sessionId, hostId) : tail;
+			latest = wire.afterSequence || wire.settledThrough ? await fetchConversationPage(sessionId, hostId) : toSnapshot(wire);
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
 		}
@@ -767,6 +943,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		}
 		throw error;
 	}
+	if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
@@ -835,7 +1012,7 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 	await Promise.all(unsettled.map(async (item) => {
 		try {
 			const wire = await fetchConversationWire(sessionId, hostId, {
-				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: REMOTE_OUTPUT_LIMIT,
+				beforeSequence: item.sequence + 1, afterSequence: item.sequence > 1 ? item.sequence - 1 : undefined, limit: 1, outputLimit: OUTPUT_LIMIT,
 			});
 			const row = toSnapshot(wire).items.find((candidate) => candidate.id === item.id);
 			if (row?.kind === "activity" && (row.status !== item.status || row.revision !== item.revision)) fresh.set(item.id, row);
@@ -856,6 +1033,34 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 				const read = fresh.get(item.id);
 				return read && read.revision > item.revision ? read : item;
 			}),
+		})),
+	});
+}
+
+const acceptedAnswers = new Map<string, number>();
+
+function pendingActivityId(queryClient: QueryClient, key: QueryKey, requestId: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages
+		.flatMap((page) => page.items)
+		.reduce<ConversationItem | undefined>((latest, item) =>
+			item.kind === "activity" && item.status === "pending" && item.requestId === requestId && (!latest || item.sequence > latest.sequence) ? item : latest, undefined)?.id;
+}
+
+function settleAnsweredRequest(
+	queryClient: QueryClient,
+	key: QueryKey,
+	activityId: string | undefined,
+	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
+): void {
+	acceptedAnswers.set(hashKey(key), (acceptedAnswers.get(hashKey(key)) ?? 0) + 1);
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
+		...current,
+		pages: current.pages.map((page) => ({
+			...page,
+			items: page.items.map((item) =>
+				item.kind === "activity" && item.status === "pending" && item.id === activityId
+					? { ...item, ...answer(item), status: "resolved" }
+					: item),
 		})),
 	});
 }
@@ -918,12 +1123,13 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// The tail holds only rows above the live page's floor. A turn long enough to
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
-	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	if (!tailCoversHistory(loaded, prior, floor)) return false;
+	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
 	} catch {
 		return false;
 	}
@@ -936,7 +1142,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// this tail's view of the page, so the tail must not overwrite it. A full reload
 	// still running owns the page; anything else is read again.
 	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
-	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
+	const merged = mergeConversationTailRead(prior, wire, floor, settled);
 	if (!merged) return false;
 	// A settings pick whose write is still pending is newer than the daemon's answer.
 	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
@@ -1037,6 +1243,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 		try {
 			do {
 				missed = false;
+				const answers = acceptedAnswers.get(hash);
 				// Marking an already stale query stale again records nothing, so take the
 				// mark off while reading for an event during the read to be seen.
 				const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
@@ -1050,12 +1257,12 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const tailCovered = Boolean(
 					before &&
 					floor >= 1 &&
-					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+					tailCoversHistory(loaded, before, floor),
 				);
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
 				if (tailCovered && before) {
-					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE, outputLimit: OUTPUT_LIMIT });
 					const tail = toSnapshot(wire);
 					if (wire.afterSequence === floor) {
 						const merged = mergeRemoteConversationTail(before, tail, floor);
@@ -1093,6 +1300,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
 					}
 				}
+				if (acceptedAnswers.get(hash) !== answers) continue;
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
@@ -1109,20 +1317,28 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 	})();
 }
 
+/** The cached chat's controller state, if the chat is cached (see sessionUpdateRefreshesChat). */
+export function conversationControllerState(queryClient: QueryClient, sessionId: string, hostId?: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
+}
+
 /**
  * A cached local chat whose controller is ready or working. Such a chat learns
  * every change through events; one still starting up or waking does not.
  */
 export function conversationSettled(queryClient: QueryClient, sessionId: string, hostId?: string): boolean {
-	const state = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0]?.controller.state;
-	return state === "ready" || state === "busy";
+	return chatControllerSettled(conversationControllerState(queryClient, sessionId, hostId));
 }
 
 export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) => fetchConversationPage(sessionId, hostId, pageParam),
+		queryFn: async ({ client, pageParam }) => {
+			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			touchConversationLru(client, sessionId, hostId);
+			return page;
+		},
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged
@@ -1131,7 +1347,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		// useConversation), so a cached chat is never refetched whole on open.
 		staleTime: Infinity,
 		refetchOnMount: false,
-		gcTime: 30 * 60_000,
+		gcTime: CONVERSATION_GC_TIME_MS,
 		// A mode mismatch is authoritative for this committed controller epoch, so
 		// retrying the same request cannot help and would leave the surface loading
 		// instead of explaining why there is no conversation. Only genuinely
@@ -1142,10 +1358,6 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 			return attempt < 2;
 		},
 	});
-}
-
-function selectConversationPages(data: InfiniteData<ConversationSnapshot>) {
-	return mergeConversationPages(data.pages);
 }
 
 export function useConversation(sessionId: string | undefined, hostId?: string): ConversationQueryResult {
@@ -1164,10 +1376,14 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
-		select: selectConversationPages,
 	});
+	// The query already shares unchanged rows across updates. Flatten after
+	// that pass so the observer does not deep-compare all historical rows again.
+	const pages = query.data?.pages;
+	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
+		touchConversationLru(queryClient, sessionId, hostId);
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
 		if (cached?.data === undefined) return;
 		// A cached remote page (an earlier visit, a prefetch, or the disk copy) shows
@@ -1182,7 +1398,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 
 	// An older page that failed leaves the pages already loaded usable: the chat
 	// stays, and the button above its first turn asks for that page again.
-	if (query.error && (!query.data || (!hostId && !query.isFetchNextPageError))) {
+	if (query.error && (!snapshot || (!hostId && !query.isFetchNextPageError))) {
 		const code = apiErrorCode(query.error);
 		// The session is currently owned by Terminal UI (or its Chat controller is
 		// absent). A deliberate interface switch can change that later, but this
@@ -1206,7 +1422,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	}
 
 	return {
-		snapshot: query.data,
+		snapshot,
 		savedSnapshot: !hostId && query.isLoading && saved ? saved : undefined,
 		refreshError: hostId && (refreshError || query.error) ? "Could not load this remote conversation." : undefined,
 		isLoading: query.isLoading,
@@ -1289,7 +1505,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
 			return data;
 		},
-		onSuccess: () => refreshAfterProviderSwitch(queryClient, sessionId, hostId),
+		onSuccess: () => {
+			markAgentSwitched(sessionId);
+			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
+		},
 		// With no clear answer the daemon may have switched, so what it runs is read back.
 		onError: (error) => {
 			if (!(error instanceof ProviderSwitchFailed)) void refreshAfterProviderSwitch(queryClient, sessionId, hostId).catch(() => {});
@@ -1416,26 +1635,29 @@ export function useConversationCommands(
 			clientMessageId,
 			input,
 		}: ConversationSendMutationInput): Promise<ConversationSendResponse> => {
-			const { providerSwitch, switchDisplay: _switchDisplay, ...message } = input;
-			if (providerSwitch) {
+			const { providerSwitch, resetContext, switchDisplay: _switchDisplay, ...message } = input;
+			if (providerSwitch || resetContext) {
+				const targetHarness = providerSwitch?.targetHarness ?? queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId))?.pages[0]?.harness;
+				if (!targetHarness) throw new AoError("CHAT_SESSION_RESET_FAILED", "The active agent is unavailable. Try again after the chat loads.");
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
 				const refresh = () => void refreshAfterProviderSwitch(queryClient, targetSessionId, hostId).catch(() => {});
-				const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
+				const { data, error, response } = await clientForSessionHost(hostId).POST(resetContext ? "/api/v1/sessions/{sessionId}/conversation/fresh-session" : "/api/v1/sessions/{sessionId}/provider-switch", {
 					params: { path: { sessionId: targetSessionId } },
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
-					body: { ...providerSwitch, idempotencyKey: crypto.randomUUID(), message: { ...message, clientMessageId } },
+					body: { ...providerSwitch, targetHarness, ...(resetContext ? { queueWhenBusy: true } : {}), idempotencyKey: crypto.randomUUID(), message: { ...message, clientMessageId } },
 				}).catch((failure: unknown) => {
 					// No answer: the daemon may have switched, so what it runs is read back.
 					refresh();
 					throw failure;
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
-				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
+				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error, resetContext);
 				if (error) {
 					if (!refused) refresh();
+					if (refused && resetContext) throw Object.assign(apiErrorException(error), { code: "CHAT_SESSION_RESET_FAILED" });
 					throw refused ? new ProviderSwitchFailed(error) : error;
 				}
-				const accepted = data.message ?? { duplicate: true };
+				const accepted = { ...(data.message ?? { duplicate: true }), ...(data.switchPending ? { providerSwitchPending: true } : {}) };
 				if (data.state) {
 					refresh();
 					return { ...accepted, providerSwitchState: data.state };
@@ -1527,6 +1749,8 @@ export function useConversationCommands(
 
 	const resolve = useMutation({
 		mutationFn: async (input: { requestId: string; decisionId: string }) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",
 				{
@@ -1539,7 +1763,8 @@ export function useConversationCommands(
 					body: { decisionId: input.decisionId },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -1551,6 +1776,8 @@ export function useConversationCommands(
 			action: "accept" | "decline" | "cancel";
 			content?: Record<string, unknown>;
 		}) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve",
 				{
@@ -1563,7 +1790,8 @@ export function useConversationCommands(
 					body: { action: input.action, content: input.content },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -2359,6 +2587,7 @@ function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
 	return {
 		status: "not-accepted",
 		reason: steerRefusal(error) ?? apiErrorMessage(error),
+		code,
 	};
 }
 
@@ -2440,11 +2669,6 @@ function toChatConfigOptions(options: WireConfigOption[] | undefined): ChatConfi
 export function useConversationConfigOptions(sessionId: string | undefined, enabled: boolean, hostId?: string) {
 	const queryClient = useQueryClient();
 	const queryKey = conversationConfigOptionsQueryKey(sessionId ?? "", hostId);
-	// Set for as long as a selection is being written. Cancelling in-flight reads
-	// only closes half the race — without also holding the poll, the interval can
-	// start a fresh read mid-write whose pre-change catalog lands after the
-	// mutation's own result and reverts the picker the user just used.
-	const [writing, setWriting] = useState(false);
 	// Picks can overlap while one is being saved: each is written after the one before
 	// it, and only the newest one's answer replaces the catalog.
 	const writes = useRef({
@@ -2470,10 +2694,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		// ACP can push a replacement catalog when one option changes. Until the
-		// renderer consumes daemon change events, a light poll keeps those updates
-		// visible without coupling them to conversation history polling.
-		refetchInterval: writing ? false : CONFIG_OPTIONS_POLL_INTERVAL_MS,
+		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
@@ -2497,6 +2718,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		},
 	});
 	const mutation = useMutation({
+		mutationKey: conversationConfigOptionsWriteKey(sessionId ?? "", hostId),
 		// Held across the whole write, paired with the cancel below: `onMutate`
 		// runs before the request and `onSettled` after the result is committed,
 		// so no poll can start or land inside that window.
@@ -2504,7 +2726,6 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		onMutate: async ({ optionId, value }) => {
 			writes.current.open += 1;
 			writes.current.pendingByOption.set(optionId, (writes.current.pendingByOption.get(optionId) ?? 0) + 1);
-			setWriting(true);
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<ChatConfigOption[]>(queryKey);
 			queryClient.setQueryData<ChatConfigOption[]>(queryKey, previous?.map((option) => option.id !== optionId ? option
@@ -2530,7 +2751,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			else writes.current.pendingByOption.delete(optionId);
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
-				setWriting(false);
+				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
 		mutationFn: async ({
@@ -2918,6 +3139,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 						status: server.status as McpServer["status"],
 						error: server.error || undefined,
 						failureReason: server.failureReason || undefined,
+						origin: server.origin || undefined,
 					}),
 				)
 			: undefined,
@@ -3088,6 +3310,62 @@ function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): Conversatio
 	return merged;
 }
 
+// Older pages retain identity across live updates. Index them once so each
+// streaming refresh need not concatenate and rescan the entire transcript.
+const settledHistory = new WeakMap<ConversationSnapshot, Set<string> | null>();
+
+function tailCoversHistory(pages: ConversationSnapshot[], live: ConversationSnapshot, floor: number): boolean {
+	if (pages.length === 1) return true;
+	const older = getOlderPagesAggregate(pages.slice(1));
+	let ids = settledHistory.get(older);
+	if (ids === undefined) {
+		ids = older.turns.some((turn) => turn.state === "running" || turn.state === "queued") ? null : new Set<string>();
+		if (ids) {
+			for (const item of older.items) {
+				if (item.kind === "activity" && (item.status === "running" || item.status === "pending")) {
+					ids = null;
+					break;
+				}
+				if (item.turnId) ids.add(item.turnId);
+			}
+		}
+		settledHistory.set(older, ids);
+	}
+	const newest = live.items.findLast((item) => item.turnId)?.turnId;
+	if (ids && newest && !ids.has(newest) && (older.items.at(-1)?.sequence ?? -Infinity) < live.oldestSequence &&
+		!live.turns.some((turn) => (turn.state === "queued" || turn.state === "running") && ids.has(turn.id))) {
+		return floor >= live.oldestSequence - 1;
+	}
+	// Overlapping pages, cross-page turns and corrections need the merged view.
+	return remoteConversationFloor(mergeConversationPages(pages) ?? live) >= live.oldestSequence - 1;
+}
+
+// A text delta leaves the turn arrays intact. Keep just the latest merge
+// per older array so the selector can reuse both the order and the reference.
+type PageTurns = ConversationSnapshot["turns"];
+const turnMerges = new WeakMap<PageTurns, { live: PageTurns; merged: PageTurns }>();
+
+function mergePageTurns(older: PageTurns, live: PageTurns): PageTurns {
+	const cached = turnMerges.get(older);
+	if (cached?.live === live) return cached.merged;
+	const liveTurnIds = new Set(live.map((t) => t.id));
+	const mergedTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of older) {
+		if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+	}
+	for (const turn of live) mergedTurns.push(turn);
+	let turnsSorted = true;
+	for (let i = 1; i < mergedTurns.length; i++) {
+		if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+			turnsSorted = false;
+			break;
+		}
+	}
+	if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+	turnMerges.set(older, { live, merged: mergedTurns });
+	return mergedTurns;
+}
+
 /** Merge the newest live page with any older pages loaded on demand. */
 export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
 	const live = pages[0];
@@ -3099,26 +3377,12 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
 	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
 	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
-		const liveTurnIds = new Set(live.turns.map((t) => t.id));
-		const mergedTurns: ConversationSnapshot["turns"] = [];
-		for (const turn of older.turns) {
-			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
-		}
-		for (const turn of live.turns) mergedTurns.push(turn);
-		let turnsSorted = true;
-		for (let i = 1; i < mergedTurns.length; i++) {
-			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
-				turnsSorted = false;
-				break;
-			}
-		}
-		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		return {
 			...live,
 			oldestSequence: older.oldestSequence,
 			hasMoreBefore: older.hasMoreBefore,
 			items: [...older.items, ...live.items],
-			turns: mergedTurns,
+			turns: mergePageTurns(older.turns, live.turns),
 			batchedDeliveries: undefined,
 		};
 	}

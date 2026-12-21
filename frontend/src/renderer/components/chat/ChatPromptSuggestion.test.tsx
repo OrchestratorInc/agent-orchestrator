@@ -31,7 +31,7 @@ describe("next-message suggestion", () => {
 		expect(ghost).toHaveClass("px-[7px]");
 		expect(field).toHaveClass("px-[7px]", "overflow-visible");
 		// The wrapper scrolls the suggestion, so it reserves the scrollbar gutter for both.
-		expect(field.parentElement).toHaveClass("overflow-y-auto", "chat-composer-scrollbar", "[scrollbar-gutter:stable_both-edges]");
+		expect(field.parentElement).toHaveClass("overflow-y-auto", "chat-composer-scrollbar", "[scrollbar-gutter:stable]");
 	});
 
 	it("shows ghost text outside the saved draft and inserts it with Tab before sending", async () => {
@@ -161,7 +161,7 @@ describe("next-message suggestion", () => {
 	it("keeps existing skill completion while typing hides the suggestion", async () => {
 		const { field } = renderComposer({ skills: [{ name: "review", displayName: "review", description: "Review changes", source: "user" }] });
 		await typeInLexicalEditor(field, "/rev");
-		await userEvent.keyboard("{Tab}");
+		await userEvent.keyboard("{ArrowDown}{Tab}");
 		expect(lexicalEditorText(field)).toBe("/review ");
 	});
 

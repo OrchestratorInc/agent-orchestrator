@@ -75,7 +75,11 @@ followed by a space:
    `ao.sessions.input_wait_started`, `ao.sessions.input_wait_ended`,
    `ao.http.5xx`, `ao.daemon.panic`, `ao.requests.failed`, `ao.daemon.failed`,
    and the harness-update rollout events `ao.harnesses.updated`,
-   `ao.harness.update_idle_wait` and `ao.harnesses.version_switched`. Keep the
+   `ao.harness.update_idle_wait` and `ao.harnesses.version_switched`, and the
+   GitHub feedback latency events `ao.pr_feedback.delivered` (one per message
+   relayed to a worker), `ao.pr_feedback.picked_up`, `ao.scm_polls.summarized`
+   (at most one per install every 6 hours, sent by the first poll that
+   completes after the window; none while polling is stopped) and `ao.scm_providers.rate_limited`. Keep the
    previous names (`ao.session.spawned`, `ao.session.spawn_failed`,
    `ao.session.waiting_input_entered`, `ao.session.waiting_input_exited`,
    `ao.harness.update`, `ao.harness.version_switch`) for installs that have not

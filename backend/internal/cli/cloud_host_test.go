@@ -37,17 +37,23 @@ type cloudFake struct {
 	projects  []map[string]any
 	providers string
 	files     map[string]string
+	keys      []map[string]any
 	refresh   string
 	access    string
 	refreshes int
 	reject401 int
 	forward   bool
 	requests  []cloudFakeRequest
+	extra     func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
 	t.Helper()
 	setConfigEnv(t)
+	for _, name := range []string{cloudKeyEnv, "AO_CLOUD_CONTROL_PLANE_URL"} {
+		t.Setenv(name, "")
+		_ = os.Unsetenv(name)
+	}
 	f := &cloudFake{
 		me:        `{"organizations":[{"id":"org_personal","offering":{"kind":"b2c"}},{"id":"org_team","offering":{"kind":"b2b"}}]}`,
 		sessions:  map[string]map[string]any{},
@@ -103,7 +109,8 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, content)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+f.access {
+	byKey := r.Header.Get("Authorization") == "Bearer aok_test"
+	if !byKey && r.Header.Get("Authorization") != "Bearer "+f.access {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -117,6 +124,9 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	req := cloudFakeRequest{method: r.Method, path: path, key: r.Header.Get("Idempotency-Key")}
 	_ = json.NewDecoder(r.Body).Decode(&req.body)
 	f.requests = append(f.requests, req)
+	if f.extra != nil && f.extra(w, r, path, req.body) {
+		return
+	}
 	write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	orgPath, inOrg := strings.CutPrefix(path, "/orgs/org_team")
 	parts := strings.Split(strings.Trim(orgPath, "/"), "/")
@@ -127,6 +137,20 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, f.providers)
 	case !inOrg:
 		w.WriteHeader(http.StatusForbidden)
+	case byKey && (parts[0] == "service-keys" || r.Method != http.MethodGet):
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"code":"SERVICE_KEY_FORBIDDEN","message":"This key cannot do that."}`)
+	case r.Method == http.MethodGet && orgPath == "/service-keys":
+		write(map[string]any{"keys": f.keys})
+	case r.Method == http.MethodPost && orgPath == "/service-keys":
+		write(map[string]any{"key": map[string]any{"id": "k2", "name": req.body["name"], "level": req.body["level"], "last4": "new1", "createdAt": "2026-12-05T10:00:00Z", "expiresAt": nil}, "secret": "aok_new"})
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "service-keys":
+		for _, key := range f.keys {
+			if key["id"] == parts[1] && key["revokedAt"] == nil {
+				key["revokedAt"] = "2026-12-05T11:00:00Z"
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && orgPath == "/projects":
 		write(map[string]any{"items": f.projects, "page": map[string]any{"hasMore": false}})
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "projects":
@@ -878,7 +902,7 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/w1":
-			_, _ = io.WriteString(w, `{"session":{"id":"w1","artifactFiles":[{"path":"report.html","name":"report.html","kind":"html","size":9,"updatedAt":"2026-12-05T09:10:00Z"}]}}`)
+			_, _ = io.WriteString(w, `{"session":{"id":"w1","artifactFiles":[{"path":"report.html","name":"report.html","kind":"html","size":9,"registered":true,"updatedAt":"2026-12-05T09:10:00Z"},{"path":"images/chart.png"}]}}`)
 		case accessCheckPath:
 			_, _ = io.WriteString(w, `{"action":"session.artifact-file","level":"read","target":{"session":"w1"},"allowed":true}`)
 		case "/api/v1/sessions/w1/artifact-files/-":
@@ -906,7 +930,18 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput(t, out, `"artifacts"`, `"path": "report.html"`, `"size": 9`)
+	wantOutput(t, out, `"artifacts"`, `"path": "report.html"`, `"size": 9`, `"path": "images/chart.png"`)
+	var listing struct {
+		Artifacts []struct {
+			Registered bool `json:"registered"`
+		} `json:"artifacts"`
+	}
+	if err := json.Unmarshal([]byte(out), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Artifacts) != 2 || !listing.Artifacts[0].Registered || listing.Artifacts[1].Registered {
+		t.Fatalf("only the entry file should be registered: %s", out)
+	}
 	t.Chdir(t.TempDir())
 	var dry dryRunResult
 	if out, _, err = executeCLI(t, deps, "artifact", "get", "w1", "report.html", "--dry-run"); !errors.As(err, &dry) || !dry.allowed || !strings.Contains(out, "Would run session.artifact-file on w1") {

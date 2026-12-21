@@ -6,6 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { app, shell } from "electron";
 import crypto from "node:crypto";
+import {
+	AGY_LOOPBACK_PATH,
+	AGY_OAUTH_CLIENT_ID,
+	AGY_OAUTH_SCOPES,
+	agyLoopbackRedirect,
+	buildAgyAuthorizeUrl,
+} from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
@@ -192,9 +199,16 @@ export interface ProviderAuthCredential {
 	refreshTokenExpiresIn?: number;
 }
 
+// The control plane a flow may call, for a login it completes (agy's).
+export interface ProviderAuthCloud {
+	/** The control plane's API root, ending in /api/cloud/v1. */
+	apiBase: string;
+	token: string;
+}
+
 export interface ProviderAuthFlow {
 	provider: string;
-	authenticate(dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential>;
+	authenticate(dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential>;
 }
 
 const codexAuthFlow: ProviderAuthFlow = {
@@ -623,70 +637,17 @@ const githubAuthFlow: ProviderAuthFlow = {
 
 // agy (Google Antigravity CLI) signs in with Google through its own OAuth
 // client. agy has no login command (its sign-in lives in its TUI), so, as for
-// Claude, the desktop runs the same PKCE loopback flow itself and does not need
-// agy installed. Google's token exchange also needs the client's secret, which
-// is not in this repository: it comes from AO_AGY_OAUTH_CLIENT_SECRET.
-export const AGY_OAUTH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const AGY_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
-const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
-// The scopes agy itself asks for; Cloud Code refuses a token without them.
-export const AGY_OAUTH_SCOPES = [
-	"https://www.googleapis.com/auth/cloud-platform",
-	"https://www.googleapis.com/auth/userinfo.email",
-	"https://www.googleapis.com/auth/userinfo.profile",
-	"https://www.googleapis.com/auth/cclog",
-	"https://www.googleapis.com/auth/experimentsandconfigs",
-	"https://www.googleapis.com/auth/aicode",
-	"openid",
-] as const;
-
-// Build the Google authorize URL for agy's PKCE loopback login. offline access
-// with consent makes Google return the refresh token the control plane keeps
-// the login alive with.
-export function buildAgyAuthorizeUrl(redirectUri: string, codeChallenge: string, state: string): string {
-	const params = new URLSearchParams({
-		client_id: AGY_OAUTH_CLIENT_ID,
-		response_type: "code",
-		redirect_uri: redirectUri,
-		scope: AGY_OAUTH_SCOPES.join(" "),
-		code_challenge: codeChallenge,
-		code_challenge_method: "S256",
-		access_type: "offline",
-		prompt: "consent",
-		state,
-	});
-	return `${AGY_OAUTH_AUTHORIZE_URL}?${params.toString()}`;
-}
-
-// agySignInDocument turns Google's token response into the sign-in agy keeps
-// in its antigravity-oauth-token file, the google_oauth credential the control
-// plane stores. The cloud worker gets only a placeholder copy; the model proxy
-// uses (and refreshes) this one.
-export function agySignInDocument(token: Record<string, unknown>, email: string, now: Date): string {
-	const accessToken = token.access_token;
-	const refreshToken = token.refresh_token;
-	if (typeof accessToken !== "string" || accessToken === "") throw new AoError("AGY_SIGNIN_NO_ACCESS_TOKEN", "Google did not return an access token.");
-	if (typeof refreshToken !== "string" || refreshToken === "") throw new AoError("AGY_SIGNIN_NO_REFRESH_TOKEN", "Google did not return a refresh token.");
-	const expiresIn = typeof token.expires_in === "number" && token.expires_in > 0 ? token.expires_in : 3600;
-	return JSON.stringify({
-		token: {
-			access_token: accessToken,
-			token_type: typeof token.token_type === "string" && token.token_type !== "" ? token.token_type : "Bearer",
-			refresh_token: refreshToken,
-			expiry: new Date(now.getTime() + expiresIn * 1000).toISOString(),
-			expires_in: expiresIn,
-		},
-		auth_method: "consumer",
-		id_token_email: email,
-	});
-}
+// Claude, the desktop runs the PKCE loopback flow itself and does not need agy
+// installed. The flow's protocol is shared with the phone
+// (packages/shared/cloud/agy-sign-in.ts). Google's token exchange also needs
+// the client's secret, which only the control plane holds: the desktop sends
+// it the code, and it answers with the sign-in to save.
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
 
 const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
-	async authenticate(_dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential> {
-		const clientSecret = process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim();
-		if (!clientSecret) throw new AoError("AGY_SIGNIN_NOT_CONFIGURED", "Antigravity sign-in is not configured. Set AO_AGY_OAUTH_CLIENT_SECRET in your environment.");
+	async authenticate(_dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential> {
+		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
 		const codeVerifier = base64Url(crypto.randomBytes(32));
 		const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
 		const state = crypto.randomBytes(32).toString("hex");
@@ -738,7 +699,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 
 			server = createServer((req, res) => {
 				const url = new URL(req.url ?? "/", "http://127.0.0.1");
-				if (url.pathname !== "/oauth-callback") {
+				if (url.pathname !== AGY_LOOPBACK_PATH) {
 					res.writeHead(404, { "Content-Type": "text/plain" });
 					res.end("Not found");
 					return;
@@ -761,33 +722,23 @@ const agyAuthFlow: ProviderAuthFlow = {
 				claimed = true;
 				void (async () => {
 					try {
-						const tokenRes = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
+						// The control plane exchanges the code as agy's OAuth client and
+						// reads the account; the client secret never leaves it.
+						const exchangeRes = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
 							method: "POST",
 							redirect: "error",
 							signal: exchange.signal,
-							headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-							body: new URLSearchParams({
-								grant_type: "authorization_code",
-								code,
-								// Must match the authorize request's byte for byte.
-								redirect_uri: redirectUri,
-								client_id: AGY_OAUTH_CLIENT_ID,
-								client_secret: clientSecret,
-								code_verifier: codeVerifier,
-							}).toString(),
+							headers: { Authorization: `Bearer ${cloud.token}`, "Content-Type": "application/json", Accept: "application/json" },
+							// redirectUri must match the authorize request's byte for byte.
+							body: JSON.stringify({ code, codeVerifier, redirectUri }),
 						});
-						if (!tokenRes.ok) throw new AoError("AGY_SIGNIN_TOKEN_EXCHANGE_FAILED", `Google token exchange failed (HTTP ${tokenRes.status}).`);
-						const token = (await tokenRes.json()) as Record<string, unknown>;
-						const issuedAt = new Date();
-						const userRes = await fetch(GOOGLE_USERINFO_URL, {
-							redirect: "error",
-							signal: exchange.signal,
-							headers: { Authorization: `Bearer ${String(token.access_token ?? "")}` },
-						});
-						if (!userRes.ok) throw new AoError("AGY_SIGNIN_USERINFO_FAILED", "Google did not confirm the signed-in account.");
-						const user = (await userRes.json()) as { email?: unknown };
-						const secret = agySignInDocument(token, typeof user.email === "string" ? user.email : "", issuedAt);
-						// Cancelled or timed out while Google answered: the attempt
+						const answer = (await exchangeRes.json().catch(() => ({}))) as { secret?: unknown; message?: unknown };
+						if (!exchangeRes.ok || typeof answer.secret !== "string" || answer.secret === "") {
+							const message = typeof answer.message === "string" && answer.message !== "" ? answer.message : `Orchestrator Cloud could not complete Google sign-in (HTTP ${exchangeRes.status}).`;
+							throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", message);
+						}
+						const secret = answer.secret;
+						// Cancelled or timed out while the control plane answered: the attempt
 						// already failed, so the page must not say signed in.
 						if (finished) throw new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled.");
 						finished = true;
@@ -810,7 +761,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 					reject(new AoError("AGY_SIGNIN_CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
 					return;
 				}
-				redirectUri = `http://127.0.0.1:${addr.port}/oauth-callback`;
+				redirectUri = agyLoopbackRedirect(addr.port);
 				void shell.openExternal(buildAgyAuthorizeUrl(redirectUri, codeChallenge, state)).catch((err: unknown) => {
 					if (finished) return;
 					finished = true;
@@ -842,9 +793,9 @@ const flows = new Map<string, ProviderAuthFlow>([
 	[agyAuthFlow.provider, agyAuthFlow],
 ]);
 
-// Only availability crosses IPC; OAuth client configuration stays in main.
+// Only availability crosses IPC.
 export function providerAuthAvailable(provider: string): boolean {
-	return flows.has(provider) && (provider !== "agy" || Boolean(process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim()));
+	return flows.has(provider);
 }
 
 export function providerAuthFlow(provider: string): ProviderAuthFlow {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -51,7 +53,12 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_LIST_FAILED", "Unable to list reports")
 		return
 	}
-	response := ListReportsResponse{Reports: make([]ReportResponse, len(records))}
+	if sessions := r.URL.Query()["sessionId"]; len(sessions) > 0 {
+		records = slices.DeleteFunc(records, func(rec domain.ReportRecord) bool {
+			return !slices.Contains(sessions, string(rec.SessionID))
+		})
+	}
+	response := ListReportsResponse{Reports: make([]ReportResponse, len(records)), RecordsDeliveredTurn: true}
 	for i, record := range records {
 		outputs := make([]ReportOutputResponse, len(record.Outputs))
 		for j, output := range record.Outputs {
@@ -61,6 +68,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 			ID: record.ID, SessionID: string(record.SessionID), ProjectID: string(record.ProjectID),
 			State: string(record.State), Note: record.Note, Message: record.Message,
 			Outputs: outputs, CreatedAt: record.CreatedAt, RepeatCount: record.RepeatCount,
+			DeliveryState: string(record.DeliveryState), DeliveredTurnID: record.DeliveredTurnID,
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
@@ -82,9 +90,18 @@ func (c *ReportsController) create(w http.ResponseWriter, r *http.Request) {
 	for i, output := range req.Outputs {
 		outputs[i] = domain.ReportOutput{Kind: domain.ReportOutputKind(output.Kind), Reference: output.Reference, Label: output.Label}
 	}
+	var waitingFor time.Duration
+	if req.WaitingFor != "" {
+		d, err := time.ParseDuration(req.WaitingFor)
+		if err != nil || d <= 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "REPORT_WAITING_FOR_INVALID", "waitingFor must be a duration such as 30m", nil)
+			return
+		}
+		waitingFor = d
+	}
 	rec, err := c.Svc.Create(r.Context(), reportsvc.CreateInput{
 		SessionID: domain.SessionID(req.SessionID), State: domain.ReportState(req.State),
-		Note: req.Note, Message: req.Message, Outputs: outputs,
+		Note: req.Note, Message: req.Message, Outputs: outputs, FollowUpID: req.FollowUpID, WaitingFor: waitingFor,
 	})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_CREATE_FAILED", "Unable to create report")

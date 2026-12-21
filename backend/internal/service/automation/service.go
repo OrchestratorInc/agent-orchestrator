@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 const (
@@ -72,6 +73,8 @@ func New(deps Deps) *Service {
 
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
+	OwnerID     string
+	OwnerName   string
 	ProjectID   domain.ProjectID
 	DisplayName string
 	Prompt      string
@@ -98,6 +101,8 @@ type CreateInput struct {
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
 // Supplying either schedule source replaces the schedule atomically.
 type UpdateInput struct {
+	OwnerID     string
+	OwnerName   string
 	DisplayName *string
 	Prompt      *string
 	UseCase     *string
@@ -185,13 +190,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 		}
 		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
-		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
+		if err := hookcall.Validate(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
 		}
-		if len(prompt) > maxHookPromptBytes {
+		if len(prompt) > hookcall.MaxPromptBytes {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
 		}
-		hookKey = newHookKey()
+		hookKey = hookcall.NewKey()
 	default:
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TRIGGER", "Trigger must be schedule or call", nil)
 	}
@@ -201,6 +206,8 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	rec := domain.Automation{
 		ID:          domain.AutomationID("automation-" + s.newID()),
+		OwnerID:     input.OwnerID,
+		OwnerName:   input.OwnerName,
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
 		Prompt:      prompt,
@@ -384,7 +391,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
 	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
 	called := rec.Trigger == domain.AutomationTriggerCall
-	if called && len(rec.Prompt) > maxHookPromptBytes {
+	if called && len(rec.Prompt) > hookcall.MaxPromptBytes {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
 	}
 	if called && scheduleChanged {
@@ -406,7 +413,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if input.HookDedupeKey != nil {
 			rec.HookDedupeKey = *input.HookDedupeKey
 		}
-		if err := validateHook(rec.HookSecret, rec.HookSignatureHeader, rec.HookFilters, rec.HookDedupeKey); err != nil {
+		if err := hookcall.Validate(rec.HookSecret, rec.HookSignatureHeader, rec.HookFilters, rec.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
 		}
 	}
@@ -431,6 +438,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
+	rec.OwnerID, rec.OwnerName = input.OwnerID, input.OwnerName
 	if input.ContinueSession != nil {
 		rec.ContinueSession = *input.ContinueSession
 	}

@@ -169,6 +169,30 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	}
 }
 
+// --mine lists the sessions the calling session started, whatever its kind.
+func TestSessionList_MineScopesToTheCallingSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, log := sessionCommandServer(t)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	t.Setenv("AO_SESSION_ID", "demo-2")
+	if _, errOut, err := executeCLI(t, deps, "session", "ls", "--mine"); err != nil {
+		t.Fatalf("session ls --mine failed: %v\nstderr=%s", err, errOut)
+	}
+	if got := log.all(); len(got) == 0 || got[0] != "GET /api/v1/sessions?active=true&parentSessionId=demo-2" {
+		t.Fatalf("requests = %#v, want the first scoped to the calling session", got)
+	}
+
+	if _, _, err := executeCLI(t, deps, "session", "ls", "--mine", "--project", "demo"); err == nil {
+		t.Fatal("--mine with --project was accepted")
+	}
+	t.Setenv("AO_SESSION_ID", "")
+	if _, _, err := executeCLI(t, deps, "session", "ls", "--mine"); err == nil {
+		t.Fatal("--mine outside a session was accepted")
+	}
+}
+
 func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -523,7 +547,7 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session get failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "artifacts:\n  explainer.html (public link: https://share.test/abc)\n  notes.md\n") {
+	if !strings.Contains(out, "artifacts:\n  explainer.html (share link: https://share.test/abc)\n  notes.md\n") {
 		t.Fatalf("artifacts not listed with their links:\n%s", out)
 	}
 	if strings.Contains(out, "model:") || strings.Contains(out, "effort:") {

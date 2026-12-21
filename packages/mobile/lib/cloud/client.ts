@@ -1,16 +1,27 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
-import type { ApprovalDecision, CloudApproval } from "../approvals/types";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
+import { FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE } from "./plan";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
+	CloudArtifactShareAccess,
+	CloudArtifactShareCompletedPart,
+	CloudRenderAccess,
 	CloudArtifactShareList,
+	CloudArtifactSharePresignedPart,
+	CloudArtifactSharePublishResult,
+	CloudArtifactShareUpload,
+	CloudSessionPageFilesResult,
+	CloudSessionShareFile,
+	CloudArtifactShare,
 	CloudArtifactVersionSummary,
 	CloudAttachment,
 	CloudBillingSummary,
 	CloudChatEventsPage,
+	CloudClientEvent,
 	CloudInterfaceTransition,
 	CloudInterfaceTransitionStatus,
 	CloudChatModels,
@@ -44,6 +55,15 @@ import type {
 	CloudSessionChatSettings,
 	CloudSharedProject,
 	CloudSharedSessionParticipants,
+	CloudCreateShareGrantsRequest,
+	CloudTeamDetail,
+	CloudCreateShareLinkRequest,
+	CloudShareAccess,
+	CloudShareCandidate,
+	CloudShareEntry,
+	CloudShareLink,
+	CloudShareModeCap,
+	CloudShareRole,
 } from "./types";
 
 /** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
@@ -55,6 +75,11 @@ type SendOptions = {
 	idempotencyKey?: string;
 	signal?: AbortSignal;
 	timeoutMs?: number;
+	/**
+	 * A 403 here is this route's own answer (an action only owners and admins
+	 * may take), not a sign the organization is stale: the owner isn't told.
+	 */
+	resourceForbidden?: boolean;
 };
 
 export type CloudClientOptions = {
@@ -101,6 +126,8 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
 // The ticket route waits up to 8s for the agent terminal; the model list asks the live worker.
 const WORKER_TIMEOUT_MS = 45_000;
+/** Finalizing a link, or copying a Cloud session's file into one: Cloud may be moving a large file. */
+const SHARE_PUBLISH_TIMEOUT_MS = 15 * 60_000;
 // Until the event stream's headers arrive; the stream itself runs under its signal.
 const STREAM_OPEN_TIMEOUT_MS = 30_000;
 /**
@@ -165,6 +192,9 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
 	} catch {
 		// Not JSON: keep the status message.
 	}
+	// Cloud's words for a used free hour ask to start a trial, which the phone
+	// may not do (see plan.ts): it says the same thing without the ask.
+	if (code === FREE_HOUR_USED_CODE) message = FREE_HOUR_USED_MESSAGE;
 	if (response.status === 401) return new CloudAuthError(message, { status: 401, code, requestId });
 	return new CloudError(message, { status: response.status, code, requestId, details, resetsAt, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
@@ -222,7 +252,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response, url);
+				if (!response.ok) throw await refusal(response, url, init.resourceForbidden);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -236,8 +266,8 @@ export function createCloudClient(options: CloudClientOptions) {
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
-	async function refusal(response: Response, url: string): Promise<CloudError> {
-		if (response.status === 403) options.onForbidden?.(url);
+	async function refusal(response: Response, url: string, resourceForbidden = false): Promise<CloudError> {
+		if (response.status === 403 && !resourceForbidden) options.onForbidden?.(url);
 		const error = await errorFromResponse(response);
 		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
@@ -282,6 +312,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The organization's plan, its limits and usage. Any member may read it. */
 		getBilling: (orgId: string, signal?: AbortSignal) =>
 			json<CloudBillingSummary>("GET", `${org(orgId)}/billing`, { signal }),
+		/**
+		 * Turns running on credits past the plan's usage limits on or off. Owners
+		 * and admins only (403 ORG_ADMIN_REQUIRED otherwise); 404 CREDITS_DISABLED
+		 * where the control plane doesn't meter credits.
+		 */
+		setCreditOverflow: (orgId: string, enabled: boolean) =>
+			json<{ enabled: boolean }>("PUT", `${org(orgId)}/billing/credits/overflow`, { body: { enabled }, resourceForbidden: true }),
 
 		// ---- GitHub App
 		listGitHubInstallations: (orgId: string) =>
@@ -316,6 +353,38 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Redeems a share link by its short code, or by the organization and token of a link from before codes. */
 		redeemShareLink: (target: { code: string } | { orgId: string; token: string }) =>
 			json<{ shared: CloudSharedProject }>("POST", "/share-links/redeem", { body: target }),
+
+		// ---- Sharing a session of one's own (the desktop's Share session)
+		/** Everyone with access to a session (sessionId) or a whole project: its owner and each grant. */
+		getShareAccess: (orgId: string, projectId: string, sessionId: string | undefined, signal?: AbortSignal) =>
+			json<CloudShareAccess>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares/access`, { query: { sessionId: sessionId || undefined }, signal }),
+		/** The workspace's teams and the people it knows that match what was typed. */
+		listShareCandidates: (orgId: string, query: string, signal?: AbortSignal) =>
+			json<{ candidates: CloudShareCandidate[] }>("GET", `${org(orgId)}/share-candidates`, { query: { q: query }, signal }),
+		/** Shares a session or a whole project directly with teams and people by email. */
+		createShareGrants: (orgId: string, projectId: string, body: CloudCreateShareGrantsRequest) =>
+			json<{ entries: CloudShareEntry[] }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/direct`, { body }),
+		/** Makes a team the caller owns, with people by email; those Cloud doesn't know join when they sign in. */
+		createTeam: (orgId: string, body: { name: string; members: Array<{ email: string }> }) =>
+			json<CloudTeamDetail>("POST", `${org(orgId)}/teams`, { body }),
+		updateShareEntry: (orgId: string, projectId: string, grantId: string, body: { role: CloudShareRole; modeCap?: CloudShareModeCap }) =>
+			json<{ entry: CloudShareEntry }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body }),
+		/** Stops a grant of any kind: a link redemption, a person, an email or a team. */
+		revokeShareGrant: (orgId: string, projectId: string, grantId: string) =>
+			send("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/grants/${seg(grantId)}/revoke`).then(() => undefined),
+		/** Makes a link; its URL is in this answer only (the control plane keeps a hash of its code). */
+		createShareLink: (orgId: string, projectId: string, body: CloudCreateShareLinkRequest) =>
+			json<{ link: CloudShareLink }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares`, { body }),
+		listShareLinks: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ links: CloudShareLink[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares`, { signal }),
+		/**
+		 * Turns a link off. With removeJoined, the people who joined by it lose
+		 * that access too, and the answer says how many grants that changed. A
+		 * plain revoke, or an older control plane, answers 204: removedGrants is absent.
+		 */
+		revokeShareLink: (orgId: string, projectId: string, linkId: string, removeJoined = false) =>
+			json<{ removedGrants?: unknown } | null>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/${seg(linkId)}/revoke`, removeJoined ? { body: { removeJoined: true } } : {})
+				.then((body): { removedGrants?: number } => (typeof body?.removedGrants === "number" ? { removedGrants: body.removedGrants } : {})),
 
 		// ---- A shared session's composer lease (only its holder may send or steer)
 		acquireComposer: (orgId: string, sessionId: string) =>
@@ -464,8 +533,11 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<CloudInterfaceTransitionStatus>("GET", `${session(orgId, sessionId)}/interface-transition`),
-		/** `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only). */
-		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string }, idempotencyKey = options.newKey()) =>
+		/**
+		 * `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only),
+		 * or the agent `targetHarness` names: that switches the session's agent, in `targetMode` (which may be its current one).
+		 */
+		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string; targetHarness?: string }, idempotencyKey = options.newKey()) =>
 			json<{ transition: CloudInterfaceTransition }>("POST", `${session(orgId, sessionId)}/interface-transition`, { body: input, idempotencyKey }),
 		cancelInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<{ ok: boolean }>("DELETE", `${session(orgId, sessionId)}/interface-transition`),
@@ -482,17 +554,24 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
+		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
+		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
+			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
+		/** Run a turn its agent's own usage limit holds again now, ahead of the queue. */
+		resumeAgentUsageLimit: (orgId: string, sessionId: string, turnId: string) =>
+			json<{ sessionId: string }>("POST", `${session(orgId, sessionId)}/agent-usage-limit/resume`, { body: { turnId } }),
 		cancelTurn: (orgId: string, sessionId: string, turnId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/cancel`, { idempotencyKey: options.newKey() }),
 		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey(), composerEpoch?: number) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text, ...(composerEpoch !== undefined ? { composerEpoch } : {}) }, idempotencyKey }),
+		/** Offering queued-steer. The answer is the steer request; chat.turn_steered or chat.turn_steer_failed follows. */
+		steerQueuedMessage: (orgId: string, sessionId: string, turnId: string, composerEpoch?: number, idempotencyKey = options.newKey()) =>
+			json<{ event: CloudClientEvent }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer-queued`, { body: composerEpoch !== undefined ? { composerEpoch } : {}, idempotencyKey }),
+		/** Offering queued-delete. `pending`: the agent is taking it as a steer, and its answer decides. */
+		deleteQueuedMessage: (orgId: string, sessionId: string, turnId: string) =>
+			json<{ ok: boolean; pending?: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/delete`),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
-		/** Agent browser actions waiting for a person's approval (#8601). */
-		listBrowserApprovals: (orgId: string, sessionId: string) =>
-			json<{ pending: CloudApproval[] }>("GET", `${session(orgId, sessionId)}/browser-approvals`),
-		decideBrowserApproval: (orgId: string, sessionId: string, approvalId: string, decision: ApprovalDecision) =>
-			json<{ id: string; decision: string }>("POST", `${session(orgId, sessionId)}/browser-approvals/${seg(approvalId)}/decide`, { body: { decision }, idempotencyKey: options.newKey() }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */
@@ -549,9 +628,42 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The person's public links to files; 404 where the control plane serves none. */
 		listArtifactShares: (signal?: AbortSignal) =>
 			json<CloudArtifactShareList>("GET", "/me/artifact-shares", { signal }),
+
+		// ---- Publishing a file as a share link. Only a person publishes: these
+		// run on a tap in the Share page, with the person's own sign-in. A
+		// machine's file is uploaded by its daemon to the presigned URLs these
+		// return (lib/artifactPublish.ts); the daemon never sees this token.
+		/** Starts a link's upload: a new document (project, feature, name) or an update of shareId. */
+		startArtifactShareUpload: (input: { name: string; size: number; sha256: string; project?: string; feature?: string; shareId?: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads", { body: input, signal }),
+		/** Starts one file an HTML page uses, under the page's upload. 404 where the control plane predates them. */
+		startArtifactShareFileUpload: (input: { uploadToken: string; path: string; size: number; sha256: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads/files", { body: input, signal }),
+		/** Presigns up to 100 parts; each URL signs its part's length and SHA-256. */
+		presignArtifactShareParts: (input: { uploadToken: string; parts: Array<{ partNumber: number; sha256: string }> }, signal?: AbortSignal) =>
+			json<{ parts: CloudArtifactSharePresignedPart[]; expiresAt: string }>("POST", "/me/artifact-shares/uploads/parts", { body: input, signal }),
+		completeArtifactShareFileUpload: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[] }, signal?: AbortSignal) =>
+			json<{ fileToken: string; path: string; expiresAt: string }>("POST", "/me/artifact-shares/uploads/files/complete", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Finishes the upload and publishes it: the link goes live here. */
+		finalizeArtifactShare: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[]; access?: CloudArtifactShareAccess; files?: Array<{ fileToken: string }> }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult>("POST", "/me/artifact-shares/finalize", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Discards an upload that was never finalized. */
+		abortArtifactShareUpload: (uploadToken: string) =>
+			send("POST", "/me/artifact-shares/uploads/abort", { body: { uploadToken } }).then(() => undefined),
+		/** Publishes a Cloud session's committed file: Cloud copies it, nothing is uploaded. Creator only. */
+		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult & { pageFiles?: CloudSessionPageFilesResult }>("POST", `${session(orgId, sessionId)}/artifacts/share`, { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		setArtifactShareAccess: (shareId: string, access: CloudArtifactShareAccess) =>
+			json<CloudArtifactShare>("PATCH", `/me/artifact-shares/${seg(shareId)}`, { body: { access } }),
+		/** Unpublishes a link: it stops serving at once. */
+		deleteArtifactShare: (shareId: string) =>
+			send("DELETE", `/me/artifact-shares/${seg(shareId)}`).then(() => undefined),
 		/** The signed prefix the session's artifact files load from, with no header. */
 		createArtifactAccess: (orgId: string, sessionId: string) =>
 			json<CloudArtifactAccess>("POST", `${session(orgId, sessionId)}/artifacts/access`),
+		/** A short-lived path that serves one of the session's chat renders, with no header. */
+		createRenderAccess: (orgId: string, sessionId: string, renderId: string) =>
+			json<CloudRenderAccess>("POST", `${session(orgId, sessionId)}/renders/${encodeURIComponent(renderId)}/access`),
 		/** Deletes one artifact file; the session's creator only. */
 		deleteSessionArtifact: (orgId: string, sessionId: string, path: string) =>
 			send("DELETE", `${session(orgId, sessionId)}/artifacts`, { query: { path } }).then(() => undefined),
@@ -580,6 +692,16 @@ export function createCloudClient(options: CloudClientOptions) {
 		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
 			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
+		/**
+		 * Finishes agy's Google sign-in, as the desktop does: the control plane
+		 * exchanges the loopback code with agy's OAuth client secret, which only it
+		 * holds, and answers with the google_oauth sign-in to save. Stores nothing.
+		 */
+		exchangeAgyGoogleSignIn: async (input: { code: string; codeVerifier: string; redirectUri: string }, signal?: AbortSignal) => {
+			const answer = await json<{ secret?: unknown }>("POST", "/me/providers/agy/google-sign-in", { body: input, signal, timeoutMs: 30_000 });
+			if (typeof answer.secret !== "string" || answer.secret === "") throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", "Orchestrator Cloud didn't return the Google sign-in. Try again.");
+			return answer.secret;
+		},
 
 		// ---- Notifications
 		listNotifications: (orgId: string, query: { status?: "unread" | "read" | "all"; cursor?: string; limit?: number } = {}) =>

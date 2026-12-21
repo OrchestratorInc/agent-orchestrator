@@ -29,6 +29,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -44,6 +45,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -76,6 +78,10 @@ const (
 	// it takes while bytes keep arriving.
 	uploadIdleTimeout = 2 * time.Minute
 )
+
+// MaxSpawnBodyBytes is the largest session-start body the controller accepts;
+// middleware that peeks at that body reads no less.
+const MaxSpawnBodyBytes = maxSpawnBodyBytes
 
 // blockedAttachmentMimes contains MIME types that are explicitly rejected for
 // security reasons. SVG is excluded because it is XML that can carry active
@@ -174,6 +180,13 @@ type PRRefresher interface {
 	RequestSessionRefresh(id domain.SessionID)
 }
 
+// CreatedPRClaimer attaches the pull requests an agent's finished command
+// opened to its session. It claims in the background, and never takes a PR
+// from another active session.
+type CreatedPRClaimer interface {
+	ClaimCreatedPRs(id domain.SessionID, urls []string)
+}
+
 // ManagedPreviewServer is the deterministic server lifecycle attached to a
 // worker. It is separate from static file rendering and browser automation.
 type ManagedPreviewServer interface {
@@ -209,6 +222,7 @@ type SessionsController struct {
 	}
 	Activity                 ActivityRecorder
 	PRRefresh                PRRefresher
+	CreatedPRs               CreatedPRClaimer
 	NativeSessions           ports.AgentNativeSessionResolver
 	TerminalReplies          ports.AgentResolver // adapters whose Stop hook omits the reply
 	DataDir                  string
@@ -225,7 +239,31 @@ type SessionsController struct {
 	ArtifactVersions ArtifactVersionService
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
-	HostID string
+	// Snapshots prepares artifacts for a client publishing them elsewhere;
+	// nil leaves the artifact-snapshots routes unimplemented.
+	Snapshots *artifactsnapshot.Store
+	// ShareLinks nil leaves the share-links routes unimplemented.
+	ShareLinks *sessionartifacts.ShareLinks
+	HostID     string
+	// LatestMessages fills each listed chat session's latestMessage; nil
+	// leaves chats with only what their metadata holds.
+	LatestMessages SessionLatestMessageReader
+	// ReadStates holds how far each session has been read; nil leaves sessions
+	// without read state and the read route unimplemented.
+	ReadStates SessionReadStateStore
+}
+
+// SessionReadStateStore reads and moves sessions' read positions.
+type SessionReadStateStore interface {
+	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
+	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
+	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
+}
+
+// SessionLatestMessageReader reads chat sessions' newest transcript text in
+// one batch, keyed by session.
+type SessionLatestMessageReader interface {
+	SessionLatestMessages(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
 }
 
 // Register mounts the session routes on the supplied router.
@@ -240,13 +278,17 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/preview/server", c.previewServerStatus)
 	r.Post("/sessions/{sessionId}/preview/server", c.startPreviewServer)
 	r.Delete("/sessions/{sessionId}/preview/server", c.stopPreviewServer)
-	r.Get("/sessions/{sessionId}/preview/files/*", c.previewFile)
-	r.Get("/sessions/{sessionId}/preview/artifacts/*", c.previewArtifactFile)
-	r.Get("/sessions/{sessionId}/artifact-files/*", c.artifactFile)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		r.Method(method, "/sessions/{sessionId}/preview/files/*", http.HandlerFunc(c.previewFile))
+		r.Method(method, "/sessions/{sessionId}/preview/artifacts/*", http.HandlerFunc(c.previewArtifactFile))
+		r.Method(method, "/sessions/{sessionId}/artifact-files/*", http.HandlerFunc(c.artifactFile))
+	}
 	r.Get("/kept-artifacts", c.listKeptArtifacts)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
+	c.registerArtifactSnapshotRoutes(r)
+	c.registerShareLinkRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -284,6 +326,22 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/transfer", c.transferState)
+	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
+	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
+	r.Put("/sessions/transfer/{transferId}/archive", c.putTransferArchive)
+	r.Post("/sessions/transfer/{transferId}/cancel", c.cancelReceive)
+	r.Post("/sessions/transfer/receive", c.receiveTransfer)
+	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
+	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)
+	r.Post("/sessions/{sessionId}/move", c.startHostMove)
+	r.Get("/sessions/{sessionId}/move", c.getHostMove)
+	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
+	r.Post("/sessions/{sessionId}/move-request", c.requestMove)
+	r.Get("/sessions/{sessionId}/move-request", c.getMoveRequest)
+	r.Delete("/sessions/{sessionId}/move-request", c.clearMoveRequest)
+	r.Post("/projects/{id}/move", c.startProjectMove)
+	r.Get("/projects/{id}/move", c.getProjectMove)
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
@@ -305,8 +363,10 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/activity/codewhale", c.codewhaleActivity)
 	r.Post("/sessions/{sessionId}/pin", c.pin)
 	r.Delete("/sessions/{sessionId}/pin", c.unpin)
+	r.Post("/sessions/{sessionId}/read", c.markRead)
 	r.Get("/orchestrators", c.listOrchestrators)
 	r.Post("/orchestrators", c.spawnOrchestrator)
+	r.Post("/projects/{id}/orchestrator/ensure-chat", c.ensureChatOrchestrator)
 	r.Post("/orchestrators/delegate", c.delegateTask)
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
@@ -337,8 +397,14 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
-		Sessions:   sessionViews(r, c.HostID, page.Sessions),
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	// Every client polls this list; one that has not changed costs a 304.
+	writeJSONWithETag(w, r, ListSessionsResponse{
+		Sessions:   views,
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -396,7 +462,11 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if text, token := relayed(r, in.Prompt); token {
-		in.Prompt, in.ParentSessionID = text, ""
+		in.Prompt, in.SenderSessionID = text, ""
+		// A subagent works for the session it names; any other session would start as its child.
+		if in.Kind != domain.KindSubagent {
+			in.ParentSessionID = ""
+		}
 	}
 	// displayName is optional at the API (the desktop new-task dialog omits it
 	// and the read model falls back to the session id). `ao spawn` makes it
@@ -409,6 +479,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if in.Isolation != "" && (in.Kind != domain.KindSubagent || in.Isolation != "shared" && in.Isolation != "worktree") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
+		return
 	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
@@ -424,7 +498,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -614,7 +688,12 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
+	views, err := c.withReadStates(r, c.withLatestMessages(r, []SessionView{sessionView(r, c.HostID, sess)}))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
 
 func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
@@ -660,10 +739,10 @@ func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
 // scripts, and images cannot fall back to same-named workspace files.
 func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/artifacts/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/artifacts/*")
 		return
 	}
-	sess, _, err := c.artifactSession(r.Context(), sessionID(r))
+	rec, _, err := c.artifactRecord(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -675,12 +754,12 @@ func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 }
 
 func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/files/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/files/*")
 		return
 	}
 	// Only artifact files outlive their session; workspace previews need it.
@@ -708,12 +787,20 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if fromArtifacts {
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), sessionID(r))
-	} else {
-		sess, err = c.Svc.Get(r.Context(), sessionID(r))
+	case fromArtifacts:
+		rec, _, err = c.artifactRecord(r.Context(), sessionID(r))
+	default:
+		rec, err = c.previewRecord(r.Context(), sessionID(r))
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -724,16 +811,16 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return
 	}
+	if version != "" {
+		c.serveArtifactVersionFile(w, r, sess, assetPath, version)
+		return
+	}
 	if fromArtifacts {
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
-			c.serveArtifactVersionFile(w, r, sess, assetPath, version)
-			return
-		}
-		serveArtifactPreviewFile(w, r, sess.Metadata.ArtifactDir, assetPath)
+		serveArtifactPreviewFile(w, r, rec.Metadata.ArtifactDir, assetPath)
 		return
 	}
 	if name, ok := attachmentstore.NameFromWorkspacePath(assetPath); ok && c.Attachments != nil {
-		file, info, openErr := c.Attachments.Open(r.Context(), sess.ID, name)
+		file, info, openErr := c.Attachments.Open(r.Context(), rec.ID, name)
 		if openErr == nil {
 			defer func() { _ = file.Close() }()
 			serveOpenedPreviewFile(w, r, file, info, assetPath)
@@ -746,12 +833,12 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	// workspace file at that exact path must keep winning, so only route to
 	// the artifact directory when no such workspace file actually exists.
 	if rel, ok := previewutil.ArtifactEntryRelative(assetPath); ok {
-		if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
-			c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, rel)
+		if _, existsInWorkspace := previewutil.EntryAtPath(rec.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
+			c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, rel)
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, assetPath)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, assetPath)
 }
 
 // previewGzipWriters reuses compressors: each holds about 800 KB of state, and
@@ -966,7 +1053,7 @@ func previewServedContentType(h http.Header, name string, content io.ReadSeeker)
 		}
 		return values[0], nil
 	}
-	if contentType := mime.TypeByExtension(filepath.Ext(name)); contentType != "" {
+	if contentType := fileContentType(filepath.Ext(name)); contentType != "" {
 		return contentType, nil
 	}
 	var head [512]byte
@@ -1015,15 +1102,13 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	// The session read fills in the default artifact directory for a row
-	// stored without one.
-	sess, _, err := c.artifactSession(r.Context(), id)
+	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, sess.Metadata.ArtifactDir, asset)
+	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
 }
 
 func isPreviewLoopback(host string) bool {
@@ -1065,13 +1150,21 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return true
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if artifactOrigin {
-		// A deleted session's kept artifacts are still served here.
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), id)
-	} else {
-		sess, err = c.Svc.Get(r.Context(), id)
+	case artifactOrigin:
+		// A deleted session's kept artifacts are still served here.
+		rec, _, err = c.artifactRecord(r.Context(), id)
+	default:
+		rec, err = c.previewRecord(r.Context(), id)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1082,14 +1175,14 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		// is served verbatim from ArtifactDir: there is no marker to strip
 		// and nothing a real workspace path could collide with.
 		asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		if version != "" {
 			c.serveArtifactVersionFile(w, r, sess, asset, version)
 			return true
 		}
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 		return true
 	}
-	entry, ok := previewOriginEntry(sess, r.URL.Path)
+	entry, ok := previewOriginEntry(rec, r.URL.Path)
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
 		return true
@@ -1097,15 +1190,15 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 	switch entry.Scope {
 	case previewutil.StoredEntryScopeArtifact:
 		asset := previewOriginArtifactAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 	default:
 		asset := previewOriginAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, asset)
 	}
 	return true
 }
 
-func previewOriginEntry(sess domain.Session, requestPath string) (previewutil.StoredEntry, bool) {
+func previewOriginEntry(sess domain.SessionRecord, requestPath string) (previewutil.StoredEntry, bool) {
 	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
 	if rel, ok := previewutil.ArtifactEntryRelative(requested); ok {
 		// __ao_artifacts__/ is a reserved marker AO itself prepends when it
@@ -1211,7 +1304,7 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 	if !previewutil.IsMarkdownPath(clean) || previewRawRequested(r) {
 		// Last-Modified alone cannot distinguish replacements within one second.
 		w.Header().Set("ETag", fmt.Sprintf(`"%d-%d"`, info.Size(), info.ModTime().UnixNano()))
-		w.Header().Set("Access-Control-Expose-Headers", "ETag")
+		w.Header().Set("Access-Control-Expose-Headers", fileExposedHeaders)
 		// Decide on the type ServeContent sends, sniffed HTML included, and hand
 		// it that type so the policy and the response cannot disagree.
 		contentType, err := previewServedContentType(w.Header(), info.Name(), file)
@@ -2422,6 +2515,42 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
+func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil || c.ReadStates == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/read")
+		return
+	}
+	var in MarkSessionReadRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if !in.valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		return
+	}
+	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if in.Unread {
+		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
+	} else {
+		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	views, err := c.withReadStates(r, []SessionView{sessionView(r, c.HostID, sess)})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
+}
+
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
@@ -2630,6 +2759,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		// offer: the caller can fix it, as the chat composer's send path says.
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_CONFIG_OPTION_INVALID", err.Error(), nil)
+		return
+	}
+	if errors.Is(err, ports.ErrChatRuntimeSettingUnsupported) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
 		return
 	}
 	if err != nil {
@@ -2909,7 +3043,29 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 	if in.PRMayHaveChanged && c.PRRefresh != nil {
 		c.PRRefresh.RequestSessionRefresh(sessionID(r))
 	}
+	if urls := createdPRURLs(in.CreatedPRs); len(urls) > 0 && c.CreatedPRs != nil {
+		c.CreatedPRs.ClaimCreatedPRs(sessionID(r), urls)
+	}
 	envelope.WriteJSON(w, http.StatusOK, SetActivityResponse{OK: true, SessionID: sessionID(r), State: in.State})
+}
+
+// maxCreatedPRs and maxCreatedPRURLLen bound the created pull requests one
+// hook may report. The session service validates each URL when it claims.
+const (
+	maxCreatedPRs      = 16
+	maxCreatedPRURLLen = 2048
+)
+
+func createdPRURLs(reported []string) []string {
+	var urls []string
+	for _, raw := range reported {
+		prURL := strings.TrimSpace(raw)
+		if prURL == "" || len(prURL) > maxCreatedPRURLLen || len(urls) == maxCreatedPRs {
+			continue
+		}
+		urls = append(urls, prURL)
+	}
+	return urls
 }
 
 // codewhaleActivity translates Codewhale's v0.10 lifecycle outbox webhook into
@@ -3059,6 +3215,29 @@ func capActivityText(v string, maxLen int) string {
 	return strings.ToValidUTF8(string([]byte(v)[:head])+marker+string([]byte(v)[len(v)-tail:]), "?")
 }
 
+// OrchestratorChatEnsurer makes sure a project's orchestrator runs in Chat.
+// It is separate from SessionService so services that predate V2 need not
+// implement it.
+type OrchestratorChatEnsurer interface {
+	EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (sessionsvc.EnsureChatResult, error)
+}
+
+// ensureChatOrchestrator starts or switches a project's orchestrator to Chat.
+// It is idempotent: a second call while a switch runs joins it.
+func (c *SessionsController) ensureChatOrchestrator(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorChatEnsurer)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/orchestrator/ensure-chat")
+		return
+	}
+	result, err := svc.EnsureChatOrchestrator(r.Context(), domain.ProjectID(chi.URLParam(r, "id")))
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "ORCHESTRATOR_ENSURE_CHAT_FAILED", "Unable to bring the orchestrator to Chat")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
 func (c *SessionsController) spawnOrchestrator(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/orchestrators")
@@ -3133,9 +3312,13 @@ func orchestratorID(r *http.Request) domain.SessionID {
 
 func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	q := r.URL.Query()
+	// Bots are retired. Refuse their filter rather than ignore it, so an old
+	// client asking for one bot's sessions never gets every session.
+	if q.Has("botId") {
+		return sessionsvc.ListFilter{}, errors.New("botId is no longer supported: bots were retired; filter by project instead")
+	}
 	filter := sessionsvc.ListFilter{
 		ProjectID:       domain.ProjectID(q.Get("project")),
-		BotID:           domain.BotID(q.Get("botId")),
 		ParentSessionID: domain.SessionID(q.Get("parentSessionId")),
 	}
 	if raw := q.Get("active"); raw != "" {
@@ -3161,10 +3344,10 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	}
 	switch kind := domain.SessionKind(q.Get("kind")); kind {
 	case "":
-	case domain.KindWorker, domain.KindOrchestrator:
+	case domain.KindWorker, domain.KindOrchestrator, domain.KindSubagent:
 		filter.Kind = kind
 	default:
-		return sessionsvc.ListFilter{}, errors.New("kind must be worker or orchestrator")
+		return sessionsvc.ListFilter{}, errors.New("kind must be worker, orchestrator or subagent")
 	}
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
@@ -3446,11 +3629,102 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 			}
 			return &at
 		}(),
+		LatestMessage: metadataLatestMessage(s.Metadata),
 		LastEventAt:   s.LastEventAt(),
 		PRs:           sessionPRFacts(s.PRs),
 		ArtifactFiles: sessionArtifactFiles(r, s),
 	}
 	return view
+}
+
+// withLatestMessages replaces each chat session's latestMessage with its
+// transcript's newest text. Best-effort: a failed read keeps what the session's
+// own metadata gave, since the line is a glance and not worth failing a list.
+func (c *SessionsController) withLatestMessages(r *http.Request, views []SessionView) []SessionView {
+	if c.LatestMessages == nil || len(views) == 0 {
+		return views
+	}
+	ids := make([]domain.SessionID, 0, len(views))
+	for _, v := range views {
+		if v.Mode == domain.SessionModeChat {
+			ids = append(ids, v.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return views
+	}
+	texts, err := c.LatestMessages.SessionLatestMessages(r.Context(), ids)
+	if err != nil {
+		return views
+	}
+	for i := range views {
+		if views[i].Mode != domain.SessionModeChat {
+			continue
+		}
+		if text, ok := texts[views[i].ID]; ok {
+			if line := latestMessageLine(text); line != "" {
+				views[i].LatestMessage = line
+			}
+		}
+	}
+	return views
+}
+
+// withReadStates fills each listed session's reply and read positions.
+func (c *SessionsController) withReadStates(r *http.Request, views []SessionView) ([]SessionView, error) {
+	if c.ReadStates == nil || len(views) == 0 {
+		return views, nil
+	}
+	ids := make([]domain.SessionID, len(views))
+	for i, v := range views {
+		ids[i] = v.ID
+	}
+	states, err := c.ReadStates.SessionReadStates(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range views {
+		state, ok := states[views[i].ID]
+		if !ok {
+			continue
+		}
+		views[i].ReplyAt = optionalTime(state.ReplyAt)
+		views[i].ReadAt = optionalTime(state.ReadAt)
+		views[i].Unread = state.Unread()
+	}
+	return views, nil
+}
+
+// metadataLatestMessage is a terminal session's newest turn text as its agent's
+// hooks reported it: the reply, or the prompt before one arrives.
+func metadataLatestMessage(md domain.SessionMetadata) string {
+	if line := latestMessageLine(md.LatestAssistantUpdate); line != "" {
+		return line
+	}
+	return latestMessageLine(md.LatestUserPrompt)
+}
+
+// latestMessageMaxRunes bounds the sidebar's one line; the row truncates further.
+const latestMessageMaxRunes = 160
+
+// latestMessageLine reduces transcript text to its first readable line, with
+// markdown's leading markers and inline emphasis removed, so a row can show it
+// as plain text.
+func latestMessageLine(text string) string {
+	for _, line := range strings.Split(domain.SanitizeControlChars(text), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") {
+			continue
+		}
+		line = strings.TrimLeft(line, "#>*-+ \t")
+		line = strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			continue
+		}
+		return domain.CapSingleLine(line, latestMessageMaxRunes-1)
+	}
+	return ""
 }
 
 func sessionViews(r *http.Request, hostID string, sessions []domain.Session) []SessionView {
@@ -3785,6 +4059,14 @@ type artifactSessionService interface {
 	ArtifactSession(ctx context.Context, id domain.SessionID) (domain.Session, bool, error)
 }
 
+// artifactRecordService is artifactSessionService for a request that only
+// reads a file, without the session's read model.
+type artifactRecordService interface {
+	ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+var _ artifactRecordService = (*sessionsvc.Service)(nil)
+
 type attachmentSessionService interface {
 	GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
 }
@@ -3804,6 +4086,24 @@ func (c *SessionsController) artifactSession(ctx context.Context, id domain.Sess
 	}
 	sess, err := c.Svc.Get(ctx, id)
 	return sess, false, err
+}
+
+// artifactRecord is artifactSession for a request that only reads a file.
+func (c *SessionsController) artifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if svc, ok := c.Svc.(artifactRecordService); ok {
+		return svc.ArtifactRecord(ctx, id)
+	}
+	sess, kept, err := c.artifactSession(ctx, id)
+	return sess.SessionRecord, kept, err
+}
+
+// previewRecord is the record of a session that still has a workspace to preview.
+func (c *SessionsController) previewRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, kept, err := c.artifactRecord(ctx, id)
+	if err == nil && kept {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return rec, err
 }
 
 // listKeptArtifacts lists the artifacts no session or project lists: those of
