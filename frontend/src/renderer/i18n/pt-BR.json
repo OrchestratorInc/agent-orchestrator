@@ -7834,6 +7834,7 @@
 	"projectBots.chat.switching": "Mudando o orquestrador para o Chat…",
 	"projectBots.chat.waiting": "Aguardando o orquestrador terminar antes de mudá-lo para o Chat…",
 	"projectBots.chat.failed": "Não foi possível mudar o orquestrador para o Chat.",
+	"projectBots.chat.ownerStarts": "O orquestrador não está em execução. Ele inicia quando o dono do projeto o abre.",
 	"projectBots.chat.retry": "Tentar novamente",
 	"projectBots.nameCard.save": "Salvar",
 	"projectBots.objective.title": "Objetivo",
@@ -7869,9 +7870,6 @@
 	"projectBots.objectives.securityEngineer.title": "Engenheiro de segurança",
 	"projectBots.objectives.securityEngineer.subtitle": "Encontra e tria riscos reais",
 	"projectBots.objectives.securityEngineer.text": "Analise minhas alterações, aponte riscos reais de segurança e proponha correções.",
-	"projectBots.objectives.migrationEngineer.title": "Engenheiro de migrações",
-	"projectBots.objectives.migrationEngineer.subtitle": "Planeja e executa migrações",
-	"projectBots.objectives.migrationEngineer.text": "Planeje e execute as migrações deste código em passos pequenos e seguros.",
 	"projectBots.objectives.latencyOptimizer.title": "Otimizador de latência",
 	"projectBots.objectives.latencyOptimizer.subtitle": "Acelera caminhos lentos",
 	"projectBots.objectives.latencyOptimizer.text": "Encontre e corrija os caminhos mais lentos deste app, com números de antes e depois.",
@@ -7912,6 +7910,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Todo dia útil às 18:00",
 	"projectBots.intro.demo.session": "Corrigir o loop de redirecionamento do login",
 	"projectBots.cloudBadge": "Nuvem",
+	"projectBots.cloudSwitchToV2Failed": "Não foi possível mudar este orquestrador para a V2 para todas as pessoas nele. Ao abri-lo de novo, haverá uma nova tentativa.",
+	"projectBots.cloudSwitchedToV2": "Este orquestrador agora usa a V2 para todas as pessoas nele.",
 	"projectBots.cloudTooOld": "Este Orchestrator Cloud ainda não oferece orquestradores. Mude para o Orchestrator V1 para abrir este projeto.",
 	"projectBots.create.cloudPlacement": "Roda no Orchestrator Cloud ({{org}}). Só você vê até compartilhar.",
 	"projectBots.cloudRepos.chooseFolder": "Escolha uma pasta para este orquestrador",
@@ -7938,5 +7938,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Este repo está em outra conta do GitHub, diferente de {{account}}. Todos os repos de um orquestrador vêm de uma conta.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Mostra cada projeto como um orquestrador. Volte ao V1 quando quiser; nada se perde.",
-	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente."
+	"settings.orchestratorModeSaveFailed": "Não foi possível mudar o modo do Orchestrator. Tente novamente.",
+	"settings.orchestratorModeCloudFailed": "Mudou aqui, mas alguns dos seus projetos do Cloud não mudaram. Tente novamente."
 }

@@ -7557,6 +7557,7 @@
 	"projectBots.chat.switching": "Orkestratör Sohbet'e geçiriliyor…",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
+	"projectBots.chat.ownerStarts": "Orkestratör çalışmıyor. Proje sahibi açtığında başlar.",
 	"projectBots.chat.retry": "Yeniden dene",
 	"projectBots.nameCard.save": "Kaydet",
 	"projectBots.objective.title": "Hedef",
@@ -7591,9 +7592,6 @@
 	"projectBots.objectives.securityEngineer.title": "Güvenlik Mühendisi",
 	"projectBots.objectives.securityEngineer.subtitle": "Gerçek riskleri bulur ve ayıklar",
 	"projectBots.objectives.securityEngineer.text": "Değişikliklerimi tara, gerçek güvenlik risklerini işaretle ve düzeltmeler öner.",
-	"projectBots.objectives.migrationEngineer.title": "Taşıma Mühendisi",
-	"projectBots.objectives.migrationEngineer.subtitle": "Taşımaları planlar ve yürütür",
-	"projectBots.objectives.migrationEngineer.text": "Bu kod tabanının taşımalarını küçük, güvenli adımlarla planla ve yürüt.",
 	"projectBots.objectives.latencyOptimizer.title": "Gecikme Optimize Edici",
 	"projectBots.objectives.latencyOptimizer.subtitle": "Yavaş yolları hızlandırır",
 	"projectBots.objectives.latencyOptimizer.text": "Bu uygulamadaki en yavaş yolları bul ve düzelt, önceki ve sonraki sayılarla.",
@@ -7634,6 +7632,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Her iş günü 18:00",
 	"projectBots.intro.demo.session": "Giriş yönlendirme döngüsünü düzelt",
 	"projectBots.cloudBadge": "Bulut",
+	"projectBots.cloudSwitchToV2Failed": "Bu orkestratör herkes için V2'ye geçirilemedi. Yeniden açtığınızda tekrar denenecek.",
+	"projectBots.cloudSwitchedToV2": "Bu orkestratör, içindeki herkes için V2'ye geçirildi.",
 	"projectBots.cloudTooOld": "Bu Orchestrator Cloud henüz orkestratör sunmuyor. Bu projeyi açmak için Orchestrator V1'e geçin.",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud'da ({{org}}) çalışır. Paylaşana kadar yalnızca siz görürsünüz.",
 	"projectBots.cloudRepos.chooseFolder": "Bu orkestratör için bir klasör seçin",
@@ -7660,5 +7660,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Bu depo {{account}} dışında başka bir GitHub hesabında. Bir orkestratörün tüm depoları tek bir hesaptan gelir.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir orkestratör olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin."
+	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin.",
+	"settings.orchestratorModeCloudFailed": "Burada değişti, ancak bazı Cloud projelerin değişmedi. Tekrar deneyin."
 }

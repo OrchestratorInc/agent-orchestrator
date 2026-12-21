@@ -7577,6 +7577,7 @@
 	"projectBots.chat.switching": "오케스트레이터를 채팅으로 전환하는 중…",
 	"projectBots.chat.waiting": "오케스트레이터가 작업을 마칠 때까지 기다린 후 채팅으로 전환합니다…",
 	"projectBots.chat.failed": "오케스트레이터를 채팅으로 전환하지 못했습니다.",
+	"projectBots.chat.ownerStarts": "오케스트레이터가 실행 중이 아닙니다. 프로젝트 소유자가 열면 시작됩니다.",
 	"projectBots.chat.retry": "다시 시도",
 	"projectBots.nameCard.save": "저장",
 	"projectBots.objective.title": "목표",
@@ -7611,9 +7612,6 @@
 	"projectBots.objectives.securityEngineer.title": "보안 엔지니어",
 	"projectBots.objectives.securityEngineer.subtitle": "실제 위험 발견 및 분류",
 	"projectBots.objectives.securityEngineer.text": "제 변경 사항을 검사하고 실제 보안 위험을 알리며 수정안을 제안해 주세요.",
-	"projectBots.objectives.migrationEngineer.title": "마이그레이션 엔지니어",
-	"projectBots.objectives.migrationEngineer.subtitle": "마이그레이션 계획 및 실행",
-	"projectBots.objectives.migrationEngineer.text": "이 코드베이스의 마이그레이션을 작고 안전한 단계로 계획하고 실행해 주세요.",
 	"projectBots.objectives.latencyOptimizer.title": "지연 시간 최적화",
 	"projectBots.objectives.latencyOptimizer.subtitle": "느린 경로 가속",
 	"projectBots.objectives.latencyOptimizer.text": "이 앱에서 가장 느린 경로를 찾아 고치고 전후 수치를 보여 주세요.",
@@ -7654,6 +7652,8 @@
 	"projectBots.intro.demo.routine2Schedule": "평일 매일 오후 6:00",
 	"projectBots.intro.demo.session": "로그인 리디렉션 루프 수정",
 	"projectBots.cloudBadge": "클라우드",
+	"projectBots.cloudSwitchToV2Failed": "이 오케스트레이터를 모든 사람에게 V2로 전환하지 못했습니다. 다시 열면 다시 시도합니다.",
+	"projectBots.cloudSwitchedToV2": "이 오케스트레이터를 참여한 모든 사람에게 V2로 전환했습니다.",
 	"projectBots.cloudTooOld": "이 Orchestrator Cloud는 아직 오케스트레이터를 제공하지 않습니다. 이 프로젝트를 열려면 Orchestrator V1로 전환하세요.",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud({{org}})에서 실행됩니다. 공유하기 전까지는 나만 볼 수 있습니다.",
 	"projectBots.cloudRepos.chooseFolder": "이 오케스트레이터의 폴더 선택",
@@ -7680,5 +7680,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "이 저장소는 {{account}}와(과) 다른 GitHub 계정에 있습니다. 오케스트레이터의 저장소는 모두 하나의 계정에서 옵니다.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "실험 기능. 모든 프로젝트를 오케스트레이터로 보여줍니다. 언제든 V1로 돌아갈 수 있으며 아무것도 사라지지 않습니다.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요."
+	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요.",
+	"settings.orchestratorModeCloudFailed": "여기서는 전환되었지만 일부 Cloud 프로젝트는 전환되지 않았습니다. 다시 시도하세요."
 }

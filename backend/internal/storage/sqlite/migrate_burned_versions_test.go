@@ -367,6 +367,7 @@ var shippedMigrations = map[int64]string{
 	20261219200000000: "20261219200000000_pr_facts_covering_indexes.sql",
 	20261219210000000: "20261219210000000_drop_bots.sql",
 	20261220092013000: "20261220092013000_session_started_by_user.sql",
+	20261220140754261: "20261220140754261_orchestrator_pr_watches.sql",
 	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
 	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
 }

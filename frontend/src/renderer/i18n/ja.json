@@ -7577,6 +7577,7 @@
 	"projectBots.chat.switching": "オーケストレーターをチャットに切り替えています…",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
+	"projectBots.chat.ownerStarts": "オーケストレーターは起動していません。プロジェクトの所有者が開くと起動します。",
 	"projectBots.chat.retry": "再試行",
 	"projectBots.nameCard.save": "保存",
 	"projectBots.objective.title": "目標",
@@ -7611,9 +7612,6 @@
 	"projectBots.objectives.securityEngineer.title": "セキュリティエンジニア",
 	"projectBots.objectives.securityEngineer.subtitle": "本当のリスクを見つけて選別",
 	"projectBots.objectives.securityEngineer.text": "変更をスキャンし、本当のセキュリティリスクを指摘して、修正案を出してください。",
-	"projectBots.objectives.migrationEngineer.title": "マイグレーションエンジニア",
-	"projectBots.objectives.migrationEngineer.subtitle": "移行を計画して実行",
-	"projectBots.objectives.migrationEngineer.text": "このコードベースの移行を、小さく安全なステップで計画して実行してください。",
 	"projectBots.objectives.latencyOptimizer.title": "レイテンシ最適化",
 	"projectBots.objectives.latencyOptimizer.subtitle": "遅い処理を高速化",
 	"projectBots.objectives.latencyOptimizer.text": "このアプリで最も遅い処理を見つけて直し、前後の数値を示してください。",
@@ -7654,6 +7652,8 @@
 	"projectBots.intro.demo.routine2Schedule": "平日の毎日 18:00",
 	"projectBots.intro.demo.session": "ログインのリダイレクトループを修正",
 	"projectBots.cloudBadge": "クラウド",
+	"projectBots.cloudSwitchToV2Failed": "このオーケストレーターを全員に対して V2 に切り替えられませんでした。もう一度開くと再試行します。",
+	"projectBots.cloudSwitchedToV2": "このオーケストレーターを、参加している全員に対して V2 に切り替えました。",
 	"projectBots.cloudTooOld": "この Orchestrator Cloud はまだオーケストレーターに対応していません。このプロジェクトを開くには Orchestrator V1 に切り替えてください。",
 	"projectBots.create.cloudPlacement": "Orchestrator Cloud（{{org}}）で実行します。共有するまではあなただけが表示できます。",
 	"projectBots.cloudRepos.chooseFolder": "このオーケストレーターのフォルダを選択",
@@ -7680,5 +7680,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "このリポジトリは {{account}} とは別の GitHub アカウントにあります。オーケストレーターのリポジトリはすべて 1 つのアカウントのものです。",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをオーケストレーターとして表示します。いつでも V1 に戻せ、何も失われません。",
-	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"
+	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。",
+	"settings.orchestratorModeCloudFailed": "ここでは切り替わりましたが、一部の Cloud プロジェクトは切り替わりませんでした。もう一度お試しください。"
 }

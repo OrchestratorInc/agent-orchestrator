@@ -7577,6 +7577,7 @@
 	"projectBots.chat.switching": "Orchestrator wird auf Chat umgestellt…",
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.failed": "Der Orchestrator konnte nicht auf Chat umgestellt werden.",
+	"projectBots.chat.ownerStarts": "Der Orchestrator läuft nicht. Er startet, wenn der Besitzer des Projekts ihn öffnet.",
 	"projectBots.chat.retry": "Erneut versuchen",
 	"projectBots.nameCard.save": "Speichern",
 	"projectBots.objective.title": "Ziel",
@@ -7611,9 +7612,6 @@
 	"projectBots.objectives.securityEngineer.title": "Security-Engineer",
 	"projectBots.objectives.securityEngineer.subtitle": "Findet und sortiert echte Risiken",
 	"projectBots.objectives.securityEngineer.text": "Prüfe meine Änderungen, melde echte Sicherheitsrisiken und schlag Korrekturen vor.",
-	"projectBots.objectives.migrationEngineer.title": "Migrations-Engineer",
-	"projectBots.objectives.migrationEngineer.subtitle": "Plant und führt Migrationen durch",
-	"projectBots.objectives.migrationEngineer.text": "Plane und führe die Migrationen dieser Codebasis in kleinen, sicheren Schritten durch.",
 	"projectBots.objectives.latencyOptimizer.title": "Latenz-Optimierer",
 	"projectBots.objectives.latencyOptimizer.subtitle": "Beschleunigt langsame Pfade",
 	"projectBots.objectives.latencyOptimizer.text": "Finde und behebe die langsamsten Pfade in dieser App, mit Werten vorher und nachher.",
@@ -7654,6 +7652,8 @@
 	"projectBots.intro.demo.routine2Schedule": "Jeden Werktag um 18:00 Uhr",
 	"projectBots.intro.demo.session": "Login-Weiterleitungsschleife beheben",
 	"projectBots.cloudBadge": "Cloud",
+	"projectBots.cloudSwitchToV2Failed": "Dieser Orchestrator konnte nicht für alle darin auf V2 umgestellt werden. Beim nächsten Öffnen wird es erneut versucht.",
+	"projectBots.cloudSwitchedToV2": "Dieser Orchestrator läuft jetzt für alle darin in V2.",
 	"projectBots.cloudTooOld": "Diese Orchestrator Cloud bietet noch keine Orchestratoren an. Wechsle zu Orchestrator V1, um dieses Projekt zu öffnen.",
 	"projectBots.create.cloudPlacement": "Läuft in Orchestrator Cloud ({{org}}). Nur du siehst ihn, bis du ihn teilst.",
 	"projectBots.cloudRepos.chooseFolder": "Ordner für diesen Orchestrator wählen",
@@ -7680,5 +7680,6 @@
 	"projectBots.cloudRepos.otherAccountWarning": "Dieses Repo liegt in einem anderen GitHub-Konto als {{account}}. Alle Repos eines Orchestrators stammen aus einem Konto.",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimentell. Zeigt jedes Projekt als Orchestrator. Du kannst jederzeit zu V1 zurückwechseln; nichts geht verloren.",
-	"settings.orchestratorModeSaveFailed": "Orchestrator-Modus konnte nicht gewechselt werden. Versuche es erneut."
+	"settings.orchestratorModeSaveFailed": "Orchestrator-Modus konnte nicht gewechselt werden. Versuche es erneut.",
+	"settings.orchestratorModeCloudFailed": "Hier gewechselt, aber einige deiner Cloud-Projekte nicht. Versuche es erneut."
 }
