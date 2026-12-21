@@ -28,6 +28,23 @@ export function cloudAttachmentLimit(org: Pick<CloudOrganization, "offering"> | 
 	return typeof limit === "number" && limit > 0 ? limit : undefined;
 }
 
+/**
+ * The attachment allowance in the organization a session lives in. A session
+ * shared from someone else's runs on their plan, which this person can't read,
+ * so it takes none; one in another of their own organizations takes what that
+ * organization's plan does, not the one the phone works in.
+ */
+export function sessionAttachmentLimit(input: {
+	shared: boolean;
+	orgId: string | undefined;
+	activeOrg: Pick<CloudOrganization, "id" | "offering"> | null | undefined;
+	organizations: ReadonlyArray<Pick<CloudOrganization, "id" | "offering">> | undefined;
+}): number | undefined {
+	if (input.shared || !input.orgId) return undefined;
+	const org = input.orgId === input.activeOrg?.id ? input.activeOrg : input.organizations?.find((item) => item.id === input.orgId);
+	return cloudAttachmentLimit(org);
+}
+
 /** "25 MB" for a limit, as a person reads file sizes. */
 export function attachmentSizeLabel(bytes: number): string {
 	if (bytes >= 1 << 20) return `${Math.round(bytes / (1 << 20))} MB`;

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"container/list"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -370,7 +370,7 @@ func resolveCommitSelection(ctx context.Context, view resolvedWorkspaceView, sha
 		if selection.before == "" {
 			tree, ok := workspaceEmptyTree(ctx, view.root)
 			if !ok {
-				return WorkspaceCommitSelection{}, fmt.Errorf("resolve the empty tree in %s", view.root)
+				return WorkspaceCommitSelection{}, errors.Errorf("resolve the empty tree in %s", view.root)
 			}
 			selection.before = tree
 		}
@@ -562,7 +562,7 @@ func replayCommitRuns(ctx context.Context, root string, runs []commitRun) (strin
 	// lock behind.
 	dir, err := os.MkdirTemp("", "ao-review-idx-*")
 	if err != nil {
-		return "", nil, fmt.Errorf("reserve a scratch index: %w", err)
+		return "", nil, errors.Errorf("reserve a scratch index: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	indexPath := filepath.Join(dir, "index")

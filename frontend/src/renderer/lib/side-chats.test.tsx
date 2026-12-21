@@ -9,8 +9,7 @@ const session: WorkspaceSession = {
 	provider: "kimi", mode: "chat", status: "working", updatedAt: "", prs: [],
 };
 
-beforeEach(() => useUiStore.setState({ developerMode: true, sideChats: true }));
-afterEach(() => useUiStore.setState({ developerMode: false, sideChats: false }));
+beforeEach(() => useUiStore.setState({ developerMode: false }));
 
 it.each(["codex", "claude-code", "opencode", "opencode-v2", "droid", "kimi", "kimchi", "pi", "cursor", "omp", "qwen", "unreal-agent", "deepseek-harness", "command-code"] as const)(
 	"allows admitted local Chat sessions for %s without a provider allowlist",
@@ -27,16 +26,24 @@ it("keeps side conversations accessible while their parent is idle", () => {
 
 const restrictions: Array<Partial<WorkspaceSession> & { host?: string }> = [
 	{ host: "remote" }, { mode: "tui" }, { cloud: { orgId: "org" } }, { isTerminated: true },
+	{ cloud: { orgId: "org", sideChats: { available: false, reason: "worker_update_required" } } },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, mode: "tui" },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, isTerminated: true },
 ];
 it.each(restrictions)("keeps local live Chat restrictions: %j", (restriction) => {
 	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host));
 	expect(result.current).toBe(false);
 });
 
-it("requires both developer mode and the side-chat experiment", () => {
-	useUiStore.setState({ sideChats: false });
+it("allows a Cloud Chat session whose control plane offers side chats to this person", () => {
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, cloud: { orgId: "org", sideChats: { available: true } } }));
+	expect(result.current).toBe(true);
+});
+
+it.each([false, true])("is available whether Developer mode is on or not (on: %s)", (developerMode) => {
+	useUiStore.setState({ developerMode });
 	const { result } = renderHook(() => useSideChatsAvailable(session));
-	expect(result.current).toBe(false);
+	expect(result.current).toBe(true);
 });
 
 describe("Side chat tab", () => {
@@ -84,6 +91,18 @@ describe("Side chat tab", () => {
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
 		expect(view()).toBe("summary");
 		expect(result.current.showTab).toBe(false);
+	});
+
+	it("hides a selected Side chat tab while the surface cannot host side chats, and offers it again after", () => {
+		const { result } = renderHook(() => useSideChatTab(key, true));
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
+		// A shared session's role turns to viewer.
+		act(() => result.current.onSideChatsChange({ present: false, creating: false, unavailable: true }));
+		expect(result.current.showTab).toBe(false);
+		expect(view()).toBe("summary");
+		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
+		expect(result.current.showTab).toBe(true);
 	});
 
 	it("never shows the tab where side chats are unavailable", () => {

@@ -20,6 +20,22 @@ export const ARTIFACT_PUBLISH_BLOCKS = ["limit", "unsupported"] as const;
 /** Where a public link was copied: the publish popover or the artifact's ⋯ menu. */
 export const ARTIFACT_LINK_COPY_SURFACES = ["panel", "menu"] as const;
 
+/** Where someone else's link was opened in the app before it was listed under Recently opened. */
+export const ARTIFACT_RECENT_SOURCES = ["link", "shared_with_me"] as const;
+export type ArtifactRecentSource = (typeof ARTIFACT_RECENT_SOURCES)[number];
+
+/** Who a link is open to: only the people it is shared with, or anyone with it. */
+export const ARTIFACT_LINK_ACCESSES = ["restricted", "anyone"] as const;
+
+/** Whose artifact a Recently opened card is. */
+export const ARTIFACT_RECENT_OWNERS = ["mine", "shared"] as const;
+
+/** Why a link opened from Recently opened did not open: gone (404), or anything else. */
+export const ARTIFACT_RECENT_OPEN_FAILURES = ["not_found", "error"] as const;
+
+/** How opened links left Recently opened: one removed, or the list cleared. */
+export const ARTIFACT_RECENT_REMOVE_ACTIONS = ["remove", "clear"] as const;
+
 /**
  * The event for a publish attempt's result: published, cancelled by the
  * person (not a failure), or failed with its category.

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
 	Pressable,
 	StyleSheet,
@@ -7,11 +7,13 @@ import {
 	View,
 	useWindowDimensions,
 	type AccessibilityActionEvent,
+	type TextInputInstance,
 } from "react-native";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import { SvgXml } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ComposerGlass, composerGlassSupported } from "../chat/composer-glass";
+import { useSettledField } from "../chat/useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_FIELD_MAX_HEIGHT, COMPOSER_HEIGHT, COMPOSER_RADIUS } from "../chat/composerStyles";
 import { dockRestingInset, KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { highlightCode, type SyntaxTokenKind } from "../chat/syntaxHighlight";
@@ -129,6 +131,7 @@ export const DiffLine = memo(function DiffLine({
 	digits,
 	selected,
 	commented,
+	cited = false,
 	selectionActive,
 	edge,
 	onSelect,
@@ -143,6 +146,8 @@ export const DiffLine = memo(function DiffLine({
 	digits: number;
 	selected: boolean;
 	commented: boolean;
+	/** The line a chat link pointed at (`file.ts:12`), marked until something is selected. */
+	cited?: boolean;
 	selectionActive: boolean;
 	onSelect: (index: number) => void;
 	onExtend: (index: number) => void;
@@ -162,13 +167,16 @@ export const DiffLine = memo(function DiffLine({
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${lineWord(row)} ${number ?? ""}${commented ? ", has a comment" : ""}: ${row.text.trim() || "blank line"}`}
+			accessibilityLabel={`${lineWord(row)} ${number ?? ""}${commented ? ", has a comment" : ""}${cited ? ", linked line" : ""}: ${row.text.trim() || "blank line"}`}
 			accessibilityHint={selectionActive ? "Selects this line. Use the extend action to grow the selection." : "Selects this line to comment or ask about it. Hold and drag to select more lines."}
 			accessibilityState={{ selected }}
 			accessibilityActions={[{ name: "activate" }, { name: "extend", label: "Extend selection to this line" }]}
 			onAccessibilityAction={onAction}
 			onPress={() => { haptics.select(); onSelect(index); }}
-			style={[styles.line, tint ? { backgroundColor: tint } : null, selected && styles.lineSelected]}
+			// Unwrapped, a row is exactly one line high: the file screen tells its list
+			// so (getItemLayout), and Android, which rounds a text's height to whole
+			// pixels, would otherwise drift from it row by row.
+			style={[styles.line, !wrap && { height: CODE_LINE_HEIGHT * scale }, tint ? { backgroundColor: tint } : null, cited && styles.lineCited, selected && styles.lineSelected]}
 		>
 			<View style={[styles.gutter, { width: gutterWidth(digits, scale) }]}>
 				<Text maxFontSizeMultiplier={CODE_MAX_SCALE} style={styles.gutterText}>{number ?? ""}</Text>
@@ -263,6 +271,10 @@ export function SelectionComposer({
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
 	// Extending the range keeps what was typed; a new selection remounts the composer.
 	const [text, setText] = useState(initialText ?? "");
+	const latestText = useRef(text);
+	const field = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field);
+	const act = (action: ComposerAction) => settle(() => onAction(action, latestText.current));
 	const trimmed = text.trim();
 	const ready = Boolean(trimmed) && !busy;
 	const restingInset = dockRestingInset(insets.bottom);
@@ -298,8 +310,10 @@ export function SelectionComposer({
 					<ComposerGlass radius={COMPOSER_RADIUS} />
 					<View style={styles.composerRow}>
 						<TextInput
+							ref={field}
 							value={text}
-							onChangeText={setText}
+							onChangeText={(next) => { latestText.current = next; setText(next); }}
+							onBlur={blurred}
 							multiline
 							editable={!busy}
 							placeholder="Comment for the agent…"
@@ -315,7 +329,7 @@ export function SelectionComposer({
 							accessibilityHint="Queues the comment so several can be sent together"
 							accessibilityState={{ disabled: !ready }}
 							disabled={!ready}
-							onPress={() => onAction("comment", text)}
+							onPress={() => act("comment")}
 							android_ripple={iconFeedback.android_ripple}
 							style={({ pressed }) => [styles.composerPlain, !ready && styles.disabled, pressed && iconFeedback.pressed]}
 						>
@@ -326,7 +340,7 @@ export function SelectionComposer({
 							accessibilityLabel="Send comment now"
 							accessibilityState={{ disabled: !ready, busy }}
 							disabled={!ready}
-							onPress={() => onAction("send", text)}
+							onPress={() => act("send")}
 							android_ripple={sendFeedback.android_ripple}
 							style={({ pressed }) => [styles.composerSend, !trimmed && !busy && styles.disabled, pressed && sendFeedback.pressed]}
 						>
@@ -396,6 +410,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 
 	line: { flexDirection: "row", alignItems: "flex-start", minHeight: CODE_LINE_HEIGHT, paddingRight: space.lg },
 	lineSelected: { backgroundColor: t.accentTint },
+	lineCited: { backgroundColor: t.tintAmber },
 	selectionBar: { position: "absolute", left: SELECTION_BAR_INSET, top: 0, bottom: 0, width: SELECTION_BAR_WIDTH, backgroundColor: t.accent },
 	gutter: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", paddingRight: space.xs, minHeight: CODE_LINE_HEIGHT },
 	gutterText: { fontFamily: t.fontMono, fontSize: CODE_FONT_SIZE, lineHeight: CODE_LINE_HEIGHT, color: t.textFaint },

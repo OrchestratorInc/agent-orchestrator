@@ -15,6 +15,7 @@ import {
 	terminalFontSizeDelta,
 	TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL,
 	ARTIFACT_ZOOM_SHORTCUT_CHANNEL,
+	ARTIFACT_ESCAPE_CHANNEL,
 	artifactZoomAction,
 	type AppShortcutEvent,
 	type AppShortcutId,
@@ -36,6 +37,8 @@ type BeforeInput = {
 	alt: boolean;
 	type: string;
 	isAutoRepeat?: boolean;
+	// An IME composition is in progress; Escape then cancels the composition.
+	isComposing?: boolean;
 };
 
 type BeforeInputContents = {
@@ -107,6 +110,14 @@ const appShortcutMatch = (
 	return null;
 };
 
+// JIS puts + on the shifted semicolon key and ^ in the US = position.
+// On macOS the shifted semicolon key can be reported as ; or : with Command.
+function isMacTerminalZoomInAlias(chord: ShortcutChord): boolean {
+	if (!chord.meta || chord.ctrl || chord.alt) return false;
+	if (chord.shift) return chord.code === "Semicolon" && (chord.key === ";" || chord.key === ":");
+	return chord.code === "Equal" && chord.key === "^";
+}
+
 // Handle application-owned shortcuts in the main process so they work no
 // matter which web contents holds focus, including xterm's helper textarea and
 // the native Browser-preview WebContentsView.
@@ -128,9 +139,26 @@ export function attachAppShortcuts(
 	// claims the zoom chords ahead of the app's View zoom, even from a framed
 	// page whose keys never reach the viewer itself.
 	isArtifactZoomEngaged: () => boolean = () => false,
+	// Told each chord this handler claims and runs, before the action is sent,
+	// so the shell can count it by id.
+	onPressed: (id: AppShortcutId) => void = () => {},
+	// A full-screen artifact viewer or artifact preview is open. Escape pressed
+	// inside its framed page never reaches the shell's document, so main reports
+	// it. The page still receives the key: it is reported, never consumed.
+	isArtifactEscapeArmed: () => boolean = () => false,
 ): void {
 	contents.on("before-input-event", (event, input) => {
 		if (input.type !== "keyDown") return;
+		if (
+			input.key === "Escape" &&
+			!input.control && !input.meta && !input.shift && !input.alt &&
+			!input.isAutoRepeat &&
+			!input.isComposing &&
+			!isRecording() &&
+			isArtifactEscapeArmed()
+		) {
+			target.send(ARTIFACT_ESCAPE_CHANNEL);
+		}
 		const chord = {
 			key: input.key,
 			code: input.code,
@@ -139,12 +167,22 @@ export function attachAppShortcuts(
 			shift: input.shift,
 			alt: input.alt,
 		};
-		const fontSizeDelta = terminalFontSizeDelta(chord, isMac);
-		if (fontSizeDelta !== 0 && isTerminalFontSizeFocused()) {
-			event.preventDefault();
-			if (focusTarget) target.focus();
-			target.send(TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, fontSizeDelta);
-			return;
+		let fontSizeDelta = terminalFontSizeDelta(chord, isMac);
+		const zoomChord = fontSizeDelta !== 0 || (isMac && isMacTerminalZoomInAlias(chord));
+		if (zoomChord && isTerminalFontSizeFocused()) {
+			// The JIS aliases can overlap user bindings on other keyboard layouts.
+			if (fontSizeDelta === 0 && !isRecording()) {
+				const overrides = getOverrides();
+				if (!APP_SHORTCUTS.some(({ id }) => matchesAppShortcut(id, chord, isMac, overrides))) {
+					fontSizeDelta = 1;
+				}
+			}
+			if (fontSizeDelta !== 0) {
+				event.preventDefault();
+				if (focusTarget) target.focus();
+				target.send(TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, fontSizeDelta);
+				return;
+			}
 		}
 		const artifactZoom = artifactZoomAction(chord, isMac);
 		if (artifactZoom && isArtifactZoomEngaged()) {
@@ -163,6 +201,7 @@ export function attachAppShortcuts(
 		) {
 			event.preventDefault();
 			if (focusTarget) target.focus();
+			onPressed("toggle-browser-devtools");
 			onShortcut("toggle-browser-devtools");
 			return;
 		}
@@ -188,6 +227,7 @@ export function attachAppShortcuts(
 		// never a fall-through to the menu's Close item.
 		if (input.isAutoRepeat) return;
 		if (focusTarget) target.focus();
+		onPressed(id);
 		target.send(channel, ...payload);
 	});
 }

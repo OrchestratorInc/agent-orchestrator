@@ -241,6 +241,7 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessFX, "fx"},
 		{domain.HarnessUnreal, "unreal-agent"},
 		{domain.HarnessCommandCode, "command-code"},
+		{domain.HarnessOpenInterpreter, "open-interpreter"},
 		{domain.HarnessMemcode, "memcode"},
 		{domain.HarnessStakpak, "stakpak"},
 	} {
@@ -786,7 +787,7 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -861,7 +862,7 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -956,14 +957,51 @@ type fakeSessionLifecycle struct {
 	restoreAllCalled          bool
 	reconcileErr              error
 	restoreErr                error
+	sends                     []string
+	interrupted               domain.SessionID
+	interruptErr              error
 }
 
-func (f *fakeSessionLifecycle) Send(context.Context, domain.SessionID, string, *ports.SpawnAttachment) error {
+func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, message string, _ *ports.SpawnAttachment) error {
+	f.sends = append(f.sends, "plain:"+message)
 	return nil
 }
 
+func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
+}
+
+func (f *fakeSessionLifecycle) SendWithClientMessageID(_ context.Context, _ domain.SessionID, message, clientMessageID string) error {
+	f.sends = append(f.sends, clientMessageID+":"+message)
+	return nil
+}
+
+// A lifecycle send that names a client message id on its context reaches the
+// session manager with that id, so Chat records it with the message; other
+// sends are unchanged.
+func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
+	fake := &fakeSessionLifecycle{}
+	messenger := sessionLifecycleMessenger{fake}
+	if err := messenger.Send(context.Background(), "w-1", "nudge"); err != nil {
+		t.Fatal(err)
+	}
+	if err := messenger.Send(ports.WithClientMessageID(context.Background(), "review-done:run-1:0"), "w-1", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fake.sends, ","); got != "plain:nudge,review-done:run-1:0:done" {
+		t.Fatalf("sends = %q", got)
+	}
+}
+
+func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
+}
+
+func (f *fakeSessionLifecycle) StopTUITurn(_ context.Context, id domain.SessionID) error {
+	f.interrupted = id
+	return f.interruptErr
 }
 
 func (f *fakeSessionLifecycle) Reconcile(_ context.Context) error {
@@ -986,6 +1024,7 @@ func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 }
 
 func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) HibernateIdleSubagents(context.Context) error    { return nil }
 func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
 func (*fakeSessionLifecycle) RefreshStaleChats(context.Context, time.Duration) error {
 	return nil
@@ -1008,8 +1047,31 @@ func (*fakeSessionLifecycle) SessionRuntimeEnv(context.Context, domain.SessionRe
 func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)                                {}
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
 func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                            { return nil }
-func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string)          {}
+func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
+}
+func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+
+func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
+	return nil
+}
+func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string)) {}
+func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                  {}
+func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
+}
+func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
+}
+func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
+func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
+func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
+}
+func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
+	return domain.ClaudeInChromeProgress{}
+}
+func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
+func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }
@@ -1048,6 +1110,9 @@ func (f *fakeSessionLifecycle) GetActiveCodexAccountSwitch(context.Context) (dom
 }
 func (f *fakeSessionLifecycle) SetCodexAccountSwitchObserver(func()) {}
 func (f *fakeSessionLifecycle) PersistChatModel(_ context.Context, _ domain.SessionID, _ string) error {
+	return nil
+}
+func (f *fakeSessionLifecycle) PersistChatEffort(_ context.Context, _ domain.SessionID, _ string) error {
 	return nil
 }
 
@@ -1179,3 +1244,11 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (f *fakeSessionLifecycle) RefreshReposFiles(context.Context) error { return nil }
+
+func (f *fakeSessionLifecycle) WriteProjectFiles(context.Context, domain.ProjectID) error {
+	return nil
+}
+
+func (f *fakeSessionLifecycle) SetOwnedRootRepairer(sessionmanager.OwnedRootRepairer) {}

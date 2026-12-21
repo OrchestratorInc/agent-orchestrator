@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -81,4 +83,13 @@ func TestReviewCommandForwardsSavedAmpMode(t *testing.T) {
 	if err != nil || !slices.Equal(unknown.Argv, []string{"/opt/amp"}) {
 		t.Fatalf("unknown mode argv = %#v, %v", unknown.Argv, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := writeReviewerSettings(filepath.Join(file, "settings"))
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/amp")
 }

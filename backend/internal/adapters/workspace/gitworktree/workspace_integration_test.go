@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -107,6 +108,50 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 			}
 			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
 				t.Fatalf("worktree has %q checked out, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceIntegrationRestoreAfterFastForwardMerge(t *testing.T) {
+	git := requireGit(t)
+	const sessionBranch, topicBranch = "ao/sess/root", "feature/root"
+	for name, tc := range map[string]struct{ branch, base, want string }{
+		"session branch":        {sessionBranch, "", sessionBranch + "-2"},
+		"branch the agent made": {topicBranch, "", sessionBranch + "-2"},
+		"base branch is gone":   {sessionBranch, "release", sessionBranch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: sessionBranch}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.branch != sessionBranch {
+				runGit(t, git, info.Path, "switch", "-c", tc.branch)
+			}
+			runGit(t, git, info.Path, "commit", "--allow-empty", "-m", "agent work")
+			runGit(t, git, info.Path, "push", "origin", "HEAD:main", "HEAD:"+tc.branch)
+			head := gitOutput(t, git, info.Path, "rev-parse", "HEAD")
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg.Path, cfg.LastBranch, cfg.BaseBranch = info.Path, tc.branch, tc.base
+			cfg.MergedHeads = map[string]string{head: head}
+			restored, err := ws.Restore(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
+				t.Fatalf("restored on %s, want %s", got, tc.want)
 			}
 		})
 	}
@@ -278,6 +323,83 @@ func TestWorkspaceIntegrationWorkspaceProjectUsesResolvedNonOriginSeed(t *testin
 	}
 }
 
+func TestWorkspaceIntegrationWorkspaceProjectSharesOneRemoteResolutionBudget(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "child"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var fetchDeadlines []time.Time
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Error("workspace project fetch has no shared deadline")
+			}
+			fetchDeadlines = append(fetchDeadlines, deadline)
+			time.Sleep(10 * time.Millisecond)
+			return nil, nil
+		}
+		return actualRun(ctx, binary, args...)
+	}
+
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "shared-budget", Kind: domain.KindWorker,
+		Branch: "ao/shared-budget", RootRepoPath: rootRepo, BaseBranch: "main",
+		Repos: []ports.WorkspaceProjectRepoConfig{{
+			Name: "api", RelativePath: "api", RepoPath: childRepo, BaseBranch: "main",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.DestroyWorkspaceProject(context.Background(), info) }()
+
+	if len(fetchDeadlines) != 2 {
+		t.Fatalf("fetch deadlines = %d, want root and child fetches", len(fetchDeadlines))
+	}
+	if !fetchDeadlines[0].Equal(fetchDeadlines[1]) {
+		t.Fatalf("fetch deadlines differ: root %s, child %s", fetchDeadlines[0], fetchDeadlines[1])
+	}
+}
+
+func TestWorkspaceIntegrationWorkspaceProjectSuppliedRootBaseRefSkipsFetch(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, filepath.Join(tmp, "repo"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fetches := 0
+	actualRun := ws.run
+	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
+			fetches++
+		}
+		return actualRun(ctx, binary, args...)
+	}
+	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "provided-base", Kind: domain.KindWorker,
+		Branch: "ao/provided-base", RootRepoPath: repo, BaseBranch: "main",
+		BaseRef: "refs/remotes/origin/main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.DestroyWorkspaceProject(context.Background(), info) }()
+
+	if fetches != 0 {
+		t.Fatalf("root fetches = %d, want none when BaseRef is supplied", fetches)
+	}
+}
+
 func TestWorkspaceIntegrationRecoveredPreparedBranchWithoutDurableSHAIsPreserved(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -308,7 +430,7 @@ func TestWorkspaceIntegrationRecoveredPreparedBranchWithoutDurableSHAIsPreserved
 	}
 	runGit(t, git, childRepo, "add", "later.txt")
 	runGit(t, git, childRepo, "commit", "-m", "advance default after interrupted preparation")
-	runGit(t, git, childRepo, "update-ref", "refs/remotes/origin/main", gitOutput(t, git, childRepo, "rev-parse", "main"))
+	runGit(t, git, childRepo, "push", "origin", "main")
 	second, err := ws.CreateWorkspaceProject(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -1009,11 +1131,18 @@ func TestWorkspaceIntegrationAutoRejectsUnmarkedRemotelessRepo(t *testing.T) {
 	if !errors.Is(err, ports.ErrWorkspaceDefaultBranchUnresolved) {
 		t.Fatalf("Create error = %v, want ErrWorkspaceDefaultBranchUnresolved", err)
 	}
-	if !strings.Contains(err.Error(), "remote set-head") || !strings.Contains(err.Error(), repo) {
-		t.Fatalf("Create error = %v, want repository-specific remote HEAD remediation", err)
+	if strings.Contains(err.Error(), "remote set-head") || !strings.Contains(err.Error(), "set the project's default branch") || !strings.Contains(err.Error(), repo) {
+		t.Fatalf("Create error = %v, want a repository-specific remedy that works without a remote", err)
 	}
 	if out, err := exec.Command(git, "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/ao/proj-1").CombinedOutput(); err == nil {
 		t.Fatalf("unresolved auto selection leaked a session branch: %s", out)
+	}
+
+	// With a remote that advertises no HEAD, the remote HEAD is the thing to fix.
+	runGit(t, git, repo, "remote", "add", "origin", filepath.Join(tmp, "missing.git"))
+	_, err = ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess2", Branch: "ao/proj-2"})
+	if !errors.Is(err, ports.ErrWorkspaceDefaultBranchUnresolved) || !strings.Contains(err.Error(), "remote set-head") {
+		t.Fatalf("Create error = %v, want remote HEAD remediation", err)
 	}
 }
 
@@ -1059,6 +1188,8 @@ func TestWorkspaceIntegrationAutoUsesRequestedRemoteBranchWithoutRemoteHead(t *t
 	branch := "feature/resume"
 	sha := gitOutput(t, git, repo, "rev-parse", "HEAD")
 	runGit(t, git, repo, "update-ref", "refs/remotes/origin/"+branch, sha)
+	runGit(t, git, repo, "update-ref", "refs/remotes/origin/release", sha)
+	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
 	runGit(t, git, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	origin := gitOutput(t, git, repo, "remote", "get-url", "origin")
 	runGit(t, git, origin, "update-ref", "--no-deref", "HEAD", sha)
@@ -1315,7 +1446,7 @@ func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesDirtyChild(t *testi
 	}
 }
 
-func TestWorkspaceIntegrationWorkspaceProjectCopiesAssetsAndCleansSessionCopy(t *testing.T) {
+func TestWorkspaceIntegrationWorkspaceProjectChecksOutTrackedFolders(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
 	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
@@ -1331,15 +1462,6 @@ func TestWorkspaceIntegrationWorkspaceProjectCopiesAssetsAndCleansSessionCopy(t 
 	runGit(t, git, rootRepo, "add", "notes/nested/context.txt")
 	runGit(t, git, rootRepo, "commit", "-m", "track workspace notes")
 	runGit(t, git, rootRepo, "push", "origin", "main")
-	if err := os.Mkdir(filepath.Join(asset, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(asset, ".git", "secret"), []byte("never copy"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("nested/context.txt", filepath.Join(asset, "latest")); err != nil {
-		t.Fatal(err)
-	}
 
 	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
 	if err != nil {
@@ -1349,35 +1471,19 @@ func TestWorkspaceIntegrationWorkspaceProjectCopiesAssetsAndCleansSessionCopy(t 
 		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/assets",
 		RootRepoPath: rootRepo,
 		Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: childRepo}},
-		Assets:       []ports.WorkspaceProjectAssetConfig{{RelativePath: "notes", SourcePath: asset}},
 	})
 	if err != nil {
 		t.Fatalf("create workspace project: %v", err)
 	}
 	copied, err := os.ReadFile(filepath.Join(info.Root.Path, "notes", "nested", "context.txt"))
 	if err != nil || string(copied) != "source context" {
-		t.Fatalf("copied asset = %q, %v", copied, err)
-	}
-	if target, err := os.Readlink(filepath.Join(info.Root.Path, "notes", "latest")); err != nil || target != "nested/context.txt" {
-		t.Fatalf("copied symlink = %q, %v", target, err)
-	}
-	if _, err := os.Stat(filepath.Join(info.Root.Path, "notes", ".git")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("asset .git metadata was copied: %v", err)
+		t.Fatalf("tracked file = %q, %v", copied, err)
 	}
 	if len(info.Worktrees) != 2 || info.Worktrees[1].RepoName != "api" {
 		t.Fatalf("worktrees = %#v, want root and independent api child", info.Worktrees)
 	}
 	if _, err := os.Stat(filepath.Join(info.Root.Path, "api", "README.md")); err != nil {
 		t.Fatalf("child worktree missing: %v", err)
-	}
-	if err := ws.DestroyWorkspaceProject(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
-		t.Fatalf("destroy workspace project with untracked asset = %v, want ErrWorkspaceDirty", err)
-	}
-	if _, err := os.Lstat(filepath.Join(info.Root.Path, "notes", "latest")); err != nil {
-		t.Fatalf("untracked asset was deleted: %v", err)
-	}
-	if err := os.Remove(filepath.Join(info.Root.Path, "notes", "latest")); err != nil {
-		t.Fatal(err)
 	}
 	if err := ws.DestroyWorkspaceProject(context.Background(), info); err != nil {
 		t.Fatalf("destroy clean workspace project: %v", err)
@@ -1387,6 +1493,48 @@ func TestWorkspaceIntegrationWorkspaceProjectCopiesAssetsAndCleansSessionCopy(t 
 	}
 	if got, err := os.ReadFile(sourceFile); err != nil || string(got) != "source context" {
 		t.Fatalf("source asset changed during lifecycle: %q, %v", got, err)
+	}
+}
+
+// A start cancelled after its root worktree exists must still remove that
+// root; otherwise a retry finds it and treats the half-built session as ready.
+func TestWorkspaceIntegrationWorkspaceProjectCancelledStartRemovesRoot(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+	childRepo := setupOriginClone(t, git, filepath.Join(tmp, "api"))
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelled := false
+	ws.run = func(runCtx context.Context, binary string, args ...string) ([]byte, error) {
+		out, err := runCommand(runCtx, binary, args...)
+		joined := strings.Join(args, " ")
+		if err == nil && !cancelled && strings.Contains(joined, "worktree add") {
+			cancelled = true
+			cancel() // the root worktree now exists; fail every later step
+		}
+		return out, err
+	}
+
+	_, err = ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/cancelled",
+		RootRepoPath: rootRepo,
+		Repos:        []ports.WorkspaceProjectRepoConfig{{Name: "api", RelativePath: "api", RepoPath: childRepo}},
+	})
+	if err == nil || !cancelled {
+		t.Fatalf("create after cancellation = %v (cancelled %v), want an error after the root was added", err, cancelled)
+	}
+	ws.waitForDiscards()
+	rootPath := filepath.Join(tmp, "managed", "proj", "worker", "sess")
+	if _, statErr := os.Stat(rootPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("root worktree left behind after a cancelled start: %v", statErr)
+	}
+	if list := gitOutput(t, git, rootRepo, "worktree", "list", "--porcelain"); strings.Contains(list, filepath.Join("managed", "proj", "worker", "sess")) {
+		t.Fatalf("root worktree still registered after a cancelled start:\n%s", list)
 	}
 }
 
@@ -1429,39 +1577,6 @@ func TestWorkspaceIntegrationWorkspaceProjectRepairsRemotelessRootDefault(t *tes
 				t.Fatalf("worktrees = %#v, want repaired root and api child", info.Worktrees)
 			}
 		})
-	}
-}
-
-func TestWorkspaceIntegrationWorkspaceProjectAssetCopyFailureRollsBackRoot(t *testing.T) {
-	git := requireGit(t)
-	tmp := t.TempDir()
-	rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
-	asset := filepath.Join(rootRepo, "notes")
-	if err := os.Mkdir(asset, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	conflictingFile := filepath.Join(rootRepo, "conflict.txt")
-	if err := os.WriteFile(conflictingFile, []byte("conflict"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
-		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/assets-fail",
-		RootRepoPath: rootRepo,
-		Assets: []ports.WorkspaceProjectAssetConfig{
-			{RelativePath: "notes", SourcePath: asset},
-			{RelativePath: "notes", SourcePath: conflictingFile},
-		},
-	})
-	if err == nil {
-		t.Fatal("expected conflicting asset destination to fail")
-	}
-	rootPath := filepath.Join(tmp, "managed", "proj", "worker", "sess")
-	if _, statErr := os.Stat(rootPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("root worktree was not rolled back: %v", statErr)
 	}
 }
 
@@ -1584,6 +1699,9 @@ func TestWorkspaceIntegrationRefreshesInferredChildBaseBeforeMaterialization(t *
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	// Resolving the clone's cached default looks the remote HEAD up again in
+	// the background; let it finish before the temporary repositories go.
+	t.Cleanup(ws.waitForHeadRefreshes)
 	childTarget, err := ws.ResolveDefaultBranch(context.Background(), childRepo, "")
 	if err != nil {
 		t.Fatalf("resolve inferred child default: %v", err)
@@ -1907,4 +2025,222 @@ func TestWorkspaceIntegrationDestroyStaleAddLockStillPreservesDirtyWork(t *testi
 	if _, err := os.Stat(filepath.Join(info.Path, "agent-work.txt")); err != nil {
 		t.Fatalf("dirty work lost: %v", err)
 	}
+}
+
+// A project folder may be named anything the user picked, such as one ending
+// in spaces or holding commas and brackets; a session worktree must still be
+// created, restored and removed from it.
+func TestWorkspaceIntegrationCreateFromOddlyNamedProjectFolder(t *testing.T) {
+	git := requireGit(t)
+	for _, name := range []string{"test   ", "notes, ideas (v2)", "  café 🚀"} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := filepath.Join(tmp, name)
+			if err := os.Rename(setupOriginClone(t, git, tmp), repo); err != nil {
+				t.Fatalf("rename repo: %v", err)
+			}
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(info.Path, "README.md")); err != nil {
+				t.Fatalf("created worktree missing seed file: %v", err)
+			}
+			if _, err := ws.Restore(ctx, cfg); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatalf("destroy: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceIntegrationCreateFetchesStaleBaseBranchBeforeWorktreeCreation(t *testing.T) {
+	git := requireGit(t)
+	ctx := context.Background()
+
+	advanceRemote := func(t *testing.T, originURL, tmpName, branch, filename, content string) string {
+		t.Helper()
+		updater := filepath.Join(t.TempDir(), tmpName)
+		run(t, git, "clone", originURL, updater)
+		runGit(t, git, updater, "config", "user.email", "ao@example.com")
+		runGit(t, git, updater, "config", "user.name", "Ao Agents")
+		runGit(t, git, updater, "checkout", "-B", branch, "origin/"+branch)
+		if err := os.WriteFile(filepath.Join(updater, filename), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", filename, err)
+		}
+		runGit(t, git, updater, "add", filename)
+		runGit(t, git, updater, "commit", "-m", "advance "+branch+" "+filename)
+		sha := gitOutput(t, git, updater, "rev-parse", "HEAD")
+		runGit(t, git, updater, "push", "origin", "HEAD:"+branch)
+		return sha
+	}
+
+	t.Run("explicit base branch fetches stale origin/main", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			fresh bool
+		}{
+			{name: "fresh=false", fresh: false},
+			{name: "fresh=true", fresh: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tmp := t.TempDir()
+				repo := setupOriginClone(t, git, tmp)
+				staleC1 := gitOutput(t, git, repo, "rev-parse", "refs/remotes/origin/main")
+				originURL := gitOutput(t, git, repo, "remote", "get-url", "origin")
+
+				latestC2 := advanceRemote(t, originURL, "updater", "main", "c2.txt", "c2\n")
+				if staleC1 == latestC2 {
+					t.Fatal("test setup did not advance remote beyond stale local tracking ref")
+				}
+
+				ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+				if err != nil {
+					t.Fatalf("new: %v", err)
+				}
+				info, err := ws.Create(ctx, ports.WorkspaceConfig{
+					ProjectID:   "proj",
+					SessionID:   "sess-explicit",
+					Branch:      "ao/proj-explicit",
+					FreshBranch: tc.fresh,
+					BaseBranch:  "main",
+				})
+				if err != nil {
+					t.Fatalf("create: %v", err)
+				}
+				if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != latestC2 {
+					t.Fatalf("worktree HEAD = %s, want latest remote %s (stale was %s)", got, latestC2, staleC1)
+				}
+			})
+		}
+	})
+
+	t.Run("explicit remote-qualified base branch fetches stale upstream/main", func(t *testing.T) {
+		tmp := t.TempDir()
+		repo := setupOriginClone(t, git, tmp)
+		originURL := gitOutput(t, git, repo, "remote", "get-url", "origin")
+
+		upstreamBare := filepath.Join(tmp, "upstream.git")
+		run(t, git, "init", "--bare", upstreamBare)
+		seed := filepath.Join(tmp, "upstream-seed")
+		run(t, git, "clone", originURL, seed)
+		runGit(t, git, seed, "config", "user.email", "ao@example.com")
+		runGit(t, git, seed, "config", "user.name", "Ao Agents")
+		runGit(t, git, seed, "remote", "add", "upstream", upstreamBare)
+		runGit(t, git, seed, "push", "upstream", "HEAD:main")
+		runGit(t, git, repo, "remote", "add", "upstream", upstreamBare)
+		runGit(t, git, repo, "fetch", "upstream", "+refs/heads/main:refs/remotes/upstream/main")
+		staleC1 := gitOutput(t, git, repo, "rev-parse", "refs/remotes/upstream/main")
+
+		latestC2 := advanceRemote(t, upstreamBare, "upstream-updater", "main", "u2.txt", "u2\n")
+		if staleC1 == latestC2 {
+			t.Fatal("test setup did not advance upstream beyond stale local tracking ref")
+		}
+
+		ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		info, err := ws.Create(ctx, ports.WorkspaceConfig{
+			ProjectID:  "proj",
+			SessionID:  "sess-upstream",
+			Branch:     "ao/proj-upstream",
+			BaseBranch: "upstream/main",
+		})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != latestC2 {
+			t.Fatalf("worktree HEAD = %s, want latest upstream %s (stale was %s)", got, latestC2, staleC1)
+		}
+	})
+
+	t.Run("explicit slash base branch without matching remote prefers origin", func(t *testing.T) {
+		tmp := t.TempDir()
+		repo := setupOriginClone(t, git, tmp)
+		originURL := gitOutput(t, git, repo, "remote", "get-url", "origin")
+
+		seed := filepath.Join(t.TempDir(), "release-seed")
+		run(t, git, "clone", originURL, seed)
+		runGit(t, git, seed, "config", "user.email", "ao@example.com")
+		runGit(t, git, seed, "config", "user.name", "Ao Agents")
+		runGit(t, git, seed, "checkout", "-b", "release/main", "origin/main")
+		if err := os.WriteFile(filepath.Join(seed, "r1.txt"), []byte("r1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, git, seed, "add", "r1.txt")
+		runGit(t, git, seed, "commit", "-m", "r1")
+		staleC1 := gitOutput(t, git, seed, "rev-parse", "HEAD")
+		runGit(t, git, seed, "push", "origin", "HEAD:refs/heads/release/main")
+		runGit(t, git, repo, "fetch", "origin", "+refs/heads/release/main:refs/remotes/origin/release/main")
+		runGit(t, git, repo, "branch", "release/main", staleC1)
+
+		latestC2 := advanceRemote(t, originURL, "release-updater", "release/main", "r2.txt", "r2\n")
+		if staleC1 == latestC2 {
+			t.Fatal("test setup did not advance release/main beyond stale local ref")
+		}
+
+		ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		info, err := ws.Create(ctx, ports.WorkspaceConfig{
+			ProjectID:  "proj",
+			SessionID:  "sess-slash",
+			Branch:     "ao/proj-slash",
+			BaseBranch: "release/main",
+		})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if got := gitOutput(t, git, info.Path, "rev-parse", "HEAD"); got != latestC2 {
+			t.Fatalf("worktree HEAD = %s, want latest origin/release/main %s (stale local was %s)", got, latestC2, staleC1)
+		}
+	})
+
+	t.Run("automatic default branch fetches on consecutive creates", func(t *testing.T) {
+		tmp := t.TempDir()
+		repo := setupOriginClone(t, git, tmp)
+		staleC1 := gitOutput(t, git, repo, "rev-parse", "refs/remotes/origin/main")
+		originURL := gitOutput(t, git, repo, "remote", "get-url", "origin")
+
+		ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+
+		latestC2 := advanceRemote(t, originURL, "updater-2", "main", "c2.txt", "c2\n")
+		first, err := ws.Create(ctx, ports.WorkspaceConfig{
+			ProjectID: "proj",
+			SessionID: "sess-auto-1",
+			Branch:    "ao/proj-auto-1",
+		})
+		if err != nil {
+			t.Fatalf("first create: %v", err)
+		}
+		if got := gitOutput(t, git, first.Path, "rev-parse", "HEAD"); got != latestC2 {
+			t.Fatalf("first worktree HEAD = %s, want %s (stale was %s)", got, latestC2, staleC1)
+		}
+
+		latestC3 := advanceRemote(t, originURL, "updater-3", "main", "c3.txt", "c3\n")
+		second, err := ws.Create(ctx, ports.WorkspaceConfig{
+			ProjectID: "proj",
+			SessionID: "sess-auto-2",
+			Branch:    "ao/proj-auto-2",
+		})
+		if err != nil {
+			t.Fatalf("second create: %v", err)
+		}
+		if got := gitOutput(t, git, second.Path, "rev-parse", "HEAD"); got != latestC3 {
+			t.Fatalf("second worktree HEAD = %s, want %s (previous was %s)", got, latestC3, latestC2)
+		}
+	})
 }

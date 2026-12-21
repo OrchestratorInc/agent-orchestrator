@@ -5,6 +5,7 @@ import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
+import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
 
 type Pdfjs = typeof import("pdfjs-dist");
 type PageSize = { width: number; height: number };
@@ -31,6 +32,7 @@ const REDRAW_DELAY_MS = 150;
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
 class PdfTooLargeError extends Error {
+	readonly code: string = "PDF_TOO_LARGE_ERROR";
 	constructor(readonly size: number) {
 		super("PDF too large to preview");
 	}
@@ -100,6 +102,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
+	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
 	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
 	useLayoutEffect(() => {
@@ -184,7 +187,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}
 	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
 	return (
-		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" ref={scrollRef} role="document">
+		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" ref={scrollRef} role="document">
 			{!loaded ? (
 				<PanelMessage>{t("files.loading")}</PanelMessage>
 			) : width > 0 ? (
@@ -223,6 +226,12 @@ function PdfPage({ pageNumber, pdf, pdfjs, root, scale, size }: {
 	const textRef = useRef<HTMLDivElement>(null);
 	const [near, setNear] = useState(false);
 	const drawnRef = useRef(false);
+	useEffect(() => {
+		const page = pageRef.current;
+		const reveal = () => setNear(true);
+		page?.addEventListener("artifact-find-reveal", reveal);
+		return () => page?.removeEventListener("artifact-find-reveal", reveal);
+	}, []);
 	// The page resizes with every zoom step; it redraws once the zoom settles.
 	const [drawScale, setDrawScale] = useState(scale);
 	useEffect(() => {

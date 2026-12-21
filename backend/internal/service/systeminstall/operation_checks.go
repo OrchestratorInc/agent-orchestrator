@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Layout names returned by packageLayout.
@@ -182,6 +184,9 @@ type installedBaseline struct {
 	latest   string
 	expected string
 	scheme   versionScheme
+	// commandFailed marks an update whose command exited non-zero but may have
+	// installed anyway; only a newer version proves it did.
+	commandFailed bool
 }
 
 // confirmInstalledOwner refuses an update through a method that
@@ -204,17 +209,17 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		job, statusErr := s.Status(ctx, target)
 		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.ownershipMethod() ||
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+			return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, job.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	case err != nil:
-		return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
+		return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 	case verified.ResolvedPath == "":
-		return nil, fmt.Errorf("%w: Orchestrator could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
+		return nil, errors.Errorf("%w: Orchestrator could not resolve the %s that sessions run; update it manually", ErrInstallOwner, target)
 	default:
 		if !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
-			return nil, fmt.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
+			return nil, errors.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
 		}
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
@@ -288,6 +293,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 		return "The update finished, but on a different release channel.", note
 	}
 	if !beforeOK {
+		if baseline.commandFailed && baseline.expected == "" && baseline.latest == "" {
+			return "The update command failed, and Orchestrator could not confirm a newer version.", note
+		}
 		return "", strings.TrimSpace(fmt.Sprintf("Verified version %s. %s", after.display, note))
 	}
 	comparison, canCompare := baseline.scheme.compare(after, before)
@@ -301,6 +309,9 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 	}
 	if comparison > 0 {
 		return "", strings.TrimSpace(fmt.Sprintf("Updated %s to %s. %s", before.display, after.display, note))
+	}
+	if baseline.commandFailed {
+		return fmt.Sprintf("The update command failed, and the version is unchanged at %s.", after.display), note
 	}
 	return "", strings.TrimSpace(fmt.Sprintf("Version unchanged at %s. %s", after.display, note))
 }

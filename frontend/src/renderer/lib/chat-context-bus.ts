@@ -83,6 +83,34 @@ export function useAddTextToChat(sessionId: string, hostId?: string): ((text: st
 	return useMemo(() => (available ? (text: string) => sendTextToChat(key, text) : undefined), [available, key]);
 }
 
+/**
+ * A follow-up typed on the new chat page while its session was being created.
+ * `send` when Enter was pressed on exactly this text there: the session's
+ * composer then sends it as soon as it can, into the queue behind the brief.
+ */
+export type ComposerHandoff = { text: string; send: boolean };
+
+const handoffs = new Map<string, ComposerHandoff>();
+const handoffWatchers = new Map<string, Set<() => void>>();
+
+/** Leaves a draft for the session's Chat composer, which takes it when it mounts or, already mounted, at once. */
+export function handOffComposerDraft(sessionId: string, handoff: ComposerHandoff): void {
+	handoffs.set(sessionId, handoff);
+	for (const watch of handoffWatchers.get(sessionId) ?? []) watch();
+}
+
+/** Tells a mounted composer when a draft is left for its session, without bringing Chat forward. */
+export function watchComposerHandoff(sessionId: string, listener: () => void): () => void {
+	return add(handoffWatchers, sessionId, listener);
+}
+
+/** The draft left for this session's composer, once: taking it removes it. */
+export function takeComposerHandoff(sessionId: string): ComposerHandoff | undefined {
+	const handoff = handoffs.get(sessionId);
+	handoffs.delete(sessionId);
+	return handoff;
+}
+
 /** Registers a callback that brings the session's Chat surface on screen. */
 export function subscribeChatReveal(sessionId: string, listener: RevealListener): () => void {
 	return add(revealers, sessionId, listener);

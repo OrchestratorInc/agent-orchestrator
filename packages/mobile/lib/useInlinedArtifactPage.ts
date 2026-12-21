@@ -4,6 +4,10 @@ import type { ArtifactsBackend } from "./artifactsBackend";
 import { FULL_PAGE_LIMITS, inlineArtifactPage, type ArtifactAssetLoader, type InlineLimits } from "./artifactPageInliner";
 import { cachedArtifactPage } from "./artifactPageCache";
 import { authHeaders, type ServerConfig } from "./config";
+import { request } from "./request";
+
+/** One linked file of an artifact page, read whole. */
+const ASSET_TIMEOUT_MS = 30_000;
 
 /** Reads the files a session's artifact pages link, with the Bearer header. */
 export function artifactAssetLoader(config: ServerConfig, sessionId: string): ArtifactAssetLoader {
@@ -13,15 +17,19 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string): Ar
 			const url = artifactBytesUrl(config, sessionId, path);
 			if (!url) return undefined;
 			try {
-				const res = await fetch(url, { headers: authHeaders(config) });
-				if (!res.ok) return undefined;
-				const declared = Number(res.headers.get("content-length"));
-				// Too large to inline: say so without reading it into memory.
-				if (declared > maxBytes) {
-					void res.body?.cancel().catch(() => {});
-					return { uri: "", bytes: declared };
-				}
-				const blob = await res.blob();
+				const read = await request(url, { headers: authHeaders(config), timeoutMs: ASSET_TIMEOUT_MS }, async (res) => {
+					if (!res.ok) return undefined;
+					const declared = Number(res.headers.get("content-length"));
+					// Too large to inline: say so without reading it into memory.
+					if (declared > maxBytes) {
+						void res.body?.cancel().catch(() => {});
+						return { declared };
+					}
+					return { blob: await res.blob() };
+				});
+				if (!read) return undefined;
+				if (!read.blob) return { uri: "", bytes: read.declared };
+				const blob = read.blob;
 				if (blob.size > maxBytes) return { uri: "", bytes: blob.size };
 				const uri = await new Promise<string>((resolve, reject) => {
 					const reader = new FileReader();

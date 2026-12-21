@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -248,7 +249,7 @@ func (m *sideManager) recoverForkRecordsLocked(ctx context.Context, runID string
 			return err
 		}
 		if record.MainConversationID == "" || record.SideID == "" || record.RunID == "" || record.SessionID == "" || record.ForkID == "" || record.HostID != "btw-"+record.RunID+"-"+record.SideID || entry.Name() != filepath.Base(m.forkJournalPath(record.SideID)) {
-			return fmt.Errorf("invalid side fork cleanup record %s", entry.Name())
+			return errors.Errorf("invalid side fork cleanup record %s", entry.Name())
 		}
 		// Electron restores adopted sides from this launch. An interrupted load
 		// cannot be adopted: retire its host before deleting its recorded child.

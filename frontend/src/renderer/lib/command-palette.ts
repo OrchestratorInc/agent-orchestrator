@@ -30,6 +30,8 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
+import type { ArtifactRow } from "./artifacts";
+import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
 export type CommandGroupId =
@@ -44,6 +46,8 @@ export type CommandGroupId =
 	| "prs"
 	| "settings"
 	| "global"
+	/** The person's artifacts, by name; listed only while searching. */
+	| "artifacts"
 	/** Session-text matches from the local search index. */
 	| "search";
 
@@ -90,6 +94,8 @@ export type CommandAction =
 	| { kind: "resume-session"; projectId: string; sessionId: string }
 	| { kind: "copy-branch"; branch: string }
 	| { kind: "open-pr"; url: string }
+	/** Opens an artifact's preview on the Artifacts page. */
+	| { kind: "open-artifact"; row: ArtifactRow; projectName: string }
 	| { kind: "copy-pr-url"; url: string }
 	| { kind: "trigger-review"; sessionId: string }
 	| { kind: "toggle-theme" }
@@ -113,6 +119,8 @@ export type CommandAction =
 			matchKind?: string;
 			/** Set when the match is in one of the session's reviewer chats. */
 			reviewId?: string;
+			/** The remote AO machine the session is on; the session opens there. */
+			hostId?: string;
 			/** Matched spans in the snippet; the first is what the message highlights. */
 			highlights?: ReadonlyArray<{ start: number; end: number }>;
 			/** The matched row's conversation sequence; a tool or command match opens at it. */
@@ -138,6 +146,14 @@ export type CommandItem = {
 	group: CommandGroupId;
 	title: string;
 	subtitle?: string;
+	lastInteractionAt?: string;
+	lastInteractionSource?: "updated";
+	/**
+	 * The other AO machine the row is on, shown as a badge beside the title. It
+	 * is not part of the subtitle: a long title would truncate it away, and on a
+	 * row from another machine that is the one thing that must stay readable.
+	 */
+	machine?: string;
 	keywords?: string[];
 	disabled?: boolean;
 	disabledReason?: string;
@@ -183,12 +199,13 @@ export type CommandPaletteContext = {
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
-	developerMode?: boolean;
+	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
+	orchestrators?: boolean;
 };
 
 // Sessions sit above Projects, as in the sidebar. The palette places
 // session-text matches itself (see CommandPalette's groups).
-export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "prs", "settings", "global"];
+export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "artifacts", "prs", "settings", "global"];
 
 const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	// The palette draws this heading as the session itself.
@@ -200,6 +217,7 @@ const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	content: "command.group.content",
 	messages: "command.group.messages",
 	projects: "command.group.projects",
+	artifacts: "command.group.artifacts",
 	sessions: "command.group.sessions",
 	prs: "command.group.prs",
 	settings: "command.group.settings",
@@ -273,6 +291,7 @@ export function buildFileSessionCommands(
 		group: "sessions",
 		title: session.title,
 		subtitle: `${sessionBranchPresentation(session).branch || workspace.name} · ${session.displayStatus || session.status}`,
+		...sessionTimestampFields(session),
 		keywords: [sessionBranchPresentation(session).branch ?? "", workspace.name, session.displayStatus ?? "", session.status],
 		action: {
 			kind: "open-file-search",
@@ -344,7 +363,7 @@ export function buildChatSearchCommands(
 	hits: readonly ConversationSearchHit[],
 	t: TFunction = appI18n.t,
 	/** The chat's session title, used when the chat has none, and where it lives, shown beside it. */
-	context?: (hit: ConversationSearchHit) => { title?: string; place?: string },
+	context?: (hit: ConversationSearchHit) => { title?: string; place?: string; session?: WorkspaceSession },
 ): CommandItem[] {
 	// One row per chat: its best match (the daemon ranks hits), with how many
 	// more of its messages matched, rather than a row per message.
@@ -358,13 +377,14 @@ export function buildChatSearchCommands(
 	return [...chats.values()].map(({ hit, count }) => {
 		// Line breaks and runs of spaces read as one line in a row.
 		const snippet = markedSnippet(hit.text.replace(/\s+/g, " ").trim());
-		const { title, place } = context?.(hit) ?? {};
+		const { title, place, session } = context?.(hit) ?? {};
 		const subtitle = [place, hit.reviewId ? t("terminal.reviewer") : undefined].filter(Boolean).join(" · ");
 		return {
 			id: `message:${hit.messageId}`,
 			group: "messages",
 			title: hit.title || title || t("command.chatFallback"),
 			subtitle: subtitle || undefined,
+			...sessionTimestampFields(session),
 			...(count > 1 ? { state: t("command.matchCount", { count }) } : {}),
 			contentMatch: true,
 			snippet,
@@ -385,16 +405,23 @@ function workspacePlace(workspace: WorkspaceSummary, t: TFunction): string {
 	return workspace.kind === CLOUD_PROJECT_KIND ? `${workspace.name} · ${t("shell.cloudProjectBadge")}` : workspace.name;
 }
 
-/** 0 when the sidebar flags a session red (it needs you), 1 for a review turn, -1 otherwise. */
+/** 0 when the sidebar flags a session's question or red alert (it needs you), 1 for a review turn, -1 otherwise. */
 function attentionMarkerRank(session: WorkspaceSession): number {
 	const marker = getSessionRowMarker(session);
-	return marker === "attention" ? 0 : marker === "review" ? 1 : -1;
+	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
-/** When the person last worked in a session, as the sidebar's age shows it. */
+function sessionTimestampFields(session: WorkspaceSession | undefined): Pick<CommandItem, "lastInteractionAt" | "lastInteractionSource"> {
+	if (!session) return {};
+	const messageAt = [session.lastInteractionAt, session.lastUserMessageAt].find((at) => at && Number.isFinite(Date.parse(at)));
+	if (messageAt) return { lastInteractionAt: messageAt };
+	const fallbackAt = (session.cloud ? [session.updatedAt, session.createdAt] : [session.createdAt])
+		.find((at) => at && Number.isFinite(Date.parse(at)));
+	return fallbackAt ? { lastInteractionAt: fallbackAt, lastInteractionSource: "updated" } : {};
+}
+
 function lastInteraction(session: WorkspaceSession): number {
-	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
-	return at ? Date.parse(at) || 0 : 0;
+	return Date.parse(sessionTimestampFields(session).lastInteractionAt ?? "") || 0;
 }
 
 function sessionCommand(
@@ -408,6 +435,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
+		...sessionTimestampFields(session),
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
@@ -525,7 +553,10 @@ export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectAct
 		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id }, { disabled: ctx.restarting });
 	}
 	if (!isStandalone && !isAgent) {
-		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } });
+		// It was "Open dashboard" until it took the app's own word. A search for the
+		// old name still finds it: the English word, and the old word and whole old
+		// label in the language on screen (never shown, only matched).
+		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
 	}
 	if (archivedCount > 0) {
 		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id }, { state: String(archivedCount) });
@@ -625,7 +656,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			items.push({
 				id: "current-project-settings",
 				group: "current",
-				title: t("command.projectSettings"),
+				title: ctx.orchestrators ? t("shell.orchestratorSettings") : t("command.projectSettings"),
 				keywords: ["settings", "config", currentProject.name],
 				action: {
 					kind: "navigate",
@@ -773,12 +804,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		action: { kind: "navigate", target: { to: "/" } },
 	});
 	// Projects and most sessions wait for a search; these list them all.
+	const goToProject = ctx.orchestrators ? t("command.goToOrchestrator") : t("command.goToProject");
 	items.push({
 		id: "global-go-to-project",
 		group: "global",
-		title: t("command.goToProject"),
-		keywords: ["projects", "repos", "open project", "switch project"],
-		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: t("command.goToProject") } },
+		title: goToProject,
+		keywords: ["projects", "orchestrators", "repos", "open project", "switch project"],
+		action: { kind: "open-view", view: { mode: "go-to", target: "projects", title: goToProject } },
 	});
 	items.push({
 		id: "global-go-to-session",
@@ -815,8 +847,8 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	items.push({
 		id: "global-new-project",
 		group: "global",
-		title: t("command.newProject"),
-		keywords: ["add", "import", "repo", "workspace"],
+		title: ctx.orchestrators ? t("projectBots.create.title") : t("command.newProject"),
+		keywords: ["add", "import", "repo", "workspace", "project", "orchestrator"],
 		action: { kind: "open-new-project" },
 	});
 	items.push({
@@ -829,15 +861,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		searchOnly: true,
 		action: { kind: "open-session-import" },
 	});
-	if (ctx.developerMode) {
-		items.push({
-			id: "global-usage",
-			group: "global",
-			title: t("usage.title"),
-			keywords: ["usage", "cost", "tokens", "limits", "spend", "billing", "quota"],
-			action: { kind: "navigate", target: { to: "/usage" } },
-		});
-	}
+	items.push({
+		id: "global-usage",
+		group: "global",
+		title: t("usage.title"),
+		keywords: ["usage", "cost", "tokens", "limits", "spend", "billing", "quota"],
+		action: { kind: "navigate", target: { to: "/usage" } },
+	});
 	items.push({
 		id: "global-settings",
 		group: "global",
@@ -973,6 +1003,14 @@ function wordAnchoredSubsequence(q: string, title: string): boolean {
  * Developer mode's "debug", and "keys" no keyword "monkeys".
  */
 export function matchScore(query: string, item: CommandItem): number {
+	const score = commandMatchScore(query, item);
+	// An artifact row is listed only once searchArtifacts matched it (by name,
+	// project, sharer or session, inside a word too), so it stays, below every
+	// stronger match.
+	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
+}
+
+function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
@@ -989,13 +1027,13 @@ export function matchScore(query: string, item: CommandItem): number {
 	if (title === q) return 1100;
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
-	if (wordAt > 0) return 900 - wordAt;
+	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
 	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
 	const extraWords = wordsOf(extras);
 	if (extraWords.includes(q)) return 600;
 	if (wordStartIndex(extras, q) >= 0) return 500;
 	const titleIdx = title.indexOf(q);
-	if (titleIdx > 0) return 400 - Math.min(titleIdx, 50);
+	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
 	const words = q.split(/\s+/);
@@ -1018,13 +1056,31 @@ function attentionRank(item: CommandItem): number {
 	return item.zone ? attentionZoneOrder.indexOf(item.zone) : attentionZoneOrder.length;
 }
 
+function compareSessionMatches(query: string, a: CommandItem, b: CommandItem): number {
+	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
+	if (byTier) return byTier;
+	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
+	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
+	return bAt - aAt || matchScore(query, b) - matchScore(query, a);
+}
+
+function isSessionMatch(item: CommandItem): boolean {
+	return !item.contentMatch && ["attention", "sessions", "search", "messages"].includes(item.group);
+}
+
+function rankCommandMatches(items: readonly CommandItem[], query: string): CommandItem[] {
+	const ranked = items
+		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
+		.map(({ item }) => item);
+	const sessions = ranked.filter(isSessionMatch).sort((a, b) => compareSessionMatches(query, a, b));
+	let sessionIndex = 0;
+	return ranked.map((item) => isSessionMatch(item) ? sessions[sessionIndex++] : item);
+}
+
 export function filterCommands(items: CommandItem[], query: string): CommandItem[] {
 	if (!query.trim()) return items.filter((item) => !item.searchOnly);
-	return items
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.filter((entry) => entry.score > 0)
-		.sort((a, b) => b.score - a.score || attentionRank(a.item) - attentionRank(b.item) || a.index - b.index)
-		.map((entry) => entry.item);
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query);
 }
 
 export const MAX_ITEMS_PER_GROUP = 20;
@@ -1107,22 +1163,25 @@ export function displayGroups(
 ): DisplayGroup[] {
 	const local = items.filter((item) => !SEARCH_GROUPS.has(item.group));
 	// The daemon already matched these, so rank them without dropping any.
-	const searched = items
-		.filter((item) => SEARCH_GROUPS.has(item.group))
-		.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-		.sort((a, b) => b.score - a.score || a.index - b.index)
-		.map((entry) => entry.item);
+	const searched = rankCommandMatches(items.filter((item) => SEARCH_GROUPS.has(item.group)), query);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => {
+			const ranked = rankCommandMatches(group.items, query)
+				.sort((a, b) => Number(Boolean(a.disabled)) - Number(Boolean(b.disabled)));
+			const topScore = Math.max(0, ...ranked.filter((item) => !item.disabled).map((item) => matchScore(query, item)));
+			return { group: { ...group, items: ranked }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
 }
 
-const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];
+const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "artifacts", "prs"];
 
 function searchGroupRank(id: string): number {
 	const rank = SEARCH_GROUP_ORDER.indexOf(id as CommandGroupId);
@@ -1131,16 +1190,8 @@ function searchGroupRank(id: string): number {
 
 /** The row Enter should run for a search: the best match, first on a tie. */
 export function bestMatch(items: readonly CommandItem[], query: string): CommandItem | undefined {
-	let best: CommandItem | undefined;
-	let bestScore = 0;
-	for (const item of items) {
-		const score = matchScore(query, item);
-		if (score > bestScore) {
-			best = item;
-			bestScore = score;
-		}
-	}
-	return best;
+	if (!query.trim()) return items[0];
+	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query)[0];
 }
 
 /**
@@ -1210,6 +1261,10 @@ export type SessionSearchCommandHit = {
 	sessionMatches?: number;
 	/** Set when the best match is in one of the session's reviewer chats. */
 	reviewId?: string;
+	/** The remote AO machine the session is on; absent for this machine. */
+	hostId?: string;
+	/** That machine's name, shown on the row. */
+	machineLabel?: string;
 };
 
 /**
@@ -1223,9 +1278,13 @@ export function buildSessionSearchCommands(
 	hits: readonly SessionSearchCommandHit[],
 	query: string,
 	t: TFunction = appI18n.t,
+	workspaces: readonly WorkspaceSummary[] = [],
 ): CommandItem[] {
-	return hits.map((hit, index) => {
+	return hits.map((hit, index): CommandItem => {
 		const sessionName = hit.sessionName || hit.sessionId;
+		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
+			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
+		const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
 		// A recency browse has no query, so it has no match kind to report: the
 		// row is the session itself, and claiming "session" as a match kind would
 		// suggest a name match that did not happen. A reviewer-chat match says so,
@@ -1239,13 +1298,18 @@ export function buildSessionSearchCommands(
 		// steps through. A row found only by its name or metadata has none.
 		const matches = (hit.sessionMatches ?? 0) > 0 ? t("command.sessionMatches", { count: hit.sessionMatches ?? 0 }) : "";
 		return {
-			id: `search:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
+			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
-			subtitle: [kindLabel, matches, hit.projectName || hit.projectId, hit.harness].filter(Boolean).join(" · "),
+			...sessionTimestampFields(session),
+			// A session on another machine says which one: the same id can exist
+			// on two machines, and it opens over there.
+			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
+			subtitle: [kindLabel, matches, hit.projectName || hit.projectId, hit.harness]
+				.filter(Boolean).join(" · "),
 			// The snippet is what the query matched, so it must also be searchable
 			// text for cmdk's own filtering and for a keyword hit.
-			keywords: [hit.snippet, hit.title ?? "", hit.projectName ?? "", hit.harness ?? ""],
+			keywords: [hit.snippet, hit.title ?? "", hit.projectName ?? "", hit.harness ?? "", hit.machineLabel ?? ""],
 			// The best-matching message, its matched words marked by the palette's
 			// own snippet line. A recent session with nothing matched has none.
 			...(hit.snippet
@@ -1253,11 +1317,16 @@ export function buildSessionSearchCommands(
 				: {}),
 			// ⌘↵ copies the command that reopens the session from a terminal: the
 			// daemon's, which restores a terminated session instead of resuming it.
-			secondaryAction: {
-				kind: "copy-resume-command",
-				command: hit.resumeCommand
-					|| `ao session ${hit.sessionState === "terminated" ? "restore" : "resume-agent"} ${hit.sessionId}`,
-			},
+			// It talks to this machine's daemon, so a remote session does not offer it.
+			...(hit.hostId
+				? {}
+				: {
+						secondaryAction: {
+							kind: "copy-resume-command" as const,
+							command: hit.resumeCommand
+								|| `ao session ${hit.sessionState === "terminated" ? "restore" : "resume-agent"} ${hit.sessionId}`,
+						},
+					}),
 			action: {
 				kind: "open-search-result",
 				projectId: hit.projectId,
@@ -1266,6 +1335,7 @@ export function buildSessionSearchCommands(
 				snippet: hit.snippet,
 				...(hit.kind ? { matchKind: hit.kind } : {}),
 				...(hit.reviewId ? { reviewId: hit.reviewId } : {}),
+				...(hit.hostId ? { hostId: hit.hostId } : {}),
 				...(hit.highlights?.length ? { highlights: hit.highlights } : {}),
 				...(hit.seq ? { seq: hit.seq } : {}),
 			},
@@ -1290,7 +1360,9 @@ export function withoutChatHitsCoveredBySessionSearch(
 ): CommandItem[] {
 	const covered = new Set<string>();
 	for (const item of sessionSearchItems) {
-		if (item.action?.kind === "open-search-result") covered.add(item.action.sessionId);
+		// Chat rows are this machine's; a remote session with the same id is a
+		// different session and covers nothing here.
+		if (item.action?.kind === "open-search-result" && !item.action.hostId) covered.add(item.action.sessionId);
 	}
 	if (covered.size === 0) return [...chatItems];
 	return chatItems.filter((item) => {
@@ -1308,3 +1380,30 @@ const SEARCH_KIND_LABELS: Record<string, string> = {
 	command: "command",
 	path: "file",
 };
+
+/** Artifact rows a search lists at most, so a large library never crowds out commands. */
+export const PALETTE_ARTIFACT_ROWS = 5;
+
+/**
+ * Palette rows for artifacts a search matched (best first, see
+ * searchArtifacts): each opens the artifact's preview. They only show while
+ * searching, under their own heading.
+ */
+export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLabels?: ReadonlyMap<string, string>): CommandItem[] {
+	return matches.slice(0, PALETTE_ARTIFACT_ROWS).map((item) => {
+		const { row } = item;
+		const place = row.sessionTitle && !row.shared ? `${row.sessionTitle} · ${item.groupName}` : item.groupName;
+		// A remote host's artifact can share every visible label with this computer's.
+		const machine = row.hostId ? hostLabels?.get(row.hostId) ?? row.hostId : undefined;
+		return {
+			id: `artifact:${item.key}`,
+			group: "artifacts",
+			title: row.name,
+			...(place ? { subtitle: place } : {}),
+			...(machine ? { machine } : {}),
+			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),
+			searchOnly: true,
+			action: { kind: "open-artifact", row, projectName: item.groupName },
+		};
+	});
+}

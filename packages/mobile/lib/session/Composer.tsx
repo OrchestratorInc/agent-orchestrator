@@ -1,7 +1,9 @@
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useRef } from "react";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { ComposerGlass } from "../chat/composer-glass";
 import { COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "../chat/composerStyles";
+import { useSettledField } from "../chat/useSettledField";
 import { DictationField } from "../voice/DictationField";
 import type { VoiceState } from "../voice/types";
 import { usePressFeedback } from "../pressFeedback";
@@ -42,7 +44,7 @@ export function Composer({
 }: {
 	value: string;
 	onChangeText: (v: string) => void;
-	onSend: () => void;
+	onSend: (text: string) => void;
 	sending: boolean;
 	target: SendTarget;
 	onTargetChange: (target: SendTarget) => void;
@@ -58,13 +60,21 @@ export function Composer({
 	const fieldSize = useComposerFieldSize();
 	const iconFeedback = usePressFeedback("icon");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
+	const field = useRef<TextInputInstance>(null);
+	const keyboardHolder = useRef<TextInputInstance>(null);
+	const { settle, blurred } = useSettledField(field, keyboardHolder);
+	const latest = useRef({ value, onSend });
+	latest.current = { value, onSend };
 	const hasDraft = !!value.trim();
 	const canSend = hasDraft && !sending;
 	const toTerminal = target === "terminal";
 	const listening = voice.state === "starting" || voice.state === "recording";
 	const transcribing = voice.state === "transcribing";
 	const dictating = listening || transcribing;
-	const canDictate = voice.state !== "unavailable" && voice.state !== "denied";
+	// A denied mic still dictates from here: its tap opens Settings, where the
+	// microphone can be turned back on.
+	const canDictate = voice.state !== "unavailable";
+	const micDenied = voice.state === "denied";
 	const primary = listening ? "stopDictation" : transcribing ? "transcribing" : !hasDraft && canDictate ? "dictate" : "send";
 
 	// No haptic of its own on send: the screen confirms the send, or its failure,
@@ -75,7 +85,10 @@ export function Composer({
 			accessibilityLabel="Send"
 			accessibilityState={{ disabled: !canSend }}
 			disabled={!canSend}
-			onPress={onSend}
+			onPress={() => {
+				const send = latest.current.onSend;
+				settle(() => send(latest.current.value));
+			}}
 			android_ripple={sendFeedback.android_ripple}
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, !canSend && styles.disabled]}
 		>
@@ -85,7 +98,7 @@ export function Composer({
 		</Pressable>
 		: <Pressable
 			accessibilityRole="button"
-			accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : "Dictate a message"}
+			accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
 			accessibilityState={{ disabled: transcribing, busy: transcribing }}
 			disabled={transcribing}
 			android_ripple={sendFeedback.android_ripple}
@@ -93,7 +106,7 @@ export function Composer({
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed]}
 		>
 			<View style={[styles.roundDisc, primary === "stopDictation" ? styles.roundLive : styles.roundAccent]}>
-				{transcribing ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name={primary === "stopDictation" ? "stop" : dictateGlyph} size={iconSize.sm} weight="bold" color={primary === "stopDictation" ? t.onDestructive : t.onAccent} />}
+				{transcribing ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name={primary === "stopDictation" ? "stop" : micDenied ? "micOff" : dictateGlyph} size={iconSize.sm} weight="bold" color={primary === "stopDictation" ? t.onDestructive : t.onAccent} />}
 			</View>
 		</Pressable>;
 
@@ -105,11 +118,26 @@ export function Composer({
 					{/* While the mic is open the dictation takes the field's place, as in
 					    the chat's composer, rather than a strip over the terminal. */}
 					{dictating ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}
+					{Platform.OS === "ios" ? <TextInput
+						ref={keyboardHolder}
+						style={styles.keyboardHolder}
+						value=""
+						autoCapitalize="none"
+						autoCorrect={!toTerminal}
+						spellCheck={!toTerminal}
+						multiline
+						keyboardAppearance={scheme}
+						{...textSelectionColors(t)}
+						pointerEvents="none"
+						accessibilityElementsHidden
+					/> : null}
 					<TextInput
+						ref={field}
 						style={[styles.input, fieldSize.field, styles.inputLeading, dictating && styles.hiddenField]}
 						accessibilityLabel={toTerminal ? "Text for the terminal" : "Message the agent"}
 						value={value}
-						onChangeText={onChangeText}
+						onChangeText={(text) => { latest.current.value = text; onChangeText(text); }}
+						onBlur={blurred}
 						placeholder={toTerminal ? "Send to terminal…" : "Message the agent…"}
 						placeholderTextColor={t.textFaint}
 						maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
@@ -177,5 +205,6 @@ const makeStyles = (t: Theme) =>
 		dictation: { flex: 1, minHeight: touchTarget, paddingHorizontal: space.xs },
 		// Out of the layout while dictating, but still mounted with its draft.
 		hiddenField: { display: "none" },
+		keyboardHolder: { position: "absolute", width: 1, height: 1, opacity: 0 },
 		disabled: { opacity: stateOpacity.disabled },
 	});

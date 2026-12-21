@@ -10,12 +10,15 @@ import {
 	type WorkspaceTreeEntry,
 } from "../hooks/useSessionWorkspaceTree";
 import { sessionUiKey } from "../lib/hosts";
-import { type FilesSource, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { useWorkspaceFileDownload } from "../hooks/useWorkspaceFileDownload";
 import { Download } from "@/components/app-icons";
-import { Skeleton } from "./ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Button } from "./ui/button";
+import { EmptyState } from "./EmptyState";
+import { Skeleton } from "./ui/skeleton";
+import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
 
 type DirectoryState = { key:string; requested:string[]; open:Set<string> };
 
@@ -69,6 +72,9 @@ function treeStyle(flushTop: boolean): React.CSSProperties {
 		"--trees-icon-width-override": "14px",
 		"--trees-font-family-override": "inherit",
 		"--trees-font-size-override": "var(--font-size-base)",
+		// The tree's :host asks for `light dark`, which follows the OS. Inherit
+		// AO's theme instead, so icon colours match the chat's file chips.
+		colorScheme: "inherit",
 		paddingTop: flushTop ? 0 : 4,
 	} as React.CSSProperties;
 }
@@ -137,8 +143,8 @@ const TREE_UNSAFE_CSS = `
   }
 `;
 
-const EXPAND_SECONDS = 0.14;
-const EXPAND_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+const EXPAND_SECONDS = MOTION_S.fast;
+const EXPAND_EASE = cssEase(EASE_OUT);
 const EXPAND_SLIDE_PX = 12;
 const EXPAND_WATCH_MS = 600;
 
@@ -273,7 +279,10 @@ export function FileTree({
 	onPrefetchPath,
 	flushTop = false,
 	expandChanged = false,
+	onEmptyChange,
 }: {
+	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
+	onEmptyChange?: (empty: boolean) => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
@@ -309,6 +318,7 @@ export function FileTree({
 			filterText={filterText}
 			flushTop={flushTop}
 			hostId={hostId}
+			onEmptyChange={onEmptyChange}
 			onSelectPath={onSelectPath}
 			onPrefetchPath={onPrefetchPath}
 			selectedPath={selectedPath}
@@ -326,7 +336,9 @@ function WorkspaceFileTree({
 	onSelectPath,
 	onPrefetchPath,
 	flushTop,
+	onEmptyChange,
 }: {
+	onEmptyChange?: (empty: boolean) => void;
  source?: FilesSource;
 	filterText: string;
 	hostId?: string;
@@ -390,15 +402,29 @@ function WorkspaceFileTree({
 	const isPending = normalizedFilter && !snapshot ? searchQuery.isPending : rootQuery.isPending;
 	const activeError = normalizedFilter && !snapshot ? searchQuery.error : rootQuery.error;
 	const isEmpty = data.length === 0 && !isPending && !activeError;
+	const drawsEmpty = isEmpty && !normalizedFilter;
+	useEffect(() => {
+		if (!onEmptyChange) return;
+		onEmptyChange(drawsEmpty);
+		return () => onEmptyChange(false);
+	}, [drawsEmpty, onEmptyChange]);
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 			{isPending ? <FileTreeSkeleton /> : null}
 			{activeError ? (
-				<p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
+				isWorkspaceNotFoundError(activeError) ? (
+					<div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
+						<p>{t("files.workspaceGone")}</p>
+						<Button onClick={() => void (normalizedFilter && !snapshot ? searchQuery : rootQuery).refetch()} size="sm" type="button" variant="secondary">
+							{t("files.retry")}
+						</Button>
+					</div>
+				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
-   {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? t("files.explorer.noFilterMatches") : t("files.explorer.empty")}</p> : null}
+			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}
+			{drawsEmpty ? <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} /> : null}
 			{!isPending && !activeError && !isEmpty ? (
 				<PierreTreeSurface
 					data={data}
@@ -703,14 +729,14 @@ function ChangedFileTree({
 
 	if (files.length === 0) {
 		return (
-			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
+			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
 				<p className="p-3 text-xs text-muted-foreground">{filterText.trim() ? t("files.noFilterMatches") : t("files.explorer.empty")}</p>
 			</div>
 		);
 	}
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" ref={hostRef}>
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree" ref={hostRef}>
 			<PierreFileTree
 			onPointerMove={prefetch}
 			onFocusCapture={prefetch}

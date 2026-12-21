@@ -1,8 +1,10 @@
 package notify
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -20,7 +22,11 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type != domain.NotificationNeedsInput && rec.PRURL == "" {
+	if intent.Type == domain.NotificationOrchestratorMessage || intent.Type == domain.NotificationTurnFinished {
+		if rec.SourceKey == "" {
+			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
+		}
+	} else if intent.Type != domain.NotificationNeedsInput && rec.PRURL == "" {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 	}
 	rec.Title = titleForIntent(intent)
@@ -51,6 +57,10 @@ func titleForIntent(intent Intent) string {
 		return fmt.Sprintf("Review complete for %s", prLabel(intent))
 	case domain.NotificationReviewChangesRequested:
 		return fmt.Sprintf("Review found changes for %s", prLabel(intent))
+	case domain.NotificationOrchestratorMessage:
+		return oneLine(cmp.Or(strings.TrimSpace(intent.Title), sessionLabel(intent)))
+	case domain.NotificationTurnFinished:
+		return oneLine(cmp.Or(strings.TrimSpace(intent.Title), sessionLabel(intent)+" replied"))
 	default:
 		return "Notification"
 	}
@@ -59,7 +69,7 @@ func titleForIntent(intent Intent) string {
 func bodyForIntent(intent Intent) string {
 	switch intent.Type {
 	case domain.NotificationNeedsInput:
-		return "Your agent is waiting on you to continue."
+		return cmp.Or(strings.TrimSpace(intent.Body), "Your agent is waiting on you to continue.")
 	case domain.NotificationReadyToMerge:
 		if session := sessionLabel(intent); session != "session" {
 			return fmt.Sprintf("PR from session %s is ready to merge. CI passed with no blocking review feedback.", session)
@@ -83,6 +93,10 @@ func bodyForIntent(intent Intent) string {
 		return "Orchestrator finished reviewing this pull request and approved it."
 	case domain.NotificationReviewChangesRequested:
 		return "Orchestrator finished reviewing this pull request and found changes to address."
+	case domain.NotificationOrchestratorMessage:
+		return strings.TrimSpace(intent.Body)
+	case domain.NotificationTurnFinished:
+		return cmp.Or(strings.TrimSpace(intent.Body), "Finished replying to your message.")
 	default:
 		return ""
 	}
@@ -106,4 +120,13 @@ func prLabel(intent Intent) string {
 		return "PR " + title
 	}
 	return "PR"
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 }

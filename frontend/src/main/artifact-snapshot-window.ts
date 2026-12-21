@@ -14,6 +14,7 @@ import {
 	ARTIFACT_SNAPSHOT_QUALITY,
 	ARTIFACT_SNAPSHOT_WIDTH,
 	type ArtifactSnapshotJob,
+	artifactSnapshotDimensions,
 } from "../shared/artifact-snapshot";
 import { SnapshotCancelledError, type SnapshotRenderer, SnapshotUnavailableError } from "./artifact-snapshots";
 
@@ -48,13 +49,13 @@ function nextPaint(window: BrowserWindow): Promise<NativeImage> {
 	return painted;
 }
 
-/** The first painted frame that shows the whole preview, at any display scale. */
-async function paintedFrame(window: BrowserWindow): Promise<NativeImage> {
+/** The first painted frame that shows the whole preview at the snapshot's size, at any display scale. */
+async function paintedFrame(window: BrowserWindow, size: { width: number; height: number }): Promise<NativeImage> {
 	let image = await nextPaint(window);
 	for (let attempt = 0; attempt < PAINT_ATTEMPTS; attempt++) {
 		const { width, height } = image.getSize();
-		const scale = width / ARTIFACT_SNAPSHOT_WIDTH;
-		if (scale > 0 && Math.abs(height - ARTIFACT_SNAPSHOT_HEIGHT * scale) <= Math.ceil(scale)) return image;
+		const scale = width / size.width;
+		if (scale > 0 && Math.abs(height - size.height * scale) <= Math.ceil(scale)) return image;
 		await sleep(16);
 		image = await nextPaint(window);
 	}
@@ -62,7 +63,9 @@ async function paintedFrame(window: BrowserWindow): Promise<NativeImage> {
 }
 
 /** A preview that failed to load, as opposed to one with nothing to show: asked again after the retry delay. */
-class PreviewLoadError extends Error {}
+class PreviewLoadError extends Error {
+	readonly code: string = "PREVIEW_LOAD_ERROR";
+}
 
 /** The window stays warm between artifacts, so a screen of cards does not start a renderer process for each. */
 const WINDOW_IDLE_MS = 30_000;
@@ -77,6 +80,8 @@ const IDLE_FRAME_RATE = 4;
 export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: SnapshotRenderer; close: () => void } {
 	let current: Promise<BrowserWindow> | undefined;
 	let idle: ReturnType<typeof setTimeout> | undefined;
+	// The size each window's content is at; it opens at 16:9 and takes each job's shape before drawing it.
+	const sizes = new WeakMap<BrowserWindow, string>();
 
 	function open(): Promise<BrowserWindow> {
 		if (current) return current;
@@ -103,6 +108,7 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 			contents.on("will-navigate", (event) => event.preventDefault());
 			contents.setAudioMuted(true);
 			contents.setFrameRate(IDLE_FRAME_RATE);
+			sizes.set(window, `${ARTIFACT_SNAPSHOT_WIDTH}x${ARTIFACT_SNAPSHOT_HEIGHT}`);
 			// Only the window that is current clears it: a stale one closing later must not unset its successor.
 			window.once("closed", () => {
 				if (current === opening) current = undefined;
@@ -137,7 +143,13 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 		const contents = window.webContents;
 		const read = <T>(code: string) => contents.executeJavaScript(code) as Promise<T>;
 		const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
+		const size = artifactSnapshotDimensions(job);
 		try {
+			// The page's box is the snapshot's size, and so must the window be, or the frame is cropped or padded.
+			if (sizes.get(window) !== `${size.width}x${size.height}`) {
+				window.setContentSize(size.width, size.height);
+				sizes.set(window, `${size.width}x${size.height}`);
+			}
 			contents.startPainting();
 			await read(`window.__aoSnapshot.start(${JSON.stringify(job)})`);
 			let state: PageState = "loading";
@@ -148,10 +160,10 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 			if (state === "unavailable") throw new SnapshotUnavailableError("the artifact has no preview");
 			if (state === "error") throw new PreviewLoadError("the preview could not be loaded");
 			if (state !== "ready") throw new Error("the preview did not finish loading");
-			const frame = await paintedFrame(window);
-			const png = frame.getSize().width === ARTIFACT_SNAPSHOT_WIDTH
+			const frame = await paintedFrame(window, size);
+			const png = frame.getSize().width === size.width
 				? frame.toPNG()
-				: frame.resize({ width: ARTIFACT_SNAPSHOT_WIDTH, height: ARTIFACT_SNAPSHOT_HEIGHT, quality: "best" }).toPNG();
+				: frame.resize({ width: size.width, height: size.height, quality: "best" }).toPNG();
 			const encoded = await read<string>(`window.__aoSnapshot.encode(${JSON.stringify(png.toString("base64"))}, ${ARTIFACT_SNAPSHOT_QUALITY})`);
 			const bytes = Buffer.from(encoded, "base64");
 			if (bytes.length === 0) throw new Error("the preview could not be encoded");
