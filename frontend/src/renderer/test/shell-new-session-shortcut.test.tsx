@@ -9,12 +9,14 @@ import { sessionUiKey } from "../lib/hosts";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
+import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 
 const shellMocks = vi.hoisted(() => {
 	const state = {
 		orchestratorMode: "v1" as "v1" | "v2",
+		chatLinks: [] as string[],
 		newSessionListener: undefined as (() => void) | undefined,
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
@@ -167,7 +169,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	createFileRoute: () => (options: unknown) => ({ options }),
-	Outlet: () => <input aria-label="Page draft" defaultValue="" />,
+	Outlet: () => shellMocks.state.chatLinks.length ? <CloudChatLinks /> : <input aria-label="Page draft" defaultValue="" />,
 	useMatch: () => undefined,
 	useNavigate: () => shellMocks.navigate,
 	useRouter: () => shellMocks.router,
@@ -240,8 +242,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 	useWorkspaceTraySessions: () => ({ data: [] }),
 	useWorkspaceScope: () => ({ data: undefined }),
-	useCloudProjectsQuery: () => ({ data: undefined }),
-	useCloudSessionsQuery: () => ({ data: undefined }),
+	useCloudProjectsQuery: () => ({ data: [], isSuccess: true }),
+	useCloudSessionsQuery: () => ({ data: [], isSuccess: true }),
 	retainLinkedCloudProject: shellMocks.seedProject,
 	useSharedCloudWorkspacesQuery: () => {
 		useShellMockState();
@@ -342,7 +344,7 @@ vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarme
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
 		useShellMockState();
-		return { ...shellMocks.state.cloudOrg, error: undefined, ready: false };
+		return { ...shellMocks.state.cloudOrg, error: undefined, ready: shellMocks.state.cloudReady };
 	},
 }));
 
@@ -518,6 +520,16 @@ function useShellMockState() {
 	useSyncExternalStore(subscribeShellMockState, () => shellMocks.stateVersion.value);
 }
 
+function CloudChatLinks() {
+	const open = useSessionLinkNavigation(undefined, "cloud");
+	return shellMocks.state.chatLinks.map((url) => (
+		<a key={url} href={url} onClick={(event) => {
+			event.preventDefault();
+			open(url);
+		}}>{url}</a>
+	));
+}
+
 function ShellRoute() {
 	useLayoutEffect(() => {
 		shellMocks.stateVersion.value += 1;
@@ -612,6 +624,7 @@ beforeEach(() => {
 	shellMocks.state.previousSessionListener = undefined;
 	shellMocks.state.nextSessionListener = undefined;
 	shellMocks.state.openFolderPathListener = undefined;
+	shellMocks.state.chatLinks = [];
 	shellMocks.state.sessionDeepLinkListener = undefined;
 	shellMocks.onOpenSessionDeepLink.mockClear();
 	shellMocks.state.routeParams = {};
@@ -2158,8 +2171,71 @@ describe("shell session deep links", () => {
 		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
+	async function renderCloudChat(getSession: ReturnType<typeof vi.fn>, ...links: string[]) {
+		shellMocks.state.cloudClient = { getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		shellMocks.state.chatLinks = links;
+		await renderShellWithReadyDaemon();
+		return (name: string) => fireEvent.click(screen.getByRole("link", { name }));
+	}
+
+	it("opens the same unlisted session from Cloud Chat and an external link", async () => {
+		const url = "ao://sessions/proj-cloud/sess-cloud";
+		const session = { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" };
+		const getSession = vi.fn(async () => ({ session }));
+		const click = await renderCloudChat(getSession, url);
+		const destination = {
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
+		};
+		click(url);
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith(destination));
+		expect(getSession).toHaveBeenCalledWith("org-1", "sess-cloud");
+		expect(useUiStore.getState().globalToast).toBeNull();
+		emitSessionDeepLink("ao-app://sessions/proj-cloud/sess-cloud");
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenNthCalledWith(2, destination));
+	});
+
+	it("refuses a mismatched or denied Cloud Chat lookup", async () => {
+		const url = "ao://sessions/proj-cloud/sess-cloud";
+		const getSession = vi.fn()
+			.mockResolvedValueOnce({ session: { id: "other", projectId: "proj-cloud", orgId: "org-1" } })
+			.mockRejectedValueOnce(new CloudCpError("forbidden", { status: 403 }));
+		const click = await renderCloudChat(getSession, url);
+		await act(async () => { click(url); });
+		expect(useUiStore.getState().globalToast?.title).toContain("Session not found");
+		useUiStore.setState({ globalToast: null });
+		await act(async () => { click(url); });
+		expect(useUiStore.getState().globalToast).not.toBeNull();
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("opens a local session from Cloud Chat without querying Cloud or guessing between paired hosts", async () => {
+		const local = "ao://sessions/proj-1/sess-1";
+		const ambiguous = "ao://sessions/duplicate/worker";
+		const getSession = vi.fn();
+		const ids = ["box-a", "box-b"];
+		shellMocks.state.remoteHostsState = { hosts: ids.map((hostId) => ({ hostId, status: "connected" })), listed: true, settled: true, refresh: async () => undefined };
+		shellMocks.state.remoteLoadedProjectHostIds = ids;
+		shellMocks.state.remoteLoadedSessionHostIds = ids;
+		shellMocks.state.remoteWorkspaces = ids.map((hostId) => ({
+			id: "duplicate", hostId, sessions: [{ id: "worker" }],
+		})) as WorkspaceSummary[];
+		const click = await renderCloudChat(getSession, local, ambiguous);
+		click(local);
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+		click(ambiguous);
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
+		expect(useUiStore.getState().globalToast?.title).toContain("Session not found");
+		expect(getSession).not.toHaveBeenCalled();
+	});
+
 	it("holds only a Cloud lookup while the Cloud org loads, then opens a Cloud session the lists do not have", async () => {
-		const getSession = vi.fn(async (_orgId: string, sessionId: string) => ({ session: { id: sessionId, projectId: "proj-cloud", isTerminated: false } }));
+		const getSession = vi.fn(async (_orgId: string, sessionId: string) => ({ session: { id: sessionId, projectId: "proj-cloud", orgId: "org-1", isTerminated: false } }));
 		shellMocks.state.cloudClient = { getSession };
 		shellMocks.state.cloudReady = true;
 		shellMocks.state.cloudOrg = { org: undefined, isLoading: true };
