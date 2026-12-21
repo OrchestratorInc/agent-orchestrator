@@ -92,7 +92,9 @@ allowance runs low, because workers' PRs come first. The wake says what happened
 and carries your instruction. A watch fires once: set it again to keep
 watching. When the PR is merged or closed, every watch on it other than
 `closed` ends as `satisfied` without waking you. If GitHub does not show the PR
-to the user's account, the watch fires and says so. At most 50 PRs can be
+to the user's account, the watch fires and says so. Each orchestrator watches
+at most 5 different PRs at once unless the user asks for more (see
+`--pr-watch-limit` in commands/orchestrator.md), and at most 50 PRs can be
 watched at once on one computer. There is no `--timeout`; add a timer if you
 also want to look at a set time.
 

@@ -41,6 +41,9 @@ type WatchedThreads struct {
 	Replied  int
 	// Partial is set when the PR has more threads than were read, so the counts cannot show that all are answered.
 	Partial bool
+	// Before is the cursor for the preceding page. Read includes other authors' threads.
+	Before      string
+	Read, Total int
 }
 
 // Open is how many of the account's threads nobody has answered yet.

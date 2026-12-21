@@ -33536,6 +33536,8 @@ components:
           type: string
         prWatch:
           type: boolean
+        prWatchLimit:
+          type: integer
         setUp:
           type: boolean
         v2Marked:
@@ -33559,6 +33561,8 @@ components:
           type: string
         prWatch:
           type: boolean
+        prWatchLimit:
+          type: integer
         setUp:
           type: boolean
       required:
@@ -37662,6 +37666,10 @@ components:
           type:
           - "null"
           - boolean
+        prWatchLimit:
+          type:
+          - "null"
+          - integer
         setUp:
           type:
           - "null"

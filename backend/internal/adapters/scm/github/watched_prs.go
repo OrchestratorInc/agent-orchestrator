@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	watchedPRFields = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } }`
+	watchedPRFields = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { context state } } pageInfo{ hasNextPage } } } } } }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
-	watchedThreadFields = `reviewThreads(last:100){ totalCount nodes{ isResolved isOutdated comments(last:1){ nodes{ viewerDidAuthor replyTo{ viewerDidAuthor } } } } }`
+	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated comments(last:1){ nodes{ viewerDidAuthor replyTo{ viewerDidAuthor } } } } }`
 )
 
 // FetchWatchedPRs reads what PR watches need of up to ports.MaxWatchedPRBatch PRs, in one request. One PR that cannot be
@@ -42,8 +42,12 @@ func (p *Provider) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef
 
 // FetchWatchedThreads counts the account's own review threads on up to ports.MaxWatchedPRBatch PRs, in one request. A PR
 // that could not be read is left out.
-func (p *Provider) FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
-	data, _, err := p.watchedQuery(ctx, refs, watchedThreadFields)
+func (p *Provider) FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+	fields := watchedThreadFields
+	if before != "" {
+		fields = strings.Replace(fields, "last:100", "last:100,before:"+graphQLString(before), 1)
+	}
+	data, _, err := p.watchedQuery(ctx, refs, fields)
 	if err != nil {
 		return nil, ports.WatchAllowance{}, err
 	}
@@ -107,21 +111,12 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
 	}
-	commits, _ := pr["commits"].(map[string]any)
-	nodes, _ := commits["nodes"].([]any)
-	if len(nodes) == 0 {
-		return out
-	}
-	node, _ := nodes[0].(map[string]any)
-	commit, _ := node["commit"].(map[string]any)
-	rollup, _ := commit["statusCheckRollup"].(map[string]any)
-	switch checks, _ := rollup["state"].(string); checks {
-	case "":
-	case "SUCCESS":
+	switch ciSummaryFromGraphQL(pr) {
+	case domain.CIPassing:
 		out.CI = ports.WatchedCIPassed
-	case "FAILURE", "ERROR":
+	case domain.CIFailing:
 		out.CI = ports.WatchedCIFailed
-	default:
+	case domain.CIPending:
 		out.CI = ports.WatchedCIPending
 	}
 	return out
@@ -131,7 +126,12 @@ func watchedThreads(threads map[string]any) ports.WatchedThreads {
 	var out ports.WatchedThreads
 	nodes, _ := threads["nodes"].([]any)
 	total, _ := threads["totalCount"].(float64)
-	out.Partial = int(total) > len(nodes)
+	out.Total, out.Read = int(total), len(nodes)
+	info, _ := threads["pageInfo"].(map[string]any)
+	if hasPrevious, _ := info["hasPreviousPage"].(bool); hasPrevious {
+		out.Before, _ = info["startCursor"].(string)
+	}
+	out.Partial = out.Total != out.Read || out.Before != ""
 	for _, raw := range nodes {
 		thread, _ := raw.(map[string]any)
 		comments, _ := thread["comments"].(map[string]any)

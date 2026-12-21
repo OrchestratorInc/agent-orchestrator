@@ -72,8 +72,12 @@ where they differ. The objective itself is changed only by the user, in the
 orchestrator's settings.
 
 ```
-ao orchestrator set-objective-rules <id> [--rules "<text>"] [--pr-watch on|off] [--morning-brief on|off] [--json]
+ao orchestrator set-objective-rules <id> [--rules "<text>"] [--pr-watch on|off] [--pr-watch-limit <n>|all] [--morning-brief on|off] [--json]
 ```
+
+`--pr-watch-limit` is how many different PRs the orchestrator may watch at once,
+5 by default and at most 50 (`all`). Raise it only when the user asks you to
+watch more or all of their PRs; a new objective starts again at 5.
 
 ---
 

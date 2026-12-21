@@ -55,9 +55,9 @@ func (q *Queries) CountOrchestratorFollowUpAttempt(ctx context.Context, id strin
 const createOrchestratorFollowUp = `-- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, project_id, kind, target_session_id, due_at, match_state, instruction, status, created_by_session_id, created_at, closed_at, fired_report_id, target_kind, match_event, fire_mode, related_ref, attempts, max_attempts, pr_seen, outcome
 `
 
@@ -76,6 +76,7 @@ type CreateOrchestratorFollowUpParams struct {
 	FireMode           string
 	RelatedRef         string
 	MaxAttempts        int64
+	PRSeen             string
 }
 
 func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrchestratorFollowUpParams) (OrchestratorFollowUp, error) {
@@ -94,6 +95,7 @@ func (q *Queries) CreateOrchestratorFollowUp(ctx context.Context, arg CreateOrch
 		arg.FireMode,
 		arg.RelatedRef,
 		arg.MaxAttempts,
+		arg.PRSeen,
 	)
 	var i OrchestratorFollowUp
 	err := row.Scan(

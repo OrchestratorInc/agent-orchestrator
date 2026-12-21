@@ -232,3 +232,10 @@ func stateMatches(match string, state ReportState) bool {
 	}
 	return state == ReportBlocked && (match == string(ReportNeedsInput) || match == string(ReportStuck))
 }
+
+// ErrDuplicatePRWatch, ErrPRWatchLimit and ErrOrchestratorPRWatchLimit distinguish admission conflicts.
+var (
+	ErrDuplicatePRWatch         = errors.New("this project already watches the PR for that event")
+	ErrPRWatchLimit             = errors.New("too many watched PRs")
+	ErrOrchestratorPRWatchLimit = errors.New("the orchestrator watches as many PRs as its limit allows")
+)

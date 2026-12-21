@@ -47,6 +47,9 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
 	svc := &Service{store: st, manager: c}
 	sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "qa-1", ProjectID: "qa", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV1 })
+	svc.greetReturningOrchestrator(t.Context(), sess)
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
 	seen := map[string]bool{}
 	for i := 0; i < 3; i++ {
 		if i == 0 {
@@ -75,5 +78,21 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 	case <-c.notes:
 		t.Fatal("paused bot greeted")
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestOrchestratorGreetingStatesPRWatchLimit(t *testing.T) {
+	project := domain.ProjectRecord{DisplayName: "qa"}
+	project.Config.Identity = &domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test my PRs.", PRWatch: true, SetUp: true}
+	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "up to 5 PRs at a time") || !strings.Contains(got, "watch more or all of their PRs") {
+		t.Fatalf("greeting should state the default limit:\n%s", got)
+	}
+	project.Config.Identity.PRWatchLimit = domain.MaxWatchedPRs
+	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "up to 50 PRs at a time") {
+		t.Fatalf("greeting should state the raised limit:\n%s", got)
+	}
+	project.Config.Identity.PRWatch = false
+	if got := orchestratorGreetingPrompt(project); strings.Contains(got, "PRs at a time") {
+		t.Fatalf("an orchestrator without PR watch should not mention a limit:\n%s", got)
 	}
 }

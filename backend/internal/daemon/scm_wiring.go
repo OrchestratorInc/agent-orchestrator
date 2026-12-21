@@ -63,7 +63,7 @@ func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.M
 		return observer.Start(ctx)
 	}
 	watchDone := watcher.Start(ctx)
-	prWatch.watching(true)
+	prWatch.watching(watcher.Baseline)
 	pollDone := observer.Start(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -81,7 +81,7 @@ type prWatchWiring struct {
 	enabled func(context.Context) bool
 	matched func()
 	// watching is told that watched PRs are looked at from now on.
-	watching func(bool)
+	watching func(func(context.Context, domain.PRWatchRef) (string, error))
 }
 
 func newGitHubSCMProvider(logger *slog.Logger) (*scmgithub.Provider, error) {

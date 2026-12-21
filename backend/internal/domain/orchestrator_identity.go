@@ -52,6 +52,9 @@ type OrchestratorIdentity struct {
 	ObjectiveRules string `json:"objectiveRules,omitempty"`
 	// PRWatch attaches the PR watch tool. Only an orchestrator whose objective needs it has it.
 	PRWatch bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs this orchestrator may watch at once. Zero means DefaultPRWatchLimit; only
+	// the user's ask raises it, up to MaxWatchedPRs.
+	PRWatchLimit int `json:"prWatchLimit,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
 	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
@@ -102,6 +105,9 @@ func (i OrchestratorIdentity) Validate() error {
 	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
 		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
+	if i.PRWatchLimit < 0 || i.PRWatchLimit > MaxWatchedPRs {
+		return errors.Errorf("PR watch limit must be between 1 and %d", MaxWatchedPRs)
+	}
 	if len(i.ObjectiveRules) > MaxOrchestratorObjectiveRules {
 		return errors.Errorf("orchestrator objective rules must be %d KB or less", MaxOrchestratorObjectiveRules>>10)
 	}
@@ -114,7 +120,15 @@ func (i *OrchestratorIdentity) SetObjective(objective string) {
 		return
 	}
 	i.Objective = objective
-	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch = "", "", false
+	i.ObjectiveTemplate, i.ObjectiveRules, i.PRWatch, i.PRWatchLimit = "", "", false, 0
+}
+
+// PRWatchMax is how many different PRs the orchestrator may watch at once.
+func (i OrchestratorIdentity) PRWatchMax() int {
+	if i.PRWatchLimit <= 0 {
+		return DefaultPRWatchLimit
+	}
+	return min(i.PRWatchLimit, MaxWatchedPRs)
 }
 
 // ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md for a V1 orchestrator.

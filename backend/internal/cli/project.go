@@ -201,6 +201,7 @@ type orchestratorIdentity struct {
 	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
 	ObjectiveRules    string `json:"objectiveRules,omitempty"`
 	PRWatch           bool   `json:"prWatch,omitempty"`
+	PRWatchLimit      int    `json:"prWatchLimit,omitempty"`
 	SetUp             bool   `json:"setUp,omitempty"`
 	V2Marked          bool   `json:"v2Marked,omitempty"`
 }

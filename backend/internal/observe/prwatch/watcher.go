@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,7 +38,7 @@ const (
 // Provider reads watched pull requests.
 type Provider interface {
 	FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error)
-	FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef) (ports.WatchedPRThreads, ports.WatchAllowance, error)
+	FetchWatchedThreads(ctx context.Context, refs []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error)
 }
 
 // Store keeps PR watches.
@@ -62,8 +63,10 @@ type Deps struct {
 	Logger  *slog.Logger
 }
 
-// Watcher looks at watched PRs. Only its own goroutine touches its state.
+// Watcher looks at watched PRs. Creation and polling share one request budget.
 type Watcher struct {
+	mu          sync.Mutex
+	limit       int
 	d           Deps
 	wake        chan struct{}
 	lookedAt    map[string]time.Time
@@ -133,10 +136,43 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
+// Baseline snapshots change-sensitive fields before a watch is accepted.
+func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.d.Now().UTC()
+	if !w.allowed(ctx, now, 1) {
+		return "", errors.New("PR watching is temporarily paused")
+	}
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
+	prs, allowance, err := w.d.Provider.FetchWatchedPRs(ctx, []domain.PRWatchRef{ref})
+	if err != nil {
+		w.pause(err, now)
+		return "", err
+	}
+	w.count(allowance, now)
+	pr := prs[ref.Key()]
+	if pr.Read != ports.WatchedPRFound || pr.HeadSHA == "" {
+		return "", errors.New("GitHub did not return the PR head")
+	}
+	data, err := json.Marshal(seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID})
+	return string(data), err
+}
+
+func (w *Watcher) allowed(ctx context.Context, now time.Time, cost int) bool {
+	if now.Sub(w.spentSince) >= time.Hour {
+		w.spent, w.spentSince = 0, now
+	}
+	return ctx.Err() == nil && !now.Before(w.pausedUntil) && (w.limit == 0 || w.spent+cost <= w.limit/budgetShare) && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+}
+
 // Pass looks at the PRs whose turn it is, at most one batch of them.
 func (w *Watcher) Pass(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	now := w.d.Now().UTC()
-	if now.Before(w.pausedUntil) || (w.d.Enabled != nil && !w.d.Enabled(ctx)) || (w.d.WorkersLimited != nil && w.d.WorkersLimited()) {
+	if !w.allowed(ctx, now, 1) {
 		return nil
 	}
 	open, err := w.d.Store.ListOpenPRWatches(ctx)
@@ -163,7 +199,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		w.lookedAt[ref.Key()] = now
 	}
 
-	threads, err := w.threads(ctx, batch, prs, allowance, now)
+	threads, err := w.threads(ctx, batch, prs, now)
 	errs := []error{err}
 	matched := false
 	for _, t := range batch {
@@ -215,7 +251,7 @@ func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) [
 
 // threads reads the review threads the addressed watches of batch need now, or none when the allowance is better kept for
 // workers; a PR left out is tried again on its next look.
-func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, allowance ports.WatchAllowance, now time.Time) (ports.WatchedPRThreads, error) {
+func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, now time.Time) (ports.WatchedPRThreads, error) {
 	var refs []domain.PRWatchRef
 	for _, t := range batch {
 		pr := prs[t.ref.Key()]
@@ -229,28 +265,49 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 			}
 		}
 	}
-	if allowance.Limit > 0 && allowance.Remaining < allowance.Limit/2 {
-		w.pausedUntil = now.Add(Backoff)
-		w.d.Logger.Info("pr watch: slowed down to leave GitHub's allowance to workers", "remaining", allowance.Remaining, "limit", allowance.Limit)
+	if len(refs) == 0 || !w.allowed(ctx, now, len(refs)) {
 		return nil, nil
 	}
-	if len(refs) == 0 || (allowance.Limit > 0 && w.spent+len(refs) > allowance.Limit/budgetShare) {
-		return nil, nil
-	}
-	threads, after, err := w.d.Provider.FetchWatchedThreads(ctx, refs)
+	threads, after, err := w.d.Provider.FetchWatchedThreads(ctx, refs, "")
 	if err != nil {
 		w.pause(err, now)
 		return nil, err
 	}
 	w.count(after, now)
+	for _, ref := range refs {
+		t := threads[ref.Key()]
+		for t.Before != "" && t.Read < t.Total && w.allowed(ctx, now, 1) {
+			pages, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, t.Before)
+			if err != nil {
+				w.pause(err, now)
+				return threads, err
+			}
+			w.count(cost, now)
+			page := pages[ref.Key()]
+			if page.Read == 0 || page.Total != t.Total || page.Before == t.Before {
+				break
+			}
+			t.Mine += page.Mine
+			t.Resolved += page.Resolved
+			t.Replied += page.Replied
+			t.Outdated += page.Outdated
+			t.Read += page.Read
+			t.Before = page.Before
+			t.Partial = t.Before != "" || t.Read != t.Total
+			threads[ref.Key()] = t
+		}
+	}
 	return threads, nil
 }
 
 func (w *Watcher) count(allowance ports.WatchAllowance, now time.Time) {
-	if now.Sub(w.spentSince) >= time.Hour {
-		w.spent, w.spentSince = 0, now
+	w.spent += max(1, allowance.Cost)
+	if allowance.Limit > 0 {
+		w.limit = allowance.Limit
+		if allowance.Remaining < allowance.Limit/2 {
+			w.pausedUntil = now.Add(Backoff)
+		}
 	}
-	w.spent += allowance.Cost
 }
 
 // pause stops watching, and only watching, after a failed request.
@@ -299,7 +356,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 	}
 	// A request that was withdrawn and made again counts as new, so its absence is stored too.
 	f.seen.Looked, f.seen.ReviewRequest = true, pr.ReviewRequestID
-	if threadsRead {
+	if threadsRead && !threads.Partial {
 		f.seen.ThreadsFor, f.seen.ThreadsAt = pr.UpdatedAt, now
 	}
 	return false, w.save(ctx, f, before)

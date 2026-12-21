@@ -23,7 +23,7 @@ var orchestratorObjectiveTemplateRules = map[string]string{
 - Report each PR as passed or failed. For a failure give the exact steps, what happened, what should have happened, and the recording.
 - Say plainly when something could not be tested and why. Never call a PR passed because its unit tests or CI passed.
 - Report problems; change the PR's code only when the user asks for the fix.
-- Watch only open PRs authored by the user in your repos. Set "new_commits" on every one as you find it, even if QA passed. While it remains open, renew the watch after each change and test the new version, starting with any previously failed steps. Tell the user if any PR could not be watched.
+- Watch only open PRs authored by the user in your repos. Set "new_commits" on each as you find it, even if QA passed, up to your PR watch limit; when more are open, tell the user the limit and which you watch, and ask whether to watch the rest. While it remains open, renew the watch after each change and test the new version, starting with any previously failed steps. Tell the user if any PR could not be watched.
 - Use test accounts and test data only, never production.`,
 
 	"security-engineer": `- Look at the user's open PRs and what was merged since your last check each morning, and whenever the user asks.
@@ -107,7 +107,11 @@ func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now
 		return
 	}
 	if !*brief {
+		before := len(cfg.Routines)
 		cfg.Routines = slices.DeleteFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged && r.DeliversDigest })
+		if before > 0 && len(cfg.Routines) == 0 && cfg.Identity != nil && cfg.Identity.SetUp && cfg.Identity.ObjectiveTemplate == "" {
+			cfg.SeedObjectiveRoutines("", now)
+		}
 		return
 	}
 	for _, r := range cfg.Routines {

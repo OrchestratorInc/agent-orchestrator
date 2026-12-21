@@ -23,6 +23,9 @@ const (
 // MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
 const MaxWatchedPRs = 50
 
+// DefaultPRWatchLimit is how many different PRs one orchestrator watches at once until the user asks for more.
+const DefaultPRWatchLimit = 5
+
 // ValidPRWatchEvent reports a PR event a watch can wait for.
 func ValidPRWatchEvent(e FollowUpEvent) bool {
 	switch e {

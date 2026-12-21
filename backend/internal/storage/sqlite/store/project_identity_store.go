@@ -217,7 +217,7 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		}
 		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
 		updated = rows > 0
-		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch) {
+		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
 			return err
 		}
 		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))

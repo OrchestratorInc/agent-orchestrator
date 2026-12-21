@@ -72,6 +72,11 @@ func TestObjectiveCustomSchedule(t *testing.T) {
 	if len(cfg.Routines) != 1 || !cfg.Routines[0].DeliversDigest {
 		t.Fatal(cfg.Routines)
 	}
+	cfg.UpdateObjectiveRoutines(false, new(false), now)
+	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != weeklyProgressName {
+		t.Fatal(cfg.Routines)
+	}
+	cfg.UpdateObjectiveRoutines(false, new(true), now)
 	cfg.UpdateObjectiveRoutines(true, nil, now)
 	if len(cfg.Routines) != 1 || cfg.Routines[0].Name != weeklyProgressName {
 		t.Fatal(cfg.Routines)

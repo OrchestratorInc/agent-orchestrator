@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 //go:embed prompt_v2.md
@@ -47,9 +49,15 @@ func objectiveV2Prompt(cfg systemPromptConfig) string {
 	save := strings.ReplaceAll("`ao orchestrator set-objective-rules %s --rules \"<text>\"`", "%s", cfg.Project.ID)
 	limits := "They never allow more than the user's rules, the approval policy or Publishing Scope do; where they differ, follow those."
 	watch := ""
+	prWatchLimit := cfg.PRWatchLimit
+	if prWatchLimit <= 0 {
+		prWatchLimit = domain.DefaultPRWatchLimit
+	}
 	if cfg.PRWatch {
 		watch = "\n\n### PR Watch\n\n" +
 			"Enabling PR Watch subscribes to nothing by itself. Select only open GitHub PRs matching the scope and trigger in your objective rules or explicitly requested by the user. For each match, check for an existing watch first, then use `ao follow-up watch --pr owner/repo#N --state <event> <instruction>` with the next action. Skip unrelated PRs and recheck relevance when woken. A watch on a GitHub pull request wakes you when the user's review comments on it were all answered or their review was requested again, their review was requested, new commits came, CI finished, or it was merged or closed. " +
+			fmt.Sprintf("You may watch at most %d different PRs at a time. Tell the user this limit when you first explain which PRs you watch, and whenever a PR you would watch does not fit: say which PRs you watch and ask whether to swap one or watch more. "+
+				"Only when the user asks you to watch more PRs or all of their PRs, raise the limit with `ao orchestrator set-objective-rules %s --pr-watch-limit <number>` (or `all`, up to %d), then watch them. Never raise it on your own. ", prWatchLimit, cfg.Project.ID, domain.MaxWatchedPRs) +
 			"It fires once, usually within 5 to 15 minutes; set it again to keep watching. Use it instead of a timer or a routine that checks one PR, and rely on worker reports for your workers' PRs unless your objective explicitly requires a watch on them. The commands are in commands/follow-up.md."
 	}
 	if rules != "" {
@@ -63,7 +71,7 @@ func objectiveV2Prompt(cfg systemPromptConfig) string {
 		"Write 3 to 7 short rules that cover: what you look at and when, what you do yourself, what you ask the user first, what you tell the user and when you stay quiet, and what you never do. " +
 		"Make each one specific to this objective and your repos, so that you could check whether you followed it. Use your tools in them: workers, follow-ups, routines. " +
 		"Save the whole text with " + save + ", then show the user the rules in a few plain lines and ask what they would change. They apply at once; do not wait for the answer. " + limits + "\n\n" +
-		"When saving, include `--morning-brief on` only if a daily check and summary serves this objective. This replaces the default weekly progress check. Otherwise use `--morning-brief off` and keep the weekly check. Describe what to check on each run in the rules. Preserve user schedules. Decide whether this objective needs PR watch, which wakes you when a pull request you are following gets replies, commits, CI results or is merged or closed. " +
+		"When saving, include `--morning-brief on` only if a daily check and summary serves this objective. This replaces the default weekly progress check. Otherwise use `--morning-brief off` and check the saved routine list before describing the schedule. Describe what to check on each run in the rules. Preserve user schedules. Decide whether this objective needs PR watch, which wakes you when a pull request you are following gets replies, commits, CI results or is merged or closed. " +
 		"Specify which repos and PRs qualify, when to start watching, the event and the next action. Only when your rules have you come back to the same PR, add `--pr-watch on` to that command; otherwise add `--pr-watch off`.\n\n" +
 		"Examples from other orchestrators:\n" +
 		"- Reviews PRs: \"Post a review on GitHub only after the user agrees to it. Once it is posted, watch the PR and review it again when the author has answered.\"\n" +

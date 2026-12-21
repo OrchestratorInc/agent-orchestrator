@@ -56,6 +56,7 @@ type fakeProvider struct {
 	err         error
 	batches     [][]domain.PRWatchRef
 	threadReads int
+	earlier     ports.WatchedPRThreads
 }
 
 func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef) (ports.WatchedPRs, ports.WatchAllowance, error) {
@@ -63,8 +64,11 @@ func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchR
 	return p.prs, p.allowance, p.err
 }
 
-func (p *fakeProvider) FetchWatchedThreads(context.Context, []domain.PRWatchRef) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatchRef, before string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
 	p.threadReads++
+	if before != "" {
+		return p.earlier, p.allowance, nil
+	}
 	return p.threads, p.allowance, nil
 }
 
@@ -236,4 +240,47 @@ func TestWatchingGivesWayToWorkers(t *testing.T) {
 			t.Fatal("read threads past its share of the allowance")
 		}
 	})
+}
+
+func TestPRWatchCreationBaseline(t *testing.T) {
+	ref, _ := domain.ParsePRWatchRef("acme/web#1")
+	for _, event := range []domain.FollowUpEvent{domain.PRWatchNewCommits, domain.PRWatchAddressed} {
+		f := newFixture(t)
+		f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "old", ReviewRequestID: "old"}
+		baseline, err := f.watcher.Baseline(t.Context(), ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.watch("w", ref.Key(), event)
+		f.store.find("w").PRSeen = baseline
+		f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "new", ReviewRequestID: "new"}
+		f.pass(time.Minute)
+		if f.matched != 1 {
+			t.Fatalf("%s missed change before first poll", event)
+		}
+	}
+}
+
+func TestPRWatchBudgetAndPagination(t *testing.T) {
+	const key = "acme/web#1"
+	f := newFixture(t)
+	f.watch("w", key, domain.PRWatchAddressed)
+	f.provider.prs[key] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
+	f.provider.earlier = ports.WatchedPRThreads{key: {Read: 1, Total: 101, Mine: 1, Replied: 1}}
+	f.provider.allowance.Limit = 20
+	f.pass(0)
+	f.pass(Interval)
+	ref, _ := domain.ParsePRWatchRef(key)
+	if _, err := f.watcher.Baseline(t.Context(), ref); err == nil {
+		t.Fatal("accepted baseline beyond budget")
+	}
+	if len(f.provider.batches) != 1 || f.provider.threadReads != 1 || f.matched != 0 {
+		t.Fatal("budget exceeded or partial result matched")
+	}
+	f.provider.allowance.Limit = 5000
+	f.pass(time.Hour - Interval)
+	if f.matched != 1 || !strings.Contains(f.store.find("w").Outcome, "1 replied to") {
+		t.Fatal(f.store.find("w"))
+	}
 }

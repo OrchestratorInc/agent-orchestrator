@@ -11625,6 +11625,7 @@ export interface components {
             objectiveRules?: string;
             objectiveTemplate?: string;
             prWatch?: boolean;
+            prWatchLimit?: number;
             setUp?: boolean;
             v2Marked?: boolean;
         };
@@ -11637,6 +11638,7 @@ export interface components {
             objectiveRules?: string;
             orchestratorId?: string;
             prWatch?: boolean;
+            prWatchLimit?: number;
             setUp: boolean;
         };
         OrchestratorNotificationSettings: {
@@ -13251,6 +13253,7 @@ export interface components {
             objective?: null | string;
             objectiveRules?: null | string;
             prWatch?: null | boolean;
+            prWatchLimit?: null | number;
             setUp?: null | boolean;
         };
         SetProjectConfigInput: {
