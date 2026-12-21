@@ -160,10 +160,10 @@ describe("ao://sessions links in the conversation", () => {
 	it("drops a Cloud artifact lookup that finishes after the reader left or tapped another link, and opens nothing on a failed read", () => {
 		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
 		const body = openLink.slice(0, openLink.indexOf("}, ["));
-		expect(body).toContain("const request = ++linkOpenRequest.current;");
-		expect(body).toContain("const current = () => request === linkOpenRequest.current && here();");
+		// useFocusedRequest.test.ts covers the dropping itself, including a blur and a return.
+		expect(body).toContain("const current = beginLinkOpen();");
 		expect(body).toMatch(/\(cause\) => \{\s*if \(!current\(\)\) return;\s*if \(cause instanceof CloudError && \(cause\.status === 404 \|\| cause\.status === 403\)\) openArtifact\(\);\s*else Alert\.alert\("Couldn't open this artifact", cloudErrorMessage\(cause\)\);/);
-		expect(cloudScreenSource.indexOf("const linkOpenStillHere = useStillHere(")).toBeLessThan(cloudScreenSource.indexOf("const openLink = useCallback"));
+		expect(cloudScreenSource).toContain("const beginLinkOpen = useFocusedRequest(sessionId, navigation);");
 	});
 });
 

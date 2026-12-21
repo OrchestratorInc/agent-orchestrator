@@ -26,6 +26,7 @@ import type { ChatConfigOption, ChatImage, ChatResource, MessageFile, TurnSettin
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
+import { useFocusedRequest } from "../useFocusedRequest";
 import { useStillHere } from "../useStillHere";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { useBackendChangeSummary } from "../files/useChangeSummary";
@@ -730,10 +731,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
 	// goes to the browser, or GitHub's app for a GitHub page.
-	const linkOpenRequest = useRef(0);
-	const linkOpenStillHere = useStillHere(sessionId, () => navigation.isFocused?.() !== false);
+	const beginLinkOpen = useFocusedRequest(sessionId, navigation);
 	const openLink = useCallback((url: string) => {
-		const request = ++linkOpenRequest.current;
+		const current = beginLinkOpen();
 		const target = sessionLink(url);
 		if (target) {
 			// A session a shared one names is its organization's too.
@@ -747,8 +747,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				openArtifact();
 				return;
 			}
-			const here = linkOpenStillHere();
-			const current = () => request === linkOpenRequest.current && here();
 			void client.getSession(orgId, artifact.sessionId).then(
 				() => {
 					if (!current()) return;
@@ -764,7 +762,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			return;
 		}
 		void openGitHub(url);
-	}, [client, isShared, linkOpenStillHere, org?.id, orgId, router, sessionId]);
+	}, [beginLinkOpen, client, isShared, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);
