@@ -36,6 +36,7 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 	if preview {
 		dst = io.Discard
 	}
+	var rawBytes int64
 	compress := func(write func(io.Writer) error) error {
 		buf.Reset()
 		zw := gzip.NewWriter(&transcriptWriter{ctx, dst, limits.MaxUploadBytes})
@@ -43,6 +44,7 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 		if err := write(raw); err != nil {
 			return err
 		}
+		rawBytes = limits.MaxBytes - raw.remaining
 		return zw.Close()
 	}
 	var id string
@@ -52,7 +54,7 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 		return err
 	})
 	if !errors.Is(err, nativetransfer.ErrTooLarge) || (rec.Harness != domain.HarnessClaudeCode && rec.Harness != domain.HarnessCodex) {
-		return MoveTranscript{AgentSessionID: id, Gzip: buf.Bytes()}, err
+		return MoveTranscript{AgentSessionID: id, Gzip: buf.Bytes(), rawBytes: rawBytes}, err
 	}
 	f, err := os.CreateTemp(s.dataDir, ".move-transcript-*")
 	if err != nil {
@@ -71,5 +73,5 @@ func (s *Service) packMoveTranscript(ctx context.Context, t cloudTranscripts, re
 	if err != nil {
 		return MoveTranscript{}, err
 	}
-	return MoveTranscript{AgentSessionID: id, Gzip: buf.Bytes(), ImagesOmitted: omitted}, nil
+	return MoveTranscript{AgentSessionID: id, Gzip: buf.Bytes(), rawBytes: rawBytes, ImagesOmitted: omitted}, nil
 }

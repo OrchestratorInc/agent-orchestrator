@@ -278,7 +278,7 @@ func TestMoveTranscriptInfoSaysWhyTheConversationStays(t *testing.T) {
 		c    transcriptCommander
 		want MoveTranscriptInfo
 	}{
-		{transcriptCommander{size: 2048}, MoveTranscriptInfo{Bytes: 2048}},
+		{transcriptCommander{size: 2048, data: strings.Repeat("a", 2048)}, MoveTranscriptInfo{Bytes: 2048}},
 		{transcriptCommander{sizeErr: sessionmanager.ErrCloudTranscriptUnsupported}, MoveTranscriptInfo{Unavailable: "unsupported"}},
 		{transcriptCommander{size: 2048, writeErr: errors.New("read failed")}, MoveTranscriptInfo{Unavailable: "not_found"}},
 		{transcriptCommander{sizeErr: errors.New("missing")}, MoveTranscriptInfo{Unavailable: "not_found"}},
@@ -1284,11 +1284,12 @@ func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
 		{domain.HarnessCodex, `{"type":"response_item","payload":{"type":"message","content":[{"type":"input_image","image_url":"data:image/png;base64,` + old + `"},{"type":"input_text","text":"keep this"},{"type":"input_image","image_url":"data:image/png;base64,` + fresh + `"}]}}`, `{"type":"input_text","text":"[Image omitted during move]"}`, `{"type":"input_image","image_url":"data:image/png;base64,` + old + `"}`},
 	} {
 		t.Run(string(tc.harness), func(t *testing.T) {
-			c := transcriptCommander{size: int64(len(tc.raw)), data: tc.raw, id: "sample"}
+			c := transcriptCommander{size: int64(len(tc.raw)), data: tc.raw, id: "sample", sidecar: "saved output"}
 			svc := transcriptService(c, domain.ActivityExited)
 			svc.dataDir = t.TempDir()
 			rec := domain.SessionRecord{Harness: tc.harness}
-			if info := svc.moveTranscriptInfo(t.Context(), rec, domain.ProjectRecord{}, limits); info.Unavailable != "" || info.ImagesOmitted != 1 {
+			info := svc.moveTranscriptInfo(t.Context(), rec, domain.ProjectRecord{}, limits)
+			if info.Unavailable != "" || info.ImagesOmitted != 1 {
 				t.Fatalf("preview %+v", info)
 			}
 			out, err := svc.packMoveTranscript(t.Context(), c, rec, domain.ProjectRecord{}, limits, false)
@@ -1305,6 +1306,9 @@ func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
 			}
 			if string(got) != strings.Replace(tc.raw, tc.original, tc.marker, 1) {
 				t.Fatal("changed more than the oldest image")
+			}
+			if want := int64(len(got) + len(c.sidecar)); info.Bytes != want {
+				t.Fatalf("preview size = %d, want %d including sidecar", info.Bytes, want)
 			}
 		})
 	}
