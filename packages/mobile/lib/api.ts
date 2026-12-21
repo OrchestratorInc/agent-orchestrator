@@ -1,4 +1,5 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
@@ -708,6 +709,22 @@ export async function getProject(cfg: ServerConfig, id: string): Promise<Project
 	return (data?.project ?? data) as ProjectDetail;
 }
 
+/**
+ * Asks the machine which way it shows its projects (see orchestratorMode.ts),
+ * at most once a minute. Never fails the poll: a machine that cannot answer
+ * keeps the mode it had.
+ */
+async function refreshOrchestratorMode(cfg: ServerConfig): Promise<void> {
+	const hostId = cfg.hostId;
+	if (!hostId || !claimOrchestratorModeRefresh(hostId)) return;
+	try {
+		const settings = await getSettings(cfg);
+		setOrchestratorMode(hostId, settings.orchestratorMode ?? "v1");
+	} catch {
+		releaseOrchestratorModeRefresh(hostId);
+	}
+}
+
 export async function getSessions(cfg: ServerConfig, _projectId?: string, init?: Pick<RequestInit, "signal">): Promise<SessionsResponse> {
 	// The daemon exposes sessions and orchestrators as two lists. Fetch both,
 	// keep worker sessions for the board, and map orchestrators for their screen.
@@ -750,6 +767,7 @@ export async function getSessions(cfg: ServerConfig, _projectId?: string, init?:
 	const [orchRes, projects] = await Promise.all([
 		req(cfg, `${API}/orchestrators`, init),
 		getProjects(cfg, init).catch(() => null),
+		refreshOrchestratorMode(cfg),
 	]);
 	const orchData = await orchRes.json();
 	const nameOf = new Map((projects ?? []).map((p) => [p.id, p.name]));
@@ -1338,7 +1356,13 @@ export type AgentModelCatalog = {
 export type AOSettings = {
 	defaultSessionMode: SessionMode;
 	chatHarnesses: string[];
+	/** Undefined for a machine from before Orchestrator V2. */
+	orchestratorMode?: OrchestratorMode;
+	/** What an orchestrator notifies about, on this machine. Undefined before V2. */
+	orchestratorNotifications?: OrchestratorNotifications;
 };
+
+export type OrchestratorNotifications = { needsYou: boolean; routines: boolean };
 
 export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	const res = await req(cfg, `${API}/settings`);
@@ -1346,6 +1370,10 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	return {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
+		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
+		orchestratorNotifications: data?.orchestratorNotifications && typeof data.orchestratorNotifications === "object"
+			? { needsYou: data.orchestratorNotifications.needsYou !== false, routines: data.orchestratorNotifications.routines === true }
+			: undefined,
 	};
 }
 
@@ -1544,7 +1572,9 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested";
+	| "review_changes_requested"
+	| "turn_finished"
+	| "orchestrator_message";
 
 export type NotificationRecord = {
 	id: string;

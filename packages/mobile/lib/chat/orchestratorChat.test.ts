@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items } from "./orchestratorChat";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
+
+let sequence = 0;
+function message(role: "user" | "assistant", origin: ConversationMessage["origin"], text: string, turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage {
+	sequence += 1;
+	return { kind: "message", id: `m${sequence}`, turnId, sequence, revision: 1, role, origin, text, streaming: false, createdAt: "", ...extra };
+}
+function activity(activityKind: ConversationActivity["activityKind"], detail: ConversationActivity["detail"], turnId?: string, summary = ""): ConversationActivity {
+	sequence += 1;
+	return { kind: "activity", id: `a${sequence}`, turnId, sequence, revision: 1, activityKind, status: "completed", summary, detail, createdAt: "" };
+}
+const tell = (turnId: string, text: string, more?: string) =>
+	activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, ...(more ? { detail: more } : {}) } }, turnId, text);
+const turn = (id: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ id, state: "completed", requestedAt: "", ...extra });
+const ids = (items: ConversationItem[]) => items.map((item) => item.id);
+
+describe("orchestratorMessageOf", () => {
+	it("reads a tell with its detail", () => {
+		expect(orchestratorMessageOf(tell("t", "2.6 is ready.", "One reviewer flagged a slow migration."))).toEqual({
+			kind: "tell", text: "2.6 is ready.", detail: "One reviewer flagged a slow migration.", items: [],
+		});
+	});
+	it("reads a digest's lines", () => {
+		const digest = activity("system", { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "", items: ["#812 merged", " ", "CI is green"] } }, "t");
+		expect(orchestratorMessageOf(digest)).toEqual({ kind: "digest", text: "", items: ["#812 merged", "CI is green"] });
+	});
+	it("falls back to the summary and ignores other activities", () => {
+		expect(orchestratorMessageOf(activity("system", { event: "orchestrator_message" }, "t", "Done."))?.text).toBe("Done.");
+		expect(orchestratorMessageOf(activity("system", { event: "orchestrator_message" }, "t"))).toBeUndefined();
+		expect(orchestratorMessageOf(activity("system", { event: "compaction" }, "t", "x"))).toBeUndefined();
+	});
+});
+
+describe("isDaemonLead", () => {
+	it("is a prompt AO wrote, never the user's or the greeting", () => {
+		expect(isDaemonLead(message("user", "daemon", "Why you woke: …", "t"))).toBe(true);
+		expect(isDaemonLead(message("user", "automation", "Reports since your previous turn", "t"))).toBe(true);
+		expect(isDaemonLead(message("user", "human", "hi", "t"))).toBe(false);
+		expect(isDaemonLead(message("user", "automation", "note", "t", { authoredByUser: true }))).toBe(false);
+		expect(isDaemonLead(message("user", "automation", "hello", "t", { clientMessageId: "orchestrator-greeting:p1" }))).toBe(false);
+		expect(isDaemonLead(message("user", "automation", "CI", "t", { senderLabel: "GitHub" }))).toBe(false);
+		expect(isDaemonLead(message("assistant", "provider", "x", "t"))).toBe(false);
+	});
+});
+
+describe("orchestratorEras", () => {
+	const v2 = activity("system", { event: "orchestrator.v2" });
+	const v1 = activity("system", { event: "orchestrator.v1" });
+	const plain = message("assistant", "provider", "x", "t");
+	it("is the tail's when there is no line", () => {
+		expect(orchestratorEras([plain], true)).toEqual([true]);
+		expect(orchestratorEras([plain], false)).toEqual([false]);
+	});
+	it("switches at each line", () => {
+		expect(orchestratorEras([plain, v2, plain, v1, plain], true)).toEqual([false, true, true, false, false]);
+		expect(orchestratorEras([plain, v1, plain], false)).toEqual([true, false, false]);
+	});
+});
+
+describe("orchestratorV2Items", () => {
+	it("shows the user's turn whole and of a wake only its tell", () => {
+		const ask = message("user", "human", "Ship 2.6", "t1");
+		const working = activity("command", { command: "ao spawn" }, "t1");
+		const reply = message("assistant", "provider", "On it.", "t1");
+		const wake = message("user", "daemon", "Why you woke: worker done", "t2");
+		const wakeWork = activity("command", { command: "ao session get" }, "t2");
+		const wakeReply = message("assistant", "provider", "2.6 is ready.", "t2");
+		const told = tell("t2", "2.6 is ready.");
+		const items = [ask, working, reply, wake, wakeWork, wakeReply, told];
+		expect(ids(orchestratorV2Items(items, [turn("t1"), turn("t2")]))).toEqual(ids([ask, working, reply, told]));
+	});
+	it("hides a running wake entirely until it tells", () => {
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const work = activity("command", { command: "ao status" }, "t1");
+		expect(orchestratorV2Items([wake, work], [turn("t1", { state: "running" })])).toEqual([]);
+	});
+	it("keeps a wake whole when it waits on the user or failed on their account", () => {
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const approval = activity("approval", { command: "rm" }, "t1");
+		expect(ids(orchestratorV2Items([wake, approval], [turn("t1")]))).toEqual(ids([approval]));
+		const limited = message("user", "daemon", "Why you woke", "t2");
+		const failure = activity("error", { text: "limit" }, "t2");
+		expect(ids(orchestratorV2Items([limited, failure], [turn("t2", { state: "failed", usageLimit: { autoResume: false } as never })]))).toEqual(ids([failure]));
+	});
+	it("drops prompts AO delivered on the user's side but keeps the user's own automation", () => {
+		const report = message("user", "automation", "<ao-worker-reports>…</ao-worker-reports>", "t1");
+		const note = message("user", "automation", "Fix this button", "t1", { authoredByUser: true });
+		const reply = message("assistant", "provider", "Will do.", "t1");
+		expect(ids(orchestratorV2Items([report, note, reply], [turn("t1")]))).toEqual(ids([note, reply]));
+	});
+	it("leaves the project stretch before the switch as it was", () => {
+		const oldReport = message("user", "automation", "Reports since your previous turn", "t0");
+		const oldReply = message("assistant", "provider", "Noted.", "t0");
+		const reset = activity("system", { event: "context.reset" });
+		const marker = activity("system", { event: "orchestrator.v2" });
+		const wake = message("user", "daemon", "Why you woke", "t1");
+		const told = tell("t1", "Done.");
+		expect(ids(orchestratorV2Items([oldReport, oldReply, reset, marker, wake, told], [turn("t0"), turn("t1")]))).toEqual(ids([oldReport, oldReply, marker, told]));
+	});
+	it("keeps the greeting turn's hello", () => {
+		const greeting = message("user", "automation", "Say hello", "t1", { clientMessageId: "orchestrator-greeting:p1" });
+		const hello = message("assistant", "provider", "Hi, I'm PR Reviewer.", "t1");
+		expect(ids(orchestratorV2Items([greeting, hello], [turn("t1")]))).toEqual(ids([hello]));
+	});
+});
+
+describe("isBareOrchestratorTurn", () => {
+	it("is a turn of orchestrator messages only", () => {
+		expect(isBareOrchestratorTurn([tell("t", "x")])).toBe(true);
+		expect(isBareOrchestratorTurn([tell("t", "x"), message("user", "human", "y", "t")])).toBe(false);
+		expect(isBareOrchestratorTurn([])).toBe(false);
+	});
+});

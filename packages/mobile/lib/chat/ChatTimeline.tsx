@@ -40,6 +40,9 @@ import { TurnPlan } from "./TurnPlan";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
+import { OrchestratorEraMarker, OrchestratorMessageRow } from "./OrchestratorMessage";
+import { useOrchestratorChat } from "./orchestratorChatContext";
+import { isBareOrchestratorTurn, orchestratorEraMarker, orchestratorMessageOf, orchestratorV2Items } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -584,12 +587,14 @@ function Timeline({
 	const anchor = sendAnchor?.conversationId === snapshot.conversationId ? sendAnchor : undefined;
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
+	const orchestrator = useOrchestratorChat();
 	const items = useMemo(() => {
-		const readable = readableConversationItems(snapshot, sentTurnId);
+		const all = readableConversationItems(snapshot, sentTurnId);
+		const readable = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns) : all;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.v2, sentTurnId, snapshot]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -1306,6 +1311,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			{renderRows(items.slice(leading))}
 		</View>;
 	}
+	// An orchestrator's wake shows only what it told the user: no status row, no actions.
+	if (isBareOrchestratorTurn(items)) return <View style={roomStyleFor(true)}>{renderRows(items)}</View>;
 	const partition = partitionTurnItems(items, group.turn);
 	// A stretch a later steer cut off is not where the turn ends: its actions,
 	// diff and plan draw once, under the last stretch.
@@ -1468,6 +1475,9 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return <ProviderSwitchMarker activity={item} />;
 	}
+	if (orchestratorMessageOf(item)) return <OrchestratorMessageRow activity={item} />;
+	const era = orchestratorEraMarker(item);
+	if (era) return <OrchestratorEraMarker era={era} />;
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
 		const detail = item.detail;
 		const text = detail.text || item.summary;

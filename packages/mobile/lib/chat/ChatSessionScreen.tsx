@@ -104,6 +104,8 @@ import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
+import { OrchestratorChatContext } from "./orchestratorChatContext";
+import { useOrchestratorMode } from "../orchestratorMode";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
 
@@ -176,6 +178,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
+	// A V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorMode = useOrchestratorMode(currentHostId);
+	const orchestratorChat = useMemo(() => ({ v2: "projectName" in session && orchestratorMode === "v2" }), [session, orchestratorMode]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
@@ -1305,6 +1310,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// and the composer rides them by a transform (FloatingComposerLayout).
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
+		<OrchestratorChatContext.Provider value={orchestratorChat}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
 		    A drag down the conversation that reaches the keyboard moves it with
@@ -1495,6 +1501,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			</View>
 			</>}
 		/>
+		</OrchestratorChatContext.Provider>
 		</ScreenActiveContext.Provider>
 	);
 }
