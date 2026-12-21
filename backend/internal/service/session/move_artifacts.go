@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -258,28 +260,32 @@ func sameContent(ctx context.Context, from, to *os.Root, name string) error {
 	return nil
 }
 
-// copyMovedArtifact is for a disk without hard links. It creates the file under
-// its own name, since a rename could replace one the agent made meanwhile. What
-// a crash leaves half written differs from the download, so it counts as missing.
+// copyMovedArtifact is for a disk without hard links. The copy is made under a
+// private name that no artifact list shows, and takes its own once it is whole,
+// never from a file the agent made meanwhile.
 func copyMovedArtifact(ctx context.Context, from, to *os.Root, name string) error {
 	source, err := from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	output, err := to.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	part := filepath.Join(filepath.Dir(name), "._ao-part-"+rand.Text())
+	output, err := to.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(output, contextReader{ctx, source})
-	if err := errors.Join(err, output.Close()); err != nil {
-		_ = to.Remove(name)
-		return err
+	err = errors.Join(err, output.Close())
+	if err == nil {
+		if info, statErr := source.Stat(); statErr == nil {
+			_ = to.Chtimes(part, info.ModTime(), info.ModTime())
+		}
+		err = fspath.RenameNoReplace(filepath.Join(to.Name(), part), filepath.Join(to.Name(), name))
 	}
-	if info, statErr := source.Stat(); statErr == nil {
-		_ = to.Chtimes(name, info.ModTime(), info.ModTime())
+	if err != nil {
+		_ = to.Remove(part)
 	}
-	return nil
+	return err
 }
 
 // contextReader stops a copy once its context is done.
