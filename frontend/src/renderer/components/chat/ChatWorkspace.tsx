@@ -1615,6 +1615,7 @@ function ChatWorkspaceContent({
 		const result = writeChatQueuedEdit(draftScope, edit, expectedRevision, undefined,
 			previous?.expectedRevision === expectedRevision ? previous?.written : undefined);
 		setQueueDraftError(result.ok ? undefined : "chat.draft.queueSaveLocalFailed");
+		setChatDraftBoundary(draftScope.sessionId, "queued-edit", result.ok ? undefined : "persistence-failed");
 		if (result.ok) {
 			const retired = queueEditRef.current;
 			unprovenQueueWrite.current = undefined;
@@ -10537,7 +10538,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:pointer-events-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
@@ -10549,7 +10550,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 				// The `/` and `@` menus open where the heading stands, so it steps aside for them.
 				// Anchored on the composer box alone: a group-has variant would restyle the app
 				// on every DOM change (style-invalidation.test.ts).
-				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
+				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
 			</Heading>

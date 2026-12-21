@@ -323,7 +323,7 @@ describe("ChatWorkspace prompt suggestions", () => {
 		await userEvent.click(editor);
 		fireEvent.keyDown(editor, { key: "Tab", code: "Tab" });
 		await waitFor(() => expect(editor).toHaveTextContent(promptSuggestion.text));
-		expect(readChatSessionDraft(snapshot.sessionId).composer.text).toBe(promptSuggestion.text);
+		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.text).toBe(promptSuggestion.text));
 		expect(onSend).not.toHaveBeenCalled();
 	});
 

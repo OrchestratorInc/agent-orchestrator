@@ -4316,7 +4316,12 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	border-radius: var(--radius-chat-composer);
 	background: var(--composer-bg);
 	box-shadow: none;
+	contain: style;
 	transition: box-shadow var(--duration-slow) var(--ease-out);
+}
+
+.cursor-chat-composer [contenteditable="true"] {
+	contain: layout style;
 }
 
 /* With a tray tucked under it, a hairline edge keeps the composer the layer on top. */
