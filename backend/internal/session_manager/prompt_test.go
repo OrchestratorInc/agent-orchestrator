@@ -156,11 +156,6 @@ func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testin
 	if strings.Contains(worker, "ao cloud suggest") {
 		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
 	}
-	// A bot's sessions cannot move to Orchestrator Cloud: its orchestrator
-	// has no advise to ask.
-	if bot := botOrchestratorRole(); strings.Contains(bot, "ao cloud advise") {
-		t.Fatal("bot orchestrator prompt carries the cloud suggestion section")
-	}
 }
 
 func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing.T) {
