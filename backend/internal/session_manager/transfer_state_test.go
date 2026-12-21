@@ -756,6 +756,7 @@ func TestTransferCarriesARenamedRepositoryUnderBothNames(t *testing.T) {
 		{"git@github.com:Untrivial-ai/agent-orchestrator.git", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
 		{"https://github.com/OrchestratorInc/agent-orchestrator", nil, [2]string{sent.RepoKey, sent.CurrentRepoKey}, nil},
 		{"git@github.com:Untrivial-ai/agent-orchestrator.git", rename, [2]string{"github.com/orchestratorinc/agent-orchestrator"}, nil},
+		{"https://github.com/OrchestratorInc/agent-orchestrator", rename, [2]string{"github.com/untrivial-ai/agent-orchestrator"}, nil},
 		{"https://github.com/acme/web.git", rename, [2]string{sent.RepoKey, sent.CurrentRepoKey}, ErrTransferRepoMismatch},
 	} {
 		id := "web" + string(rune('a'+i))

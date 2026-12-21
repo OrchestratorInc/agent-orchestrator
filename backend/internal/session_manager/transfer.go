@@ -840,7 +840,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	}
 	renames, _ := m.store.ListRepositoryRenames(ctx)
 	key := domain.TransferRepoKey(project.RepoOriginURL)
-	if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey}) {
+	if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey, domain.CurrentRepoKey(t.RepoKey, renames)}) {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {
