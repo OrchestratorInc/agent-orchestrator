@@ -2655,31 +2655,27 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
  * The Orchestrators list's only row while it is empty: a plain row with a plus
  * where an orchestrator's avatar sits, so its label lines up with the names
  * that follow. The project it starts for is in the tooltip and the
- * accessible name, and on the second line when Detailed.
+ * accessible name, and on the second line.
  */
 function OrchestratorStarterRow({
 	project,
-	detailed,
 	onCreate,
 }: {
 	project: WorkspaceSummary;
-	detailed: boolean;
 	onCreate: () => void;
 }) {
 	const { t } = useTranslation();
 	const label = t("shell.newOrchestratorFor", { name: project.name });
 	return (
-		<div className={cn("group/orch-starter relative flex items-center", detailed ? "h-12" : "h-8")} data-orchestrator-starter={project.id}>
+		<div className="group/orch-starter relative flex h-12 items-center" data-orchestrator-starter={project.id}>
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
 						aria-label={label}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-							detailed && DETAILED_ROW_REACH_CLASS,
-							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
-							detailed ? "pl-2.5" : "pl-1.5",
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2.5 pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							DETAILED_ROW_REACH_CLASS,
 						)}
 						data-telemetry-id="sidebar.orchestrator_starter"
 						onClick={onCreate}
@@ -2687,12 +2683,12 @@ function OrchestratorStarterRow({
 					>
 						<NavRowHighlight active={false} />
 						{/* A plain plus in the avatar's slot. */}
-						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+						<span aria-hidden="true" className="relative z-[1] grid shrink-0 place-items-center size-7">
 							<Plus className="size-icon-md" />
 						</span>
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
 							<span className="truncate">{t("shell.newOrchestrator")}</span>
-							{detailed ? <span className="truncate text-caption text-passive">{project.name}</span> : null}
+							<span className="truncate text-caption text-passive">{project.name}</span>
 						</span>
 					</Pressable>
 				</TooltipTrigger>
@@ -2735,9 +2731,7 @@ function OrchestratorsSection({
 	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
-	const density = useSidebarViewStore((state) => state.orchestratorDensity);
 	const sort = useSidebarViewStore((state) => state.orchestratorSort);
-	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const [openOnMount, setOpenOnMount] = useState<string | null>(null);
@@ -2826,10 +2820,6 @@ function OrchestratorsSection({
 		setListDragging(false);
 		setDropTransitionDisabledId(null);
 	}, [clearDropTransitionFrame]);
-	const densityLabel: Record<SidebarDensity, string> = {
-		compact: t("shell.densityCompact"),
-		detailed: t("shell.densityDetailed"),
-	};
 	const sortLabel: Record<SidebarOrchestratorSort, string> = {
 		recent: t("shell.sortRecent"),
 		name: t("shell.sortName"),
@@ -2920,13 +2910,6 @@ function OrchestratorsSection({
 								<DropdownMenuSeparator />
 							</>
 						)}
-						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
-							{(["compact", "detailed"] as const).map((value) => (
-								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
-									{densityLabel[value]}
-								</DropdownMenuSegment>
-							))}
-						</DropdownMenuSegmentedRow>
 						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={handleSortChange} value={sort}>
 							{(["recent", "name", "manual"] as const).map((value) => (
 								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
@@ -2952,11 +2935,9 @@ function OrchestratorsSection({
 					sensors={sensors}
 				>
 					<SortableContext items={listedIds} strategy={verticalListSortingStrategy}>
-						{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
-						<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+						<div className="flex flex-col gap-1.5">
 							{starter ? (
 								<OrchestratorStarterRow
-									detailed={density === "detailed"}
 									onCreate={() => {
 										addOrchestrator(starter.id, projectIds);
 										setOpenOnMount(starter.id);
@@ -2971,7 +2952,6 @@ function OrchestratorsSection({
 										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
 										avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
 										consumeDragClick={dragClickGuard.consumeClick}
-										detailed={density === "detailed"}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
 										key={key}
@@ -3168,7 +3148,6 @@ function SessionsSectionHeader({
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project,
 	avatarUrl,
-	detailed,
 	activeSessionId,
 	openOnMount,
 	optimisticActivityAt,
@@ -3184,7 +3163,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project: WorkspaceSummary;
 	hostLabel?: string;
 	avatarUrl?: string;
-	detailed: boolean;
 	activeSessionId?: string;
 	openOnMount: boolean;
 	optimisticActivityAt?: number;
@@ -3208,7 +3186,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 			activeSessionId={activeSessionId}
 			avatarUrl={avatarUrl}
 			consumeDragClick={consumeDragClick}
-			detailed={detailed}
 			hostLabel={hostLabel}
 			listIsDragging={listIsDragging}
 			onActivity={onActivity}
@@ -3227,7 +3204,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 const OrchestratorListRow = memo(function OrchestratorListRow({
 	project,
 	avatarUrl,
-	detailed,
 	activeSessionId,
 	openOnMount,
 	optimisticActivityAt,
@@ -3245,7 +3221,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	hostLabel?: string;
 	avatarUrl?: string;
 	/** Two lines: latest message preview under the orchestrator's name. */
-	detailed: boolean;
 	activeSessionId?: string;
 	openOnMount: boolean;
 	optimisticActivityAt?: number;
@@ -3354,13 +3329,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						<div
 							className={cn(
 								NAV_ROW_HIGHLIGHT_HOST_CLASS,
-								"group/orch-row flex items-center rounded-lg",
-								detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+								"group/orch-row flex h-12 items-center rounded-lg",
+								DETAILED_ROW_REACH_CLASS,
 								active || unreadCount > 0 ? "text-foreground" : "text-muted-foreground",
 								reorder?.isDragging && "z-chrome cursor-grabbing opacity-60",
 							)}
 							data-dragging={reorder?.isDragging ? "true" : undefined}
-							data-orchestrator-density={detailed ? "detailed" : "compact"}
 							data-orchestrator-row={project.id}
 							data-preview-open={preview.open ? "" : undefined}
 							data-unread={unreadCount > 0 ? "true" : undefined}
@@ -3374,10 +3348,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								{...(reorder?.attributes ?? {})}
 								aria-current={active ? "page" : undefined}
 								aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${[v2Bot?.name ?? project.name, hostLabel].filter(Boolean).join(" · ")}`}
-								// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
 								className={cn(
-									"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-									detailed ? "pl-2.5" : "pl-1.5",
+									"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 									reorder?.isDragging && "!cursor-grabbing",
 								)}
 								data-orchestrator-open=""
@@ -3392,11 +3364,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								type="button"
 							>
 								{v2Bot ? (
-									<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={v2Bot.color} size={detailed ? "md" : "sm"} className="relative z-[1]" />
+									<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={v2Bot.color} size="md" className="relative z-[1]" />
 								) : (
 									<ProjectIcon
 										avatarUrl={avatarUrl}
-										className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
+										className="relative z-[1] shrink-0 size-7"
 										expanded={false}
 										name={project.name}
 										seed={project.path || project.id}
@@ -3407,7 +3379,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{v2Bot?.name ?? project.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 									</span>
-									{detailed && detailText ? (
+									{detailText ? (
 										<span className="truncate text-caption text-passive" data-orchestrator-detail="">
 											{detailText}
 										</span>
@@ -3416,62 +3388,32 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							</Pressable>
 							<span
 								className={cn(
-									"pointer-events-none absolute right-2 z-[1] flex",
-									detailed ? "inset-y-1.5 flex-col items-end justify-center gap-0.5" : "top-1 h-6 items-center gap-1",
+									"pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5",
 									!dragging && "group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0",
 								)}
 								data-orchestrator-meta=""
 							>
-								{detailed ? (
-									<>
-										{displayTimeIso ? (
-											<time
-												className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
-												data-session-message-age=""
-												dateTime={displayTimeIso}
-												title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
-											>
-												{formatTimeTerse(displayTimeIso)}
-											</time>
-										) : null}
-										{busy ? (
-											<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
-										) : orchestrator && indicator ? (
-											<SessionStatusDot indicator={indicator} session={orchestrator} />
-										) : unreadCount > 0 ? (
-											<span
-												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
-												data-unread-count=""
-											>
-												{unreadBadgeText}
-											</span>
-										) : null}
-									</>
-								) : busy ? (
+								{displayTimeIso ? (
+									<time
+										className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
+										data-session-message-age=""
+										dateTime={displayTimeIso}
+										title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
+									>
+										{formatTimeTerse(displayTimeIso)}
+									</time>
+								) : null}
+								{busy ? (
 									<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-status-working" />
 								) : orchestrator && indicator ? (
 									<SessionStatusDot indicator={indicator} session={orchestrator} />
-								) : displayTimeIso || unreadCount > 0 ? (
-									<>
-										{displayTimeIso ? (
-											<time
-												className="flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground"
-												data-session-message-age=""
-												dateTime={displayTimeIso}
-												title={t("shell.lastMessageAt", { time: formatTimeCompact(displayTimeIso) })}
-											>
-												{formatTimeTerse(displayTimeIso)}
-											</time>
-										) : null}
-										{unreadCount > 0 ? (
-											<span
-												className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
-												data-unread-count=""
-											>
-												{unreadBadgeText}
-											</span>
-										) : null}
-									</>
+								) : unreadCount > 0 ? (
+									<span
+										className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+										data-unread-count=""
+									>
+										{unreadBadgeText}
+									</span>
 								) : null}
 							</span>
 							<DropdownMenu
