@@ -95,7 +95,7 @@ describe("Settings recovery modal integration", () => {
 		expect(put).not.toHaveBeenCalled();
 	});
 
-	it.each(["close button", "Escape"])("saves edited project settings on %s", async (dismiss) => {
+	it.each(["close button", "Escape", "Home from global settings"])("saves edited project settings on %s", async (dismiss) => {
 		const put = vi.spyOn(apiClient, "PUT").mockResolvedValue({ data: { status: "ok" } } as never);
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderDialogs();
@@ -104,7 +104,10 @@ describe("Settings recovery modal integration", () => {
 		await userEvent.clear(name);
 		await userEvent.type(name, "Renamed project");
 
-		if (dismiss === "Escape") await userEvent.keyboard("{Escape}");
+		if (dismiss === "Home from global settings") {
+			act(() => useUiStore.getState().openGlobalSettings("general", { preserveProject: true }));
+			await userEvent.click(await screen.findByRole("button", { name: "Go to home" }));
+		} else if (dismiss === "Escape") await userEvent.keyboard("{Escape}");
 		else await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
 
 		await waitFor(() => expect(put).toHaveBeenCalledWith(

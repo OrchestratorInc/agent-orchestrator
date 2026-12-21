@@ -68,7 +68,11 @@ function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefine
 	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
 }
 
-function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessView?: "local" | "cloud") {
+function useSettingsLayer(
+	settingsModal: SettingsModal | null,
+	defaultHarnessView?: "local" | "cloud",
+	closeCoveredProject?: () => void,
+) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
@@ -411,6 +415,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		activeProjectSection,
 		remoteHostId,
 		close: closeSettingsDialog,
+		closeForHome: () => {
+			closeSettingsDialog();
+			closeCoveredProject?.();
+		},
 		title: activeLabel,
 		isBodyReady,
 		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
@@ -574,7 +582,7 @@ function ActiveSettingsBridge({
 	// A request for a remote host's agents is never about Cloud ones.
 	const cloudContext = globalModal?.hostId === undefined
 		&& (globalModal?.returnTo !== undefined ? projectLayer.isCloudProject : routedProjectIsCloud);
-	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
+	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined, projectModal ? projectLayer.close : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;
 	const activeRef = useRef(active);

@@ -15,6 +15,7 @@ function Nav() {
 		<>
 			<SettingsSidebarNav layer={layer} />
 			{/* Mirrors the sidebar footer's Back row. */}
+			<Pressable onClick={layer.closeForHome}>{t("shell.goHome")}</Pressable>
 			<Pressable onClick={layer.close}>{t("settings.back")}</Pressable>
 		</>
 	);

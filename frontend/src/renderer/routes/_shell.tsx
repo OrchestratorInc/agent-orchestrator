@@ -423,7 +423,7 @@ function ShellLayout() {
 	const orchestratorV2 = useOrchestratorMode() === "v2";
 	const settingsPage = useSettingsPage();
 	const onBrandHome = orchestratorV2 ? () => {
-		settingsPage?.close();
+		settingsPage?.closeForHome();
 		void navigate({ to: "/" });
 	} : undefined;
 	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
