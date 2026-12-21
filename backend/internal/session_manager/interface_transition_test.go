@@ -3058,6 +3058,68 @@ func TestCancelInterfaceTransitionAfterSourceStoppingIsRefused(t *testing.T) {
 	}
 }
 
+type afterCancelStore struct {
+	*transitionStore
+	once        sync.Once
+	afterCancel func()
+}
+
+func (s *afterCancelStore) AdvanceSessionInterfaceTransition(ctx context.Context, id string, expected, next domain.SessionInterfaceTransitionPhase, nativeID, code, detail string, at time.Time) (bool, error) {
+	moved, err := s.transitionStore.AdvanceSessionInterfaceTransition(ctx, id, expected, next, nativeID, code, detail, at)
+	if next == domain.SessionInterfaceTransitionCancelled {
+		s.once.Do(s.afterCancel)
+	}
+	return moved, err
+}
+
+type heldPrepareChat struct {
+	*transitionChat
+	prepares chan chan struct{}
+}
+
+func (c *heldPrepareChat) PrepareChatHandoff(ctx context.Context, _ domain.SessionID, _ domain.SessionInterfaceTransitionPolicy) error {
+	release := make(chan struct{})
+	c.prepares <- release
+	<-release
+	return ctx.Err()
+}
+
+func TestCancelInterfaceTransitionLeavesTheNextSwitchRunning(t *testing.T) {
+	ctx := context.Background()
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	held := &heldPrepareChat{transitionChat: chat, prepares: make(chan chan struct{}, 2)}
+	manager.chat = held
+	start := func() (string, *interfaceTransitionRun) {
+		transition, err := manager.StartInterfaceTransition(ctx, "session-1", domain.SessionModeTUI,
+			domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager.transitionMu.Lock()
+		defer manager.transitionMu.Unlock()
+		return transition.ID, manager.transitions["session-1"]
+	}
+	_, first := start()
+	releaseFirst := <-held.prepares
+	var secondID string
+	var second *interfaceTransitionRun
+	manager.store = &afterCancelStore{transitionStore: store, afterCancel: func() {
+		close(releaseFirst)
+		<-first.done
+		secondID, second = start()
+	}}
+
+	if err := manager.CancelInterfaceTransition(ctx, "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	close(<-held.prepares)
+	<-second.done
+	got, _, err := store.GetSessionInterfaceTransition(ctx, secondID)
+	if err != nil || got.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("second switch = %s %s, err = %v, want completed", got.Phase, got.ErrorCode, err)
+	}
+}
+
 func TestCancelInterfaceTransitionDoesNotAcknowledgeALostStopBoundaryRace(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	now := time.Now()

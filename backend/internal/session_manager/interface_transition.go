@@ -70,8 +70,9 @@ type runtimeInterrupter interface {
 }
 
 type interfaceTransitionRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	transitionID string
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 // InterfaceTransitionStatus is the controller-facing view used by desktop and
@@ -302,7 +303,7 @@ func (m *Manager) StartInterfaceTransition(
 // for a freshly claimed transition.
 func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition) error {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
+	run := &interfaceTransitionRun{transitionID: transition.ID, cancel: cancel, done: make(chan struct{})}
 	if transition.SourceMode == domain.SessionModeChat {
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
@@ -444,7 +445,7 @@ func (m *Manager) CancelInterfaceTransition(ctx context.Context, id domain.Sessi
 	m.transitionMu.Lock()
 	run := m.transitions[id]
 	m.transitionMu.Unlock()
-	if run != nil {
+	if run != nil && run.transitionID == transition.ID {
 		run.cancel()
 	}
 	m.wakeTransitionMessageDispatcher()
