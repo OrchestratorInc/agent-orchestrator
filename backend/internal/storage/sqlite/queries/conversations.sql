@@ -92,7 +92,9 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message,
+       conversation_turns.completed_at,
+       conversation_turns.usage_limit_resets_at
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest

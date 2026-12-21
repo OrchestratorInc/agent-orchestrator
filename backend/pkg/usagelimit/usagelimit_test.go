@@ -197,3 +197,134 @@ func TestKind(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStopLimit(t *testing.T) {
+	failedAt := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		message   string
+		wantOK    bool
+		reason    string
+		resetAt   string
+		resetText string
+	}{
+		{
+			name:      "gateway 429 1308 usage limit with wall-clock reset",
+			message:   "API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-18 14:54:31][202612181409169f50ee0e96f442cc]",
+			wantOK:    true,
+			reason:    "Usage limit (429)",
+			resetText: "2026-12-18 14:54:31",
+		},
+		{
+			name:    "gateway 429 1302 rate limit without reset",
+			message: "API Error: Request rejected (429) · [1302][Rate limit reached for requests]",
+			wantOK:  true,
+			reason:  "Rate limit (429)",
+		},
+		{
+			name:      "standard HTTP 429 with retry after",
+			message:   "HTTP 429 Too Many Requests. Retry after 30 seconds.",
+			wantOK:    true,
+			reason:    "Rate limit (429)",
+			resetText: "in 30 seconds",
+		},
+		{
+			name:    "quota refusal with IANA timezone",
+			message: "You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)",
+			wantOK:  true,
+			reason:  "Usage limit reached",
+			resetAt: "2026-12-18T16:50:00Z",
+		},
+		{
+			name:      "quota refusal with date clock without timezone",
+			message:   "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM.",
+			wantOK:    true,
+			reason:    "Usage limit reached",
+			resetText: "Dec 20, 3:22 AM",
+		},
+		{
+			name:      "Codex quota refusal with duration",
+			message:   "Codex turn failed: You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
+			wantOK:    true,
+			reason:    "Usage limit reached",
+			resetText: "in 2 hours 5 minutes",
+		},
+		{
+			name:    "RFC3339 reset inside 429",
+			message: "API Error: Request rejected (429). Usage limit reached. Resets at 2026-12-18T14:54:31Z",
+			wantOK:  true,
+			reason:  "Usage limit (429)",
+			resetAt: "2026-12-18T14:54:31Z",
+		},
+		{
+			name:    "unrelated 429 number in prose",
+			message: "Fixed issue #429 on line 429",
+			wantOK:  false,
+		},
+		{
+			name:    "auth error 401",
+			message: "API Error: 401 unauthorized",
+			wantOK:  false,
+		},
+		{
+			name:    "server error 500",
+			message: "API Error: 500 internal server error",
+			wantOK:  false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParseStopLimit(tc.message, &failedAt)
+			if ok != tc.wantOK {
+				t.Fatalf("ParseStopLimit(%q) ok = %v (%+v), want %v", tc.message, ok, got, tc.wantOK)
+			}
+			if !tc.wantOK {
+				return
+			}
+			if got.Reason != tc.reason {
+				t.Errorf("Reason = %q, want %q", got.Reason, tc.reason)
+			}
+			gotReset := ""
+			if got.ResetsAt != nil {
+				gotReset = got.ResetsAt.Format(time.RFC3339)
+			}
+			if gotReset != tc.resetAt {
+				t.Errorf("ResetsAt = %q, want %q", gotReset, tc.resetAt)
+			}
+			if got.ResetText != tc.resetText {
+				t.Errorf("ResetText = %q, want %q", got.ResetText, tc.resetText)
+			}
+		})
+	}
+}
+
+func TestParseStopFailure(t *testing.T) {
+	failedAt := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		errClass  string
+		details   string
+		wantOK    bool
+		reason    string
+		resetText string
+	}{
+		{"claude rate_limit empty details", "rate_limit", "", true, "Rate limit (429)", ""},
+		{"claude rate_limit 1308 details", "rate_limit", "API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-18 14:54:31]", true, "Usage limit (429)", "2026-12-18 14:54:31"},
+		{"claude unknown class with 429 details", "unknown", "API Error: Request rejected (429) · [1302][Rate limit reached for requests]", true, "Rate limit (429)", ""},
+		{"claude usage_limit class", "usage_limit", "5-hour usage limit reached", true, "Usage limit reached", ""},
+		{"claude auth failure ignored", "authentication_failed", "401 token expired", false, "", ""},
+		{"claude server error ignored", "server_error", "503 overloaded", false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParseStopFailure(tc.errClass, tc.details, &failedAt)
+			if ok != tc.wantOK {
+				t.Fatalf("ParseStopFailure(%q, %q) ok = %v (%+v), want %v", tc.errClass, tc.details, ok, got, tc.wantOK)
+			}
+			if !tc.wantOK {
+				return
+			}
+			if got.Reason != tc.reason || got.ResetText != tc.resetText {
+				t.Errorf("got = %+v, want reason=%q resetText=%q", got, tc.reason, tc.resetText)
+			}
+		})
+	}
+}

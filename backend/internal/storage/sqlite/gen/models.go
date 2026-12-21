@@ -940,6 +940,7 @@ type Session struct {
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
+	UsageLimitJson                   string
 }
 
 type SessionAgentAccount struct {

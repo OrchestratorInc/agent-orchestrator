@@ -846,6 +846,7 @@ retryProjection:
 		checkpoint.ConversationCheckpointGeneration = ""
 		checkpoint.ConversationCheckpointNativeID = ""
 		checkpoint.ConversationCheckpointTurnID = ""
+		checkpoint.UsageLimit = nil
 		if nativeIdentityChanged {
 			checkpoint.NativeTranscriptPath = ""
 			checkpoint.ConversationCheckpointUnsettled = false
@@ -1007,6 +1008,13 @@ retryProjection:
 			s.LatestAssistantUpdate = ""
 		}
 	}
+	if s.UsageLimit != nil {
+		checkpoint.UsageLimit = s.UsageLimit
+	} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||
+		s.Event == "interrupt" || s.Event == "session-end" || s.Event == "session-start" ||
+		(s.Valid && (s.State == domain.ActivityActive || s.State == domain.ActivityExited)) {
+		checkpoint.UsageLimit = nil
+	}
 	// An explicit prompt submission or authoritative liveness probe is proof
 	// that an agent remains alive in the preserved shell. Other same-generation
 	// callbacks may have been delayed behind the process-exit report and cannot
@@ -1049,7 +1057,8 @@ retryProjection:
 		checkpoint.ConversationCheckpointNativeID != rec.Metadata.ConversationCheckpointNativeID ||
 		checkpoint.ConversationCheckpointTurnID != rec.Metadata.ConversationCheckpointTurnID ||
 		checkpoint.NativeCheckpointEvidence != rec.Metadata.NativeCheckpointEvidence ||
-		checkpoint.ConversationCheckpointUnsettled != rec.Metadata.ConversationCheckpointUnsettled
+		checkpoint.ConversationCheckpointUnsettled != rec.Metadata.ConversationCheckpointUnsettled ||
+		!checkpoint.UsageLimit.Equal(rec.Metadata.UsageLimit)
 	metadataChanged := (s.AgentSessionID != "" && rec.Metadata.AgentSessionID != s.AgentSessionID) ||
 		(s.AgentSessionID != "" && s.Timestamp.After(rec.Metadata.NativeIdentityObservedAt)) ||
 		(s.AgentSessionID != "" && rec.Metadata.AgentSessionIDLaunchID != s.LaunchID) ||

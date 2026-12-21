@@ -393,6 +393,9 @@ type SessionMetadata struct {
 	// CodexActivityFacts records parent-turn and native child hook facts for the
 	// current runtime launch. It is internal evidence, not display status.
 	CodexActivityFacts string `json:"-"`
+	// UsageLimit records an active rate or usage limit that ended the latest
+	// terminal turn. Cleared once a newer turn starts.
+	UsageLimit *SessionUsageLimit `json:"-"`
 	// ProviderConversationID is the opaque handle a Chat driver needs to resume
 	// this session's provider conversation after a restart (a Codex thread id
 	// today). Normally empty for TUI sessions. It remains a distinct field from
@@ -811,7 +814,8 @@ type Session struct {
 	// as a model the agent's account cannot use: the agent sits idle and the
 	// request was never answered. It is the provider's error, read from the
 	// turn at read time and cleared by any newer turn. Never persisted.
-	LastTurnError string        `json:"lastTurnError,omitempty" description:"Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded."`
+	LastTurnError string             `json:"lastTurnError,omitempty" description:"Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded."`
+	UsageLimit    *SessionUsageLimit `json:"usageLimit,omitempty" description:"Active provider rate or usage limit that stopped the session's latest turn; absent once a newer turn starts."`
 	Status        SessionStatus `json:"status" enum:"working,pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged,needs_input,exited,idle,terminated,no_signal"`
 	SCMStatus     SessionStatus `json:"scmStatus,omitempty" enum:"pr_open,draft,ci_failed,review_pending,changes_requested,commented,approved,mergeable,merged"`
 	// KanbanColumn is where the session sits in its delivery lifecycle and

@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // sessionIDPattern bounds the AO_SESSION_ID we will place in a request path to
@@ -83,6 +84,7 @@ type setActivityAPIRequest struct {
 	Entrypoint                   string                              `json:"entrypoint,omitempty"`
 	ProcessID                    int                                 `json:"processId,omitempty"`
 	Usage                        *usageHookMetadata                  `json:"usage,omitempty"`
+	UsageLimit                   *domain.SessionUsageLimit           `json:"usageLimit,omitempty"`
 	// PRMayHaveChanged reports a finished shell command that probably changed
 	// the session's PR (gh pr merge, git push), so the daemon re-reads it early.
 	PRMayHaveChanged bool `json:"prMayHaveChanged,omitempty"`
@@ -1139,6 +1141,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		TranscriptPath:               conversation.TranscriptPath,
 		LaunchID:                     launchID,
 		Usage:                        usage,
+		UsageLimit:                   hookStopFailureLimit(domain.AgentHarness(agent), event, payload, observedAt),
 		PRMayHaveChanged:             prMayHaveChanged,
 		CreatedPRs:                   createdPRs,
 	}
@@ -1172,6 +1175,44 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		// Surface the failure for diagnosis, but exit 0: a failed activity
 		// report must not disrupt the agent.
 		c.reportHookFailure(agent, event, sessionID, err)
+	}
+	return nil
+}
+
+func hookStopFailureLimit(harness domain.AgentHarness, event string, payload []byte, observedAt time.Time) *domain.SessionUsageLimit {
+	if event != "stop-failure" || len(payload) == 0 {
+		return nil
+	}
+	var at *time.Time
+	if !observedAt.IsZero() {
+		t := observedAt.UTC()
+		at = &t
+	}
+	if harness == domain.HarnessClaudeCode {
+		if limit, ok := claudecode.ParseStopFailureLimit(payload, at); ok {
+			return domain.SessionUsageLimitFromStopLimit(limit)
+		}
+		return nil
+	}
+	var p struct {
+		Error        string `json:"error"`
+		ErrorType    string `json:"error_type"`
+		ErrorDetails string `json:"error_details"`
+		ErrorMessage string `json:"error_message"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return nil
+	}
+	errClass := p.Error
+	if errClass == "" {
+		errClass = p.ErrorType
+	}
+	details := p.ErrorDetails
+	if details == "" {
+		details = p.ErrorMessage
+	}
+	if limit, ok := usagelimit.ParseStopFailure(errClass, details, at); ok {
+		return domain.SessionUsageLimitFromStopLimit(limit)
 	}
 	return nil
 }

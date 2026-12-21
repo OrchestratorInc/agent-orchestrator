@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // turnFailureErrorLogEvery rate-limits the error log for a failed turn whose
@@ -272,8 +273,11 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		return
 	}
 	event, what := TurnFailureEvent, "ended on an error"
+	var usageLimit *domain.SessionUsageLimit
 	if watch.failure.Interrupted {
 		event, what = TurnInterruptEvent, "was interrupted"
+	} else if limit, ok := usagelimit.ParseStopLimit(watch.failure.Message, &watch.failure.At); ok {
+		usageLimit = domain.SessionUsageLimitFromStopLimit(limit)
 	}
 	revision := session.Revision
 	err = o.sink.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
@@ -287,6 +291,7 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		ExpectedHarness:  session.Harness,
 		Event:            event,
 		LaunchID:         session.RuntimeLaunchID,
+		UsageLimit:       usageLimit,
 	})
 	if err != nil {
 		if now := time.Now(); watch.errorKey != key || now.Sub(watch.errorLoggedAt) >= turnFailureErrorLogEvery {

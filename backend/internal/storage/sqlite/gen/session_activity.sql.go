@@ -56,29 +56,30 @@ UPDATE sessions SET
     native_transcript_path = ?17,
     claude_activity_facts = ?18,
     codex_activity_facts = ?19,
+    usage_limit_json = ?20,
     -- Only a prompt carrying an AO delivery id writes accepted deliveries, so a
     -- human prompt never erases them. The launch's last 8 are kept, space
     -- separated, so an earlier delivery is still found after a later one.
     accepted_delivery_id = CASE
-        WHEN CAST(?20 AS TEXT) = '' THEN accepted_delivery_id
+        WHEN CAST(?21 AS TEXT) = '' THEN accepted_delivery_id
         WHEN accepted_delivery_id = '' OR accepted_delivery_launch_id <> runtime_launch_id
-            THEN CAST(?20 AS TEXT)
-        WHEN instr(' ' || accepted_delivery_id || ' ', ' ' || CAST(?20 AS TEXT) || ' ') > 0
+            THEN CAST(?21 AS TEXT)
+        WHEN instr(' ' || accepted_delivery_id || ' ', ' ' || CAST(?21 AS TEXT) || ' ') > 0
             THEN accepted_delivery_id
         WHEN length(accepted_delivery_id) - length(replace(accepted_delivery_id, ' ', '')) >= 7
-            THEN substr(accepted_delivery_id, instr(accepted_delivery_id, ' ') + 1) || ' ' || CAST(?20 AS TEXT)
-        ELSE accepted_delivery_id || ' ' || CAST(?20 AS TEXT)
+            THEN substr(accepted_delivery_id, instr(accepted_delivery_id, ' ') + 1) || ' ' || CAST(?21 AS TEXT)
+        ELSE accepted_delivery_id || ' ' || CAST(?21 AS TEXT)
     END,
-    accepted_delivery_launch_id = CASE WHEN CAST(?20 AS TEXT) = ''
+    accepted_delivery_launch_id = CASE WHEN CAST(?21 AS TEXT) = ''
         THEN accepted_delivery_launch_id ELSE runtime_launch_id END,
-    updated_at = ?21
-WHERE sessions.id = ?22
-  AND sessions.revision = ?23
+    updated_at = ?22
+WHERE sessions.id = ?23
+  AND sessions.revision = ?24
   AND sessions.is_terminated = 0
-  AND sessions.harness = ?24
-  AND sessions.session_mode = ?25
-  AND ((?25 <> 'chat' AND sessions.runtime_launch_id = ?26)
-    OR (?25 = 'chat' AND sessions.controller_generation = ?27))
+  AND sessions.harness = ?25
+  AND sessions.session_mode = ?26
+  AND ((?26 <> 'chat' AND sessions.runtime_launch_id = ?27)
+    OR (?26 = 'chat' AND sessions.controller_generation = ?28))
 `
 
 type UpdateSessionFromActivitySignalParams struct {
@@ -101,6 +102,7 @@ type UpdateSessionFromActivitySignalParams struct {
 	NativeTranscriptPath             string
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
+	UsageLimitJson                   string
 	AcceptedDeliveryID               string
 	UpdatedAt                        time.Time
 	ID                               domain.SessionID
@@ -134,6 +136,7 @@ func (q *Queries) UpdateSessionFromActivitySignal(ctx context.Context, arg Updat
 		arg.NativeTranscriptPath,
 		arg.ClaudeActivityFacts,
 		arg.CodexActivityFacts,
+		arg.UsageLimitJson,
 		arg.AcceptedDeliveryID,
 		arg.UpdatedAt,
 		arg.ID,

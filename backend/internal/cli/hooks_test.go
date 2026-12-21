@@ -700,7 +700,7 @@ func TestHooks_ClaudeStopFailureReportsIdle(t *testing.T) {
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
 
-	payload := `{"session_id":"native-1","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 usage limit","last_assistant_message":"API Error: usage limit reached"}`
+	payload := `{"session_id":"native-1","hook_event_name":"StopFailure","error":"rate_limit","error_details":"API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-18 14:54:31]","last_assistant_message":"API Error: usage limit reached"}`
 	_, _, err := executeCLI(t, Deps{
 		In:           strings.NewReader(payload),
 		ProcessAlive: func(int) bool { return true },
@@ -717,6 +717,25 @@ func TestHooks_ClaudeStopFailureReportsIdle(t *testing.T) {
 	}
 	if req.LatestAssistantUpdate != "" || req.LatestUserPrompt != "" {
 		t.Fatalf("stop-failure reported conversation facts: %#v", req)
+	}
+	if req.UsageLimit == nil || req.UsageLimit.Reason != "Usage limit (429)" || req.UsageLimit.ResetText != "2026-12-18 14:54:31" {
+		t.Fatalf("usageLimit = %#v, want Usage limit (429) resetting at 2026-12-18 14:54:31", req.UsageLimit)
+	}
+
+	nonLimit := `{"session_id":"native-1","hook_event_name":"StopFailure","error":"server_error","error_details":"500 internal error"}`
+	_, _, err = executeCLI(t, Deps{
+		In:           strings.NewReader(nonLimit),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "claude-code", "stop-failure")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	req = setActivityAPIRequest{}
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.UsageLimit != nil {
+		t.Fatalf("non-limit stop-failure usageLimit = %#v, want nil", req.UsageLimit)
 	}
 }
 

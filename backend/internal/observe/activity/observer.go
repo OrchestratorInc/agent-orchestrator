@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // Default activity observation settings.
@@ -258,12 +259,24 @@ func (o *Observer) reconcile(ctx context.Context, session domain.SessionRecord, 
 	} else if state == domain.ActivityWaitingInput {
 		event = "terminal-waiting-input"
 	}
-	o.apply(ctx, session, agent, state, event, now)
+	var usageLimit *domain.SessionUsageLimit
+	if limitDetector, ok := detector.(interface {
+		DetectTerminalUsageLimit(output string, observedAt time.Time) (usagelimit.StopLimit, bool)
+	}); ok {
+		if limit, found := limitDetector.DetectTerminalUsageLimit(output, now); found {
+			usageLimit = domain.SessionUsageLimitFromStopLimit(limit)
+		}
+	}
+	o.applyWithLimit(ctx, session, agent, state, event, usageLimit, now)
 }
 
 // apply reports an observed state, fenced to the session revision and runtime
 // launch the observation was made against.
 func (o *Observer) apply(ctx context.Context, session domain.SessionRecord, agent ports.Agent, state domain.ActivityState, event string, now time.Time) {
+	o.applyWithLimit(ctx, session, agent, state, event, nil, now)
+}
+
+func (o *Observer) applyWithLimit(ctx context.Context, session domain.SessionRecord, agent ports.Agent, state domain.ActivityState, event string, usageLimit *domain.SessionUsageLimit, now time.Time) {
 	nativeID := ""
 	if resolver, supports := agent.(ports.AgentNativeSessionResolver); supports && o.dataDir != "" {
 		resolveCfg := ports.NativeSessionResolveConfig{DataDir: o.dataDir, SessionID: session.ID, LaunchID: session.Metadata.RuntimeLaunchID}
@@ -291,6 +304,7 @@ func (o *Observer) apply(ctx context.Context, session domain.SessionRecord, agen
 		ExpectedRevision: &session.Revision,
 		Event:            event,
 		LaunchID:         session.Metadata.RuntimeLaunchID,
+		UsageLimit:       usageLimit,
 	})
 	if err != nil {
 		o.logger.Error("activity observer: reconciliation failed", "session", session.ID, "err", err)

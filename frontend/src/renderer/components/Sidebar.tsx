@@ -85,6 +85,7 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import {
+	formatSessionUsageLimit,
 	getSessionRowIndicator,
 	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
@@ -3241,7 +3242,7 @@ const SessionRow = memo(function SessionRow({
 	dragHandle?: SessionDragHandle;
 	stack?: SidebarStackPlacement;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const stackLabel = stack?.base ? t("shell.stackBase") : stack?.onNumber ? t("shell.stackedOn", { number: stack.onNumber }) : undefined;
 	const indent = [
 		undefined,
@@ -3254,6 +3255,12 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = isSessionRowWorkingIndicator(indicator);
+	const usageLimitTitle = !working && session.usageLimit
+		? formatSessionUsageLimit(session.usageLimit, t, i18n.language)
+		: undefined;
+	const usageLimitLabel = !working && session.usageLimit
+		? formatSessionUsageLimit(session.usageLimit, t, i18n.language, { compact: true })
+		: undefined;
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3393,7 +3400,8 @@ const SessionRow = memo(function SessionRow({
 	const rowBody = (
 		<div
 			className={cn(
-				"group/session-row group/nav-row relative flex h-8 w-full items-center rounded-lg",
+				"group/session-row group/nav-row relative flex w-full items-center rounded-lg",
+				usageLimitLabel ? "min-h-8" : "h-8",
 				indent?.row,
 				"hover:text-foreground",
 				active && "text-foreground",
@@ -3438,7 +3446,8 @@ const SessionRow = memo(function SessionRow({
 					data-telemetry-id="sidebar.session_row"
 					aria-label={t("shell.openSession", { title: [session.title, stackLabel, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
-						"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+						"flex min-w-0 flex-1 items-center gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+						usageLimitLabel ? "min-h-8 py-1" : "h-8 py-0",
 						// In the tree the pill starts after the arm, so the dot keeps the
 						// reference's 8px inset from the pill's edge.
 						tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : "pl-1.5",
@@ -3493,37 +3502,48 @@ const SessionRow = memo(function SessionRow({
 					type="button"
 				>
 					<SessionStatusDot indicator={indicator} session={session} />
-					<span className="flex min-w-0 flex-1 items-center gap-1.5">
-						<span
-							className={cn(
-								// One line that fades at its cut edge instead of an ellipsis and
-								// scrolls to its end while the row is hovered (see .session-title).
-								"session-title min-w-0 flex-1",
-								// Only a session that needs you reads at full brightness; the
-								// rest sit back, so the list has a clear lead.
-								active || isUrgentMarker(marker)
-									? "text-foreground"
-									: "text-muted-foreground group-hover/session-row:text-foreground",
-								shimmer && "relative",
-							)}
-							data-session-name=""
-							ref={titleRef}
-							onPointerUp={(event) => {
-								if (event.pointerType !== "touch") return;
-								const now = Date.now();
-								if (now - lastTouchAtRef.current <= 500) {
-									suppressTouchOpenRef.current = true;
-									beginRename();
-								}
-								lastTouchAtRef.current = now;
-							}}
-						>
-							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
+					<span className="flex min-w-0 flex-1 flex-col">
+						<span className="flex min-w-0 items-center gap-1.5">
+							<span
+								className={cn(
+									// One line that fades at its cut edge instead of an ellipsis and
+									// scrolls to its end while the row is hovered (see .session-title).
+									"session-title min-w-0 flex-1",
+									// Only a session that needs you reads at full brightness; the
+									// rest sit back, so the list has a clear lead.
+									active || isUrgentMarker(marker)
+										? "text-foreground"
+										: "text-muted-foreground group-hover/session-row:text-foreground",
+									shimmer && "relative",
+								)}
+								data-session-name=""
+								ref={titleRef}
+								onPointerUp={(event) => {
+									if (event.pointerType !== "touch") return;
+									const now = Date.now();
+									if (now - lastTouchAtRef.current <= 500) {
+										suppressTouchOpenRef.current = true;
+										beginRename();
+									}
+									lastTouchAtRef.current = now;
+								}}
+							>
+								<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
+								{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
+							</span>
+							{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
+							{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+							{cloud ? <CloudMark /> : null}
 						</span>
-						{stack?.base ? <span className="flex shrink-0 text-muted-foreground" title={t("shell.stackBase")}><Layers aria-hidden="true" className="size-icon-xs" /></span> : null}
-						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
-						{cloud ? <CloudMark /> : null}
+						{usageLimitLabel ? (
+							<span
+								className="truncate text-caption text-warning"
+								data-session-usage-limit=""
+								title={usageLimitTitle}
+							>
+								{usageLimitLabel}
+							</span>
+						) : null}
 					</span>
 				</Pressable>
 			</div>

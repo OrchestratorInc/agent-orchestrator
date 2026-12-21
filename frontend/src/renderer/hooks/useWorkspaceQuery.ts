@@ -186,6 +186,15 @@ export function toWorkspaceSession(
 		replyAt: session.replyAt ?? undefined,
 		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
+		...(session.usageLimit
+			? {
+				usageLimit: {
+					reason: session.usageLimit.reason,
+					resetsAt: session.usageLimit.resetsAt ?? undefined,
+					resetText: session.usageLimit.resetText || undefined,
+				},
+			}
+			: {}),
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,
@@ -304,6 +313,15 @@ export function toLocalWorkspaceSession(
 		replyAt: session.replyAt ?? undefined,
 		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
+		...(session.usageLimit
+			? {
+				usageLimit: {
+					reason: session.usageLimit.reason,
+					resetsAt: session.usageLimit.resetsAt ?? undefined,
+					resetText: session.usageLimit.resetText || undefined,
+				},
+			}
+			: {}),
 		activity,
 		previewUrl: session.previewUrl,
 		previewRevision: session.previewRevision,

@@ -19,6 +19,15 @@ type Limit struct {
 	ResetsAt *time.Time
 }
 
+// StopLimit describes a rate or usage limit that ended a turn. ResetsAt is set
+// only when the provider supplied an unambiguous timezone; ResetText keeps a
+// wall-clock timestamp or retry delay for display without guessing a zone.
+type StopLimit struct {
+	Reason    string
+	ResetsAt  *time.Time
+	ResetText string
+}
+
 var claudePrefixes = []string{
 	"You've hit your",
 	"You've reached your",
@@ -197,4 +206,130 @@ func Kind(message string) string {
 		return "model"
 	}
 	return "usage"
+}
+
+var (
+	status429Pattern    = regexp.MustCompile(`(?i)(?:\(\s*429\s*\)|\b(?:http|status(?:[_\s-]?code)?|code|error)\s*[:=]?\s*429\b|\b429\b\s*(?:too many requests|rate[_\s-]?limit|usage[_\s-]?limit))`)
+	apiError429Pattern  = regexp.MustCompile(`(?i)\bapi\s+error\b[^\n]*\b429\b`)
+	rateLimitPattern    = regexp.MustCompile(`(?i)\b(?:rate[_\s-]?limit(?:_error|\s+(?:reached|exceeded|hit))?|too many requests|throttl(?:ed|ing))\b`)
+	usageLimitInMessage = regexp.MustCompile(`(?i)\b(?:usage\s+limit|quota\s+(?:exceeded|exhausted|limit)|out of usage|usage credits|available quota)\b`)
+	resetWallClock      = regexp.MustCompile(`(?i)\b(?:will\s+)?resets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)`)
+	resetBareClock      = regexp.MustCompile(`(?i)\bresets?(?:\s+at)?\s+((?:tomorrow\s+)?(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm))`)
+	resetAfterDuration  = regexp.MustCompile(`(?i)\b(?:(?:will\s+)?resets?\s+after|retry\s+after|try\s+again\s+in)\s+(\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?:\s+\d+\s*(?:minutes?|mins?|m|seconds?|secs?|s))?)`)
+)
+
+// ParseStopLimit recognizes both quota refusals and HTTP 429 / rate-limit API
+// errors that ended a turn, for worker-list display without enabling auto-retry.
+func ParseStopLimit(message string, failedAt *time.Time) (StopLimit, bool) {
+	raw := strings.TrimSpace(strings.ReplaceAll(message, "’", "'"))
+	if raw == "" {
+		return StopLimit{}, false
+	}
+	if sentence, limit, ok := Sentence(raw, failedAt); ok {
+		reason := "Usage limit reached"
+		if hasHTTP429(raw) || hasHTTP429(sentence) {
+			reason = "Usage limit (429)"
+		}
+		return stopLimitWithReset(reason, sentence, limit.ResetsAt, failedAt), true
+	}
+	for _, candidate := range stopLimitCandidates(raw) {
+		is429 := hasHTTP429(candidate)
+		isUsage := usageLimitInMessage.MatchString(candidate)
+		isRate := rateLimitPattern.MatchString(candidate)
+		if !is429 && !isRate {
+			continue
+		}
+		if !is429 && isQuotedProse(candidate) {
+			continue
+		}
+		reason := "Rate limit (429)"
+		switch {
+		case isUsage && is429:
+			reason = "Usage limit (429)"
+		case isUsage:
+			reason = "Usage limit reached"
+		case !is429:
+			reason = "Rate limit reached"
+		}
+		return stopLimitWithReset(reason, candidate, nil, failedAt), true
+	}
+	return StopLimit{}, false
+}
+
+// ParseStopFailure recognizes a rate or usage limit from a provider StopFailure
+// hook's error class and detail message.
+func ParseStopFailure(errorClass, details string, failedAt *time.Time) (StopLimit, bool) {
+	class := strings.ToLower(strings.TrimSpace(errorClass))
+	details = strings.TrimSpace(strings.ReplaceAll(details, "’", "'"))
+	switch class {
+	case "rate_limit":
+		if limit, ok := ParseStopLimit(details, failedAt); ok {
+			return limit, true
+		}
+		reason := "Rate limit (429)"
+		if usageLimitInMessage.MatchString(details) {
+			reason = "Usage limit (429)"
+		}
+		return stopLimitWithReset(reason, details, nil, failedAt), true
+	case "usage_limit":
+		if limit, ok := ParseStopLimit(details, failedAt); ok {
+			return limit, true
+		}
+		reason := "Usage limit reached"
+		if hasHTTP429(details) {
+			reason = "Usage limit (429)"
+		}
+		return stopLimitWithReset(reason, details, nil, failedAt), true
+	default:
+		return ParseStopLimit(details, failedAt)
+	}
+}
+
+func stopLimitCandidates(raw string) []string {
+	seen := make([]string, 0, 4)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || slices.Contains(seen, s) {
+			return
+		}
+		seen = append(seen, s)
+	}
+	add(StripErrorWrapper(raw))
+	add(jsonRPCString(raw, "message"))
+	add(jsonRPCString(raw, "details"))
+	add(jsonRPCString(raw, "error"))
+	return seen
+}
+
+func hasHTTP429(text string) bool {
+	return status429Pattern.MatchString(text) || apiError429Pattern.MatchString(text)
+}
+
+func isQuotedProse(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	return strings.HasPrefix(lower, "the tool says ") || strings.HasPrefix(lower, "i hit ")
+}
+
+func stopLimitWithReset(reason, text string, parsed *time.Time, failedAt *time.Time) StopLimit {
+	out := StopLimit{Reason: reason, ResetsAt: parsed}
+	if out.ResetsAt == nil {
+		out.ResetsAt = resetAt(text, failedAt)
+	}
+	if out.ResetsAt == nil {
+		out.ResetText = resetDisplayText(text)
+	}
+	return out
+}
+
+func resetDisplayText(text string) string {
+	if match := resetWallClock.FindStringSubmatch(text); match != nil {
+		return strings.TrimSpace(match[1])
+	}
+	if match := resetBareClock.FindStringSubmatch(text); match != nil {
+		return strings.TrimSpace(match[1])
+	}
+	if match := resetAfterDuration.FindStringSubmatch(text); match != nil {
+		return "in " + strings.TrimSpace(match[1])
+	}
+	return ""
 }

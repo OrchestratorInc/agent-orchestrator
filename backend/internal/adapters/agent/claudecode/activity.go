@@ -2,8 +2,10 @@ package claudecode
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // DeriveActivityState maps a Claude Code hook event (and its native stdin
@@ -55,6 +57,32 @@ func DeriveActivityState(event string, payload []byte) (domain.ActivityState, bo
 	default:
 		return "", false
 	}
+}
+
+// ParseStopFailureLimit extracts a rate or usage limit from a Claude Code
+// StopFailure hook payload, if the failure was caused by a limit.
+func ParseStopFailureLimit(payload []byte, failedAt *time.Time) (usagelimit.StopLimit, bool) {
+	var p struct {
+		Error                string `json:"error"`
+		ErrorDetails         string `json:"error_details"`
+		LastAssistantMessage string `json:"last_assistant_message"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return usagelimit.StopLimit{}, false
+	}
+	if limit, ok := usagelimit.ParseStopFailure(p.Error, p.ErrorDetails, failedAt); ok {
+		if limit.ResetsAt == nil && limit.ResetText == "" && p.LastAssistantMessage != "" {
+			if msgLimit, msgOK := usagelimit.ParseStopLimit(p.LastAssistantMessage, failedAt); msgOK {
+				limit.ResetsAt = msgLimit.ResetsAt
+				limit.ResetText = msgLimit.ResetText
+			}
+		}
+		return limit, true
+	}
+	if p.LastAssistantMessage != "" {
+		return usagelimit.ParseStopLimit(p.LastAssistantMessage, failedAt)
+	}
+	return usagelimit.StopLimit{}, false
 }
 
 // notificationState splits the notification types that mean "the agent is

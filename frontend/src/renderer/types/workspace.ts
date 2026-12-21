@@ -143,6 +143,12 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
+export type SessionUsageLimit = {
+	reason: string;
+	resetsAt?: string;
+	resetText?: string;
+};
+
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
@@ -273,6 +279,8 @@ export type WorkspaceSession = {
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
+	/** Active provider rate or usage limit that stopped the latest turn. */
+	usageLimit?: SessionUsageLimit;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */

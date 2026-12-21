@@ -298,6 +298,68 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	}
 }
 
+type failedTurnDetailStore struct {
+	*fakeStore
+	failed map[domain.SessionID]domain.FailedLatestTurn
+}
+
+func (f failedTurnDetailStore) ListFailedLatestTurnDetails(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedLatestTurn, error) {
+	out := map[domain.SessionID]domain.FailedLatestTurn{}
+	for _, id := range ids {
+		if detail, ok := f.failed[id]; ok {
+			out[id] = detail
+		}
+	}
+	return out, nil
+}
+
+func TestSessionReadsCarryUsageLimit(t *testing.T) {
+	st := newFakeStore()
+	resetAt := time.Date(2026, 12, 18, 16, 50, 0, 0, time.UTC)
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: "mer", Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	st.sessions["mer-2"] = domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{
+			UsageLimit: &domain.SessionUsageLimit{Reason: "Usage limit (429)", ResetText: "2026-12-18 14:54:31"},
+		},
+	}
+	st.sessions["mer-3"] = domain.SessionRecord{
+		ID: "mer-3", ProjectID: "mer", Mode: domain.SessionModeTUI,
+		IsTerminated: true,
+		Metadata: domain.SessionMetadata{
+			UsageLimit: &domain.SessionUsageLimit{Reason: "Rate limit (429)"},
+		},
+	}
+	svc := &Service{store: failedTurnDetailStore{fakeStore: st, failed: map[domain.SessionID]domain.FailedLatestTurn{
+		"mer-1": {
+			ErrorMessage:       "API Error: Request rejected (429) · [1302][Rate limit reached]",
+			UsageLimitResetsAt: &resetAt,
+		},
+	}}}
+
+	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotByID := map[domain.SessionID]*domain.SessionUsageLimit{}
+	for _, sess := range list {
+		gotByID[sess.ID] = sess.UsageLimit
+	}
+	if !gotByID["mer-1"].Equal(&domain.SessionUsageLimit{Reason: "Rate limit (429)", ResetsAt: &resetAt}) {
+		t.Fatalf("mer-1 usageLimit = %+v", gotByID["mer-1"])
+	}
+	if !gotByID["mer-2"].Equal(&domain.SessionUsageLimit{Reason: "Usage limit (429)", ResetText: "2026-12-18 14:54:31"}) {
+		t.Fatalf("mer-2 usageLimit = %+v", gotByID["mer-2"])
+	}
+	if gotByID["mer-3"] != nil {
+		t.Fatalf("terminated mer-3 usageLimit = %+v, want nil", gotByID["mer-3"])
+	}
+}
+
 func TestTaskPreparationsStayOutOfSessionReads(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", IsTaskPreparation: true}

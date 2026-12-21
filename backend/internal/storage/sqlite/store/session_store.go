@@ -692,6 +692,7 @@ func activitySignalProjectionParams(rec domain.SessionRecord, expectedRevision i
 		NativeTranscriptPath:             rec.Metadata.NativeTranscriptPath,
 		ClaudeActivityFacts:              rec.Metadata.ClaudeActivityFacts,
 		CodexActivityFacts:               rec.Metadata.CodexActivityFacts,
+		UsageLimitJson:                   encodeSessionUsageLimit(rec.Metadata.UsageLimit),
 		UpdatedAt:                        rec.UpdatedAt,
 		ID:                               rec.ID,
 		ExpectedRevision:                 expectedRevision,
@@ -1468,6 +1469,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			NativeTranscriptPath:             row.NativeTranscriptPath,
 			ClaudeActivityFacts:              row.ClaudeActivityFacts,
 			CodexActivityFacts:               row.CodexActivityFacts,
+			UsageLimit:                       decodeSessionUsageLimit(row.UsageLimitJson),
 			PreviewURL:                       row.PreviewURL,
 			PreviewRevision:                  row.PreviewRevision,
 			ArtifactDir:                      row.ArtifactDir,
@@ -1538,6 +1540,28 @@ func decodeBranchState(raw string) *domain.SessionBranchState {
 		return nil
 	}
 	return &state
+}
+
+func encodeSessionUsageLimit(limit *domain.SessionUsageLimit) string {
+	if limit == nil || strings.TrimSpace(limit.Reason) == "" {
+		return ""
+	}
+	raw, err := json.Marshal(limit)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodeSessionUsageLimit(raw string) *domain.SessionUsageLimit {
+	if raw == "" {
+		return nil
+	}
+	var limit domain.SessionUsageLimit
+	if err := json.Unmarshal([]byte(raw), &limit); err != nil || strings.TrimSpace(limit.Reason) == "" {
+		return nil
+	}
+	return &limit
 }
 
 func getSessionRowToRecord(row gen.GetSessionRow) domain.SessionRecord {

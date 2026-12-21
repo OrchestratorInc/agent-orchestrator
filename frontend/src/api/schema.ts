@@ -10234,6 +10234,8 @@ export interface components {
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
+            /** @description Active provider rate or usage limit that stopped the session's latest turn; absent once a newer turn starts. */
+            usageLimit?: components["schemas"]["DomainSessionUsageLimit"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -11018,6 +11020,17 @@ export interface components {
             sha256: string;
             /** Format: int64 */
             size: number;
+        };
+        DomainSessionUsageLimit: {
+            /** @description Short reason the session stopped on a rate or usage limit. */
+            reason: string;
+            /** @description Provider-supplied reset clock or wait duration when no unambiguous timezone was supplied. */
+            resetText?: string;
+            /**
+             * Format: date-time
+             * @description When the provider says the limit resets, when an unambiguous timezone was supplied.
+             */
+            resetsAt?: null | string;
         };
         DomainSideReference: {
             comment?: string;
@@ -12846,6 +12859,8 @@ export interface components {
             terminateOnPrMerge: boolean;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Active provider rate or usage limit that stopped the session's latest turn; absent once a newer turn starts. */
+            usageLimit?: components["schemas"]["DomainSessionUsageLimit"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -13429,6 +13444,8 @@ export interface components {
             turnUserRequest?: string;
             /** @description Provider transcript metadata used by the local usage pipeline. */
             usage?: components["schemas"]["UsageHookMetadata"];
+            /** @description Rate or usage limit parsed from a failed terminal turn hook. */
+            usageLimit?: components["schemas"]["DomainSessionUsageLimit"];
         };
         SetActivityResponse: {
             ok: boolean;

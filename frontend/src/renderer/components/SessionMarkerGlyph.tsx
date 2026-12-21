@@ -1,10 +1,11 @@
-import { CircleAlert, GitMerge, GitPullRequest, QuestionMark } from "@/components/app-icons";
+import { CircleAlert, Gauge, GitMerge, GitPullRequest, QuestionMark } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 import { Spinner } from "./ui/spinner";
 
 export const SESSION_MARKER_ICONS = {
 	input: { Icon: QuestionMark, tone: "text-status-in-review" },
+	limit: { Icon: Gauge, tone: "text-warning" },
 	attention: { Icon: CircleAlert, tone: "text-destructive" },
 	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
 	review: { Icon: CircleAlert, tone: "text-status-in-review" },

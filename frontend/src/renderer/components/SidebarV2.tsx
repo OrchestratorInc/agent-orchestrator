@@ -85,7 +85,9 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import {
+	formatSessionUsageLimit,
 	getSessionRowIndicator,
+	isSessionRowWorking,
 	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
@@ -3537,7 +3539,7 @@ function OrchestratorPreviewCard({
 	/** The connected machine it runs on, when not this computer. */
 	hostLabel?: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
 	const shown = workers.slice(0, ORCHESTRATOR_PREVIEW_WORKERS);
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
@@ -3572,11 +3574,22 @@ function OrchestratorPreviewCard({
 						const indicator = getSessionRowIndicator(worker);
 						// The dot is decorative (aria-hidden), so screen readers get its status as words.
 						const statusKey = indicator ? (indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null;
+						const workerLimitTitle = !isSessionRowWorkingIndicator(indicator) && worker.usageLimit
+							? formatSessionUsageLimit(worker.usageLimit, t, i18n.language)
+							: undefined;
+						const workerLimit = !isSessionRowWorkingIndicator(indicator) && worker.usageLimit
+							? formatSessionUsageLimit(worker.usageLimit, t, i18n.language, { compact: true })
+							: undefined;
 						return (
-							<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
+							<span className="flex h-7 min-w-0 items-center gap-1.5 text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
 								<SessionStatusDot indicator={indicator} session={worker} />
-								<span className="truncate">{worker.title}</span>
-								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${t(statusKey)}`}</span> : null}
+								<span className="min-w-0 flex-1 truncate">{worker.title}</span>
+								{workerLimit ? (
+									<span className="max-w-1/2 shrink truncate text-caption text-warning" data-session-usage-limit="" title={workerLimitTitle}>
+										{workerLimit}
+									</span>
+								) : null}
+								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${workerLimitTitle ?? t(statusKey)}`}</span> : null}
 							</span>
 						);
 					})
@@ -4168,16 +4181,23 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	grouped: boolean;
 	hostLabel?: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
+	const usageLimitTitle = !isSessionRowWorking(session) && session.usageLimit
+		? formatSessionUsageLimit(session.usageLimit, t, i18n.language)
+		: undefined;
+	const usageLimitLabel = !isSessionRowWorking(session) && session.usageLimit
+		? formatSessionUsageLimit(session.usageLimit, t, i18n.language, { compact: true })
+		: undefined;
 	const prLine = sessionPRLine(session.prs ?? []);
 	let label: string;
-	if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
+	if (usageLimitLabel) label = usageLimitLabel;
+	else if (prLine?.key === "shell.prLine.allMerged") label = t(prLine.key, { total: prLine.total });
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
 	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("shell.noProject"));
 	// Only the bare "No project" fallback takes the dashed mark; a transcript line reads on its own.
-	const projectless = !project && !prLine && !session.branch && !session.latestMessage && !grouped;
+	const projectless = !usageLimitLabel && !project && !prLine && !session.branch && !session.latestMessage && !grouped;
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
@@ -4185,7 +4205,12 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 			) : projectless ? (
 				<ProjectlessMark className="size-icon-sm" />
 			) : null}
-			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
+			<span
+				className={cn("min-w-0 shrink truncate", usageLimitLabel && "text-warning")}
+				data-session-detail-text=""
+				data-session-usage-limit={usageLimitLabel ? "" : undefined}
+				title={usageLimitTitle ?? (label === session.latestMessage ? label : undefined)}
+			>
 				{label}
 			</span>
 			{cloud ? (
@@ -4211,6 +4236,7 @@ const ACTIVITY_LABEL_KEYS = {
 	working: "shell.activityWorking",
 	fixing_ci: "shell.activityFixingCi",
 	input: "shell.activityInput",
+	limit: "shell.activityLimit",
 	review: "shell.activityReview",
 	ready: "shell.activityReady",
 	merged: "shell.activityMerged",
@@ -4223,6 +4249,7 @@ const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
 	fixing_ci: "text-status-validating",
 	input: "text-status-in-review",
+	limit: "text-warning",
 	attention: "text-destructive",
 	ready: "text-status-ready",
 	review: "text-muted-foreground",

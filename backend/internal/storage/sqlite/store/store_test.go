@@ -72,6 +72,7 @@ func TestSubagentFactsPersistWithActivityProjection(t *testing.T) {
 	}
 	created.Metadata.ClaudeActivityFacts = `{"launchId":"launch-1","parentState":"idle","children":{"child-1":{"running":true,"at":1}}}`
 	created.Metadata.CodexActivityFacts = `{"launchId":"launch-2","parentState":"idle","children":{"child-2":{"running":true,"at":2}}}`
+	created.Metadata.UsageLimit = &domain.SessionUsageLimit{Reason: "Usage limit (429)", ResetText: "2026-12-18 14:54:31"}
 	if applied, err := s.UpdateSessionFromActivitySignal(ctx, created, created.Revision); err != nil || !applied {
 		t.Fatalf("project facts: applied=%v err=%v", applied, err)
 	}
@@ -81,6 +82,19 @@ func TestSubagentFactsPersistWithActivityProjection(t *testing.T) {
 	}
 	if got.Metadata.CodexActivityFacts != created.Metadata.CodexActivityFacts {
 		t.Fatalf("Codex facts=%q, want %q", got.Metadata.CodexActivityFacts, created.Metadata.CodexActivityFacts)
+	}
+	if !got.Metadata.UsageLimit.Equal(created.Metadata.UsageLimit) {
+		t.Fatalf("UsageLimit = %+v, want %+v", got.Metadata.UsageLimit, created.Metadata.UsageLimit)
+	}
+	if updated, err := s.RecordSessionLatestUserPrompt(ctx, created.ID, "retry now", got.UpdatedAt.Add(time.Second)); err != nil || !updated {
+		t.Fatalf("record prompt: updated=%v err=%v", updated, err)
+	}
+	cleared, _, err := s.GetSession(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Metadata.UsageLimit != nil {
+		t.Fatalf("UsageLimit after new prompt = %+v, want nil", cleared.Metadata.UsageLimit)
 	}
 }
 

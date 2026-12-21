@@ -3,6 +3,7 @@ package claudecode
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -95,5 +96,29 @@ func TestDetectTerminalActivityFailsClosedOffIdle(t *testing.T) {
 				t.Fatalf("DetectTerminalActivity = (%q, true), want not authoritative", state)
 			}
 		})
+	}
+}
+
+func TestDetectTerminalUsageLimitReads429BannerAboveIdleComposer(t *testing.T) {
+	plugin := &Plugin{}
+	rule := strings.Repeat("─", 48)
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
+	screen := "⏺ API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-12-18 14:54:31][202612181409169f50ee0e96f442cc]\n\n" +
+		rule + "\n❯\n" + rule + "\n"
+	limit, ok := plugin.DetectTerminalUsageLimit(screen, now)
+	if !ok {
+		t.Fatal("DetectTerminalUsageLimit = false, want true")
+	}
+	if limit.Reason != "Usage limit (429)" || limit.ResetText != "2026-12-18 14:54:31" {
+		t.Fatalf("limit = %+v, want Usage limit (429) resetting at 2026-12-18 14:54:31", limit)
+	}
+
+	staleScrollback := "⏺ API Error: Request rejected (429) · [1302][Rate limit reached]\n" +
+		"❯ retry\n" +
+		"⏺ All tests passed.\n\n" +
+		rule + "\n❯\n" + rule + "\n"
+	if got, ok := plugin.DetectTerminalUsageLimit(staleScrollback, now); ok {
+		t.Fatalf("stale scrollback matched limit %+v, want false", got)
 	}
 }

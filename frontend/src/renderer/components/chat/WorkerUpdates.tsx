@@ -9,12 +9,13 @@
  * as a spawn tree, a row each saying where it is now, until each one answers.
  */
 
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { Options } from "react-markdown";
-import { getSessionRowMarker } from "../../lib/session-presentation";
+import { appI18n } from "../../i18n";
+import { formatSessionUsageLimit, getSessionRowMarker } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
@@ -1031,7 +1032,7 @@ function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	);
 }
 
-type SpawnGlyph = "loader" | "alert" | "review" | "ready" | "merged" | "exited" | "terminated" | "quiet";
+type SpawnGlyph = "loader" | "alert" | "limit" | "review" | "ready" | "merged" | "exited" | "terminated" | "quiet";
 type WaitingState = { label: string; glyph: SpawnGlyph };
 
 const PR_STATES = {
@@ -1047,7 +1048,10 @@ function prState(session: WorkspaceSession): WaitingState | undefined {
 	if (marker === "attention") return { label: session.displayStatus ?? "Needs attention", glyph: "alert" };
 	// A session waiting on its person outranks its PR, as it does in the sidebar.
 	if (marker === "input") return { label: "Needs input", glyph: "alert" };
-	return marker ? PR_STATES[marker] : undefined;
+	if (marker === "limit" && session.usageLimit) {
+		return { label: formatSessionUsageLimit(session.usageLimit, appI18n.t, appI18n.language), glyph: "limit" };
+	}
+	return marker && marker in PR_STATES ? PR_STATES[marker as keyof typeof PR_STATES] : undefined;
 }
 
 /** Where a worker that has not answered yet is now, read from its session's durable facts. */
@@ -1079,6 +1083,7 @@ const PR_GLYPH_TONE: Partial<Record<SpawnGlyph, string>> = {
 function SpawnStateGlyph({ glyph }: { glyph: SpawnGlyph }) {
 	if (glyph === "loader") return <ResponseSpinner />;
 	if (glyph === "alert") return <CircleAlert aria-hidden="true" className="size-icon-sm shrink-0" />;
+	if (glyph === "limit") return <Gauge aria-hidden="true" className="size-icon-sm shrink-0 text-warning" />;
 	const prTone = PR_GLYPH_TONE[glyph];
 	if (prTone) return <GitPullRequest aria-hidden="true" className={cn("size-icon-sm shrink-0", prTone)} />;
 	return (

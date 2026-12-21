@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	attentionZone,
+	formatSessionUsageLimit,
 	getAgentActivityView,
 	getAttentionZoneView,
 	getSessionRowIndicator,
@@ -411,5 +412,26 @@ describe("session presentation", () => {
 		["changes_requested", "Changes Requested", "var(--color-status-needs-you)"],
 	] as const)("centralizes the %s timeline pill", (status, label, tone) => {
 		expect(getSessionTimelinePillView(status)).toMatchObject({ label, tone, breathe: false });
+	});
+
+	it("marks idle sessions stopped on a rate or usage limit and formats reset times", () => {
+		const limited = sessionWith({
+			status: "idle",
+			activity: { state: "idle", lastActivityAt: "" },
+			usageLimit: { reason: "Usage limit (429)", resetText: "2026-12-18 14:54:31" },
+		});
+		expect(getSessionRowMarker(limited)).toBe("limit");
+		expect(getSessionRowIndicator(limited)).toBe("limit");
+		expect(getSessionStatusDotView(limited).className).toBe("bg-warning");
+		expect(formatSessionUsageLimit(limited.usageLimit!)).toBe("Usage limit (429) · Resets 2026-12-18 14:54:31");
+		expect(formatSessionUsageLimit(limited.usageLimit!, undefined, undefined, { compact: true })).toBe("429 · Resets 14:54");
+		expect(formatSessionUsageLimit({ reason: "Rate limit (429)" })).toBe("Rate limit (429)");
+
+		const workingAgain = sessionWith({
+			status: "working",
+			activity: { state: "active", lastActivityAt: "" },
+			usageLimit: { reason: "Rate limit (429)" },
+		});
+		expect(getSessionRowIndicator(workingAgain)).toBe("working");
 	});
 });

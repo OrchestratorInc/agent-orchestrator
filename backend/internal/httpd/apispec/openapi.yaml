@@ -29796,6 +29796,10 @@ components:
           description: Web address that opens this session in the Orchestrator app
             on a computer or phone, or offers to install it.
           type: string
+        usageLimit:
+          $ref: '#/components/schemas/DomainSessionUsageLimit'
+          description: Active provider rate or usage limit that stopped the session's
+            latest turn; absent once a newer turn starts.
         workspaceCleanup:
           enum:
           - pending
@@ -31861,6 +31865,27 @@ components:
       required:
       - size
       - sha256
+      type: object
+    DomainSessionUsageLimit:
+      properties:
+        reason:
+          description: Short reason the session stopped on a rate or usage limit.
+          maxLength: 160
+          type: string
+        resetText:
+          description: Provider-supplied reset clock or wait duration when no unambiguous
+            timezone was supplied.
+          maxLength: 160
+          type: string
+        resetsAt:
+          description: When the provider says the limit resets, when an unambiguous
+            timezone was supplied.
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - reason
       type: object
     DomainSideReference:
       properties:
@@ -36584,6 +36609,10 @@ components:
         updatedAt:
           format: date-time
           type: string
+        usageLimit:
+          $ref: '#/components/schemas/DomainSessionUsageLimit'
+          description: Active provider rate or usage limit that stopped the session's
+            latest turn; absent once a newer turn starts.
         workspaceCleanup:
           enum:
           - pending
@@ -38069,6 +38098,9 @@ components:
         usage:
           $ref: '#/components/schemas/UsageHookMetadata'
           description: Provider transcript metadata used by the local usage pipeline.
+        usageLimit:
+          $ref: '#/components/schemas/DomainSessionUsageLimit'
+          description: Rate or usage limit parsed from a failed terminal turn hook.
       type: object
     SetActivityResponse:
       properties:

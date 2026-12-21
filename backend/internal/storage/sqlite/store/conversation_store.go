@@ -1234,7 +1234,21 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 // Chat turn failed, that turn's error ("" when the provider gave none).
 // Sessions whose latest turn did not fail are absent from the result.
 func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
-	out := make(map[domain.SessionID]string)
+	details, err := s.ListFailedLatestTurnDetails(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[domain.SessionID]string, len(details))
+	for id, detail := range details {
+		out[id] = detail.ErrorMessage
+	}
+	return out, nil
+}
+
+// ListFailedLatestTurnDetails returns, for each of the given sessions whose
+// latest Chat turn failed, its error and timing facts for usage-limit display.
+func (s *Store) ListFailedLatestTurnDetails(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedLatestTurn, error) {
+	out := make(map[domain.SessionID]domain.FailedLatestTurn)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1247,7 +1261,11 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+		out[domain.SessionID(row.SessionID)] = domain.FailedLatestTurn{
+			ErrorMessage:       row.ErrorMessage,
+			CompletedAt:        nullTimeToTimePtr(row.CompletedAt),
+			UsageLimitResetsAt: nullTimeToTimePtr(row.UsageLimitResetsAt),
+		}
 	}
 	return out, nil
 }

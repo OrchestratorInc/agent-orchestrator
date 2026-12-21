@@ -26,6 +26,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 const maxDisplayNameLen = 100
@@ -2135,7 +2136,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
-	turnErrors := s.failedLatestTurns(ctx, filtered)
+	turnErrors, turnLimits := s.failedLatestTurns(ctx, filtered)
 	subagents := s.subagentActivity(ctx)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
@@ -2147,6 +2148,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
 		sess.LastTurnError = turnErrors[rec.ID]
+		sess.UsageLimit = sessionUsageLimit(rec, turnLimits[rec.ID])
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2755,7 +2757,9 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	turnErrors, turnLimits := s.failedLatestTurns(ctx, []domain.SessionRecord{rec})
+	sess.LastTurnError = turnErrors[rec.ID]
+	sess.UsageLimit = sessionUsageLimit(rec, turnLimits[rec.ID])
 	return sess, nil
 }
 
@@ -2815,33 +2819,99 @@ type failedLatestTurnLister interface {
 	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
 }
 
+type failedLatestTurnDetailsLister interface {
+	ListFailedLatestTurnDetails(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedLatestTurn, error)
+}
+
 // failedLatestTurns maps each session whose latest Chat turn failed to that
-// turn's error. Like the terminal title it only annotates the read model, so a
-// failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+// turn's error and any parsed rate/usage limit. Like the terminal title it only
+// annotates the read model, so a failed read leaves both empty instead of
+// failing the board.
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) (map[domain.SessionID]string, map[domain.SessionID]*domain.SessionUsageLimit) {
 	ids := make([]domain.SessionID, 0, len(records))
 	for _, rec := range records {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			ids = append(ids, rec.ID)
 		}
 	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if detailed, ok := s.store.(failedLatestTurnDetailsLister); ok {
+		rows, err := detailed.ListFailedLatestTurnDetails(ctx, ids)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("list failed latest turns", "err", err)
+			}
+			return nil, nil
+		}
+		errs := make(map[domain.SessionID]string, len(rows))
+		limits := make(map[domain.SessionID]*domain.SessionUsageLimit)
+		for id, row := range rows {
+			msg := row.ErrorMessage
+			if strings.TrimSpace(msg) == "" {
+				errs[id] = "the agent's turn failed without an error message"
+			} else {
+				errs[id] = msg
+			}
+			if limit := chatTurnUsageLimit(row); limit != nil {
+				limits[id] = limit
+			}
+		}
+		return errs, limits
+	}
 	lister, ok := s.store.(failedLatestTurnLister)
-	if !ok || len(ids) == 0 {
-		return nil
+	if !ok {
+		return nil, nil
 	}
 	rows, err := lister.ListFailedLatestTurns(ctx, ids)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("list failed latest turns", "err", err)
 		}
-		return nil
+		return nil, nil
 	}
+	limits := make(map[domain.SessionID]*domain.SessionUsageLimit)
 	for id, message := range rows {
 		if strings.TrimSpace(message) == "" {
 			rows[id] = "the agent's turn failed without an error message"
+			continue
+		}
+		if limit, ok := usagelimit.ParseStopLimit(message, nil); ok {
+			limits[id] = domain.SessionUsageLimitFromStopLimit(limit)
 		}
 	}
-	return rows
+	return rows, limits
+}
+
+func chatTurnUsageLimit(row domain.FailedLatestTurn) *domain.SessionUsageLimit {
+	if limit, ok := usagelimit.ParseStopLimit(row.ErrorMessage, row.CompletedAt); ok {
+		out := domain.SessionUsageLimitFromStopLimit(limit)
+		if row.UsageLimitResetsAt != nil {
+			t := row.UsageLimitResetsAt.UTC()
+			out.ResetsAt = &t
+			out.ResetText = ""
+		}
+		return out
+	}
+	if row.UsageLimitResetsAt != nil {
+		t := row.UsageLimitResetsAt.UTC()
+		return &domain.SessionUsageLimit{
+			Reason:   "Usage limit reached",
+			ResetsAt: &t,
+		}
+	}
+	return nil
+}
+
+func sessionUsageLimit(rec domain.SessionRecord, chatLimit *domain.SessionUsageLimit) *domain.SessionUsageLimit {
+	if rec.IsTerminated {
+		return nil
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return chatLimit
+	}
+	return rec.Metadata.UsageLimit
 }
 
 // storedTerminalTitles is cosmetic: a failed read falls back to existing labels

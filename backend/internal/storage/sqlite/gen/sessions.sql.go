@@ -263,7 +263,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
+    claude_activity_facts, codex_activity_facts, usage_limit_json,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
@@ -342,6 +342,7 @@ type GetSessionRow struct {
 	AutomationLaunchCompleted        bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
+	UsageLimitJson                   string
 	HibernatedAt                     sql.NullTime
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
@@ -438,6 +439,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.AutomationLaunchCompleted,
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
+		&i.UsageLimitJson,
 		&i.HibernatedAt,
 		&i.StaleBinarySince,
 		&i.StaleBinaryVersion,
@@ -478,7 +480,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
+    claude_activity_facts, codex_activity_facts, usage_limit_json,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
@@ -557,6 +559,7 @@ type GetSessionByAutomationRunIDRow struct {
 	AutomationLaunchCompleted        bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
+	UsageLimitJson                   string
 	HibernatedAt                     sql.NullTime
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
@@ -653,6 +656,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.AutomationLaunchCompleted,
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
+		&i.UsageLimitJson,
 		&i.HibernatedAt,
 		&i.StaleBinarySince,
 		&i.StaleBinaryVersion,
@@ -878,7 +882,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
+    claude_activity_facts, codex_activity_facts, usage_limit_json,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
@@ -957,6 +961,7 @@ type ListAllSessionsRow struct {
 	AutomationLaunchCompleted        bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
+	UsageLimitJson                   string
 	HibernatedAt                     sql.NullTime
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
@@ -1059,6 +1064,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.AutomationLaunchCompleted,
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
+			&i.UsageLimitJson,
 			&i.HibernatedAt,
 			&i.StaleBinarySince,
 			&i.StaleBinaryVersion,
@@ -1284,7 +1290,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
+    claude_activity_facts, codex_activity_facts, usage_limit_json,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
@@ -1363,6 +1369,7 @@ type ListSessionsByProjectRow struct {
 	AutomationLaunchCompleted        bool
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
+	UsageLimitJson                   string
 	HibernatedAt                     sql.NullTime
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
@@ -1465,6 +1472,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.AutomationLaunchCompleted,
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
+			&i.UsageLimitJson,
 			&i.HibernatedAt,
 			&i.StaleBinarySince,
 			&i.StaleBinaryVersion,
@@ -1800,6 +1808,7 @@ UPDATE sessions SET
     latest_user_prompt = ?1,
     latest_user_prompt_at = ?2,
     latest_assistant_update = '',
+    usage_limit_json = '',
     conversation_checkpoint_state = 'legacy',
     conversation_checkpoint_generation = '',
     conversation_checkpoint_native_id = '',
@@ -1832,6 +1841,7 @@ UPDATE sessions SET
     latest_user_prompt = ?1,
     latest_user_prompt_at = ?2,
     latest_assistant_update = '',
+    usage_limit_json = '',
     conversation_checkpoint_state = 'legacy',
     conversation_checkpoint_generation = '',
     conversation_checkpoint_native_id = '',

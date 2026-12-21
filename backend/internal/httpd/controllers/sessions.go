@@ -2976,6 +2976,7 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 		LaunchID:                     capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(in.LaunchID))),
 		NativeEntrypoint:             capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(in.Entrypoint))),
 		ProcessID:                    max(in.ProcessID, 0),
+		UsageLimit:                   sanitizeSessionUsageLimit(in.UsageLimit),
 	}
 	if in.RunningSubagentIDs != nil && len(*in.RunningSubagentIDs) <= 128 {
 		running := make([]string, 0, len(*in.RunningSubagentIDs))
@@ -3191,6 +3192,25 @@ func capActivityMeta(v string) string {
 		return ""
 	}
 	return v
+}
+
+func sanitizeSessionUsageLimit(in *domain.SessionUsageLimit) *domain.SessionUsageLimit {
+	if in == nil {
+		return nil
+	}
+	reason := capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.Reason)), 160)
+	if reason == "" {
+		return nil
+	}
+	out := &domain.SessionUsageLimit{
+		Reason:    reason,
+		ResetText: capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.ResetText)), 160),
+	}
+	if in.ResetsAt != nil && !in.ResetsAt.IsZero() {
+		t := in.ResetsAt.UTC()
+		out.ResetsAt = &t
+	}
+	return out
 }
 
 func capUsagePath(v string) string {
