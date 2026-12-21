@@ -2,6 +2,7 @@
 // registration/unregistration with the daemon. Delivery + routing of taps lives
 // in PushManager.tsx; this module owns the "get a token and tell the daemon"
 // half. See docs/adr/0001-mobile-push-notifications.md (D1, D4, D7, D9).
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -40,6 +41,8 @@ const registrationKey = (hostId: string) => `${REGISTRATION_KEY}.${hostId}`;
 const PENDING_UNREG_KEY = "ao.pushPendingUnregister";
 // Bound the pending list so a permanently-dead daemon can't grow it forever.
 const MAX_PENDING_UNREG = 10;
+// Set once the OS notification prompt has been answered on this install.
+const PROMPT_SHOWN_KEY = "ao.push.promptShown";
 /** How long FCM/APNs and Expo get to hand over this phone's push token. */
 const PUSH_TOKEN_TIMEOUT_MS = 10_000;
 
@@ -67,7 +70,19 @@ export function onPushPermissionGranted(listener: () => void): () => void {
 export async function shouldOfferPushPrompt(): Promise<boolean> {
 	if (!Device.isDevice) return false;
 	const current = await Notifications.getPermissionsAsync();
-	return current.status === "undetermined" && current.canAskAgain !== false;
+	if (current.granted || current.canAskAgain === false) return false;
+	if (current.status === "undetermined") return true;
+	// Android 13+ reports "denied" before it ever asks, because notifications
+	// start off there, and the same again after one refusal. Only our own record
+	// of the prompt tells the two apart.
+	return Platform.OS === "android" && await AsyncStorage.getItem(PROMPT_SHOWN_KEY) === null;
+}
+
+/** Every OS notification prompt goes through here, so shouldOfferPushPrompt knows it was answered. */
+async function showPermissionPrompt(): Promise<Notifications.NotificationPermissionsStatus> {
+	const answer = await Notifications.requestPermissionsAsync();
+	await AsyncStorage.setItem(PROMPT_SHOWN_KEY, "1").catch(() => {});
+	return answer;
 }
 
 /**
@@ -76,7 +91,7 @@ export async function shouldOfferPushPrompt(): Promise<boolean> {
  */
 export async function askForPushPermission(): Promise<boolean> {
 	await ensureAndroidChannel();
-	const { status } = await Notifications.requestPermissionsAsync();
+	const { status } = await showPermissionPrompt();
 	if (status !== "granted") return false;
 	refreshConnectedPush?.();
 	for (const listener of grantListeners) listener();
@@ -246,7 +261,7 @@ export async function expoPushToken({ ask }: { ask: boolean }): Promise<string |
 	await ensureAndroidChannel();
 	const current = await Notifications.getPermissionsAsync();
 	let status = current.status;
-	if (status !== "granted" && ask && current.canAskAgain) status = (await Notifications.requestPermissionsAsync()).status;
+	if (status !== "granted" && ask && current.canAskAgain) status = (await showPermissionPrompt()).status;
 	if (status !== "granted") return null;
 	const projectId = easProjectId();
 	if (!projectId) return null;
@@ -299,7 +314,7 @@ async function registerForPushNow(
 	const current = await Notifications.getPermissionsAsync();
 	let status = current.status;
 	if (status !== "granted" && ask && current.canAskAgain) {
-		status = (await Notifications.requestPermissionsAsync()).status;
+		status = (await showPermissionPrompt()).status;
 	}
 	if (status !== "granted") return { ok: false, reason: "denied" };
 
