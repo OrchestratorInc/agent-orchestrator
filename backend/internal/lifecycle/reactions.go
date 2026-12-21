@@ -261,11 +261,16 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 
 		if o.Review == domain.ReviewChangesRequest {
+			var aoIDs []string
+			aoLoaded := false
 			for _, review := range reviews {
 				if !contract.IsActionableReview(review.State) || !review.AutoInjectReview {
 					continue
 				}
-				msg := formatReviewChangesRequestedMessage(review)
+				if !aoLoaded {
+					aoIDs, aoLoaded = m.aoReviewIDs(ctx, id, o.URL), true
+				}
+				msg := formatReviewChangesRequestedMessage(review, !postedByAO(review, aoIDs))
 				if ident != "your PR" {
 					msg = strings.Replace(msg, "your PR", ident, 1)
 				}
@@ -1055,7 +1060,58 @@ func reviewCommentsSignature(comments []ports.PRCommentObservation) string {
 	return strings.Join(parts, "\x01")
 }
 
-func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string {
+// reviewRunLister reads a worker's AO review passes. It is optional on the
+// lifecycle store so stores without AO review support keep working.
+type reviewRunLister interface {
+	ListReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
+}
+
+// aoReviewIDs returns the provider review ids that the worker's AO review
+// passes posted on prURL. A failed lookup is logged and returns none, so the
+// feedback reads as it would for any other reviewer.
+func (m *Manager) aoReviewIDs(ctx context.Context, id domain.SessionID, prURL string) []string {
+	store, ok := m.store.(reviewRunLister)
+	if !ok {
+		return nil
+	}
+	runs, err := store.ListReviewRunsBySession(ctx, id)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: list AO review runs for review feedback", "session", id, "err", err)
+		return nil
+	}
+	var ids []string
+	for _, run := range runs {
+		if run.PRURL == prURL && strings.TrimSpace(run.GithubReviewID) != "" {
+			ids = append(ids, strings.TrimSpace(run.GithubReviewID))
+		}
+	}
+	return ids
+}
+
+// postedByAO reports whether review was posted by one of the AO review passes
+// whose provider review ids are aoIDs.
+func postedByAO(review domain.PullRequestReview, aoIDs []string) bool {
+	for _, id := range aoIDs {
+		if reviewMatchesID(review, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewMatchesID reports whether review is the one with the given provider
+// review id: its node id, or the numeric database id in its URL anchor. A
+// comment and an AO review run carry the numeric id while GitHub review rows
+// are keyed by node id, so the #pullrequestreview-<id> anchor is the join.
+func reviewMatchesID(review domain.PullRequestReview, reviewID string) bool {
+	return reviewID != "" && (review.ID == reviewID || strings.HasSuffix(review.URL, "#pullrequestreview-"+reviewID))
+}
+
+// formatReviewChangesRequestedMessage renders one changes-requested review.
+// withBody is false for a review an AO review pass posted: its required
+// changes are its inline comments, and its summary holds optional suggestions
+// the worker must not take as required work.
+func formatReviewChangesRequestedMessage(review domain.PullRequestReview, withBody bool) string {
 	var msg strings.Builder
 	author := domain.SanitizeControlChars(review.Author)
 	if strings.TrimSpace(author) == "" {
@@ -1069,7 +1125,7 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string
 	if !review.SubmittedAt.IsZero() {
 		fmt.Fprintf(&msg, " Submitted at %s.", providerEventTime(review.SubmittedAt))
 	}
-	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
+	if body := domain.SanitizeControlChars(review.Body); withBody && strings.TrimSpace(body) != "" {
 		fmt.Fprintf(&msg, "\n\nReview body:\n%s", body)
 	}
 	if review.URL != "" {

@@ -6248,3 +6248,72 @@ func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
 		})
 	}
 }
+
+// aoRunStore adds the worker's AO review passes to the lifecycle fake.
+type aoRunStore struct {
+	*fakeStore
+	runs []domain.ReviewRun
+}
+
+func (s *aoRunStore) ListReviewRunsBySession(_ context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {
+	var out []domain.ReviewRun
+	for _, run := range s.runs {
+		if run.SessionID == id {
+			out = append(out, run)
+		}
+	}
+	return out, nil
+}
+
+// A changes-requested review an AO review pass posted reaches the worker
+// without its summary: the reviewer's required changes are its inline
+// comments, and the summary's optional suggestions must not read as required
+// work. Another reviewer's body still comes through, and so does an AO pass's
+// review on another PR that happens to share the database id.
+func TestPRObservation_AOChangesRequestedReviewLeavesOutItsSummary(t *testing.T) {
+	st := &aoRunStore{fakeStore: newFakeStore()}
+	msg := &fakeMessenger{}
+	m := New(st, msg)
+	st.sessions["mer-1"] = working("mer-1")
+	st.runs = []domain.ReviewRun{
+		{ID: "run-1", SessionID: "mer-1", PRURL: "pr1", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictChangesRequested, GithubReviewID: "77"},
+		{ID: "run-2", SessionID: "mer-1", PRURL: "pr2", Status: domain.ReviewRunCompleted, GithubReviewID: "88"},
+	}
+	st.reviews["pr1"] = []domain.PullRequestReview{
+		{ID: "PRR_ao", Author: "me", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-77", Body: "Optional: rename x.", AutoInjectReview: true},
+		{ID: "PRR_human", Author: "alice", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-88", Body: "Human summary.", AutoInjectReview: true},
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(msg.sent(), "\n")
+	for _, want := range []string{"@me", "Review URL: https://github.com/o/r/pull/1#pullrequestreview-77", "@alice", "Human summary."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("feedback missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Optional: rename x.") {
+		t.Fatalf("feedback carried the AO review summary:\n%s", got)
+	}
+}
+
+// Without a completed AO pass behind it, a changes-requested review keeps its
+// body.
+func TestPRObservation_ChangesRequestedBodyKeptWithoutAOPass(t *testing.T) {
+	st := &aoRunStore{fakeStore: newFakeStore()}
+	msg := &fakeMessenger{}
+	m := New(st, msg)
+	st.sessions["mer-1"] = working("mer-1")
+	// A cancelled pass has no provider review id.
+	st.runs = []domain.ReviewRun{{ID: "run-1", SessionID: "mer-1", PRURL: "pr1", Status: domain.ReviewRunCancelled}}
+	st.reviews["pr1"] = []domain.PullRequestReview{
+		{ID: "PRR_cr", Author: "alice", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-77", Body: "Please rework this.", AutoInjectReview: true},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "Review body:\nPlease rework this.") {
+		t.Fatalf("want the review body, got %q", got)
+	}
+}
