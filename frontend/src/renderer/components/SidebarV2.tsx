@@ -587,10 +587,13 @@ function useSelection() {
 	const pathname = useRouterState({
 		select: (state) => state.location.pathname,
 	});
+	const botHost = useRouterState({
+		select: (state) => (state.location.search as { host?: string }).host,
+	});
 	const [highlightedGroup, setHighlightedGroup] = useState<string>();
 	useLayoutEffect(() => {
 		setHighlightedGroup(undefined);
-	}, [pathname, params.hostId, params.projectId, params.sessionId]);
+	}, [pathname, botHost, params.hostId, params.projectId, params.sessionId]);
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);

@@ -421,7 +421,10 @@ function ShellLayout() {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const orchestratorV2 = useOrchestratorMode() === "v2";
-	const onBrandHome = orchestratorV2 ? () => void navigate({ to: "/" }) : undefined;
+	const onBrandHome = orchestratorV2 ? () => {
+		useUiStore.getState().leaveSettings();
+		void navigate({ to: "/" });
+	} : undefined;
 	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
