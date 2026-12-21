@@ -35,6 +35,7 @@
 		"typecheck": "tsgo --noEmit",
 		"typecheck:e2e": "tsgo --noEmit -p tsconfig.e2e.json",
 		"lint:design": "node scripts/design-lint.mjs",
+		"lint:hooks": "node scripts/lint-ratchet.mjs hooks frontend/src packages/mobile packages/product-ui/src",
 		"test": "vitest run --config vite.renderer.config.ts",
 		"test:browser-postcondition-integration": "node ./scripts/run-browser-postcondition-integration.mjs",
 		"test:e2e": "playwright test",
